@@ -17,6 +17,10 @@ const fail = (msg) => { throw new OpError(msg); };
 /** 사용자 서식 칸 이름 가운데 앱 내부용 (보이지 않게) */
 const INTERNAL_FIELD = /^__kordoc_/;
 const CTRL_CHAR = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g;
+/** 글자 수(코드 포인트)로 자르기: UTF-16 으로 자르면 그림 문자·확장 한자가 반쪽으로 남아 응답 JSON 이 깨진다 */
+const cut = (t, n) => { const cs = [...t]; return cs.length > n ? `${cs.slice(0, n).join('')}…` : t; };
+/** 0 이상 정수인가 (모델이 "1"·1.5 를 줄 수 있다) */
+const isIndex = (v) => Number.isInteger(v) && v >= 0;
 
 // ── 자리 ──
 
@@ -149,7 +153,7 @@ export function outline(doc, { from = 0, count = 120, maxChars = 400 } = {}) {
         const d = j(doc.getTableDimensions(sec, para, ctrl));
         return { id: `${sec}.${para}.${ctrl}`, rows: d.rowCount, cols: d.colCount };
       });
-      blocks.push({ id: `${sec}.${para}`, text: text.length > maxChars ? `${text.slice(0, maxChars)}…` : text, ...(tables.length ? { tables } : {}) });
+      blocks.push({ id: `${sec}.${para}`, text: cut(text, maxChars), ...(tables.length ? { tables } : {}) });
     }
   }
   return { total, from, blocks };
@@ -208,22 +212,65 @@ function nestedTableId(h) {
 
 /** 글 찾기 (본문·표 칸) */
 /** 찾기 결과 가운데 글로 고칠 수 있는 것: 수식 스크립트 안에서 찾은 것은 뺀다 (그 자리는 문단 글 위치가 아니다) */
-const textHits = (doc, text) => j(doc.searchAllText(text, false, true)).filter((h) => h.equationControl === undefined);
+// 대소문자 구분: 구분하지 않으면 "IT" 바꾸기가 security·Digital 안까지 바꾸고 몇 번째 자리도 어긋났다
+const textHits = (doc, text) => j(doc.searchAllText(text, true, true)).filter((h) => h.equationControl === undefined);
 
 export function find(doc, { text }) {
   if (!text) fail('찾을 글이 비었습니다.');
   const hits = textHits(doc, text);
+  const shown = hits.slice(0, 30);
   return {
     count: hits.length,
-    matches: hits.slice(0, 30).map((h) => (h.cellPath
+    ...(hits.length > shown.length ? { note: `앞 ${shown.length}곳만 보입니다. 더 길게 적어 찾으면 좁혀집니다.` } : {}),
+    matches: shown.map((h, i) => ({ n: i + 1, ...(h.cellPath
       // 칸 안의 표: 그 안쪽 표 자리와 칸 번호
       ? { at: nestedTableId(h), cell: h.cellPath.at(-1).cellIndex, offset: h.charOffset }
       : {
         at: h.cellContext ? `${h.sec}.${h.cellContext.parentPara}.${h.cellContext.ctrlIdx}` : `${h.sec}.${h.para}`,
         ...(h.cellContext ? { cell: h.cellContext.cellIdx } : {}),
         offset: h.charOffset,
-      })),
+      }), ...around(doc, h) })),
   };
+}
+
+/** 찾은 자리 앞뒤 글 (모델이 몇 번째인지 고를 수 있게). 칸 안의 표는 앞뒤 글 없이 */
+function around(doc, h) {
+  let text;
+  try {
+    if (h.cellPath) return {};
+    if (h.cellContext) {
+      const c = h.cellContext;
+      const api = cellApi(doc, { sec: h.sec, para: c.parentPara, ctrl: c.ctrlIdx, inner: [] });
+      text = api.text(c.cellIdx, c.cellPara, api.len(c.cellIdx, c.cellPara));
+    } else text = paraText(doc, h.sec, h.para);
+  } catch { return {}; }
+  const cs = [...String(text ?? '').replace(CTRL_CHAR, ' ')];
+  const a = h.charOffset;
+  const b = a + h.length;
+  return { context: `${a > 15 ? '…' : ''}${cs.slice(Math.max(0, a - 15), a).join('')}[${cs.slice(a, b).join('')}]${cs.slice(b, b + 15).join('')}${b + 15 < cs.length ? '…' : ''}` };
+}
+
+/** 바꿀 자리가 누름틀 경계를 넘는가: 글자마다 든 누름틀(없으면 -1)이 모두 같지 않으면 넘는다.
+ *  넘는 채로 바꾸면 밖의 글(": ")이 누름틀 값 안으로 들어가 저장본에도 남았다 */
+function crossesField(doc, h) {
+  const info = (o) => {
+    try {
+      const c = h.cellContext;
+      const raw = h.cellPath ? doc.getFieldInfoAtByPath(h.sec, h.para, JSON.stringify(h.cellPath), o)
+        : c ? doc.getFieldInfoAtInCell(h.sec, c.parentPara, c.ctrlIdx, c.cellIdx, c.cellPara, o, false)
+          : doc.getFieldInfoAt(h.sec, h.para, o);
+      return j(raw);
+    } catch { return null; }
+  };
+  const at = (o) => { const f = info(o); return f?.inField && o >= f.startCharIdx && o < f.endCharIdx ? f.fieldId : -1; };
+  const first = at(h.charOffset);
+  for (let o = h.charOffset + 1; o < h.charOffset + h.length; o++) {
+    if (at(o) !== first) return true;
+    // 빈 누름틀(시작 = 끝)이 찾은 글 사이에 있다: 바꾸면 밖의 글이 그 누름틀 값이 됐다
+    const f = info(o);
+    if (f?.inField && f.startCharIdx === f.endCharIdx && f.startCharIdx === o) return true;
+  }
+  return false;
 }
 
 export function styles(doc) {
@@ -267,11 +314,12 @@ export function replace(doc, { find: text, replace: by = '', occurrence, all = f
   if (!hits.length) fail(`"${text}" 를 찾지 못했습니다.`);
   let targets;
   if (all) targets = hits;
-  else if (occurrence) {
-    if (occurrence < 1 || occurrence > hits.length) fail(`"${text}" 는 ${hits.length}곳에 있습니다. occurrence 는 1~${hits.length} 사이로 주세요.`);
+  else if (occurrence !== undefined && occurrence !== null) {
+    if (!Number.isInteger(occurrence) || occurrence < 1 || occurrence > hits.length) fail(`"${text}" 는 ${hits.length}곳에 있습니다. occurrence 는 1~${hits.length} 사이로 주세요.`);
     targets = [hits[occurrence - 1]];
   } else if (hits.length > 1) fail(`"${text}" 가 ${hits.length}곳에 있습니다. occurrence 로 몇 번째인지 정하거나 all 로 모두 바꾸세요.`);
   else targets = hits;
+  if (targets.some((h) => crossesField(doc, h))) fail(`"${text}" 가 누름틀(입력 칸) 경계를 넘습니다. 누름틀 값은 fill_field 로, 밖의 글은 누름틀 앞뒤 글만 따로 바꾸세요.`);
   // 뒤에서부터: 앞 자리를 바꿔도 뒤 자리의 위치가 그대로다
   for (const h of [...targets].reverse()) {
     if (h.cellPath) {
@@ -430,7 +478,8 @@ export function removeRows(doc, { table, rows }) {
   const t = parseTable(table);
   const d = dims(doc, t, table);
   noNestedRows(t, table);
-  const list = [...new Set(rows ?? [])].sort((a, b) => b - a);
+  if (!Array.isArray(rows) || !rows.every(isIndex)) fail('rows 는 지울 줄 번호(0부터 정수) 배열입니다. 예: [2, 3]');
+  const list = [...new Set(rows)].sort((a, b) => b - a);
   if (!list.length) fail('지울 줄이 없습니다.');
   if (list.some((r) => r < 0 || r >= d.rowCount)) fail(`줄 번호는 0~${d.rowCount - 1} 사이로 주세요.`);
   if (list.length >= d.rowCount) fail('표의 줄을 모두 지울 수는 없습니다.');
@@ -452,7 +501,7 @@ export function insertTable(doc, { after, rows }) {
   const all = cells(doc, t);
   rows.forEach((row, ri) => row.forEach((text, ci) => {
     const c = all.find((x) => x.row === ri && x.col === ci);
-    if (!c || !text) return;
+    if (!c || text === null || text === undefined || text === '') return;
     setCell(doc, t, c.cellIdx, String(text));
     if (ri === 0) String(text).split('\n').forEach((line, li) => { if (line) doc.applyCharFormatInCell(t.sec, t.para, t.ctrl, c.cellIdx, li, 0, [...line].length, JSON.stringify({ bold: true })); });
   }));
@@ -524,6 +573,7 @@ export function formatText(doc, { id, find: text, ...f }) {
   if (text) {
     const i = full.indexOf(text);
     if (i < 0) fail(`문단 ${id} 에 "${text}" 가 없습니다.`);
+    if (full.indexOf(text, i + 1) >= 0) fail(`문단 ${id} 에 "${text}" 가 여러 곳 있습니다. 더 길게 적어 한 곳을 가리키거나 find 없이 문단 전체에 주세요.`);
     // 엔진 글자 자리는 코드 포인트로 센다 (insertFootnote 와 같다) — UTF-16 자리를 넘기면 확장 한자·그림 문자 뒤 낱말에서 서식이 밀렸다
     start = [...full.slice(0, i)].length;
     end = start + [...text].length;

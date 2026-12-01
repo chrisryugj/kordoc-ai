@@ -154,6 +154,9 @@ export function PdfScreen({ active }: { active: boolean }) {
       // 새 책상에 놓는 것이면 앞 책상의 저장 결과("저장했습니다"·열기)는 지운다
       if (replace) resetSave();
       const round = ++openRound.current;
+      // 이번 넣기가 마지막으로 만든 책상: 그사이 다른 고치기·되돌리기가 없을 때만 한 단계로 묶는다.
+      // 묶기만 보면 여는 중 Ctrl+Z 가 앞 파일 넣기를 되돌린 책상에 다음 파일을 합쳐 한 파일이 말없이 빠졌다
+      let last: Board | null = null;
       for (const [i, f] of list.entries()) {
         // 여는 중에 멈추기를 눌렀다 (문서가 많은 폴더를 잘못 놓았을 때: 안 멈추면 책상을 비워도 다음 파일이 계속 쌓인다)
         if (openRound.current !== round) break;
@@ -163,7 +166,9 @@ export function PdfScreen({ active }: { active: boolean }) {
           // 여는 사이 멈추기·책상 비우기를 눌렀다: 열던 파일을 빈 책상에 다시 놓지 않는다
           if (openRound.current !== round) break;
           const base = first && replace ? EMPTY : boardRef.current;
-          commit(addFile(base, { path: f.path, name: f.name, source: s.source, converted: s.converted, secured: s.secured, sizes: s.pages }), { merge: !first });
+          const next = addFile(base, { path: f.path, name: f.name, source: s.source, converted: s.converted, secured: s.secured, sizes: s.pages });
+          commit(next, { merge: !first && boardRef.current === last });
+          last = next;
           first = false;
         } catch (e) {
           failed.push(`${f.name}: ${errorText(e)}`);
@@ -261,8 +266,10 @@ export function PdfScreen({ active }: { active: boolean }) {
         : kind === "selected" ? planSelected(b, keys, selectedName(typedName || boardName(b), b.items, keys))
         : opts.split === "cuts" ? planCuts(b, names.split)
         : planEvery(b, opts.split === "each" ? 1 : opts.every, names.split);
+      // 나누어 저장은 엔진이 "<source 이름>_나누기" 폴더를 만든다: 이름 칸에 적은 이름이 있으면 그 이름으로 (그림으로 저장과 같게)
+      const splitSource = kind === "split" && typedName && b.files[0] ? joinPath(dirName(b.files[0].path), `${typedName}.pdf`) : common.source;
       const r = await rpc("pdf_compose", {
-        ...common, outputs,
+        ...common, source: splitSource, outputs,
         ...(opts.pageNumbers ? { page_numbers: true } : {}),
         // 칸을 비우면 흐린 안내 글자 "대외비"가 보이고 "함께 넣기" 수에도 든다: 보이는 대로 넣는다 (비우면 빠져 표시 없는 PDF 가 나갔다)
         ...(opts.useWatermark ? { watermark: opts.watermark.trim() || "대외비" } : {}),

@@ -20,9 +20,11 @@ interface Props {
   contextSize: number;
   gpu: "auto" | "off";
   onChange: (p: { model_path?: string; context_size?: number; gpu?: "auto" | "off" }) => void;
+  /** 화면의 내장 모델 설정이 저장된 것과 같은가: 미리 올려 두기는 저장된 설정으로 올린다 */
+  saved: boolean;
 }
 
-export function EmbeddedModels({ modelPath, contextSize, gpu, onChange }: Props) {
+export function EmbeddedModels({ modelPath, contextSize, gpu, onChange, saved }: Props) {
   const { settings, toast } = useApp();
   const offline = settings?.privacy.offline;
   const [catalog, setCatalog] = useState<LlmCatalogItem[]>([]);
@@ -138,7 +140,7 @@ export function EmbeddedModels({ modelPath, contextSize, gpu, onChange }: Props)
         <p className="kd-small kd-muted">괄호 안 숫자는 AI가 글을 나눠 세는 조각(토큰) 수입니다. 그래픽 칩(GPU)이 없으면 저절로 CPU로 돌립니다. 가져올 모델 파일은 .gguf 형식입니다.</p>
       </Advanced>
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="ghost" disabled={warm.busy || !modelPath} onClick={() => void warm.run(() => rpc("ai_warmup", {}))} data-tip="처음 쓸 때 기다리지 않도록 모델을 메모리에 올립니다"><Flame size={14} /> {warm.busy ? "올리는 중" : "미리 올려 두기"}</Button>
+        <Button variant="ghost" disabled={warm.busy || !modelPath || !saved} onClick={() => void warm.run(() => rpc("ai_warmup", {}))} data-tip={saved ? "처음 쓸 때 기다리지 않도록 모델을 메모리에 올립니다" : "고른 모델을 먼저 저장하면 올릴 수 있습니다"}><Flame size={14} /> {warm.busy ? "올리는 중" : "미리 올려 두기"}</Button>
       </div>
       {warm.result && <Note tone="ok">준비됐습니다. {warm.result.gpu ? "그래픽 칩으로 돌립니다." : "그래픽 칩 없이 돌립니다."}</Note>}
       <ErrorLine message={warm.error} />

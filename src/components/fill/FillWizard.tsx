@@ -344,18 +344,27 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       if (t.rows < 2) { showToast("명부에 값이 든 행이 없습니다(제목 행 아래 1행 이상 필요)", "error"); return; }
 
       // 헤더 → 필드 라벨 매핑, 첫 데이터 행 값 사용
+      // 이름이 꼭 맞는 짝을 먼저 정하고, 앞부분만 맞는 짝은 남은 칸·남은 열끼리만. 처음 맞는 칸을 바로 잡으면
+      // 성명(한자) 열이 성명 칸을 덮고 주소 열이 주소지 칸에 들어갔다. 손으로 넣은 값은 덮지 않는다
       let mapped = 0;
       const header = t.cells[0];
       const dataRow = t.cells[1];
-      for (let c = 0; c < header.length; c++) {
-        const h = norm(header[c]?.text ?? "");
-        if (!h) continue;
-        const field = fields.find((f) => {
-          const fl = norm(f.label);
-          return fl === h || fl.startsWith(h) || h.startsWith(fl);
-        });
+      const heads = header.map((cell) => norm(cell?.text ?? ""));
+      const typed = (label: string) => sources[label]?.kind === "manual" && !!values[label]?.trim();
+      const pairs = new Map<number, (typeof fields)[number]>();
+      const taken = new Set<string>();
+      heads.forEach((h, c) => {
+        const f = h ? fields.find((x) => norm(x.label) === h && !taken.has(x.label)) : undefined;
+        if (f) { pairs.set(c, f); taken.add(f.label); }
+      });
+      heads.forEach((h, c) => {
+        if (!h || pairs.has(c)) return;
+        const f = fields.find((x) => { const fl = norm(x.label); return !taken.has(x.label) && (fl.startsWith(h) || h.startsWith(fl)); });
+        if (f) { pairs.set(c, f); taken.add(f.label); }
+      });
+      for (const [c, field] of pairs) {
         const val = dataRow[c]?.text?.trim();
-        if (!field || !val) continue;
+        if (!val || typed(field.label)) continue;
         setValue(field.label, val, {
           kind: "roster",
           detail: `${rosterName} ${colLetter(c)}2`,
@@ -366,7 +375,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     } catch (e) {
       showToast(`명부를 가져오지 못했습니다: ${errorText(e)}`, "error");
     }
-  }, [fields, setValue, sidecarCall, showToast]);
+  }, [fields, values, sources, setValue, sidecarCall, showToast]);
 
   // ── 미리보기 반영 (dry_run, 값을 고치면 저절로) / 저장 ──
   const preview = useCallback(async () => {

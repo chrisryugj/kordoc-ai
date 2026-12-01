@@ -6,7 +6,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, type Stats } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync, type Stats } from 'node:fs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { atomicWriteFile } from '../files/io.js';
 import { tmpdir } from 'node:os';
@@ -21,10 +21,10 @@ import type { PdfComposePage, PdfComposeParams, PdfComposeResult, PdfWorkSource 
 import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import { docToPdf, loadPdf } from '../export/index.js';
-import { stampPdf } from '../export/stamp.js';
+import { pageBox, stampPdf } from '../export/stamp.js';
 import { shrinkImages } from '../pdf-shrink/index.js';
 import { formatOf } from '../files/format.js';
-import { dropPartial, outputDir, outputFile, safeFileName, stemOf, uniquePath } from '../output/index.js';
+import { dropPartial, outputDir, outputFile, resultDir, safeFileName, stemOf, uniquePath } from '../output/index.js';
 import { closePdfPage, isHeavyPage, openPdf, rasterPdfPage } from '../render/pdfium.js';
 import { parsePageSpec } from '../render/index.js';
 
@@ -113,7 +113,7 @@ export async function pdfOpen(p: { path: string }, signal?: AbortSignal): Promis
   try {
     pages = doc
       ? doc.getPages().map((pg) => {
-        const box = pg.getCropBox();
+        const box = pageBox(pg);
         const turned = norm(pg.getRotation().angle) % 180 !== 0;
         return turned ? { width: r2(box.height), height: r2(box.width) } : { width: r2(box.width), height: r2(box.height) };
       })
@@ -371,7 +371,7 @@ async function buildFitted(out: PDFDocument, pages: PdfComposePage[], src: Retur
       const c = flattenAnnots(pg);
       if (annots) { annots.drawn += c.drawn; annots.dropped += c.dropped; annots.links += c.links; }
     }
-    const boxes = pgs.map((pg) => { const c = pg.getCropBox(); return { left: c.x, bottom: c.y, right: c.x + c.width, top: c.y + c.height }; });
+    const boxes = pgs.map((pg) => { const c = pageBox(pg); return { left: c.x, bottom: c.y, right: c.x + c.width, top: c.y + c.height }; });
     embedded.set(path, await out.embedPages(pgs, boxes));
   }
   for (const it of pages) {
@@ -408,6 +408,10 @@ export async function pdfCompose(p: PdfComposeParams, signal: AbortSignal): Prom
   if (!p.outputs.length || p.outputs.some((o) => !o.pages.length)) throw new Error('저장할 쪽이 없습니다. 쪽을 하나 이상 남기세요.');
   const src = sources(signal, neededPages(p.outputs.flatMap((o) => o.pages)));
   const dir = p.output_dir ? outputDir({ output_dir: p.output_dir }) : undefined;
+  // 여러 파일로 나누면 "<이름>_나누기" 새 폴더에 (우클릭 나누기와 같게). 원본 폴더에 바로 쓰면 다시 나눌 때 앞 조각과 "_01 (2)" 가 섞였다
+  const group = p.outputs.length > 1 && p.outputs.every((o) => !o.output_path)
+    ? resultDir(join(dir ?? outputDir({ source: p.source }), `${safeFileName(p.source ? stemOf(p.source) : '', 'PDF')}_나누기`))
+    : undefined;
   const results: PdfComposeResult['outputs'] = [];
   /** 이번에 새로 만든 파일만 (덮어쓰기로 바꾼 기존 파일은 지우면 옛 내용도 새 내용도 없어진다) */
   const created: string[] = [];
@@ -427,7 +431,7 @@ export async function pdfCompose(p: PdfComposeParams, signal: AbortSignal): Prom
       // 앞 결과를 이미 써 두었으니 같은 이름은 outputFile 이 (2) 로 피한다
       const path = o.output_path
         ? outputFile({ output_path: o.output_path, name, overwrite: p.overwrite })
-        : outputFile({ output_dir: dir, source: p.source, name });
+        : outputFile({ output_dir: group?.path ?? dir, source: p.source, name });
       const fresh = !existsSync(path);
       signal.throwIfAborted();
       await atomicWriteFile(path, bytes);
@@ -439,10 +443,12 @@ export async function pdfCompose(p: PdfComposeParams, signal: AbortSignal): Prom
     // 여러 파일로 나눠 저장하다 멈추거나 실패하면 이번에 쓴 파일을 지운다 (화면은 응답을 못 받아 모르고, 다시 하면 "_01 (2)" 가 섞였다).
     // 폴더는 사용자가 고른 곳일 수 있어 지우지 않는다
     for (const f of created) {
-      try { rmSync(f, { force: true }); } catch { /* 지우지 못한 파일은 둔다 */ }
+      try { unlinkSync(f); } catch { /* 지우지 못한 파일은 둔다 (rmSync 는 Node 24.13 에서 한글 폴더 안 파일에 엔진째 죽었다) */ }
     }
+    group?.release(true);
     throw err;
   }
+  group?.release(false);
   return { outputs: results, secured: src.secured };
 }
 

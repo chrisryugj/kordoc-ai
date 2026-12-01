@@ -236,6 +236,7 @@ export function AiSection() {
           <>
             {lk("ai.embedded") && <p className="kd-small kd-muted">내장 모델 설정 일부는 기관에서 정해 바꿔도 적용되지 않습니다.<PolicyLock /></p>}
             <EmbeddedModels modelPath={draft.embedded.model_path} contextSize={draft.embedded.context_size} gpu={draft.embedded.gpu}
+              saved={s.ai.provider === "embedded" && s.ai.embedded.model_path === draft.embedded.model_path && s.ai.embedded.context_size === draft.embedded.context_size && s.ai.embedded.gpu === draft.embedded.gpu}
               onChange={(p) => setDraft((d) => ({ ...d, embedded: { ...d.embedded, ...Object.fromEntries(Object.entries(p).filter(([k]) => !lk(`ai.embedded.${k}`))) } }))} />
           </>
         )}
@@ -307,10 +308,13 @@ export function AiSection() {
           {route !== "none" && (test.busy ? <Working label="연결을 시험하는 중" /> : <Button variant="secondary" onClick={runTest} data-tip="저장한 뒤 AI에 짧은 질문을 보내 답이 오는지 봅니다"><PlugZap size={14} /> 저장하고 연결 시험</Button>)}
           <span className="kd-small kd-muted ml-auto">지금: {ai?.configured ? `${PROVIDER_LABEL[ai.provider]}${ai.model ? ` · ${ai.model}` : ""}` : "연결 안 됨"}</span>
         </div>
+        {/* 연결 안 된 까닭 (인터넷 차단 중·모델 파일 없음·구독 미허용이 모두 "연결 안 됨" 하나로만 보였다) */}
+        {route !== "none" && ai && !ai.configured && ai.error && !test.result && <p className="kd-small kd-muted">{ai.error}</p>}
         <ErrorLine message={test.error} />
         {test.result && (test.result.ok
           ? <Note tone="ok">연결됐습니다. 답이 {(test.result.latency_ms / 1000).toFixed(1)}초 만에 왔습니다.{test.result.sample ? ` 받은 답: “${test.result.sample}”` : ""}</Note>
-          : <Note tone="err">연결하지 못했습니다. {test.result.error}</Note>)}
+          // 다듬은 안내는 한국어로 할 일까지 적혀 있다. 모르는 오류(영어 원문)만 무엇을 볼지 덧붙인다
+          : <Note tone="err">{/[가-힣]/.test(test.result.error ?? "") ? test.result.error : `연결하지 못했습니다. 주소·키·모델 이름을 확인하세요. (${test.result.error ?? "까닭 모름"})`}</Note>)}
       </div>
     </Section>
   );

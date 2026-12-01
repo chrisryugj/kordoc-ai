@@ -11,6 +11,7 @@ import { createAnthropicProvider } from '../../infra/llm/anthropic.js';
 import { createGeminiProvider } from '../../infra/llm/gemini.js';
 import { normalizeLocalBase } from '../../infra/llm/local-servers.js';
 import { lastLogin } from '../../infra/llm/subscription/login.js';
+import { toAiError } from '../errors.js';
 
 /** 구독 프로그램을 쓸 수 없다고 확인된 상태 (확인하지 못함(error)은 넣지 않는다: 잠깐의 실패로 AI 를 꺼진 것처럼 보이지 않게) */
 const NOT_USABLE = new Set(['signed-out', 'metered', 'not-installed', 'needs-update']);
@@ -87,7 +88,9 @@ export async function aiTest(signal: AbortSignal): Promise<{ ok: boolean; latenc
     return { ok: true, latency_ms: Date.now() - t, sample };
   } catch (err) {
     if (signal.aborted) throw err;
-    return { ok: false, latency_ms: Date.now() - t, error: err instanceof Error ? err.message : String(err) };
+    // 사람이 읽을 문장으로 ("fetch failed"·"401 {...}" 그대로 보였다)
+    const e = toAiError(err);
+    return { ok: false, latency_ms: Date.now() - t, error: e instanceof Error ? e.message : String(e) };
   }
 }
 

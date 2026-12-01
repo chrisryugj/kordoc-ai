@@ -158,6 +158,24 @@ describe('pdf_compose', () => {
     expect(r.outputs.map((o: { output_path: string }) => basename(o.output_path))).toEqual(['가_1.pdf', '가_1 (2).pdf']);
     expect(r.outputs.map((o: { page_count: number }) => o.page_count)).toEqual([1, 2]);
     expect(readFileSync(A).equals(before)).toBe(true);
+    // 결과는 "가_나누기" 새 폴더에, 다시 나누면 또 새 폴더 (앞 조각과 섞이지 않게)
+    expect(basename(join(r.outputs[0].output_path, '..'))).toBe('가_나누기');
+    const again = await call('pdf_compose', { source: A, outputs: [{ name: '가_1', pages: [{ path: A, page: 1 }] }, { name: '가_2', pages: [{ path: A, page: 2 }] }] });
+    expect(basename(join(again.outputs[0].output_path, '..'))).toBe('가_나누기 (2)');
+  });
+
+  it('모서리 차례가 뒤집힌 쪽 상자·MediaBox 보다 큰 CropBox 도 바른 크기, 쪽 번호는 쪽 안에', async () => {
+    const doc = await PDFDocument.create();
+    const flipped = doc.addPage([595, 842]);
+    flipped.node.set(PDFName.of('MediaBox'), doc.context.obj([595, 842, 0, 0]));
+    const tall = doc.addPage([595, 842]);
+    tall.setCropBox(0, -100, 595, 1042);
+    const path = join(env.work, '상자.pdf');
+    writeFileSync(path, await doc.save());
+    const r = await call('pdf_open', { path });
+    expect(r.pages).toEqual([{ width: 595, height: 842 }, { width: 595, height: 842 }]);
+    const out = await call('pdf_compose', { source: path, page_numbers: true, outputs: [{ name: '상자_번호', pages: [{ path, page: 1 }, { path, page: 2 }] }] });
+    expect(out.outputs[0].page_count).toBe(2);
   });
 
   it('고른 폴더에, 쪽 번호·워터마크·용량 줄이기와 함께', async () => {

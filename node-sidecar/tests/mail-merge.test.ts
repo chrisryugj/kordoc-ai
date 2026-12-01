@@ -163,3 +163,39 @@ describe('mail_merge 취소', () => {
     vi.mocked(progress.sendProgress).mockReset();
   }, 30_000);
 });
+
+describe('비슷한 칸 이름·명부 값 모양', () => {
+  it('주소 열은 주소 칸에만 (주소지 칸까지 채워 통째로 빠지지 않게), 합계 줄은 건너뛰고, 앞자리 0·날짜 시각을 되살린다', async () => {
+    const form = await labelForm(['성명', '주소', '주소지', '전화번호', '우편번호', '등록일시']);
+    const xlsx = join(env.work, 'similar.xlsx');
+    writeFileSync(xlsx, await rawXlsx([
+      { cells: ['성명', '주소', '전화번호', '우편번호', '등록일시'] },
+      { cells: ['합계', null, null, null, null] },
+      { cells: ['김하나', '가온시 중앙로 1', 1012345678, 4524, '2026-10-01T09:00:00'] },
+      { cells: ['이두리', '가온시 북로 9', 15881234, 4524, '2026-10-02T00:00:00'] },
+    ]));
+    const r = await call('mail_merge', { template_path: form, data_path: xlsx, output_dir: join(env.out, 'similar') });
+    expect(r.rejected).toEqual([]);
+    expect(r.outputs).toHaveLength(2);
+    // 대표번호(8자리)에는 0 을 붙이지 않는다, 자정이면 날짜만
+    const second = await tableOf(r.outputs[1]);
+    expect(second).not.toContain('015');
+    expect(second).toContain('2026. 10. 2.');
+    expect(second).not.toContain('00:00');
+    const md = await tableOf(r.outputs[0]);
+    expect(md).toContain('| 주소 | 가온시 중앙로 1 |');
+    expect(md).toMatch(/\| 주소지 \|\s+\| 전화번호/);
+    expect(md).toContain('010-1234-5678');
+    expect(md).toContain('04524');
+    expect(md).toContain('2026. 10. 1. 09:00');
+  }, 30_000);
+
+  it('양식 채우기도 주소만 주면 주소 칸에 들어간다', async () => {
+    const form = await labelForm(['주소', '주소지']);
+    const r = await call('form_fill', { input_path: form, values: { 주소: '가온시 중앙로 1' }, output_path: join(env.out, 'addr.hwpx') });
+    expect(r.rejected).toEqual([]);
+    const md = await tableOf(r.output_path);
+    expect(md).toContain('| 주소 | 가온시 중앙로 1 |');
+    expect(md).toMatch(/\| 주소지 \|\s+\|/);
+  });
+});

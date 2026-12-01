@@ -6,7 +6,7 @@
 
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, statSync } from 'node:fs';
-import { copyFile, mkdir, open, rename, rm, stat, statfs } from 'node:fs/promises';
+import { copyFile, mkdir, open, readdir, rename, rm, stat, statfs } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { get as httpGet, type IncomingMessage } from 'node:http';
 import { get as httpsGet } from 'node:https';
@@ -213,6 +213,9 @@ export async function downloadModel(item: CatalogEntry, signal: AbortSignal): Pr
   }
 }
 
+/** 그 번호의 프로세스가 아직 있나 (권한이 없어 못 물어도 있는 것) */
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; } };
+
 /** 폐쇄망 반입 — 가진 GGUF 파일을 앱 모델 폴더로 복사 (확장자가 없어도 GGUF 머리면 받는다) */
 export async function importModel(src: string, signal: AbortSignal): Promise<string> {
   const st = await stat(src).catch(() => null);
@@ -226,7 +229,13 @@ export async function importModel(src: string, signal: AbortSignal): Promise<str
   let dest = join(dir, name);
   if (existsSync(dest) && statSync(dest).size === st.size) return dest;
   dest = uniquePath(dest);
-  const part = `${dest}.part`;
+  // 받기의 이어받기 파일(이름.gguf.part)과 다른 이름: 같으면 가져오기가 실패할 때 멈춰 둔 받기를 지웠고, 받는 중이면 둘이 한 파일에 썼다
+  const part = `${dest}.import-${process.pid}.tmp`;
+  // 엔진이 가져오기 도중 꺼져 남은 임시 파일(목록에 안 보이고 화면에서 못 지운다)은 그 엔진이 더 없을 때 치운다
+  for (const f of await readdir(dir).catch(() => [] as string[])) {
+    const m = /\.import-(\d+)\.tmp$/.exec(f);
+    if (m && !alive(Number(m[1]))) await rm(join(dir, f), { force: true }).catch(() => {});
+  }
   sendProgress({ current: 0, total: st.size, message: `${basename(src)} 가져오는 중 (${gb(st.size)})` });
   try {
     if (st.size < 64 * 1024 ** 2) {

@@ -165,6 +165,39 @@ describe('고치기', () => {
     expect(JSON.parse(doc.getCellCharPropertiesAt(t.sec, t.para, t.ctrl, 0, 1, 0)).bold).toBe(true);
   });
 
+  it('찾기는 대소문자를 가리고 순번·앞뒤 글을 준다, 누름틀 경계를 넘는 바꾸기·여러 곳 서식·잘못된 숫자는 거절', () => {
+    const doc = blank(['IT 사업', 'Digital 전환과 security', 'AI·IT']);
+    const f = ops.find(doc, { text: 'IT' });
+    expect(f.count).toBe(2);
+    expect(f.matches.map((m: { n: number }) => m.n)).toEqual([1, 2]);
+    expect(f.matches[1].context).toBe('AI·[IT]');
+    ops.replace(doc, { find: 'IT', replace: '정보화', all: true });
+    expect(text(doc, '0.1')).toBe('Digital 전환과 security');
+    expect(text(doc, '0.2')).toBe('AI·정보화');
+    expect(() => ops.replace(doc, { find: '정보화', replace: 'x', occurrence: 1.5 })).toThrow(/occurrence/);
+
+    const fd = blank(['성명: 끝']);
+    fd.insertClickHereField(0, 0, 4, '이름을 쓰세요', '', '성명', true);
+    ops.fillField(fd, { name: '성명', value: '홍길동' });
+    expect(() => ops.replace(fd, { find: ': 홍', replace: ':김' })).toThrow(/누름틀/);
+    ops.replace(fd, { find: '홍길동', replace: '김철수' });
+    expect(ops.fields(fd)[0].value).toBe('김철수');
+    // 빈 누름틀이 찾은 글 사이에 있어도 거절
+    const ed = blank(['가나다라']);
+    ed.insertClickHereField(0, 0, 2, '안내', '', 'f', true);
+    expect(() => ops.replace(ed, { find: '나다', replace: 'Z' })).toThrow(/누름틀/);
+    expect(ops.fields(ed)[0].value).toBe('');
+
+    const e = blank(['중요 사항은 중요하다']);
+    expect(() => ops.formatText(e, { id: '0.0', find: '중요', bold: true })).toThrow(/여러 곳/);
+    const r = ops.insertTable(e, { after: '0.0', rows: [['a', 0], ['b', 'c']] });
+    expect(ops.readTable(e, { table: r.table }).cells[0][1]).toBe('0');
+    expect(() => ops.removeRows(e, { table: r.table, rows: ['1', 1] })).toThrow(/정수/);
+
+    const long = blank([`${'가'.repeat(399)}👍뒤`]);
+    expect(ops.outline(long).blocks[0].text.endsWith('👍…')).toBe(true);
+  });
+
   it('칸 안의 표: 바깥 표가 자리를 알려 주고, 읽기·채우기·찾아 바꾸기가 되고, 저장해도 남는다 (rhwp 샘플 inner-table-01)', () => {
     const NESTED = join(__dirname, '..', '..', 'scripts', 'e2e-ui', 'fixtures', 'inner-table-01.hwp');
     const doc = new HwpDocument(new Uint8Array(readFileSync(NESTED)));

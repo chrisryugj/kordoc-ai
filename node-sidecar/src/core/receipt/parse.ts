@@ -94,9 +94,10 @@ export function amountsIn(text: string): number[] {
 /** 줄의 마지막 금액 (쉼표 있는 꼴을 먼저, 없으면 1~9자리 숫자) */
 function lastAmount(line: ReceiptLine, from = 0): number | undefined {
   // 이름표와 값이 한 조각("합계 18,000")이면 이름표·괄호 말("(VAT포함)"·"(1건)")을 뺀 뒤 글
-  const text = from > 0 && line.cells.length <= from
+  // OCR 이 천 단위 쉼표 뒤에 빈칸을 넣은 "12, 000" 은 붙인다 (안 붙이면 합계가 12)
+  const text = (from > 0 && line.cells.length <= from
     ? line.text.replace(/\([^)]*\)/g, ' ').replace(/^[^\d]*/, '')
-    : line.cells.slice(from).join(' ');
+    : line.cells.slice(from).join(' ')).replace(/(\d),\s+(\d{3})(?!\d)/g, '$1,$2');
   const withComma = [...text.matchAll(/(?<![\d,.])\d{1,3}(?:[,.]\d{3})+(?!\d)/g)].map((m) => Number(m[0].replace(/[,.]/g, '')));
   if (withComma.length) return withComma[withComma.length - 1];
   const all = amountsIn(text).filter((n) => n > 0 && n < 1e9);
@@ -117,7 +118,8 @@ export function dateIn(text: string): string | null {
     const d = okDate(Number(m[1]), Number(m[2]), Number(m[3]));
     if (d) return d;
   }
-  for (const m of text.matchAll(/(?<![\d\-.])(\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})(?![\d\-])/g)) {
+  // 시각이 붙어 읽힌 "26/11/0413:22" 도 (뒤가 숫자면 시각일 때만)
+  for (const m of text.matchAll(/(?<![\d\-.])(\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})(?=\d{1,2}:\d{2}|[^\d\-]|$)/g)) {
     const d = okDate(2000 + Number(m[1]), Number(m[2]), Number(m[3]));
     if (d) return d;
   }
@@ -209,15 +211,19 @@ function findVendor(lines: ReceiptLine[]): ReceiptValue | undefined {
     const rest = line.cells.length > 1 && squash(line.cells[0]) === label[0].replace(/[:：]$/, '')
       ? line.cells.slice(1).join(' ')
       : line.text.replace(/^\s*(가맹점명|가맹점|상호명|상호|업체명|판매처|판매자|매장명|점포명)\s*[:：]?\s*/, '');
-    const name = cleanVendor(rest);
+    // 세금계산서는 공급자·공급받는자 칸이 한 줄에 나란하다("상호 가람상사 상호 광진구청"): 다음 이름표 앞까지만
+    const name = cleanVendor(rest.replace(/\s+(상호명?|성명|대표자?명?|주소|사업장\S*|등록번호|사업자\S*)(?=\s|[:：]|$).*$/, ''));
     if (name && looksLikeName(name)) return val(name, 0.92, line);
   }
-  // 이름표가 없으면 위쪽 몇 줄 가운데 가게 이름처럼 보이는 것 (OCR 은 가장 큰 글)
-  const top = lines.slice(0, 5).map((line) => ({ line, name: cleanVendor(line.text) })).filter((x) => x.name && looksLikeName(x.name) && !/귀하$/.test(x.name));
+  // 이름표가 없으면 위쪽 몇 줄 가운데 가게 이름처럼 보이는 것 (OCR 은 가장 큰 글).
+  // 금액 줄부터는 품목이다: "아메리카노x2 9,000" 을 가게 이름으로 잡았다(날짜는 맨 위에 찍는 영수증도 있어 끊지 않는다).
+  // 이름표 없는 짐작이라 사람이 보게 0.8 아래
+  const stop = lines.findIndex((line) => /\d{1,3}(?:,\d{3})+/.test(line.text));
+  const top = lines.slice(0, stop < 0 ? 5 : Math.min(5, stop)).map((line) => ({ line, name: cleanVendor(line.text) })).filter((x) => x.name && looksLikeName(x.name) && !/귀하$/.test(x.name));
   if (!top.length) return undefined;
   const sized = top.filter((x) => x.line.height);
   const pick = sized.length ? sized.reduce((a, b) => ((b.line.height ?? 0) > (a.line.height ?? 0) ? b : a)) : top[0];
-  return val(pick.name, 0.8, pick.line);
+  return val(pick.name, 0.75, pick.line);
 }
 
 function findTotal(lines: ReceiptLine[], hints: number[]): ReceiptValue | undefined {

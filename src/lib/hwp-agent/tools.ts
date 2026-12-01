@@ -59,7 +59,7 @@ const ADDS: ReadonlySet<string> = new Set(["insert_paragraphs", "insert_table", 
 export const TOOLS: AgentToolDef[] = [
   { name: "read_document", description: "문서의 본문 문단(자리와 글)과 표 목록을 읽습니다. 긴 문서는 from 으로 이어 읽습니다.", inputSchema: obj({ from: { type: "integer", description: "몇 번째 문단부터(0부터)" } }) },
   { name: "read_table", description: "표 하나의 칸 글을 행·열 격자로 읽습니다. 병합 칸은 왼쪽 위 자리에 글, 나머지 자리는 null. 칸 안에 표가 있으면 그 표 자리도 알려 줍니다.", inputSchema: obj({ table }, ["table"]) },
-  { name: "find_text", description: "본문과 표 칸에서 글을 찾아 자리를 돌려줍니다. 표 칸이면 at 은 표 자리(칸 안의 표 포함), cell 은 칸 번호(행·열이 아님: 행·열은 read_table 로 확인).", inputSchema: obj({ text: { type: "string" } }, ["text"]) },
+  { name: "find_text", description: "본문과 표 칸에서 글을 찾아 자리를 돌려줍니다(대소문자 구분, 머리말·꼬리말·각주는 찾지 않음). n 은 replace_text 의 occurrence 로 쓰는 순번, context 는 앞뒤 글([ ] 안이 찾은 글). 표 칸이면 at 은 표 자리(칸 안의 표 포함), cell 은 칸 번호(행·열이 아님: 행·열은 read_table 로 확인).", inputSchema: obj({ text: { type: "string" } }, ["text"]) },
   { name: "list_styles", description: "문서의 스타일 목록 (문단 스타일·글자 스타일).", inputSchema: obj({}) },
   { name: "read_style", description: "스타일 하나의 모양(글꼴·크기·정렬 등).", inputSchema: obj({ name: { type: "string" } }, ["name"]) },
   { name: "list_fields", description: "서식의 빈칸(누름틀) 이름과 지금 값.", inputSchema: obj({}) },
@@ -233,7 +233,7 @@ export function createHwpSkill(deps: { bridge: AgentBridge; onChange?: (change: 
       ]);
       const parts: string[] = [];
       if (o && !isErr(o)) {
-        const lines = o.blocks.map((b) => `[${b.id}] ${b.text.length > CONTEXT_CHARS ? `${b.text.slice(0, CONTEXT_CHARS)}…` : b.text}${b.tables?.length ? `  (표 ${b.tables.map((t) => `${t.id}: ${t.rows}줄×${t.cols}칸`).join(", ")})` : ""}`);
+        const lines = o.blocks.map((b) => `[${b.id}] ${[...b.text].length > CONTEXT_CHARS ? `${[...b.text].slice(0, CONTEXT_CHARS).join("")}…` : b.text}${b.tables?.length ? `  (표 ${b.tables.map((t) => `${t.id}: ${t.rows}줄×${t.cols}칸`).join(", ")})` : ""}`);
         parts.push(`문서 (문단 ${o.total}개${o.total > o.blocks.length ? `, 앞 ${o.blocks.length}개만. 나머지는 read_document` : ""}):\n${lines.join("\n")}`);
       }
       if (st && !isErr(st)) {

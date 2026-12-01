@@ -7,7 +7,7 @@
  */
 
 import { copyFile, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { DEFAULT_REDACT_RULES, parse, type RedactHit } from 'kordoc';
 import type { BatchItemResult, RedactResult, RedactRule } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
@@ -336,8 +336,8 @@ export async function redact(p: RedactParams, signal?: AbortSignal): Promise<Red
   const format = formatOf(p.path);
   const stem = maskName(stemOf(p.path), rules, maskChar);
 
-  if (format === 'hwp' || format === 'hwpx') return redactHangul(p, rules, maskChar, stem, signal);
-  if (format === 'pdf' || format === 'image') return redactPdfLike(p, rules, stem, signal);
+  if (format === 'hwp' || format === 'hwpx') return maskOutputNames(p, await redactHangul(p, rules, maskChar, stem, signal), rules, maskChar, signal);
+  if (format === 'pdf' || format === 'image') return maskOutputNames(p, await redactPdfLike(p, rules, stem, signal), rules, maskChar, signal);
 
   const r = await parseDoc(p.path, { images: false, signal });
   const keep = keepMatcher(p.keep);
@@ -353,6 +353,34 @@ export async function redact(p: RedactParams, signal?: AbortSignal): Promise<Red
     await writeFile(outPath, text, 'utf-8');
   }
   return { ...(outPath ? { output_path: outPath } : {}), hits: summarize(hits), total: hits.length, residual: residual.length, preserved: false, unchecked_rules: unchecked(rules) };
+}
+
+/** 가린 사본 이름에 남은, 문서에서 가린 글(이름 등)을 가린다. 파일 이름만으로는 이름 규칙이 못 잡는다("홍길동_민원처리" 는 앞에
+ *  "신청인" 같은 말이 없다) → 원문에서 가린 글을 모아 같은 글이 이름에 있으면 가리고 사본(·PDF) 이름을 바꾼다 */
+async function maskOutputNames(p: RedactParams, r: RedactResult, rules: readonly RedactRule[], maskChar: string, signal?: AbortSignal): Promise<RedactResult> {
+  if (p.dry_run || !r.output_path || p.output_path) return r;
+  const doc = await parseDoc(p.path, { images: false, ocr: 'off', signal }).catch(() => null);
+  if (!doc?.markdown) return r;
+  const keep = keepMatcher(p.keep);
+  const mark = /[*?\\/:"<>|]/.test(maskChar) ? '●' : maskChar;
+  // 조각으로 나눠 보는 것은 이름만 ("신청인 홍길동" 의 홍길동). 주소·번호까지 나누면 "광진구"·"3층"·"010" 같은 흔한 낱말이 파일 이름에서 가려졌다
+  const found = [...new Set(redactText(doc.markdown, { rules, maskChar }).hits
+    .map((h) => ({ rule: h.rule, o: doc.markdown.slice(h.index, h.index + h.length) }))
+    .filter(({ o }) => !keep(o))
+    .flatMap(({ rule, o }) => (rule === 'name' ? [o, ...o.split(/[\s,]+/).filter((x) => !/\d/.test(x))] : [o]))
+    .filter((o) => o.replace(/\s/g, '').length >= 2))].sort((a, b) => b.length - a.length);
+  const rename = async (path: string): Promise<string> => {
+    const name = basename(path);
+    let next = name;
+    for (const o of found) next = next.split(o).join(o.replace(/\S/g, mark));
+    if (next === name) return path;
+    const to = outputFile({ output_dir: dirname(path), name: next, claim: true });
+    await renameRetry(path, to);
+    return to;
+  };
+  const output_path = await rename(r.output_path);
+  const pdf_path = r.pdf_path ? await rename(r.pdf_path) : undefined;
+  return { ...r, output_path, ...(pdf_path ? { pdf_path } : {}) };
 }
 
 export async function redactBatch(

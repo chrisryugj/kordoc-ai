@@ -94,6 +94,18 @@ describe('값 뽑기 규칙', () => {
     expect(purposeOf([]).value).toBe('');
   });
 
+  it('세금계산서 나란한 상호 칸·품목 줄·시각 붙은 두 자리 연도·쉼표 뒤 빈칸', () => {
+    // 공급받는자 상호까지 가게 이름에 붙지 않게
+    expect(parseReceipt(L(['상호', '가람상사', '상호', '광진구청'])).fields.vendor?.value).toBe('가람상사');
+    // 이름표 없는 짐작은 품목 줄을 가게로 잡지 않고, 사람이 보게 0.8 아래
+    const v = parseReceipt(L('서울 광진구 자양로 1길 23', '카페 온새미', '2026-11-04', '아메리카노x2 9,000')).fields.vendor!;
+    expect(v.value).toBe('카페 온새미');
+    expect(v.confidence).toBeLessThan(0.8);
+    expect(dateIn('거래일시 26/11/0413:22')).toBe('2026-11-04');
+    expect(dateIn('26/11/0413')).toBeNull();
+    expect(parseReceipt(L(['합계', '12, 000'])).fields.total?.value).toBe('12000');
+  });
+
   it('가게 이름: 이름표 > 위쪽 큰 글, 머리 글(영수증·매출전표)은 뺀다', () => {
     expect(parseReceipt(L('가온서점 전자영수증', '거래일: 2026-10-25')).fields.vendor?.value).toBe('가온서점');
     const ocr = linesFromOcr({ lines: [

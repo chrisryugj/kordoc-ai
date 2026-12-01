@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Eraser, FolderOpen, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { Modal } from "../ui/Modal";
 import { wipeTraces } from "../../lib/wipe";
+import { canQuit } from "../../lib/quit";
 import type { SecurityStatus } from "../../lib/contract";
 import { useApp } from "../../state/app";
 import { useSectionMark } from "./marks";
@@ -42,6 +43,8 @@ export function SecuritySection({ active }: { active: boolean }) {
     setWiping(true);
     setWipeError("");
     try {
+      // 저장 안 한 편집기 문서·채운 값이 있으면 끄기 전과 같이 먼저 묻는다 (복구 사본까지 지우고 다시 불러와 그대로 사라졌다)
+      if (!(await canQuit())) { setWiping(false); return; }
       await wipeTraces();
       // 화면에 떠 있는 대화·최근 목록·열린 문서도 비운다
       window.location.reload();
