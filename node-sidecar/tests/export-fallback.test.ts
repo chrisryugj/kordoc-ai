@@ -45,3 +45,40 @@ describe('PDF 로 저장 — 대체 렌더', () => {
     expect(existsSync(join(dir, '멈춤.pdf'))).toBe(false);
   }, 120_000);
 });
+
+describe('빈 누름틀 안내 글자', () => {
+  it('PDF 로 그리기 전에 비워 둔 누름틀만 공백으로 채운다 (rhwp 는 안내 글자를 찍는다)', async () => {
+    const { blankGuides } = await import('../src/core/export/index.js');
+    const { extractClickHereFields, fillHwpx, readBuiltinTemplate, resolveBuiltinTemplate } = await import('kordoc');
+    const buf = readBuiltinTemplate(resolveBuiltinTemplate('gian')!);
+    const fields = await extractClickHereFields(buf);
+    const guided = fields.filter((f) => f.placeholder?.trim());
+    expect(guided.length).toBeGreaterThan(1);
+    const [kept, ...rest] = guided;
+    const filled = new Uint8Array((await fillHwpx(buf, { [kept.name]: '채운 값' })).buffer);
+    const out = await blankGuides(filled);
+    const after = await extractClickHereFields(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer);
+    expect(after.find((f) => f.name === kept.name)?.value).toBe('채운 값');
+    for (const f of rest) expect(after.find((x) => x.name === f.name)?.value).toBe(' ');
+  });
+});
+
+describe('같은 이름 누름틀', () => {
+  it('하나만 채운 같은 이름 누름틀은 채운 값을 지키고 빈 쪽만 공백으로', async () => {
+    const { blankGuides } = await import('../src/core/export/index.js');
+    const { extractClickHereFields, fillHwpx, readBuiltinTemplate, resolveBuiltinTemplate } = await import('kordoc');
+    const JSZip = (await import('jszip')).default;
+    const buf = readBuiltinTemplate(resolveBuiltinTemplate('gian')!);
+    const target = (await extractClickHereFields(buf)).find((f) => f.placeholder?.trim())!;
+    const zip = await JSZip.loadAsync(buf);
+    const sec = Object.keys(zip.files).find((n) => /section0\.xml$/i.test(n))!;
+    const orig = await zip.file(sec)!.async('text');
+    const para = [...orig.matchAll(/<hp:p\b[\s\S]*?<\/hp:p>/g)].map((m) => m[0]).find((p) => p.includes(`name="${target.name}"`) || p.includes(target.placeholder!))!;
+    const filled = await JSZip.loadAsync((await fillHwpx(buf, { [target.name]: '채운 값' })).buffer);
+    filled.file(sec, (await filled.file(sec)!.async('text')).replace(/(<\/hs:sec>)/, `${para}$1`));
+    const two = new Uint8Array(await filled.generateAsync({ type: 'uint8array' }));
+    const out = await blankGuides(two);
+    const vals = (await extractClickHereFields(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer)).filter((f) => f.name === target.name).map((f) => f.value);
+    expect(vals).toEqual(['채운 값', ' ']);
+  });
+});

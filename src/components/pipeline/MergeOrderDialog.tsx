@@ -144,6 +144,7 @@ export function MergeOrderDialog({ files, uniformType, outputDir: globalOutputDi
   const titleId = useId();
   // 키보드로 끄는 중에 누른 Esc 는 끌기만 취소한다 (상자는 닫지 않는다)
   const dragging = useRef(false);
+  const downOutside = useRef(false);
   useDialogKeys(boxRef, true, () => { if (!dragging.current) onCancel(); });
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
@@ -200,7 +201,9 @@ export function MergeOrderDialog({ files, uniformType, outputDir: globalOutputDi
     <div
       className="fixed inset-0 z-50 flex items-center justify-center"
       style={{ backgroundColor: "var(--color-backdrop)" }}
-      onClick={onCancel}
+      // 끌던 파일을 상자 밖에서 놓아도 닫히지 않게: 누르기와 떼기가 모두 바깥일 때만
+      onMouseDown={(e) => { downOutside.current = e.target === e.currentTarget; }}
+      onClick={(e) => { if (downOutside.current && e.target === e.currentTarget) onCancel(); downOutside.current = false; }}
     >
       <div
         ref={boxRef}

@@ -58,6 +58,24 @@ describe('도구 실행 (합성 예제)', () => {
     expect(r.output).toContain('4-보고서_디지털 행정 혁신 추진계획.hwpx');
   });
 
+  it('mask 를 주면(기관 정책으로 가리기 잠금) 문서 글의 개인정보는 가리고 경로는 그대로 둔다', async () => {
+    const fake = (async (m: string) => (m === 'convert'
+      ? { content: '민원인 주민번호 900101-1234567, 연락처 010-1234-5678', output_path: 'D:/광진구 010-1234-5678/민원.md' }
+      : { files: [] })) as unknown as typeof dispatch;
+    const { maskForCloud } = await import('../src/infra/llm/index.js');
+    const r = await runWorkTool('read_document', { path: REPORT }, fake, { mask: maskForCloud });
+    expect(r.output).not.toContain('1234567');
+    expect(r.output).not.toContain('010-1234-5678 ');
+    // text·context 같은 키의 글도 가린다 (경로 키 판정이 낱말 안의 ext 에 걸려 빠졌다), 경로 키는 그대로
+    const { maskDeepForTest } = await import('../src/core/agent-tools/index.js');
+    const deep = maskDeepForTest({ requests: [{ text: '담당 010-1234-5678' }], context: '010-1234-5678', output_path: 'D:/010-1234-5678/a.hwpx', latest: 'D:/010-1234-5678/b.hwpx' }, maskForCloud) as Record<string, unknown>;
+    expect(JSON.stringify(deep)).not.toMatch(/담당 010-1234-5678|"context":"010-1234-5678"/);
+    expect(deep.output_path).toBe('D:/010-1234-5678/a.hwpx');
+    expect(deep.latest).toBe('D:/010-1234-5678/b.hwpx');
+    const plain = await runWorkTool('read_document', { path: REPORT }, fake);
+    expect(plain.output).toContain('900101-1234567');
+  });
+
   it('read_document: 본문을 글로 읽는다', async () => {
     const r = await runWorkTool('read_document', { path: REPORT }, dispatch);
     expect(r.isError).toBeFalsy();

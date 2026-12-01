@@ -299,6 +299,10 @@ export interface RpcMethods {
   /** 문서 속 그림만 폴더로 */
   /** allow_empty: 그림이 없으면 오류 대신 { count: 0, output_dir: '' } */
   extract_images: [{ path: string; output_dir?: string; allow_empty?: boolean }, { output_dir: string; count: number }];
+  /** 그림 여러 장 → 한글 문서(HWPX) 하나. 받은 차례로, 그림 아래에 파일 이름. 넣지 못한 그림은 failed */
+  images_to_hwpx: [{ paths: string[]; output_path?: string; output_dir?: string }, { output_path: string; count: number; failed: BatchItemResult[] }];
+  /** 그림 크기·용량 줄이기 (파일마다 새 파일). shrink: 긴 변 1920px·품질 80(더 작아지지 않으면 안 만듦), 아니면 scale(%)이나 max_edge(px) */
+  image_resize_batch: [{ paths: string[]; output_dir?: string; shrink?: boolean; max_edge?: number; scale?: number; quality?: number }, { results: BatchItemResult[]; output_dir: string }];
   /** 버전 찾기·최종본 찾기 — 같은 폴더·하위·바로 위 폴더에서 같은 문서의 판들을 고친 차례로 (core/versions) */
   /** root: 이 폴더 안의 파일만 견준다 (MCP 허용 폴더) */
   find_versions: [{ path: string; root?: string }, VersionsResult];

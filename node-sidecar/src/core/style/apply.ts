@@ -5,7 +5,8 @@
  * (견본 표의 프로필을 그대로 넘기면 표 차례·앵커가 내용 문서와 안 맞아 적용되지 않는다).
  */
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { atomicWriteFile } from '../files/io.js';
+import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { markdownToHwpx, type BorderFillDef, type FormatProfile, type GongmunOptions, type GongmunPreset } from 'kordoc';
 import type { BatchItemResult, StyleFormat, StyleTableCell } from '../../types/rpc-contract.js';
@@ -239,7 +240,7 @@ export async function applyStyle(
     try {
       const r = await restyle(path, p.format, signal);
       const out = outputFile({ output_dir: p.output_dir, source: path, name: `${safeFileName(stemOf(path))}_우리서식.hwpx` });
-      await writeFile(out, r.bytes);
+      await atomicWriteFile(out, r.bytes);
       results.push({ path, ok: true, output_path: out, ...(r.warnings.length ? { note: r.warnings[0] } : {}) });
     } catch (err) {
       if (signal?.aborted) throw err;

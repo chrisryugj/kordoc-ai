@@ -17,6 +17,7 @@ type PendingEvent = { event: "deep-link"; payload: string } | { event: "open-fil
 export const LINK_ACTIONS = [
   "ask", "summarize", "open", "tools", "edit", "pdf", "hwpx", "shrink", "pagenum", "pdfimages", "tables", "convert",
   "join", "xlsxmerge", "split", "pdfwork", "collect", "precheck", "redact", "compare", "versions", "inbox", "receipt",
+  "imgpdf", "imghwpx", "imgshrink", "imgresize",
   "pdfmerge", "hwpmerge", "pdfsplit", "hwpsplit",
 ] as const;
 export type LinkAction = (typeof LINK_ACTIONS)[number];

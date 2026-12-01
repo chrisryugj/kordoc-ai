@@ -12,7 +12,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import {
   parse, extractFormSchema, fillHwpx, fillWithUniqueGuard, patchHwpxBlocks, compare,
-  type FormFieldSchema, type BlockEdit, type DiffResult,
+  type FormFieldSchema, type BlockEdit, type DiffResult, type IRBlock,
 } from 'kordoc';
 import { outputFile, sameFile, stemOf } from '../output/index.js';
 import { atomicWriteFile } from '../files/io.js';
@@ -68,6 +68,12 @@ export interface FormSchemaRpcResult {
   error?: string;
 }
 
+/** 칸 찾기용 블록. kordoc 칸 찾기는 일반 문단에서만 "라벨: 값" 줄을 본다. kordoc 4.25.35 부터 큰 글자의 "자문위원 성명: 작성일자:" 줄이
+ *  제목으로 읽혀 성명·작성일자 칸이 사라졌다 → 라벨 쌍점이 든 제목 줄은 문단으로 본다 (양식·서식 분석이 같이 쓴다) */
+export function formBlocks(blocks: IRBlock[]): IRBlock[] {
+  return blocks.map((b) => (b.type === 'heading' && /[:：]/.test(b.text ?? '') ? { ...b, type: 'paragraph' as const } : b));
+}
+
 export async function formSchema(params: FormSchemaParams, signal?: AbortSignal): Promise<FormSchemaRpcResult> {
   const { input_path, pages, include_doc } = params;
   logger.info(`[form_schema] 시작: ${input_path}`);
@@ -76,12 +82,13 @@ export async function formSchema(params: FormSchemaParams, signal?: AbortSignal)
   const buffer = await readFile(input_path);
   signal?.throwIfAborted();
 
-  const result = await parse(toArrayBuffer(buffer), { pages });
+  // 양식 칸은 원본 표 구조로 읽는다 (다른 양식 경로의 keepLayout 과 같다). 보이지 않는 틀 표를 풀면 "성명·작성일자" 칸을 못 찾았다(kordoc 4.25.35)
+  const result = await parse(toArrayBuffer(buffer), { pages, layoutTables: 'keep' });
   if (!result.success) {
     return { success: false, fields: [], confidence: 0, fillable: false, error: result.error };
   }
 
-  const raw = extractFormSchema(result.blocks);
+  const raw = extractFormSchema(formBlocks(result.blocks));
   const schema = { ...raw, fields: raw.fields.filter((f) => !isHeaderField(f.label, f.value)) };
   const hwpx = isZip(buffer) && result.fileType === 'hwpx';
   const out: FormSchemaRpcResult = {

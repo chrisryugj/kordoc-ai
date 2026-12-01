@@ -76,7 +76,8 @@ async function ensurePrintTempDir(): Promise<void> {
 
 // PowerShell 은 ‘ ’ ‚ ‛ 도 작은따옴표로 읽는다 — 파일 이름·프린터 이름을 명령 글에 엮지 않고 환경 변수로 넘긴다(명령은 고정 글)
 const PS_PRINT = [
-  '$a = @{ FilePath = $env:KORDOC_PRINT_FILE; Verb = "PrintTo"; WindowStyle = "Hidden" }',
+  // 프린터를 고르지 않았으면 Print(기본 프린터). PrintTo 에 빈 프린터 이름을 주면 받는 프로그램에 따라 실패하거나 엉뚱한 곳으로 갔다
+  '$a = @{ FilePath = $env:KORDOC_PRINT_FILE; Verb = $(if ($env:KORDOC_PRINTER) { "PrintTo" } else { "Print" }); WindowStyle = "Hidden" }',
   // PrintTo 는 인자를 빈칸으로 나눠 %2 에 넣는다 — "HP LaserJet 4000" 같은 이름이 첫 낱말만 가지 않게 큰따옴표로 감싼다
   'if ($env:KORDOC_PRINTER) { $a.ArgumentList = \'"\' + $env:KORDOC_PRINTER + \'"\' }',
   'Start-Process @a',

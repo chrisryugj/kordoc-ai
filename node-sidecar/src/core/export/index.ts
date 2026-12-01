@@ -5,10 +5,10 @@
  * 보안(암호) 설정 때문에 pdf-lib 이 못 여는 PDF 는 PDFium 으로 쪽을 그림으로 바꿔 합친다.
  */
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { atomicWriteFile } from '../files/io.js';
 import { basename } from 'node:path';
-import { markdownToPdf, renderDocument } from 'kordoc';
+import { extractClickHereFields, fillHwpx, markdownToPdf, renderDocument } from 'kordoc';
 import { PDFDocument } from 'pdf-lib';
 import type { BatchItemResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
@@ -57,12 +57,30 @@ async function textToPdf(path: string, signal?: AbortSignal): Promise<Uint8Array
 /** 대체 렌더로 만든 PDF 에 붙이는 알림 — 표·쪽 나눔이 원본과 다를 수 있다 */
 export const FALLBACK_NOTE = '쪽을 원본대로 그리지 못해 다른 방식으로 PDF를 만들었습니다. 표·쪽 나눔이 원본과 다를 수 있습니다. 열어서 확인하세요.';
 
+/** 비워 둔 누름틀의 안내 글자("붙임을 입력하세요")를 공백으로 채운 사본. 한/글은 인쇄에 안내 글자를 찍지 않는데 rhwp 는 찍어서
+ *  명부로 만든 공문 100장이 빨간 안내 글자째 인쇄됐다. 못 읽으면 받은 그대로 */
+export async function blankGuides(bytes: Uint8Array): Promise<Uint8Array> {
+  try {
+    const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    const all = await extractClickHereFields(ab);
+    const names = new Set(all.filter((f) => !f.value.trim() && f.placeholder?.trim()).map((f) => f.name));
+    if (!names.size) return bytes;
+    // 같은 이름 누름틀이 여럿이면 차례대로 값을 준다: 이름 하나에 글 하나를 주면 채워 둔 같은 이름 칸까지 빈칸으로 바뀌었다
+    const values = Object.fromEntries([...names].map((n) => [n, all.filter((f) => f.name === n).map((f) => (f.value.trim() ? f.value : ' '))]));
+    return new Uint8Array((await fillHwpx(ab, values)).buffer);
+  } catch (err) {
+    logger.warn(`[pdf] 빈 누름틀 비우기 실패, 그대로 그림: ${err instanceof Error ? err.message : err}`);
+    return bytes;
+  }
+}
+
 /** @param note 원본대로 그리지 못해 대체 렌더로 만들었을 때 부른다 (성공에 묻히지 않게 화면에 올릴 알림) */
 export async function docToPdf(path: string, signal?: AbortSignal, note?: (warning: string) => void): Promise<Uint8Array> {
   const fmt = formatOf(path);
   if (fmt === 'pdf') return new Uint8Array(await readFile(path));
   if (fmt === 'hwp' || fmt === 'hwpx') {
-    const bytes = new Uint8Array(await readFile(path));
+    const raw = new Uint8Array(await readFile(path));
+    const bytes = fmt === 'hwpx' ? await blankGuides(raw) : raw;
     const big = await tooBigForRhwp(bytes);
     if (big) throw new Error(`문서가 너무 커서(약 ${big.toLocaleString('ko-KR')}쪽) PDF로 한 번에 만들 수 없습니다. 한글에서 쪽을 나눠 저장한 뒤 다시 시도하세요.`);
     // rhwp 쪽 SVG → Chromium 인쇄, 쪽 묶음마다 찍어 잇는다 (kordoc 렌더는 칸 안 줄바꿈을 아직 무시). rhwp 가 못 읽으면 kordoc 렌더로
@@ -165,6 +183,6 @@ export async function pdfStamp(p: { path: string; watermark?: string; page_numbe
   await stampPdf(doc, p);
   signal?.throwIfAborted();
   const outPath = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_${p.watermark?.trim() ? '워터마크' : '쪽번호'}.pdf` });
-  await writeFile(outPath, await doc.save());
+  await atomicWriteFile(outPath, await doc.save());
   return { output_path: outPath };
 }

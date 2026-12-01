@@ -37,6 +37,30 @@ function HangulSplit({ opts, set }: { opts: BatchOpts; set: SetOpts }) {
   );
 }
 
+/** 그림 크기 바꾸기: 긴 변 길이(자주 쓰는 값) 또는 비율 */
+const IMG_EDGES = [1920, 1280, 800];
+const IMG_SCALES = [75, 50, 25];
+function ImageResize({ opts, set }: { opts: BatchOpts; set: SetOpts }) {
+  return (
+    <fieldset className="kd-batch-radios">
+      <legend className="kd-label">바꿀 크기</legend>
+      {IMG_EDGES.map((px) => (
+        <label key={px} className="kd-check">
+          <input type="radio" name="batch-img-size" checked={opts.imgBy === "edge" && opts.imgEdge === px} onChange={() => set({ imgBy: "edge", imgEdge: px })} />
+          <span>긴 변 {px}px<span className="kd-row-desc block">{px >= 1920 ? "화면·문서에 넣기 좋은 크기" : px >= 1280 ? "메일·메신저로 보내기 좋은 크기" : "누리집·게시판에 올리기 좋은 크기"}</span></span>
+        </label>
+      ))}
+      {IMG_SCALES.map((pct) => (
+        <label key={pct} className="kd-check">
+          <input type="radio" name="batch-img-size" checked={opts.imgBy === "scale" && opts.imgScale === pct} onChange={() => set({ imgBy: "scale", imgScale: pct })} />
+          <span>원래의 {pct}%</span>
+        </label>
+      ))}
+      <p className="kd-small kd-muted">원래보다 작은 그림은 키우지 않습니다. 원본은 그대로 두고 새 파일로 저장합니다.</p>
+    </fieldset>
+  );
+}
+
 function PdfSplit({ opts, set }: { opts: BatchOpts; set: SetOpts }) {
   return (
     <fieldset className="kd-batch-radios">
@@ -108,6 +132,9 @@ export function TaskOptions({ task, opts, set, formats = [], onPdfWork }: {
       )}
       {task === "join" && <p className="kd-small kd-muted">위 목록 차례대로 붙입니다. 끌어서 차례를 바꿉니다.</p>}
       {task === "shrink" && <ShrinkOptions value={opts.shrink} onChange={(shrink) => set({ shrink })} />}
+      {task === "imgresize" && <ImageResize opts={opts} set={set} />}
+      {task === "imgshrink" && <p className="kd-small kd-muted">긴 변을 {1920}px까지 줄이고 화질을 조금 낮춰 새 파일로 저장합니다. 이미 작은 그림은 그대로 둡니다.</p>}
+      {task === "imghwpx" && <p className="kd-small kd-muted">위 목록 차례대로 한 장씩 넣고 그림 아래에 파일 이름을 적습니다. 끌어서 차례를 바꿉니다.</p>}
       {task === "collect" && <GatherOptions opts={opts} set={set} />}
       {task === "print" && <PrintOptions value={opts.printer} onChange={(printer) => set({ printer })} />}
       {task === "extract" && (

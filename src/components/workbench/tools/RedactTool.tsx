@@ -162,7 +162,8 @@ export function RedactTool({ doc, info, autoPreview }: ToolProps & { autoPreview
       {keeps && <Check label="가린 사본을 PDF로도 저장" checked={alsoPdf} onChange={setAlsoPdf} />}
 
       {preview.busy ? <Working label="개인정보를 찾는 중" progress={preview.progress} onCancel={preview.cancel} /> : (
-        <div><Button variant="secondary" onClick={runPreview} disabled={!rules.size}
+        // 사본을 만드는 동안 누르면 save.reset 이 저장을 말없이 멈췄다
+        <div><Button variant="secondary" onClick={runPreview} disabled={!rules.size || save.busy}
           data-tip={`${keeps ? "서식을 그대로 두고 글자만 가린 사본을 만듭니다." : asPdf ? "개인정보 자리를 검게 칠하고 글자층을 지운 PDF를 만듭니다." : "가린 글을 글 파일(.md)로 만듭니다."} 먼저 찾은 곳을 보여 주고, 원본은 그대로 둡니다.`}><ScanSearch size={14} /> 미리 찾아보기</Button></div>
       )}
       <ErrorLine message={preview.error} />

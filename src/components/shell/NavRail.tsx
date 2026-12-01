@@ -39,6 +39,8 @@ export function NavRail({ collapsed, onToggle }: { collapsed: boolean; onToggle:
   const { screen, go, badges, engine, ai, settings, openSettings, uiMode, setUiMode } = useApp();
   const lit = LIT[screen] ?? screen;
   const easyExtra = uiMode === "easy" && !EASY.includes(lit) && lit !== "settings" && lit !== "help" ? BY_ID[lit] : undefined;
+  // 쉬운 화면에서 다른 곳으로 가도 돌고 있는 일(진행·지켜봄 N)이 있는 화면은 메뉴에 남긴다 (없으면 돌아갈 길과 표시가 사라졌다)
+  const busyExtra = uiMode === "easy" ? Object.keys(BY_ID).filter((id) => badges[id as keyof typeof badges] && !EASY.includes(id as never) && id !== easyExtra?.id && id !== "settings" && id !== "help").map((id) => BY_ID[id as keyof typeof BY_ID]) : [];
 
   const onKey = useCallback((e: KeyboardEvent<HTMLElement>) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -89,6 +91,7 @@ export function NavRail({ collapsed, onToggle }: { collapsed: boolean; onToggle:
           <>
             {EASY.map((id) => item(BY_ID[id]))}
             {easyExtra && <><div className="kd-nav-group">지금 보는 화면</div>{item(easyExtra)}</>}
+            {busyExtra.length > 0 && <><div className="kd-nav-group">하고 있는 일</div>{busyExtra.map(item)}</>}
           </>
         ) : FULL.map((g, i) => (
           <div key={i} role="group" aria-label={g.label} className="contents">

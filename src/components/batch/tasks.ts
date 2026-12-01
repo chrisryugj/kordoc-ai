@@ -25,6 +25,7 @@ export interface TaskDef {
 export const TASKS: TaskDef[] = [
   { id: "join", group: "합치기·나누기", title: "하나로 합치기", desc: "한글은 HWPX 한 파일로, 그 밖은 PDF 한 권으로", min: 2 },
   { id: "split", group: "합치기·나누기", title: "나누기", desc: "한글은 구역·쪽 나눔마다, PDF는 쪽마다", min: 1, accepts: ["hwp", "hwpx", "pdf"] },
+  { id: "imghwpx", group: "합치기·나누기", title: "그림을 한글 문서로", desc: "사진·그림 여러 장을 한 문서에 차례대로, 그림 아래 파일 이름", min: 1, accepts: ["image"], adv: true },
   { id: "bundle", group: "합치기·나누기", title: "합본 PDF", desc: "결재 첨부용. 모든 형식을 PDF 한 권으로, 쪽 번호·워터마크를 넣어", min: 1 },
   { id: "merge", group: "합치기·나누기", title: "한 문서로 합치기", desc: "차례·방식을 골라 같은 형식 한 파일로, 섞이면 글(.md)로 이어 붙임", min: 2, adv: true },
   // 한글 나누기(hwpsplit)·PDF 쪽 다루기(pdftools)는 나누기와 겹쳐 목록에서 뺐다. 옛 주소는 startBatch 가 나누기·PDF 작업으로 보낸다
@@ -34,6 +35,8 @@ export const TASKS: TaskDef[] = [
   { id: "receipt", group: "만들기", title: "영수증으로 지출조서", desc: "영수증 사진·PDF 여러 장을 읽어 지출조서 한 장으로", min: 1, accepts: ["image", "pdf"] },
   { id: "redact", group: "가리기", title: "개인정보 가리기", desc: "주민번호·전화번호 등을 가린 사본", min: 1 },
   { id: "shrink", group: "줄이기·인쇄하기", title: "PDF 용량 줄이기", desc: "첨부 한도에 맞게, 글자는 그대로", min: 1, skips: ["md", "txt", "csv", "image"] },
+  { id: "imgshrink", group: "줄이기·인쇄하기", title: "그림 용량 줄이기", desc: "사진을 첨부하기 좋게 작은 새 파일로", min: 1, accepts: ["image"], adv: true },
+  { id: "imgresize", group: "줄이기·인쇄하기", title: "그림 크기 바꾸기", desc: "긴 변 길이나 비율로 줄인 새 파일", min: 1, accepts: ["image"], adv: true },
   { id: "print", group: "줄이기·인쇄하기", title: "한꺼번에 인쇄", desc: "고른 프린터로 바로", min: 1, adv: true },
   { id: "compare", group: "비교하기", title: "신구대조표 만들기", desc: "고치기 전과 후를 나란히 놓고 바뀐 곳 표시", min: 0 },
   { id: "search", group: "찾기·뽑기", title: "여러 문서에서 찾기", desc: "낱말이 나오는 문서와 쪽", min: 1, adv: true },
@@ -80,6 +83,10 @@ export interface BatchOpts {
   /** 나누기(PDF): 쪽마다·몇 쪽씩 */
   pdfSplit: "each" | "every";
   pdfEvery: number;
+  /** 그림 크기 바꾸기: 긴 변(px)·비율(%) 중 무엇으로 */
+  imgBy: "edge" | "scale";
+  imgEdge: number;
+  imgScale: number;
 }
 
 export const DEFAULT_OPTS: BatchOpts = {
@@ -106,6 +113,9 @@ export const DEFAULT_OPTS: BatchOpts = {
   splitMode: "auto",
   pdfSplit: "each",
   pdfEvery: 2,
+  imgBy: "edge",
+  imgEdge: 1920,
+  imgScale: 50,
 };
 
 /** 명부로 여러 장의 기관 정보 채우기: 고른 값, 아니면 내장 서식(기안문 결문 = 보내는 쪽)은 켬, 내 양식(받는 사람마다 다른 문서)은 끔 */

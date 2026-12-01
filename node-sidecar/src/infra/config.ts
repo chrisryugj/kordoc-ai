@@ -6,7 +6,7 @@
  * settings.json 에는 사용자가 정한 값만 쓴다 — 고정값·기관 기본값을 굳혀 두지 않아야 정책을 고치거나 빼면 그대로 따라간다.
  */
 
-import { readFileSync, existsSync, mkdirSync, chmodSync, renameSync, statSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, chmodSync, readdirSync, renameSync, statSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { homedir, totalmem } from 'node:os';
@@ -111,11 +111,32 @@ function sealedForFile(o: Obj): Obj {
   return out;
 }
 
-/** v1 YAML 에서 쓸 만한 값만 옮김 — 옮긴 값만 둬야 기관 기본값을 가리지 않는다 */
+/** 기본값이 묶음({ })인 자리에 묶음이 아닌 값(null·글자·숫자)이 오면 버린다 (그 자리는 기본값으로).
+ *  손으로 고친 settings.json 의 "openai": null 하나로 get_settings 가 TypeError 를 내 설정 화면이 열리지 않아 고칠 수도 없었다 */
+function dropBadShapes(o: Obj, shape: Obj): Obj {
+  const out: Obj = {};
+  for (const [k, v] of Object.entries(o)) {
+    const d = shape[k];
+    if (isObj(d)) {
+      if (isObj(v)) out[k] = dropBadShapes(v, d);
+      else logger.warn(`[config] 설정의 ${k} 가 { } 묶음이 아니라 기본값으로 씁니다`);
+    } else out[k] = v;
+  }
+  return out;
+}
+
+/** v1 설정 파일 자리 */
+const v1Path = () => join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'com.kordoc-ai.app', 'config', 'settings.yaml');
+
+/** v1 YAML 에서 쓸 만한 값만 옮김 — 옮긴 값만 둬야 기관 기본값을 가리지 않는다.
+ *  깨진 설정 파일을 옆으로 치운 적이 있으면 옮기지 않는다 (치운 뒤 다음 실행에 settings.json 이 없어 v1 이관이 다시 돌아,
+ *  이 PC 의 내장 AI·폐쇄망 설정이 옛 Gemini 키로 바뀌었다) */
 function migrateV1(): Obj | null {
-  const appData = process.env.APPDATA || join(homedir(), 'AppData', 'Roaming');
-  const v1 = join(appData, 'com.kordoc-ai.app', 'config', 'settings.yaml');
+  const v1 = v1Path();
   if (!existsSync(v1)) return null;
+  const p = configPath();
+  const broken = (() => { try { return readdirSync(dataDir()).some((n) => n.startsWith(`${basename(p)}.broken-`)); } catch { return false; } })();
+  if (broken) return null;
   try {
     const old = parseYaml(readFileSync(v1, 'utf-8')) as {
       gemini?: { api_key?: string };
@@ -228,7 +249,7 @@ export function reload(): Settings {
     loaded = migrateV1() ?? {};
   }
   if (loadedAt !== -1) retryGap = 3000;
-  if (!keepUser) user = isObj(loaded) ? loaded : {};
+  if (!keepUser) user = isObj(loaded) ? dropBadShapes(loaded, DEFAULT_SETTINGS as unknown as Obj) : {};
   const migrate = !keepUser && openSecrets(user);
   policy = loadPolicy(POLICY_SHAPE, { cachedOnly: policyReady });
   policyReady = true;
@@ -324,6 +345,9 @@ async function applyUpdate(patch: Record<string, unknown>): Promise<Settings> {
   }
   dropMaskedSecrets(sanitized);
   dropAdminOnly(sanitized);
+  // 화면·RPC 가 보낸 값도 같은 모양 검사 ({ ai: { openai: null } } 을 저장하면 다음 읽기부터 설정 화면이 안 열렸다)
+  const clean = dropBadShapes(sanitized, DEFAULT_SETTINGS as unknown as Obj);
+  for (const k of Object.keys(sanitized)) if (k in clean) sanitized[k] = clean[k]; else delete sanitized[k];
 
   const next = structuredClone(user);
   applyPatch(next, sanitized, shown, new Set(policy?.lockedPaths), '');

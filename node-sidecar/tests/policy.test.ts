@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -459,5 +459,56 @@ describe('기계 전체 자리의 정책 파일은 소유자가 관리자일 때
     expect(winTool('powershell', 'win32', { SystemRoot: 'C:\\Windows' })).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
     expect(winTool('explorer', 'win32', {})).toBe('C:\\Windows\\explorer.exe');
     expect(winTool('powershell', 'darwin', {})).toBe('powershell');
+  });
+});
+
+describe('v1 이관과 깨진 설정 파일', () => {
+  it('깨진 settings.json 을 치운 적이 있으면 v1 설정을 다시 옮기지 않는다 (옛 Gemini 키로 외부 AI 가 켜지지 않게)', () => {
+    const before = process.env.APPDATA;
+    const appdata = mkdtempSync(join(tmpdir(), 'kordoc-v1-broken-'));
+    mkdirSync(join(appdata, 'com.kordoc-ai.app', 'config'), { recursive: true });
+    writeFileSync(join(appdata, 'com.kordoc-ai.app', 'config', 'settings.yaml'), 'gemini:\n  api_key: OLDKEY\n');
+    process.env.APPDATA = appdata;
+    const dir = process.env.KORDOC_AI_DATA_DIR!;
+    const user = join(dir, 'settings.json');
+    mkdirSync(dir, { recursive: true });
+    try {
+      writeFileSync(user, '{ "ai": { "provider": "embedded" ');
+      reload(); // 깨진 파일은 옆으로 치우고 기본값으로
+      const s = reload(); // 다음 실행: settings.json 없음
+      expect(s.ai.provider).not.toBe('gemini');
+    } finally {
+      if (before === undefined) delete process.env.APPDATA; else process.env.APPDATA = before;
+      for (const n of readdirSync(dir)) if (n.startsWith('settings.json.broken-')) unlinkSync(join(dir, n));
+    }
+  });
+});
+
+describe('믿지 못한 기계 정책의 조이는 값', () => {
+  it('뒤 자리 정책이 이겨도 앞 기계 정책의 폐쇄망 고정과 다시 확인 표지는 남는다', async () => {
+    const { withSkipped } = await import('../src/infra/policy.js');
+    const win = { source: 'C:\Program Files\KorDoc AI\policy.json', defaults: {}, locked: { ai: { provider: 'openai' } }, lockedPaths: ['ai.provider'] };
+    const machine = { source: 'C:\ProgramData\KorDoc AI\policy.json', defaults: {}, locked: { privacy: { offline: true }, ai: { allow_subscription: false } }, lockedPaths: ['privacy.offline', 'ai.allow_subscription'], error: '확인 못 함', unverified: true };
+    const r = withSkipped(win, [machine]);
+    expect(r.locked).toEqual({ ai: { provider: 'openai', allow_subscription: false }, privacy: { offline: true } });
+    expect(r.lockedPaths.sort()).toEqual(['ai.allow_subscription', 'ai.provider', 'privacy.offline']);
+    expect(r.unverified).toBe(true);
+    expect(r.error).toBeUndefined();
+    expect(withSkipped(win, [])).toBe(win);
+  });
+});
+
+describe('설정 파일의 엉뚱한 값', () => {
+  it('묶음 자리에 null·글자가 와도 기본값으로 읽고, 저장 요청의 null 도 버린다 (설정 화면이 열리지 않던 것)', async () => {
+    const dir = process.env.KORDOC_AI_DATA_DIR!;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ ai: { openai: null, provider: 'openai' }, privacy: 'x' }));
+    const s = reload();
+    expect(s.ai.provider).toBe('openai');
+    expect(typeof s.ai.openai).toBe('object');
+    expect(typeof s.privacy).toBe('object');
+    const after = await updateSettings({ ai: { openai: null } as never });
+    expect(typeof after.ai.openai).toBe('object');
+    expect(JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf-8')).ai.openai).not.toBeNull();
   });
 });

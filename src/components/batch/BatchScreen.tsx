@@ -218,7 +218,7 @@ export function BatchScreen({ active }: { active: boolean }) {
   const pickDir = () => void pickFolder().then((d) => { if (d) void add([d]); });
   const clearAll = () => void dropEdits().then((ok) => { if (ok) { setFiles([]); setRows({}); run.reset(); setGatherPrev(""); setLate(0); } });
   const showFiles = def.min > 0;
-  const ordered = task === "bundle" || task === "join";
+  const ordered = task === "bundle" || task === "join" || task === "imghwpx";
   const plan = resultLine(task, usable.map((f) => f.format), opts);
   const lateNote = task === "collect" && late > 0 && !!gatherPrev && !run.busy;
   const hasResult = !!run.result || !!run.error || lateNote;

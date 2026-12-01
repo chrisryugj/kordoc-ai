@@ -93,8 +93,8 @@ async function load(cfg: EmbeddedConfig): Promise<Loaded> {
     await model.dispose().catch(() => {});
     await llama.dispose().catch(() => {});
     logger.warn(`[llm.embedded] 문맥 생성 실패: ${err instanceof Error ? err.message : String(err)}`);
-    failed = { key: fileKey, error: new Error('메모리가 부족해 내장 AI를 올리지 못했습니다. 설정 › AI 연결에서 한 번에 읽는 길이를 줄이거나 더 작은 모델을 고르세요.') };
-    throw failed.error;
+    // 기억해 두지 않는다: 다른 프로그램을 닫아 메모리를 비운 뒤 다시 하면 되는데, 기억하면 설정을 바꾸거나 앱을 다시 켤 때까지 바로 실패했다
+    throw new Error('메모리가 부족해 내장 AI를 올리지 못했습니다. 다른 프로그램을 닫고 다시 시도하거나, 설정 › AI 연결에서 한 번에 읽는 길이를 줄이거나 더 작은 모델을 고르세요.');
   }
   loaded = { key, nlc, llama, model, context };
   return loaded;

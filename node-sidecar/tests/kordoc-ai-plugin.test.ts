@@ -30,7 +30,8 @@ function fakeStudio(lines: string[]) {
         undo.push(snap);
         changed();
         return r;
-      } catch (e) { doc.restoreSnapshot(snap); throw e; }
+      // 실제 스튜디오처럼 명령 오류로 싸서 다시 던진다 (withCommandErrorBoundary)
+      } catch (e) { doc.restoreSnapshot(snap); throw Object.assign(new Error('Studio 편집 명령을 완료하지 못했습니다.'), { cause: e }); }
     },
     events: { on: (name: string, cb: () => void) => { if (name === 'document-changed') listeners.push(cb); return () => undefined; } },
     onDocumentSwap: () => () => undefined,

@@ -48,23 +48,24 @@ export function useChat(paths: string[]) {
     const ac = new AbortController();
     ctrl.current = ac;
     setBusy(true);
+    // 대화 지우기(reset) 뒤에 옛 요청의 늦은 글자·끝 처리가 새로 시작한 답에 섞이거나 busy 를 끄지 않게: 아직 이 요청일 때만 고친다
+    const mine = () => ctrl.current === ac;
     try {
       const res = await rpc("ai_chat", { paths, question: q, history }, {
         signal: ac.signal,
-        onToken: (t) => patchLast((it) => ({ ...it, content: it.content + t })),
+        onToken: (t) => { if (mine()) patchLast((it) => ({ ...it, content: it.content + t })); },
       });
-      patchLast(() => ({ role: "assistant", content: res.answer, citations: res.citations, unsupported: res.unsupported, redacted: res.redacted }));
+      if (mine()) patchLast(() => ({ role: "assistant", content: res.answer, citations: res.citations, unsupported: res.unsupported, redacted: res.redacted }));
     } catch (e) {
-      patchLast((it) => ({ ...it, pending: false, error: isAbort(e) ? "답을 멈췄습니다" : errorText(e) }));
+      if (mine()) patchLast((it) => ({ ...it, pending: false, error: isAbort(e) ? "답을 멈췄습니다" : errorText(e) }));
     } finally {
-      if (ctrl.current === ac) ctrl.current = null;
-      setBusy(false);
+      if (mine()) { ctrl.current = null; setBusy(false); }
     }
     return true;
   }, [paths]);
 
   const stop = useCallback(() => ctrl.current?.abort(), []);
-  const reset = useCallback(() => { ctrl.current?.abort(); ctrl.current = null; setItems([]); }, []);
+  const reset = useCallback(() => { ctrl.current?.abort(); ctrl.current = null; setBusy(false); setItems([]); }, []);
 
   return { items, busy, send, stop, reset };
 }

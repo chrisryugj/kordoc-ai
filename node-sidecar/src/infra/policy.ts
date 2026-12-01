@@ -283,12 +283,30 @@ function leafPaths(o: Obj, prefix = ''): string[] {
  *  만들어 두는 것만으로 설치 폴더의 기관 정책(폐쇄망 모드·AI 서버 주소 고정)이 통째로 풀리면 안 된다 */
 export function loadPolicy(shape: Obj, opts: { cachedOnly?: boolean } = {}): Policy | null {
   let failed: Policy | null = null;
+  /** 앞 자리에서 믿지 못해 넘긴 기계 정책들 (조이는 고정값·다시 확인 표지를 뒤 정책에도 얹는다) */
+  const skipped: Policy[] = [];
   for (const source of policyCandidates().filter((p) => existsSync(p))) {
     const one = readPolicy(source, shape, opts.cachedOnly ?? false);
-    if (!one.error) return one;
+    if (!one.error) return withSkipped(one, skipped);
     failed ??= one;
+    if (one.lockedPaths.length || one.unverified) skipped.push(one);
   }
   return failed;
+}
+
+/** 뒤 자리(설치 폴더·사용자가 고칠 수 있는 곳)의 정책이 이겨도, 앞의 기계 정책에서 고른 조이는 고정값(폐쇄망 모드 등)과 다시 확인 표지는 남긴다.
+ *  안 그러면 설치 폴더에 {"version":1} 한 줄만 두어도 ProgramData 정책이 확인되기 전까지 기관이 고정한 폐쇄망 모드가 풀렸다 */
+export function withSkipped(p: Policy, skipped: Policy[]): Policy {
+  if (!skipped.length) return p;
+  const locked: Obj = { ...p.locked };
+  const paths = new Set(p.lockedPaths);
+  for (const s of skipped) {
+    for (const [section, values] of Object.entries(s.locked)) {
+      locked[section] = { ...(isObj(locked[section]) ? (locked[section] as Obj) : {}), ...(isObj(values) ? values : {}) };
+    }
+    s.lockedPaths.forEach((x) => paths.add(x));
+  }
+  return { ...p, locked, lockedPaths: [...paths], ...(skipped.some((s) => s.unverified) ? { unverified: true } : {}) };
 }
 
 /** 믿지 못하는 정책 파일에서 조이는 쪽 고정값만 고른다 (값이 꼭 그 조이는 값일 때만). 못 읽으면 빈 것 */
