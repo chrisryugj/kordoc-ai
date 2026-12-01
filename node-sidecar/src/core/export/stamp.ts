@@ -36,9 +36,25 @@ async function fontFor(doc: PDFDocument, text: string): Promise<PDFFont> {
   return doc.embedFont(koreanFont, { subset: true });
 }
 
+/** 쪽에 보이는 상자: 모서리 차례가 뒤집힌 상자([595 842 0 0], 명세가 허락한다)도 바로 놓고, CropBox 는 MediaBox 안으로 자른다
+ *  (보이는 곳은 둘이 겹친 곳). 그대로 쓰면 쪽 크기가 -595×-842 로 나오고 쪽 번호가 쪽 밖에 찍혔다 */
+export function pageBox(page: PDFPage): { x: number; y: number; width: number; height: number } {
+  const flat = (b: { x: number; y: number; width: number; height: number }) => ({
+    x0: Math.min(b.x, b.x + b.width), y0: Math.min(b.y, b.y + b.height), x1: Math.max(b.x, b.x + b.width), y1: Math.max(b.y, b.y + b.height),
+  });
+  const m = flat(page.getMediaBox());
+  const c = flat(page.getCropBox());
+  const x0 = Math.max(m.x0, c.x0);
+  const y0 = Math.max(m.y0, c.y0);
+  const x1 = Math.min(m.x1, c.x1);
+  const y1 = Math.min(m.y1, c.y1);
+  // 겹치는 곳이 없는 잘못된 CropBox 는 MediaBox 로
+  return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : { x: m.x0, y: m.y0, width: m.x1 - m.x0, height: m.y1 - m.y0 };
+}
+
 /** 보이는 방향 좌표(u 오른쪽, v 위) → 쪽 좌표 + 글자 회전각 */
 function placer(page: PDFPage) {
-  const box = page.getCropBox();
+  const box = pageBox(page);
   const W = box.width;
   const H = box.height;
   const rot = (((page.getRotation().angle % 360) + 360) % 360) as 0 | 90 | 180 | 270;

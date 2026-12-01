@@ -11,7 +11,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import {
-  parse, extractFormSchema, fillHwpx, fillWithUniqueGuard, patchHwpxBlocks, compare,
+  parse, extractFormSchema, fillHwpx, fillWithUniqueGuard, patchHwpxBlocks, compare, diffBlocks,
   type FormFieldSchema, type BlockEdit, type DiffResult, type IRBlock,
 } from 'kordoc';
 import { outputFile, sameFile, stemOf } from '../output/index.js';
@@ -73,6 +73,24 @@ export interface FormSchemaRpcResult {
 export function formBlocks(blocks: IRBlock[]): IRBlock[] {
   return blocks.map((b) => (b.type === 'heading' && /[:：]/.test(b.text ?? '') ? { ...b, type: 'paragraph' as const } : b));
 }
+
+/** kordoc 칸 이름 맞추기 꼴 (빈칸·쌍점·괄호·가운뎃점 무시) */
+const normLabel = (l: string) => l.trim().replace(/<\/?su[bp]>/g, '').replace(/[:：\s()（）·]/g, '');
+
+/** 값 이름과 꼭 맞는 칸이 있는데 앞부분만 같은 다른 칸(주소 → 주소지)까지 채웠으면 그 다른 칸은 막고 다시 채운다.
+ *  막지 않으면 두 칸이 다 채워져 같은 이름 칸 막이가 "여러 곳"으로 보고 그 값을 통째로 빼서, 주소가 양식 채우기·명부 채우기
+ *  어디에도 안 들어갔다. 꼭 맞는 칸이 없으면(성명 → 성명(한글)) 앞부분 맞추기는 그대로 */
+export async function fillExact(buf: ArrayBuffer, values: Parameters<typeof fillHwpx>[1], blocked?: Set<string>) {
+  const first = await fillHwpx(buf, values, blocked);
+  const key = (f: { key?: string }) => (f.key ? normLabel(f.key) : '');
+  const exact = new Set(first.filled.filter((f) => key(f) && normLabel(f.label) === key(f)).map(key));
+  const spill = first.filled.filter((f) => exact.has(key(f)) && normLabel(f.label) !== key(f)).map((f) => normLabel(f.label));
+  return spill.length ? fillHwpx(buf, values, new Set([...(blocked ?? []), ...spill])) : first;
+}
+
+/** fillExact 에 같은 이름 칸 막이(fillWithUniqueGuard)를 더한 채우기 */
+export const fillGuarded = (buf: ArrayBuffer, values: Parameters<typeof fillHwpx>[1]) =>
+  fillWithUniqueGuard(values, (v, blocked) => fillExact(buf, v, blocked));
 
 export async function formSchema(params: FormSchemaParams, signal?: AbortSignal): Promise<FormSchemaRpcResult> {
   const { input_path, pages, include_doc } = params;
@@ -153,7 +171,7 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   sendProgress({ current: 1, total: 3, message: '원본 서식 그대로 값을 채우는 중' });
   // 같은 이름이 여러 곳에 있는 칸은 넣지 않고 알린다 (대표자 칸에 다른 사람 값이 들어가는 일을 막는다)
   const src = toArrayBuffer(buffer);
-  const fill = await fillWithUniqueGuard(values, (v, blocked) => fillHwpx(src, v, blocked));
+  const fill = await fillGuarded(src, values);
   // 예전 판으로 만든 양식에는 version.xml 이 없다 → 채운 문서에는 넣어 둔다
   const filledBuf = Buffer.from(await withVersionXml(new Uint8Array(fill.buffer)));
 
@@ -161,7 +179,10 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   sendProgress({ current: 2, total: 3, message: '다시 읽어 확인하는 중' });
   let verification = { reparse_ok: false, changed_blocks: -1 };
   try {
-    const diff: DiffResult = await compare(toArrayBuffer(buffer), toArrayBuffer(filledBuf));
+    // 칸 찾기와 같은 기준으로 견준다: 엔진은 큰 글자의 "성명: 작성일자:" 줄을 빈 칸일 때는 문단, 채운 뒤에는 제목으로 읽어
+    // 값만 넣었는데 문단 삭제·제목 추가로 보여 "다시 읽기 실패"가 됐다 (kordoc 4.25.36)
+    const [a, b] = await Promise.all([parse(toArrayBuffer(buffer), { layoutTables: 'keep' }), parse(toArrayBuffer(filledBuf), { layoutTables: 'keep' })]);
+    const diff: DiffResult = a.success && b.success ? diffBlocks(formBlocks(a.blocks), formBlocks(b.blocks)) : await compare(toArrayBuffer(buffer), toArrayBuffer(filledBuf));
     verification = {
       reparse_ok: diff.stats.added === 0 && diff.stats.removed === 0,
       changed_blocks: diff.stats.modified,

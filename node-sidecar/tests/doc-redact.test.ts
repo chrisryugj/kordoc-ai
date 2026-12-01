@@ -111,6 +111,24 @@ describe('redact', () => {
     expect(existsSync(a.output_path) && existsSync(b.output_path)).toBe(true);
   });
 
+  it('문서에서 가린 이름이 파일 이름에도 있으면 사본 이름에서도 가린다', async () => {
+    const dir = join(env.base, '이름 가림');
+    mkdirSync(dir, { recursive: true });
+    const src = join(dir, '홍길동_민원처리.hwpx');
+    writeFileSync(src, Buffer.from(await markdownToHwpx('# 민원 처리\n\n신청인 홍길동 (주민등록번호 900101-1234567)\n')));
+    // 이름 규칙은 기본에 없다: 켰을 때만 이름을 가린다 (끈 채면 문서·파일 이름 모두 그대로)
+    const r = await call('redact', { path: src, output_dir: join(dir, '결과'), rules: ['rrn', 'name'] });
+    expect(r.output_path).toBeTruthy();
+    expect(r.output_path).not.toContain('홍길동');
+    expect(r.output_path).toMatch(/●●●_민원처리_[^\\/]+\.hwpx$/);
+    expect(existsSync(r.output_path)).toBe(true);
+    // 주소·번호를 조각내 파일 이름의 흔한 낱말(광진구·010)까지 가리지 않는다
+    const addr = join(dir, '광진구_010_회의록.hwpx');
+    writeFileSync(addr, Buffer.from(await markdownToHwpx('# 회의록\n\n주소: 서울특별시 광진구 자양로 12, 3층\n\n연락처 010 1234 5678\n')));
+    const a = await call('redact', { path: addr, output_dir: join(dir, '결과') });
+    expect(a.output_path).toMatch(/광진구_010_회의록[^\\/]*\.hwpx$/);
+  }, 60_000);
+
   it('같은 원본을 둘이 동시에 가려도 사본 이름이 갈린다 (뒤 작업이 앞 사본을 덮거나 지우지 않게)', async () => {
     const dir = join(env.base, '동시 가림');
     const [a, b] = await Promise.all([call('redact', { path: CLAIM, output_dir: dir }), call('redact', { path: CLAIM, output_dir: dir })]);

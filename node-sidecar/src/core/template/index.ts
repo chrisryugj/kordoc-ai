@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  extractClickHereFields, extractFormSchema, fillHwpx, fillWithUniqueGuard, formatFillValue, readBuiltinTemplate, readBuiltinTemplateSample, resolveBuiltinTemplate,
+  extractClickHereFields, extractFormSchema, fillHwpx, formatFillValue, readBuiltinTemplate, readBuiltinTemplateSample, resolveBuiltinTemplate,
 } from 'kordoc';
 import { sendProgress } from '../../infra/progress.js';
 import { errorText } from '../errors.js';
@@ -18,7 +18,7 @@ import { parseCsv } from '../excel/csv.js';
 import { tableGrid, tableMerges } from '../excel/index.js';
 import { formatOf } from '../files/format.js';
 import { dropPartial, outputDir, outputFile, safeFileName, stemOf, uniquePath } from '../output/index.js';
-import { formBlocks, isHeaderField } from '../fill/index.js';
+import { fillExact, fillGuarded, formBlocks, isHeaderField } from '../fill/index.js';
 import { orgAutofill } from './org.js';
 import { readSheetView } from './xlsx-view.js';
 import type { MailMergePlan } from '../../types/rpc-contract.js';
@@ -76,7 +76,7 @@ export async function templateFill(p: { template?: string; path?: string; values
   const t = await loadTemplate(p.template, p.path);
   // 사용자 서식(누름틀 없는 표 서식 포함)은 이름 같은 칸이 여러 곳일 수 있다 — 위임인·수임인 줄의 "성명" 두 칸에 같은 값이 들어갔다.
   // 그런 이름은 넣지 않고 알린다(양식 채우기·명부 채우기와 같은 막이). 내장 서식은 누름틀 이름이 계약이라 그대로
-  const r = t.source ? await fillWithUniqueGuard(values, (v, blocked) => fillHwpx(t.buf, v, blocked)) : { ...(await fillHwpx(t.buf, values)), rejected: [] as string[] };
+  const r = t.source ? await fillGuarded(t.buf, values) : { ...(await fillHwpx(t.buf, values)), rejected: [] as string[] };
   const name = t.source ? `${t.name}_채움.hwpx` : `${safeFileName(values['제목'] ?? '', t.name)}.hwpx`;
   const outPath = outputFile({ output_path: p.output_path, source: t.source, name });
   await atomicWriteFile(outPath, Buffer.from(r.buffer));
@@ -148,7 +148,9 @@ async function readRoster(dataPath: string): Promise<{ header: string[]; rows: A
     seen.set(name, n);
     return n > 1 ? `${name} (${n})` : name;
   });
-  const data = grid.map((cells, i) => ({ i, cells })).slice(hi + depth).filter((r) => filled(r.cells) > 0);
+  // 합계·소계 줄(머리줄 바로 아래에 두는 표가 많다)은 사람이 아니다: 남기면 "합계.hwpx" 문서가 나왔다
+  const isTotal = (cells: string[]) => /^(합\s*계|소\s*계|총\s*계|계)$/.test(cells.find((c) => c.trim())?.trim() ?? '');
+  const data = grid.map((cells, i) => ({ i, cells })).slice(hi + depth).filter((r) => filled(r.cells) > 0 && !isTotal(r.cells));
   // 엑셀에서 숨긴 행은 문서로 만들지 않는다 (지운 사람·거른 사람)
   const rows = data.filter((r) => !isHidden(r.i)).map((r) => ({ row: rowNo(r.i), cells: r.cells }));
   return { header, rows, hidden: data.length - rows.length };
@@ -160,8 +162,18 @@ const squash = (s: string) => s.replace(/\s+/g, '');
 function formatCell(column: string, v: string): string {
   const c = squash(column);
   const t = v.trim();
+  // 엑셀 날짜·시각 칸은 열 이름과 상관없이 ISO 글(2026-10-01T09:00:00)로 온다 → 2026. 10. 1. 09:00 (자정이면 날짜만)
+  const iso = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?Z?$/.exec(t);
+  if (iso) return `${+iso[1]}. ${+iso[2]}. ${+iso[3]}.${iso[4] === '00' && iso[5] === '00' ? '' : ` ${iso[4]}:${iso[5]}`}`;
   if (/(일자|날짜|일)$/.test(c) && /^(\d{4}[-./년\s]+\d{1,2}[-./월\s]+\d{1,2}[.일\s]*|\d{8})$/.test(t)) return formatFillValue(t, 'date:yyyy. m. d.');
-  if (/(전화|연락처|휴대폰|핸드폰|팩스)/.test(c) && /^[\d\s()-]{9,15}$/.test(t)) return formatFillValue(t, 'phone');
+  if (/(전화|연락처|휴대폰|핸드폰|팩스)/.test(c)) {
+    // 일반 서식 숫자 칸은 앞의 0 이 빠진 채 온다 (1012345678 → 010-1234-5678, 21234567 → 02-123-4567).
+    // 8자리는 서울(02)만: 1588·1644 같은 대표번호는 0 을 붙이면 없는 번호가 된다
+    const num = /^(?:2\d{7,8}|[13-7]\d{8,9})$/.test(t) ? `0${t}` : t;
+    if (/^[\d\s()-]{9,15}$/.test(num)) return formatFillValue(num, 'phone');
+  }
+  // 우편번호 04524 가 숫자 칸이면 4524 로 온다
+  if (/우편번호/.test(c) && /^\d{4}$/.test(t)) return `0${t}`;
   return v;
 }
 
@@ -174,11 +186,11 @@ async function planMerge(p: MergeParams, t: LoadedTemplate, header: string[], ro
   const columns: MailMergePlan['columns'] = [];
   for (const [c, name] of header.entries()) {
     const v = sample(c) ?? name;
-    const res = await fillHwpx(t.buf, { [name]: v });
+    const res = await fillExact(t.buf, { [name]: v });
     columns.push({ name, fields: [...new Set(res.filled.map((f) => f.label.replace(/\s*\n\s*/g, ' ').trim()))], ...(sample(c) ? { sample: sample(c) } : {}) });
   }
   const all = Object.fromEntries(columns.filter((c) => c.fields.length).map((c) => [c.name, c.sample ?? c.name]));
-  const rejected = Object.keys(all).length ? (await fillWithUniqueGuard(all, (v, blocked) => fillHwpx(t.buf, v, blocked))).rejected : [];
+  const rejected = Object.keys(all).length ? (await fillGuarded(t.buf, all)).rejected : [];
   const fieldOf = (f: string) => columns.find((c) => !rejected.includes(c.name) && c.fields.some((x) => squash(x) === squash(f)))?.name;
   const free = names.filter((f) => !fieldOf(f));
   const auto = (p.org ?? !p.template_path) ? orgAutofill(free).values : {};
@@ -234,7 +246,7 @@ export async function mailMerge(
         // 명부에서 비어 있는 칸은 빈칸으로 채운다(공백 한 칸). 값이 적힌 문서를 양식으로 쓰면, 건너뛴 칸에 양식에 있던 앞 사람 값이
         // 그대로 남아 다른 사람의 연락처·비고가 든 문서가 나간다
         const fromRoster = Object.fromEntries(Object.entries(cells).map(([h, v]) => [h, v.trim() === '' ? ' ' : v]));
-        const res = await fillWithUniqueGuard({ ...org, ...fromRoster }, (v, blocked) => fillHwpx(t.buf, v, blocked));
+        const res = await fillGuarded(t.buf, { ...org, ...fromRoster });
         res.rejected.forEach((x) => rejected.add(x));
         if (!res.filled.length) {
           throw new Error('이 줄의 값이 양식 칸에 하나도 들어가지 않았습니다. 명부 첫 줄의 열 이름을 양식 칸 이름에 맞추세요.');
