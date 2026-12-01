@@ -67,6 +67,11 @@ fn timeout_for(method: &str) -> u64 {
     if method.ends_with("_batch") || matches!(method, "llm_download" | "llm_import" | "models_import") || BATCH_METHODS.contains(&method) {
         return 6 * 3600;
     }
+    // 한 파일이라도 쪽 수만큼 늘어나는 글자 읽기(OCR): 긴 스캔·AI OCR(쪽마다 모델 한 번)은 30분을 넘는다.
+    // 멈춘 엔진은 ping 감시(HUNG_AFTER)가 따로 잡으므로 상한은 넉넉히
+    if matches!(method, "ocr" | "convert" | "to_hwpx") {
+        return 6 * 3600;
+    }
     1800
 }
 
@@ -77,6 +82,7 @@ fn timeout_message(method: &str) -> &'static str {
         // 받기에는 줄일 파일이 없다. 받던 조각은 엔진이 남겨 두어 다음 받기가 거기서 잇는다
         "llm_download" => "모델 받기가 너무 오래 걸려 멈췄습니다. 다시 받기를 누르면 받은 데까지 이어서 받습니다.",
         "llm_import" | "models_import" => "모델 가져오기가 너무 오래 걸려 멈췄습니다. 모델 파일을 이 PC의 폴더로 먼저 복사한 뒤 그곳에서 다시 가져오세요.",
+        "ocr" | "convert" | "to_hwpx" => "글자 읽기가 너무 오래 걸려 멈췄습니다. 쪽 범위를 나누거나 PDF 나누기로 쪽을 줄인 뒤 다시 시도하세요.",
         _ => "작업이 너무 오래 걸려 멈췄습니다. 파일 수를 줄이거나 다시 시도하세요.",
     }
 }
@@ -272,9 +278,6 @@ impl SidecarManager {
                         if let Some(h) = h.as_ref() {
                             let method = resp.method.clone().unwrap_or_default();
                             let params = resp.params.clone().unwrap_or_default();
-                            if method == "progress" {
-                                let _ = h.emit("pipeline:progress", params.clone()); // v1 화면 호환
-                            }
                             let _ = h.emit("sidecar:notify", serde_json::json!({ "method": method, "params": params }));
                         }
                         continue;
@@ -568,7 +571,7 @@ mod tests {
 
     #[test]
     fn long_jobs_do_not_time_out_at_two_minutes() {
-        for m in ["to_hwpx", "compare_hwpx", "pdf_stamp", "extract_images", "collect_fields", "template_analyze", "law_check"] {
+        for m in ["compare_hwpx", "pdf_stamp", "extract_images", "collect_fields", "template_analyze", "law_check"] {
             assert_eq!(timeout_for(m), 1800, "{m}");
         }
         // 파일 수만큼 늘어나는 묶음 작업은 30분에 끊지 않는다
@@ -579,6 +582,11 @@ mod tests {
             assert_eq!(timeout_for(m), 3600, "{m}");
         }
         assert_eq!(timeout_for("ping"), 120);
+        // 한 파일 OCR 도 쪽 수만큼 길어진다
+        for m in ["ocr", "convert", "to_hwpx"] {
+            assert_eq!(timeout_for(m), 6 * 3600, "{m}");
+            assert!(timeout_message(m).contains("쪽 범위"), "{m}");
+        }
     }
 
     #[test]

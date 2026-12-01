@@ -109,6 +109,8 @@ export async function runAgent(opts: {
       let shiftedBy = "";
       /** 번호가 바뀌어 막은 호출이 있었다: 문서를 바꾼 차례라도 되풀이로 센다 (같은 묶음을 다시 보내면 넣기만 거듭 돌았다) */
       let blocked = false;
+      /** 다시 부르면 또 더해지는 호출을 했다 (문단·표·줄 넣기, 새 파일 만들기: ToolExecution.adds) */
+      let additive = false;
       for (const call of turn.calls) {
         if (signal.aborted) throw new DOMException("멈췄습니다", "AbortError");
         if (shiftedBy) {
@@ -136,6 +138,7 @@ export async function runAgent(opts: {
         executed.push({ name: call.name, ok: !out.isError });
         if (out.mutated) changed = true;
         if (!out.isError && skill.reshapes?.has(call.name)) shiftedBy = call.name;
+        if (!out.isError && out.adds) additive = true;
         results.push({ id: call.id, name: call.name, output: out.output, ...(out.isError ? { isError: true } : {}) });
         hooks.onTool({ name: call.name, summary: out.summary, isError: !!out.isError });
       }
@@ -145,7 +148,10 @@ export async function runAgent(opts: {
         continue;
       }
       // 되풀이: 같은 호출에 같은 결과가 왔고 바뀐 것도 없다 (한 곳씩 차례로 바꾸는 편집처럼 문서를 바꾼 차례는 세지 않는다)
-      const sig = changed && !blocked ? "" : JSON.stringify([turn.calls.map((c) => [c.name, c.input]), results.map((r) => r.output)]);
+      // 단, 더하는 호출(문단 넣기·새 파일)은 문서를 바꿨어도 같은 값이면 센다: 결과 글은 새 번호·새 파일 이름이라 매번 달라
+      // 약한 모델이 같은 넣기를 차례마다 보내면 상한(24번)까지 같은 문단·파일이 쌓였다
+      const callSig = JSON.stringify(turn.calls.map((c) => [c.name, c.input]));
+      const sig = additive ? `+${callSig}` : changed && !blocked ? "" : JSON.stringify([turn.calls.map((c) => [c.name, c.input]), results.map((r) => r.output)]);
       sameCalls = sig && sig === lastCalls ? sameCalls + 1 : 1;
       lastCalls = sig;
       failedSteps = results.every((r) => r.isError) ? failedSteps + 1 : 0;

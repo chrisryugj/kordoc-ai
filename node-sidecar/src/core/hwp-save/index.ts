@@ -14,6 +14,7 @@ import { writeWithBackup } from '../files/backup.js';
 import { readFileB64, writeFileB64 } from '../files/io.js';
 import { recoveryBytes } from '../recovery/index.js';
 import { loadRhwp } from '../render/rhwp.js';
+import { registerJob, runJob } from '../../infra/worker.js';
 import { fillTabWidths, hasZeroWidthTabs, restoreFieldKinds, restoreSectionTails, type Caret } from './fixups.js';
 import { headerFlags, isHwp5, readHwp5, writeHwp5 } from './hwp5.js';
 
@@ -65,14 +66,26 @@ export async function editorOpen(path: string, recover = false): Promise<{ data_
   };
 }
 
+type Fixed = { bytes: Uint8Array; lost: boolean };
+
+// 새 탭 폭을 재려면 저장본을 rhwp 로 연다. 큰 문서는 여는 동안 엔진(ping·취소·다른 작업)을 멈추고 WASM 메모리도 돌려주지 않아
+// 작업자에서 한다 (render/rhwp.ts 와 같은 까닭)
+registerJob('hwp-fix', ({ saved, original }: { saved: Uint8Array; original: Uint8Array }) => fixHere(saved, original, true));
+
 /** 저장본 HWP 를 원본 기준으로 보정 — 바꾼 게 없으면 받은 바이트 그대로. lost: 구역 수가 달라 되붙이지 못한 묶음 */
-export async function fixHwp(saved: Uint8Array, original: Uint8Array): Promise<{ bytes: Uint8Array; lost: boolean }> {
+export async function fixHwp(saved: Uint8Array, original: Uint8Array): Promise<Fixed> {
+  return (await fixHere(saved, original, false)) ?? runJob<Fixed>('hwp-fix', { saved, original }).result;
+}
+
+/** measure 가 false 면 탭 폭을 재야 할 때 null (작업자에서 다시 한다) */
+async function fixHere(saved: Uint8Array, original: Uint8Array, measure: boolean): Promise<Fixed | null> {
   const out = readHwp5(saved);
   const orig = readHwp5(original);
   const changed = new Map<string, Buffer>();
   const { lost } = restoreSectionTails(orig, out, changed);
   restoreFieldKinds(orig, out, changed);
   if (!hasZeroWidthTabs(out, changed)) return { bytes: changed.size ? writeHwp5(out, changed) : saved, lost };
+  if (!measure) return null;
   // 새 탭 폭은 저장본을 엔진으로 열어 조판 결과에서 잰다
   const rhwp = await loadRhwp();
   const doc = new rhwp.HwpDocument(saved) as unknown as {

@@ -19,6 +19,8 @@ export interface ToolExecution {
   isError?: boolean;
   /** 문서를 바꿨다 */
   mutated?: boolean;
+  /** 같은 호출을 또 하면 또 더해진다 (새 파일을 만들었다·문단을 넣었다). 루프가 같은 호출의 되풀이를 센다 */
+  adds?: boolean;
 }
 
 export interface ExecutedToolCall {

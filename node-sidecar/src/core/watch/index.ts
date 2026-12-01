@@ -10,7 +10,7 @@
 import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, readdir, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { DocFormat } from '../../types/rpc-contract.js';
 import { DEFAULT_SETTINGS, getSettings } from '../../infra/config.js';
 import { validatePath } from '../../infra/pathGuard.js';
@@ -251,7 +251,16 @@ async function startWatcher(p: { dir: string; out_dir?: string; format?: WatchFo
     throw new Error('결과를 저장할 폴더가 지켜볼 폴더와 같거나 그 바깥(위) 폴더라 들어오는 문서를 변환할 수 없습니다. 결과 폴더를 지켜볼 폴더 안이나 전혀 다른 폴더로 바꾸세요.');
   }
   // 설정의 저장 폴더가 그렇다면 이 감시만 지켜볼 폴더 안 '변환 결과' 에
-  const outDir = p.out_dir ?? (own && !above(validatePath(own)) ? validatePath(own) : join(p.dir, '변환 결과'));
+  let outDir = p.out_dir ?? (own && !above(validatePath(own)) ? validatePath(own) : join(p.dir, '변환 결과'));
+  // 두 감시가 한 결과 폴더를 쓰면 같은 이름 문서(공문.hwpx)의 결과가 서로 덮인다(둘 다 성공으로 알렸다).
+  // 고른 결과 폴더면 막고, 설정의 저장 폴더를 함께 쓰는 것이면 지켜볼 폴더 이름의 하위 폴더로 나눈다
+  const taken = (d: string) => [...watchers.values()].some((w) => sameFile(w.out_dir, d));
+  if (taken(outDir)) {
+    if (p.out_dir) throw new Error('다른 폴더 지켜보기가 이미 이 결과 폴더를 씁니다. 같은 이름 문서의 결과가 서로 덮이니 다른 결과 폴더를 고르세요.');
+    const base = join(outDir, basename(resolve(p.dir)) || '지켜보기');
+    outDir = base;
+    for (let n = 2; taken(outDir); n++) outDir = `${base} (${n})`;
+  }
   await mkdir(outDir, { recursive: true });
 
   const id = randomUUID().slice(0, 8);

@@ -114,7 +114,8 @@ const asksToMask = (events: AgentEvent[]) => {
 };
 /** 가리는 차례에도 되돌릴 인자: 찾을 글·남길 글·경로처럼 문서의 원래 글과 맞아야 하는 값. 새로 쓰는 글(WRITES)만 모델이 쓴 ● 를 둔다.
  *  되돌리지 않으면 가린 꼴로는 문서에서 못 찾고, 남기라던 번호(keep)까지 가려졌다 */
-const WRITES = new Set(['replace', 'text', 'texts', 'rows', 'cells', 'value', 'values', 'to']);
+// markdown: 작업 에이전트 write_document 의 본문. 빠지면 "가려서 보고서로 다시 써" 의 ● 가 원래 번호로 되돌아가 새 문서에 들어갔다
+const WRITES = new Set(['replace', 'text', 'texts', 'rows', 'cells', 'value', 'values', 'to', 'markdown']);
 const LOCATES = new Set(['find', 'from', 'keep', 'after', 'name', 'path', 'paths', 'query']);
 const READS = /^(?:find|read|list|search|get|check)_/;
 

@@ -1,7 +1,7 @@
 /** 버전 찾기·최종본 찾기 (core/versions) — 실제 HWPX 판들을 만들어 고친 차례·최종 판정·짚을 것 */
 
 import { describe, it, expect, beforeAll, vi } from 'vitest';
-import { copyFileSync, mkdirSync, rmSync, utimesSync } from 'node:fs';
+import { copyFileSync, mkdirSync, rmdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { call, setupEnv } from './doc-helpers.js';
 import { splitName } from '../src/core/versions/index.js';
@@ -50,6 +50,20 @@ describe('find_versions', () => {
     expect(r.reasons[0]).toMatch(/가장 나중에 고쳤습니다/);
     expect(r.notes.join('\n')).toMatch(/고른 문서보다 나중에 고친 판이 1개/);
     expect(r.versions[1].change?.added).toBeGreaterThan(0);
+  }, 60_000);
+
+  it('사진이 수백 장 든 하위 폴더가 있어도 바로 옆의 판을 찾는다 (사진으로 상한이 차서 못 찾았다)', async () => {
+    const photos = join(dir, '00_사진');
+    mkdirSync(photos, { recursive: true });
+    for (let i = 0; i < 650; i++) writeFileSync(join(photos, `현장_${i}.jpg`), '');
+    try {
+      const r: VersionsResult = await call('find_versions', { path: join(dir, '교육계획_초안.hwpx') });
+      expect(r.versions.map((v) => basename(v.path))).toContain('교육계획_최종 (2).hwpx');
+    } finally {
+      // rmSync 는 Node 24.13 에서 한글 폴더 안 파일을 지우다 프로세스째 죽는다: 하나씩 지운다
+      for (let i = 0; i < 650; i++) unlinkSync(join(photos, `현장_${i}.jpg`));
+      rmdirSync(photos);
+    }
   }, 60_000);
 
   it('이름은 "최종"인데 더 나중 판이 있으면 짚는다', async () => {

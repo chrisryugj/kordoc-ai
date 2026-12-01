@@ -96,7 +96,7 @@ export function MCPSetupDialog({ isOpen, onClose, showToast }: MCPSetupDialogPro
         detect();
       }
       if (result.failed.length > 0) {
-        showToast(`${result.failed.length}개 실패: ${result.failed.map((f) => name(f.client)).join(", ")}`, "error");
+        showToast(`${result.failed.map((f) => name(f.client)).join(", ")} ${result.failed.length}곳에 연결하지 못했습니다. 그 프로그램을 끈 뒤 다시 연결하고, 같으면 목록에 나온 까닭을 확인하세요.`, "error");
       }
     } catch (e) {
       showToast(`연결하지 못했습니다: ${errorText(e)}`, "error");

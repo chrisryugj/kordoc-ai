@@ -38,6 +38,15 @@ describe('RpcRouter', () => {
     expect(res.result).toHaveProperty('cancelled_all');
   });
 
+  it('cancel 이 호출보다 먼저 오면 그 호출은 돌리지 않는다 (한 번만)', async () => {
+    let ran = 0;
+    router.register('count_me', async () => ++ran);
+    await router.dispatch('cancel', { stream: 's-early' });
+    expect((await router.dispatch('count_me', { __stream: 's-early' }, 7)).error?.message).toBe('Request cancelled');
+    expect(ran).toBe(0);
+    expect((await router.dispatch('count_me', { __stream: 's-early' }, 8)).result).toBe(1);
+  });
+
   it('list_files — 누락 파라미터 에러', async () => {
     const res = await router.dispatch('list_files', {}, 6);
     expect(res.error).toBeDefined();

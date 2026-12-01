@@ -53,6 +53,8 @@ const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
 
 /** 성공하면 문단·줄 번호가 바뀌는 도구 (loop.ts 가 같은 차례의 뒤 호출을 막는다) */
 const RESHAPES: ReadonlySet<string> = new Set(["insert_paragraphs", "delete_paragraphs", "insert_table", "add_rows", "remove_rows"]);
+/** 같은 값으로 또 부르면 또 더해지는 도구 (루프가 되풀이로 센다). 지우기는 뺀다: 같은 번호로 한 줄씩 지우는 것은 정상(뒤 줄이 당겨 온다) */
+const ADDS: ReadonlySet<string> = new Set(["insert_paragraphs", "insert_table", "add_rows", "insert_footnote"]);
 
 export const TOOLS: AgentToolDef[] = [
   { name: "read_document", description: "문서의 본문 문단(자리와 글)과 표 목록을 읽습니다. 긴 문서는 from 으로 이어 읽습니다.", inputSchema: obj({ from: { type: "integer", description: "몇 번째 문단부터(0부터)" } }) },
@@ -213,7 +215,7 @@ export function createHwpSkill(deps: { bridge: AgentBridge; onChange?: (change: 
         const place = (call.input.id ?? call.input.after ?? (Array.isArray(call.input.ids) ? call.input.ids[0] : undefined) ?? call.input.table) as string | undefined;
         deps.onChange?.({ tool: call.name, ...(place ? { place: String(place) } : {}) });
       }
-      return { output: render(call.name, result), summary: spec.say(call.input, result), ...(spec.mutates ? { mutated: true } : {}) };
+      return { output: render(call.name, result), summary: spec.say(call.input, result), ...(spec.mutates ? { mutated: true } : {}), ...(ADDS.has(call.name) ? { adds: true } : {}) };
     },
   };
 

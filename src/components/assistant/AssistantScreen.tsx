@@ -94,7 +94,11 @@ function Ask() {
         <form className="kd-composer" onSubmit={(e) => { e.preventDefault(); send(q); }}>
           <div className="flex items-center justify-between gap-2 pb-1.5">
             <AiWhere />
-            {chat.items.length > 0 && <button type="button" className="kd-link kd-small" onClick={chat.reset}><Trash2 size={12} className="inline -mt-0.5" /> 대화 지우기</button>}
+            {chat.items.length > 0 && (
+              <ConfirmRemove ask="주고받은 질문과 답을 모두 지울까요?" verb="대화 지우기" onConfirm={chat.reset}>
+                {(open) => <button type="button" className="kd-link kd-small" onClick={open}><Trash2 size={12} className="inline -mt-0.5" /> 대화 지우기</button>}
+              </ConfirmRemove>
+            )}
           </div>
           <div className="flex items-end gap-2">
             <textarea className="kd-textarea" rows={2} value={q} disabled={!paths.length} placeholder={paths.length ? "질문을 쓰고 Enter (줄바꿈은 Shift+Enter)" : "왼쪽에 문서를 먼저 붙이세요"} aria-label="질문"

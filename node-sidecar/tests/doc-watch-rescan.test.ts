@@ -51,6 +51,18 @@ describe('watch 다시 훑기', () => {
     }
   }, 60_000);
 
+  it('두 감시가 고른 결과 폴더가 같으면 둘째를 막는다 (같은 이름 문서의 결과가 서로 덮였다)', async () => {
+    const a = join(env.base, 'wa'), b = join(env.base, 'wb'), out = join(env.base, 'w-out');
+    mkdirSync(a, { recursive: true });
+    mkdirSync(b, { recursive: true });
+    const { id } = await call('watch_start', { dir: a, out_dir: out, format: 'md' });
+    try {
+      await expect(call('watch_start', { dir: b, out_dir: out, format: 'md' })).rejects.toThrow(/이미 이 결과 폴더/);
+    } finally {
+      await call('watch_stop', { id });
+    }
+  }, 30_000);
+
   it('한글이 쥐고 있어 못 읽은 문서는 처리한 것으로 적지 않고 다시 해 본다 (실패 알림은 한 번)', async () => {
     const dir = join(env.base, 'locked');
     const out = join(env.base, 'locked-out');

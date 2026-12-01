@@ -21,6 +21,8 @@ export class RpcRouter {
   private active = new Map<number | string, AbortController>();
   /** 프론트 호출 표지(__stream) → AbortController — 프론트는 Rust 가 매긴 id 를 모르므로 이걸로 취소 */
   private streams = new Map<string, AbortController>();
+  /** 돌고 있는 호출이 없을 때 온 취소의 표지 → 받은 시각 */
+  private cancelledEarly = new Map<string, number>();
   /** id 없는 요청에 고유 키 부�� */
   private nextAnonymousId = 0;
   /** 차선별 동시 실행 세마포어 */
@@ -88,6 +90,13 @@ export class RpcRouter {
       return { error: { code: RPC_ERRORS.METHOD_NOT_FOUND, message: `Method not found: ${method}` } };
     }
 
+    // 취소가 호출보다 먼저 왔다 (Rust 는 호출을 로그 기록 뒤에 쓰고 취소는 바로 쓴다): 돌리지 않는다.
+    // 돌리면 아무도 기다리지 않는 작업이 끝까지 돌며 파일을 쓴다
+    const early = typeof params.__stream === 'string' ? params.__stream : undefined;
+    if (early && this.cancelledEarly.delete(early)) {
+      return { error: { code: RPC_ERRORS.INTERNAL_ERROR, message: 'Request cancelled' } };
+    }
+
     const ac = new AbortController();
     if (parent) {
       if (parent.aborted) ac.abort();
@@ -129,6 +138,12 @@ export class RpcRouter {
     if (typeof params.stream === 'string') {
       const ac = this.streams.get(params.stream);
       ac?.abort();
+      if (!ac) {
+        // 아직 안 온 호출의 취소일 수 있다: 잠깐 기억해 그 호출이 오면 돌리지 않는다 (1분 지난 것은 버린다)
+        const now = Date.now();
+        for (const [s, at] of this.cancelledEarly) if (now - at > 60_000) this.cancelledEarly.delete(s);
+        this.cancelledEarly.set(params.stream, now);
+      }
       return { result: { cancelled: ac ? params.stream : null } };
     }
     const targetId = params.id;

@@ -75,16 +75,20 @@ function overlap(a: Set<string>, b: Set<string>): number {
   return hit / s.size;
 }
 
-async function listCandidates(target: string): Promise<string[]> {
+/** 같은 갈래(keep) 문서만 세고, 한 폴더의 파일을 다 본 뒤에 하위 폴더로 내려간다.
+ *  사진 650장이 든 하위 폴더를 먼저 들어가 상한(MAX_FILES)을 채우면 바로 옆의 다른 판을 못 보고 "못 찾았다"고 했다 */
+async function listCandidates(target: string, keep: (p: string) => boolean): Promise<string[]> {
   const out: string[] = [];
   const walk = async (dir: string, depth: number) => {
     if (out.length >= MAX_FILES) return;
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    const dirs: string[] = [];
     for (const e of entries) {
       if (isJunkName(e.name) || e.isSymbolicLink() || e.name === 'node_modules') continue;
       const p = join(dir, e.name);
-      if (e.isDirectory()) { if (depth > 0) await walk(p, depth - 1); } else if (e.isFile() && out.length < MAX_FILES) out.push(p);
+      if (e.isDirectory()) { if (depth > 0) dirs.push(p); } else if (e.isFile() && keep(p) && out.length < MAX_FILES) out.push(p);
     }
+    for (const d of dirs) await walk(d, depth - 1);
   };
   const here = dirname(target);
   await walk(here, 2);
@@ -108,7 +112,7 @@ export async function findVersions(path: string, signal?: AbortSignal, within?: 
     const full = resolve(p).toLowerCase();
     return full === root || full.startsWith(`${root}\\`) || full.startsWith(`${root}/`);
   };
-  const all = (await listCandidates(target)).filter(inside);
+  const all = (await listCandidates(target, (p) => FAMILY[formatOf(p)] === family)).filter(inside);
   const me = splitName(target);
   const myBody = await bodyOf(target, signal);
 

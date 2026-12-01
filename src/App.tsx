@@ -89,7 +89,7 @@ function useNavCollapsed() {
 function Shell() {
   const app = useApp();
   const { screen, openDocs, startBatch, startPdf, startCreate, startCompare, toast, setDragTarget, dropHandler, firstRun, ai } = app;
-  const quick = useQuickActions();
+  const { run: quick, dialog: quickAsk } = useQuickActions();
   const [visited, setVisited] = useState<Set<Screen>>(() => new Set<Screen>(["home"]));
   const [collapsed, toggleNav] = useNavCollapsed();
   useInboxReminder();
@@ -263,6 +263,7 @@ function Shell() {
         ))}
       </main>
       {firstRun && <FirstRunWizard />}
+      {quickAsk}
     </div>
   );
 }

@@ -78,6 +78,8 @@ export function ReceiptEditor({ receipts, aiUsed = false, warnings = [], autoCop
 }) {
   const { ai, toast } = useApp();
   const [lines, setLines] = useState<Line[]>(() => receipts.filter((r) => r.ok).map(lineOf));
+  /** 마지막으로 뺀 줄과 그 자리: 손으로 고친 금액·상호를 다시 치지 않게 되돌린다 */
+  const [removed, setRemoved] = useState<{ line: Line; at: number } | null>(null);
   const failed = receipts.filter((r) => !r.ok);
   /** rows: 이 미리보기를 만든 줄들 (고친 뒤 아직 다시 안 만들었으면 지금 rows 와 다르다) */
   const [preview, setPreview] = useState<{ tsv: string; html: string; total: number; template?: string; warnings: string[]; rows: ReceiptRow[] } | null>(null);
@@ -225,7 +227,7 @@ export function ReceiptEditor({ receipts, aiUsed = false, warnings = [], autoCop
                       </td>
                     ))}
                     <td>
-                      <button type="button" className="kd-icon-btn" onClick={() => { staleCopy(); setChanged(true); setLines((ls) => ls.filter((x) => x.key !== l.key)); }} aria-label={`${baseName(l.path)} 빼기`}
+                      <button type="button" className="kd-icon-btn" onClick={() => { staleCopy(); setChanged(true); setRemoved({ line: l, at: lines.indexOf(l) }); setLines((ls) => ls.filter((x) => x.key !== l.key)); }} aria-label={`${baseName(l.path)} 빼기`}
                         data-tip="이 영수증을 지출조서에서 뺍니다"><Trash2 size={14} /></button>
                     </td>
                   </tr>
@@ -233,6 +235,18 @@ export function ReceiptEditor({ receipts, aiUsed = false, warnings = [], autoCop
               </tbody>
             </table>
           </div>
+          {removed && (
+            <Note tone="info">
+              <span className="flex items-center gap-2">
+                {baseName(removed.line.path)}{removed.line.page ? ` (${removed.line.page}쪽)` : ""} 영수증을 뺐습니다.
+                <button type="button" className="kd-link kd-small" onClick={() => {
+                  const { line, at } = removed;
+                  staleCopy(); setChanged(true); setRemoved(null);
+                  setLines((ls) => (ls.some((x) => x.key === line.key) ? ls : [...ls.slice(0, at), line, ...ls.slice(at)]));
+                }}>되돌리기</button>
+              </span>
+            </Note>
+          )}
 
           <section className="kd-receipt-preview-wrap" aria-label="지출조서 미리보기">
             <h3 className="kd-label">지출조서 미리보기 · {preview?.template ? `기관 서식(${preview.template})` : "기본 서식"}</h3>

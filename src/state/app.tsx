@@ -234,6 +234,8 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
   const wasReady = useRef(false);
   const rearming = useRef(false);
   const rearm = useCallback(async () => {
+    // 엔진 메모리에만 있던 것을 화면마다 다시 걸게 알린다 (한글 편집기 서버 등). 한 번 다시 켜질 때 여러 길로 와도 받는 쪽이 같은 일을 한다
+    window.dispatchEvent(new Event("kordoc:engine-rearmed"));
     const want = watches.current;
     if (rearming.current || !want.length) return;
     rearming.current = true;
