@@ -174,6 +174,10 @@ describe('비슷한 칸 이름·명부 값 모양', () => {
       { cells: ['김하나', '가온시 중앙로 1', 1012345678, 4524, '2026-10-01T09:00:00'] },
       { cells: ['이두리', '가온시 북로 9', 15881234, 4524, '2026-10-02T00:00:00'] },
     ]));
+    // 미리보기도 주소 열은 주소 칸 짝만, 주소지는 빈 칸으로
+    const plan = await call('mail_merge_plan', { template_path: form, data_path: xlsx });
+    expect(plan.columns.find((c: { name: string }) => c.name === '주소')?.fields).toEqual(['주소']);
+    expect(plan.fields.find((f: { name: string }) => f.name === '주소지')?.column).toBeUndefined();
     const r = await call('mail_merge', { template_path: form, data_path: xlsx, output_dir: join(env.out, 'similar') });
     expect(r.rejected).toEqual([]);
     expect(r.outputs).toHaveLength(2);
