@@ -53,7 +53,9 @@ describe("createWorkSkill 맥락", () => {
 
   it("보완할 점을 묻는 요청은 새 파일을 요구하지 않고, '확장자'는 보강 요청이 아니다", async () => {
     const s = await createWorkSkill({ files: () => [ATTACHED], onFiles: () => {} });
-    for (const ask of ["첨부한 계획서에서 보완할 점 알려줘", "이 문서 보완사항 목록으로 정리해줘", "이 문서 내용 중 보완이 필요한 부분 짚어줘"]) {
+    for (const ask of ["첨부한 계획서에서 보완할 점 알려줘", "이 문서 보완사항 목록으로 정리해줘", "이 문서 내용 중 보완이 필요한 부분 짚어줘",
+      "이 문서에서 보완해야 될 점 알려줘", "이 문서 다듬을 곳 알려줘", "내용 보강할 만한 부분 있어?", "첨부 내용 중에 보완이 필요해 보이는 곳 짚어줘",
+      "이 문서 어떻게 다듬으면 좋을지 조언해줘", "이 문서 보강 방향 제안해줘"]) {
       expect(s.prepareTurn!(ask).firstTool?.name).toBe("read_document");
       expect(s.verifyResponse!("보완할 점은 세 가지입니다.", [])).toBeNull();
     }
@@ -67,6 +69,7 @@ describe("createWorkSkill 맥락", () => {
       "첨부 내용 보강해서 한 페이지로 채워줘?", "이 문서 한 페이지로 늘려줄 수 있어?", "이 문서 다듬어 줄래?",
       "보완할 점 반영해서 첨부 문서 다시 써줘", "첨부 문서 보완사항 반영해서 고쳐 써줘",
       "어디가 부족한지 보고 첨부 내용 보강해줘", "첨부 내용 보강하고 바뀐 곳 알려줘",
+      "이 제안서 내용 다듬어", "첨부한 제안서 내용 보강 부탁해", "추진 방향 내용 보강 바랍니다", "이 문서 부족한 부분 보완하고 한 장으로 정리해 줘",
     ]) {
       expect(s.prepareTurn!(ask).firstTool?.name, ask).toBe("read_document");
       expect(s.verifyResponse!("보강했습니다.", []), ask).not.toBeNull();

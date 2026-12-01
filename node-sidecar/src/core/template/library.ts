@@ -15,6 +15,7 @@ import { dataDir, getSettings } from '../../infra/config.js';
 import { readListFile, serial } from '../../infra/list-file.js';
 import { cleanMessage } from '../errors.js';
 import { formBlocks } from '../fill/index.js';
+import { sampleBytes } from '../style/extract.js';
 import { parseDoc } from '../converter/index.js';
 import { formatOf } from '../files/format.js';
 import { atomicWriteFile } from '../files/io.js';
@@ -104,13 +105,18 @@ export async function templateAnalyze(path: string, signal?: AbortSignal): Promi
 }
 
 export async function templateAdd(p: { path: string; name?: string; category?: string }, signal?: AbortSignal): Promise<TemplateEntry> {
-  const analysis = await templateAnalyze(p.path, signal);
+  // HWP 는 HWPX 사본으로 둔다 (기관 문서 모음과 같게): HWP 로 두면 누름틀·단계 서식을 읽지 못해 칸 채우기·명부 채우기·견본 글꼴이 모두 막혔다.
+  // 바꾸지 못하면 예전처럼 HWP 그대로
+  const hwpx = formatOf(p.path) === 'hwp' ? await sampleBytes(p.path, signal).catch(() => null) : null;
+  const first = hwpx ? null : await templateAnalyze(p.path, signal);
   return changing(async () => {
     const list = await readIndex(true);
     const id = randomUUID().slice(0, 8);
     await mkdir(libDir(), { recursive: true });
-    const dest = join(libDir(), `${id}${extname(p.path).toLowerCase()}`);
-    await copyFile(p.path, dest);
+    const dest = join(libDir(), `${id}${hwpx ? '.hwpx' : extname(p.path).toLowerCase()}`);
+    if (hwpx) await writeFile(dest, hwpx);
+    else await copyFile(p.path, dest);
+    const analysis = first ?? await templateAnalyze(dest, signal).catch(async (err) => { await unlink(dest).catch(() => undefined); throw err; });
     const name = p.name?.trim() || stemOf(p.path);
     const entry: StoredEntry = {
       id: `user:${id}`, name, category: p.category?.trim() || guessCategory(name), source: 'user', path: dest, format: analysis.format,

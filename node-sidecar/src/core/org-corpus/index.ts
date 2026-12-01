@@ -111,7 +111,9 @@ const MARK = /^\s*(#{1,6}\s+|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]\.?\s+|[□■○�
 
 /** 사람·연락처: 전화·전자우편·☎·담당·작성자 같은 사람 칸, 직위 앞뒤 이름("과장 홍길동"·"홍길동 주무관"·"주무관 류○○"),
  *  세 글자 낱말만 늘어선 줄(결재란 서명 "김가온 이가온") */
-const CONTACT = /☎|담당|연락처|전화|팩스|전송|보고자|작성자|기안자|검토자|결재자|협조자|발신자|\d{2,4}[-.)]\s?\d{3,4}[-.]\d{4}|@/;
+// 문의·내선·☏·휴대·성명·주민·참석 줄과 빈칸으로 띄운 번호(010 1234 5678)도: 빠져 있어 "□ 문의처: 기획팀 홍길동 010 1234 5678" 이
+// 모든 문서에 되풀이돼 자주 쓰는 표현 맨 앞에 서고 AI 초안이 옛 담당자를 그대로 적었다
+const CONTACT = /☎|☏|담당|연락처|전화|휴대|내선|팩스|전송|문의|성명|주민|참석|보고자|작성자|기안자|검토자|결재자|협조자|발신자|\d{2,4}[-.)]\s?\d{3,4}[-.]\d{4}|\d{2,4}\s\d{3,4}\s\d{4}|@/;
 const TITLES = '주무관|주사보?|서기보?|사무관|서기관|부이사관|이사관|연구사|연구관|지도사|감사관|조사관|전문위원|팀장|과장|국장|실장|부장|차장|계장|소장|센터장|원장|단장|본부장|처장|기획관|담당관|위원장|대리|주임|시장|구청장|군수|도지사';
 const TITLE_NAME = new RegExp(`(?:${TITLES})\\s*[가-힣][가-힣○◯*]{1,3}(?![가-힣])|(?<![가-힣])[가-힣]{2,4}\\s+(?:${TITLES})(?![가-힣])`);
 const NAME_ROW = /^(?:[가-힣]{3}\s+)+[가-힣]{3}$/;
@@ -134,10 +136,14 @@ export function skeletonOf(markdown: string): string[] {
     const m = MARK.exec(line);
     if (!m) continue;
     const indent = /^\s*/.exec(line)![0].length;
-    let rest = line.slice(m[0].length).trim();
-    if (personal(rest)) {
+    // 숫자는 ○ 로 (자주 쓰는 표현과 같게): 옛 문서번호·주민등록번호·날짜가 그대로 AI 지시문에 실렸다
+    // 사람·연락처는 숫자를 바꾸기 전 글로 본다: ○ 로 바꾼 뒤에는 "홍길동 010-1234-5678" 의 번호를 못 알아봐 이름이 남았다
+    const said = line.slice(m[0].length).trim();
+    let rest = said.replace(/\d/g, '○');
+    if (personal(said)) {
+      // 이름표("문의처:"·"담당:")는 구성으로 남기고 값은 뺀다. 이름표에 사람 이름이 들었으면 줄째 뺀다
       const tag = /^([^:：]{1,12})[:：]/.exec(rest)?.[1];
-      if (!tag || personal(tag)) continue;
+      if (!tag || TITLE_NAME.test(tag) || NAME_HEAD.test(tag) || NAME_ROW.test(tag.trim())) continue;
       rest = `${tag.trim()}:`;
     }
     out.push(`${' '.repeat(Math.min(indent, 8))}${m[0].trim()} ${rest.length > 28 ? rest.slice(0, 28).trimEnd() : rest}`.trimEnd());

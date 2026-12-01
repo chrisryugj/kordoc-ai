@@ -86,8 +86,8 @@ async function locate(zip: JSZip): Promise<Located | null> {
   for (const s of await sections(zip)) {
     const scan = scanSectionXml(s.xml, s.index);
     for (const table of allTables([...scan.tables, ...scan.orphanTables])) {
-      table.rows.slice(0, 8).forEach((row, header) => {
-        const heads = row.map((c) => ({ col: c.colAddr ?? 0, text: cellText(c) })).sort((a, b) => a.col - b.col);
+      table.rows.slice(0, 8).forEach((_row, header) => {
+        const heads = leafHeads(table, header);
         const score = new Set(heads.map((h) => fieldOf(h.text)).filter((f) => f && f !== 'seq' && f !== 'note')).size;
         if (score >= 2 && (!best || score > best.score)) best = { section: s.name, sectionIndex: s.index, xml: s.xml, table, header, heads, score };
         if (!loose && header < 3 && header + 1 < table.rows.length && heads.length >= 4 && heads.every((h) => h.text && h.text.length <= 15 && !/^\d+$/.test(h.text))) {
@@ -99,16 +99,44 @@ async function locate(zip: JSZip): Promise<Located | null> {
   return best ?? loose;
 }
 
+/** 머리 칸: 머리가 두 줄이면(금액 칸이 공급가액·부가세·합계금액으로 갈림) 아랫줄 칸으로.
+ *  윗줄만 보면 영수증 합계가 "금액" 아래 첫 칸(공급가액)에 들어가고 합계금액 칸은 비었다 */
+function leafHeads(t: ScanTable, header: number): Array<{ col: number; text: string }> {
+  const next = t.rows[header + 1] ?? [];
+  const split = t.rows[header].filter((c) => (c.colSpan || 1) > 1 && (c.rowSpan || 1) === 1);
+  const under = (n: ScanCell, c: ScanCell) => (n.colAddr ?? 0) >= (c.colAddr ?? 0) && (n.colAddr ?? 0) < (c.colAddr ?? 0) + (c.colSpan || 1);
+  // 아랫줄이 갈린 머리인가: 그 줄 칸이 모두 갈린 머리 칸 아래에 있고, 두 칸 이상으로 갈린 머리가 있다.
+  // 자료 줄(지난달 조서)·세로로 합친 비고 칸("일괄") 줄은 다른 열에도 칸이 있어, 그 글이 머리 이름("적요"·"비고")을 밀어냈다
+  const twoRow = next.length > 0 && next.every((n) => split.some((c) => under(n, c))) && split.some((c) => next.filter((n) => under(n, c)).length > 1);
+  const out: Array<{ col: number; text: string }> = [];
+  for (const c of t.rows[header]) {
+    const col = c.colAddr ?? 0;
+    const subs = twoRow && split.includes(c) ? next.filter((n) => under(n, c) && cellText(n)) : [];
+    if (subs.length) out.push(...subs.map((n) => ({ col: n.colAddr ?? 0, text: cellText(n) })));
+    else out.push({ col, text: cellText(c) });
+  }
+  return out.sort((a, b) => a.col - b.col);
+}
+
+/** 머리가 차지하는 줄 수 (세로로 합친 머리 칸·아랫줄로 갈린 머리 칸) */
+function headDepth(t: ScanTable, header: number): number {
+  const split = t.rows[header].some((c) => (c.colSpan || 1) > 1 && (c.rowSpan || 1) === 1) && leafHeads(t, header).length > t.rows[header].length;
+  return Math.max(split ? 2 : 1, ...t.rows[header].map((c) => c.rowSpan || 1));
+}
+
+/** 빈 줄인지 볼 칸 글: 세로로 합친 칸(비고 "일괄")은 그 줄의 글이 아니다. 연번 숫자만 있어도 빈 줄 */
+const ownTexts = (row: ScanCell[]) => row.map((c) => ((c.rowSpan || 1) > 1 ? '' : cellText(c))).filter((x, k) => x && !(k === 0 && /^\d{1,3}\.?$/.test(x)));
+
 /** 머리줄 아래의 빈 줄(연번 숫자만 있어도 빈 줄)·적혀 있는 줄과 합계 줄 */
 function bodyRows(t: ScanTable, header: number): { blank: number[]; filled: number[]; total: number } {
-  const span = Math.max(1, ...t.rows[header].map((c) => c.rowSpan || 1));
+  const span = headDepth(t, header);
   const blank: number[] = [];
   const filled: number[] = [];
   let total = -1;
   for (let i = header + span; i < t.rows.length; i++) {
     const texts = t.rows[i].map(cellText);
     if (texts.some((x) => TOTAL_CELL.test(x))) { if (total < 0) total = i; continue; }
-    const rest = texts.filter((x, k) => x && !(k === 0 && /^\d{1,3}\.?$/.test(x)));
+    const rest = ownTexts(t.rows[i]);
     (rest.length ? filled : blank).push(i);
   }
   // 합계가 아래(빈 줄 뒤)에 있으면 그 밑의 빈 줄은 서식의 여백·서명 줄: 영수증은 합계 위에만
@@ -121,7 +149,7 @@ function bodyRows(t: ScanTable, header: number): { blank: number[]; filled: numb
 function fillRows(at: Located, fields: string[]): { rows: number[]; old: Set<number>; total: number } {
   const t = at.table;
   const { total } = bodyRows(t, at.header);
-  const span = Math.max(1, ...t.rows[at.header].map((c) => c.rowSpan || 1));
+  const span = headDepth(t, at.header);
   const blankAll: number[] = [];
   const old = new Set<number>();
   const k = fields.includes('amount') ? fields.indexOf('amount') : fields.indexOf('date');
@@ -131,7 +159,7 @@ function fillRows(at: Located, fields: string[]): { rows: number[]; old: Set<num
     const texts = t.rows[i].map(cellText);
     if (texts.some((x) => TOTAL_CELL.test(x))) continue;
     const c = col === undefined ? undefined : cellAt(t.rows[i], col);
-    if (!texts.filter((x, j) => x && !(j === 0 && /^\d{1,3}\.?$/.test(x))).length) blankAll.push(i);
+    if (!ownTexts(t.rows[i]).length) blankAll.push(i);
     else if (c && /\d/.test(cellText(c))) old.add(i);
   }
   let rows = [...blankAll, ...old].sort((a, b) => a - b);
@@ -221,10 +249,70 @@ export async function templateClear(): Promise<boolean> {
 
 // ── 채우기 ──
 
-/** 표 줄 r 을 k 번 복제해 줄 after(기본 r) 바로 뒤에 넣는다: 아래 줄의 rowAddr·표 rowCnt·표 높이를 맞춘다 */
-function insertRows(xml: string, t: ScanTable, r: number, k: number, after = r): string {
+/** 칸 여는 태그 자리부터 짝 맞는 칸 닫는 태그 끝까지 (칸 안 표의 칸은 깊이로 건너뛴다) */
+function tcEnd(xml: string, start: number): number {
+  const re = /<(\/?)(?:\w+:)?tc\b[^>]*>/g;
+  re.lastIndex = start;
+  let depth = 0;
+  for (let m = re.exec(xml); m; m = re.exec(xml)) {
+    if (m[1]) { if (--depth === 0) return m.index + m[0].length; } else if (!m[0].endsWith('/>')) depth++;
+  }
+  return xml.length;
+}
+
+/** 줄 XML 의 맨 바깥 칸들 (자기 cellAddr 는 칸 끝 쪽에 있어 마지막 것) */
+function topCells(rowXml: string): Array<{ start: number; col: number }> {
+  const out: Array<{ start: number; col: number }> = [];
+  const re = /<(?:\w+:)?tc\b[^>]*>/g;
+  for (let m = re.exec(rowXml); m; m = re.exec(rowXml)) {
+    const end = tcEnd(rowXml, m.index);
+    const cols = [...rowXml.slice(m.index, end).matchAll(/\bcolAddr="(\d+)"/g)];
+    out.push({ start: m.index, col: Number(cols.at(-1)?.[1] ?? 0) });
+    re.lastIndex = end;
+  }
+  return out;
+}
+
+/** 줄 r 에 없는 열 칸(위에서 세로로 합친 칸이 덮는 열)을 한 줄짜리 빈 칸으로: 그 합친 칸의 XML 을 본뜬다 */
+function coverCells(xml: string, t: ScanTable, r: number, cols: number[]): Array<{ col: number; xml: string }> {
+  const out: Array<{ col: number; xml: string }> = [];
+  for (const col of cols) {
+    if (cellAt(t.rows[r], col)) continue;
+    const top = t.rows.slice(0, r).flat().find((c) => c.colAddr === col && (c.rowAddr ?? 0) + (c.rowSpan || 1) > (t.rows[r][0]?.rowAddr ?? r));
+    const addr = top?.addrTagRange;
+    if (!addr) continue;
+    // 그 칸을 품은 여는 태그: 가까운 것부터 거꾸로 보며 닫는 태그가 cellAddr 뒤에 오는 것
+    let start = -1;
+    for (let p = xml.lastIndexOf('tc', addr.start); p > 0; p = xml.lastIndexOf('tc', p - 1)) {
+      const open = xml.lastIndexOf('<', p);
+      if (/^<(?:\w+:)?tc\b/.test(xml.slice(open, p + 3)) && tcEnd(xml, open) > addr.end) { start = open; break; }
+    }
+    if (start < 0) continue;
+    const rowH = /<(?:\w+:)?cellSz\b[^>]*\bheight="(\d+)"/.exec(xml.slice(t.rowRanges[r].start, t.rowRanges[r].end))?.[1];
+    // 칸 크기·자리 태그는 그 칸의 cellAddr 부터 (앞쪽 글 칸 안 표의 cellSpan·cellAddr 를 고치면 바깥 칸은 여러 줄 합친 채 남았다)
+    const cell = xml.slice(start, addr.start).replace(/(<(?:\w+:)?t\b[^>/]*>)[\s\S]*?(<\/(?:\w+:)?t>)/g, '$1$2') + xml.slice(addr.start, tcEnd(xml, start))
+      .replace(/(<(?:\w+:)?cellSpan\b[^>]*?\browSpan=")\d+(")/, '$11$2')
+      .replace(/(<(?:\w+:)?cellAddr\b[^>]*?\browAddr=")\d+(")/, `$1${t.rows[r][0]?.rowAddr ?? r}$2`)
+      .replace(/(<(?:\w+:)?cellSz\b[^>]*?\bheight=")\d+(")/, rowH ? `$1${rowH}$2` : '$&');
+    out.push({ col, xml: cell });
+  }
+  return out;
+}
+
+/** 표 줄 r 을 k 번 복제해 줄 after(기본 r) 바로 뒤에 넣는다: 아래 줄의 rowAddr·표 rowCnt·표 높이를 맞춘다.
+ *  extra: 복제본에 더할 칸 (세로로 합친 칸이 덮어 그 줄에 없는 열) */
+function insertRows(xml: string, t: ScanTable, r: number, k: number, after = r, extra: Array<{ col: number; xml: string }> = []): string {
   const range = t.rowRanges[r];
-  const rowXml = xml.slice(range.start, range.end);
+  let rowXml = xml.slice(range.start, range.end);
+  if (extra.length) {
+    const cells = topCells(rowXml);
+    const close = rowXml.lastIndexOf('</');
+    // 오른쪽 열부터 넣어 앞 자리가 밀리지 않게 (같은 자리면 왼쪽 열이 앞에 온다)
+    for (const e of [...extra].sort((a, b) => b.col - a.col)) {
+      const at = cells.find((c) => c.col > e.col)?.start ?? close;
+      rowXml = rowXml.slice(0, at) + e.xml + rowXml.slice(at);
+    }
+  }
   const shift = (s: string, by: number) => s.replace(/(<(?:\w+:)?cellAddr\b[^>]*?\browAddr=")(\d+)(")/g, (_m, a, n, b) => `${a}${Number(n) + by}${b}`);
   const copies = Array.from({ length: k }, (_, j) => shift(rowXml, after - r + j + 1)).join('');
   const at = t.rowRanges[after].end;
@@ -287,11 +375,15 @@ export async function fillTemplate(templatePath: string, columns: Array<{ field:
   if (old.size) warnings.push('서식 표에 적혀 있던 예전 내용은 지우고 채웠습니다. 빈 서식을 넣으면 이 알림이 나오지 않습니다.');
   if (slots.length < values.length) {
     const need = values.length - slots.length;
-    // 복제할 줄: 마지막 채울 줄. 없으면(머리줄·합계만) 머리줄을 복제해 칸 글을 모두 바꾼다
-    const src = slots.length ? slots[slots.length - 1] : at.header;
+    // 복제할 줄: 칸을 모두 제 것으로 가진 마지막 채울 줄 (세로로 합친 칸에 걸친 줄을 복제하면 그 열 칸이 없는 줄이 생겨 값이 빠졌다).
+    // 채울 줄이 없으면(머리줄·합계만) 머리줄을 복제해 칸 글을 모두 바꾼다
+    const own = (r: number) => at!.heads.every((h) => cellAt(at!.table.rows[r], h.col)) && at!.table.rows[r].every((c) => (c.rowSpan || 1) === 1);
+    const src = slots.length ? ([...slots].reverse().find(own) ?? slots[slots.length - 1]) : at.header;
     // 머리줄 바로 아래 합계가 있으면 사본은 합계 밑에 (합계 줄은 머리줄 바로 아래 그대로)
     const after = !slots.length && total === at.header + 1 ? total : src;
-    zip.file(at.section, insertRows(at.xml, at.table, src, need, after));
+    // 고른 줄도 합친 칸에 걸쳐 있으면(모든 빈 줄이 합친 비고 칸 안) 그 열에 빈 칸을 더해 복제한다
+    const extra = src === at.header ? [] : coverCells(at.xml, at.table, src, at.heads.map((h) => h.col));
+    zip.file(at.section, insertRows(at.xml, at.table, src, need, after, extra));
     at = await locate(zip);
     if (!at) throw new Error('서식 표에 줄을 더하지 못했습니다.');
     if (slots.length) ({ rows: slots, old, total } = fillRows(at, fields));
@@ -303,6 +395,8 @@ export async function fillTemplate(templatePath: string, columns: Array<{ field:
   }
   const edits: SpliceEdit[] = [];
   const { xml, table } = at;
+  /** 위 줄과 세로로 합친 칸이라 이 줄 값을 못 넣은 칸 이름 */
+  const covered = new Set<string>();
   const write = (r: number, v: Record<string, string>) => {
     if (old.has(r)) {
       // 옛 자료 줄·머리줄 사본: 대응표에 없는 칸(비고 등)의 옛 글도 비운다
@@ -315,7 +409,9 @@ export async function fillTemplate(templatePath: string, columns: Array<{ field:
     }
     at!.heads.forEach((h, k) => {
       const f = fields[k];
-      if (f) setCell(xml, cellAt(table.rows[r], h.col), v[f] ?? '', edits);
+      const c = cellAt(table.rows[r], h.col);
+      if (f && !c && v[f]) covered.add(h.text);
+      if (f) setCell(xml, c, v[f] ?? '', edits);
     });
   };
   values.forEach((v, i) => {
@@ -323,6 +419,7 @@ export async function fillTemplate(templatePath: string, columns: Array<{ field:
   });
   // 영수증보다 많은 옛 자료 줄은 비운다 (옛 금액이 남아 합계와 어긋나지 않게)
   for (const r of slots.slice(values.length)) if (old.has(r)) write(r, {});
+  if (covered.size) warnings.push(`서식의 ${[...covered].join('·')} 칸이 여러 줄에 걸쳐 합쳐져 있어 둘째 줄부터는 그 칸 값을 넣지 못했습니다. 한/글에서 칸 합치기를 풀거나 값을 직접 적으세요.`);
   if (total >= 0) {
     at.heads.forEach((h, k) => {
       const f = fields[k];

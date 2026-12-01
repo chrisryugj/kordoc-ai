@@ -79,9 +79,20 @@ function live<T extends { path: string }>(env: RunEnv, row: (item: T) => RowStat
     onProgress: (p: Progress) => {
       env.onProgress(p);
       const item = p.item as T | undefined;
-      if (item && typeof item.path === "string") env.setRow(item.path, row(item));
+      if (item && typeof item.path === "string") {
+        env.setRow(item.path, row(item));
+        // 엔진은 파일을 차례로 한다: 끝난 다음 파일만 "하는 중"으로 (모든 줄을 한꺼번에 돌리면 200개 중 199개가 몇 분 동안 "하는 중"이었다)
+        const order = env.files.map((f) => f.path);
+        const next = order[order.indexOf(item.path) + 1];
+        if (next && !env.signal.aborted) env.setRow(next, { status: "run" });
+      }
     },
   };
+}
+
+/** 파일마다 알려 오는 일의 시작: 첫 파일만 "하는 중" (다음 줄은 live 가 차례로) */
+function startRows(env: RunEnv) {
+  if (env.files[0]) env.setRow(env.files[0].path, { status: "run" });
 }
 
 function applyBatch(env: RunEnv, results: BatchItemResult[]) {
@@ -90,6 +101,9 @@ function applyBatch(env: RunEnv, results: BatchItemResult[]) {
   const check = results.filter((r) => r.ok && r.warnings?.length).length;
   return `${ok}개 완료${results.length - ok ? `, ${results.length - ok}개 실패` : ""}${check ? `. ${check}개는 확인할 것이 있습니다(목록의 경고 줄)` : ""}`;
 }
+
+/** 실패나 확인할 것이 섞였다: 결과 카드를 초록 완료로 보이지 않게 */
+const batchWarn = (results: BatchItemResult[]) => results.some((r) => !r.ok || !!r.warnings?.length);
 
 /** 파일마다 차례로 — 하나가 실패해도 다음으로. 저장한 폴더(고른 곳, 없으면 첫 결과가 놓인 곳)도 돌려준다 */
 async function eachFile(env: RunEnv, work: (f: FileEntry) => Promise<{ output?: string; note?: string; empty?: boolean; warn?: boolean }>) {
@@ -154,29 +168,29 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
 
   switch (task) {
     case "convert": {
-      paths.forEach((p) => env.setRow(p, { status: "run" }));
+      startRows(env);
       const r = await rpc("convert_batch", { paths, format: opts.convertFormat, ...outDirOf(opts) }, live(env, batchRow));
-      return { kind: "files", message: applyBatch(env, r.results), dir: r.output_dir };
+      return { kind: "files", message: applyBatch(env, r.results), dir: r.output_dir, warn: batchWarn(r.results) };
     }
     case "hwpx": {
-      paths.forEach((p) => env.setRow(p, { status: "run" }));
+      startRows(env);
       const r = await rpc("to_hwpx_batch", { paths, preset: "auto", ...outDirOf(opts) }, live(env, batchRow));
-      return { kind: "files", message: applyBatch(env, r.results), dir: r.output_dir };
+      return { kind: "files", message: applyBatch(env, r.results), dir: r.output_dir, warn: batchWarn(r.results) };
     }
     case "stylecopy": {
       if (!opts.styleId) throw new Error("맞출 서식을 먼저 고르세요. 새로 쓰기 › 우리 서식으로 맞추기에서 서식을 저장할 수 있습니다.");
-      paths.forEach((p) => env.setRow(p, { status: "run" }));
+      startRows(env);
       const r = await rpc("style_apply", { source_paths: paths, style_id: opts.styleId, ...outDirOf(opts) }, live(env, batchRow));
-      return { kind: "files", message: applyBatch(env, r.results), dir: r.output_dir };
+      return { kind: "files", message: applyBatch(env, r.results), dir: r.output_dir, warn: batchWarn(r.results) };
     }
     case "redact": {
-      paths.forEach((p) => env.setRow(p, { status: "run" }));
+      startRows(env);
       const r = await rpc("redact_batch", { paths, rules: opts.rules, keep: env.keep ?? [], ...outDirOf(opts) }, live(env, redactRow));
       for (const it of r.results) env.setRow(it.path, redactRow(it));
       const ok = r.results.filter((x) => x.ok).length;
       // 덜 가려졌을 수 있는 사본은 "완료"에 묻히지 않게 따로 센다 (그대로 공개하면 개인정보가 나간다)
       const check = r.results.filter((x) => x.ok && x.residual).length;
-      return { kind: "files", message: `${ok}개 완료${r.results.length - ok ? `, ${r.results.length - ok}개 실패` : ""}${check ? `. ${check}개는 남은 의심 곳이 있으니 사본을 열어 확인하세요` : ""}`, dir: r.output_dir };
+      return { kind: "files", message: `${ok}개 완료${r.results.length - ok ? `, ${r.results.length - ok}개 실패` : ""}${check ? `. ${check}개는 남은 의심 곳이 있으니 사본을 열어 확인하세요` : ""}`, dir: r.output_dir, warn: ok < r.results.length || check > 0 };
     }
     case "pdf":
       return { kind: "files", ...(await eachFile(env, async (f) => {
@@ -232,10 +246,10 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
       })) };
     case "imgshrink":
     case "imgresize": {
-      paths.forEach((p) => env.setRow(p, { status: "run" }));
+      startRows(env);
       const size = task === "imgshrink" ? { shrink: true } : opts.imgBy === "scale" ? { scale: opts.imgScale } : { max_edge: opts.imgEdge };
       const r = await rpc("image_resize_batch", { paths, ...size, ...outDirOf(opts) }, live(env, batchRow));
-      return { kind: "files", message: applyBatch(env, r.results), dir: r.output_dir };
+      return { kind: "files", message: applyBatch(env, r.results), dir: r.output_dir, warn: batchWarn(r.results) };
     }
     case "imghwpx": {
       paths.forEach((p) => env.setRow(p, { status: "run" }));
@@ -274,13 +288,13 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
       return { kind: "gather", message: `${r.rows}줄을 엑셀 한 장으로 모았습니다`, result: r };
     }
     case "print": {
-      paths.forEach((p) => env.setRow(p, { status: "run" }));
+      startRows(env);
       const r = await rpc("print_files", { files: paths, ...(opts.printer ? { printer: opts.printer } : {}) }, live(env, (it: BatchItemResult) => (it.ok ? { status: "ok", note: "보냄" } : { status: "fail", error: it.error })));
       for (const f of files) {
         const bad = r.failed.find((x) => x.file === f.path);
         env.setRow(f.path, bad ? { status: "fail", error: bad.reason } : { status: "ok", note: "보냄" });
       }
-      return { kind: "files", message: `${r.queued}개를 프린터로 보냈습니다${r.failed.length ? `, ${r.failed.length}개는 보내지 못함` : ""}` };
+      return { kind: "files", message: `${r.queued}개를 프린터로 보냈습니다${r.failed.length ? `, ${r.failed.length}개는 보내지 못함` : ""}`, warn: r.failed.length > 0 };
     }
     case "extract": {
       const columns = opts.columns.split(",").map((s) => s.trim()).filter(Boolean);

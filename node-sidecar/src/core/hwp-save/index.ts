@@ -8,9 +8,11 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { logger } from '../../infra/logger.js';
 import { basename } from 'node:path';
-import { writeWithBackup } from '../files/backup.js';
+import { sameAsLastWritten, writeWithBackup } from '../files/backup.js';
 import { readFileB64, writeFileB64 } from '../files/io.js';
 import { recoveryBytes } from '../recovery/index.js';
 import { loadRhwp } from '../render/rhwp.js';
@@ -21,7 +23,13 @@ import { headerFlags, isHwp5, readHwp5, writeHwp5 } from './hwp5.js';
 interface OpenedDoc {
   /** 원본 HWP 바이트 (보정 기준). HWPX·원본 없음·변경 추적 문서는 null */
   original: Uint8Array | null;
+  /** 연 파일과 그때 디스크의 크기·수정 시각 (다른 프로그램이 그 뒤 고쳐 저장했는지 본다) */
+  file?: { path: string; size: number; mtimeMs: number };
 }
+
+/** 편집기로 연 뒤 다른 프로그램이 고쳐 저장한 파일 — 화면이 이 문장을 보고 덮어쓸지 묻는다 */
+export const CHANGED_OUTSIDE = '편집기로 연 뒤 다른 프로그램에서 고쳐 저장한 파일입니다. 덮어쓰면 그 판은 백업으로만 남습니다. 다른 이름으로 저장하거나, 덮어쓰기를 골라 다시 저장하세요.';
+const diskOf = (path: string) => { try { const st = statSync(path); return { path: resolve(path), size: st.size, mtimeMs: st.mtimeMs }; } catch { return undefined; } };
 
 /** 편집기에 연 문서마다 하나. 편집기는 한 번에 한 문서라 몇 개만 남긴다 */
 const opened = new Map<string, OpenedDoc>();
@@ -52,7 +60,7 @@ export async function editorOpen(path: string, recover = false): Promise<{ data_
     original = null;
   }
   const token = randomUUID();
-  opened.set(token, { original: original && isHwp5(original) && !tracked ? original : null });
+  opened.set(token, { original: original && isHwp5(original) && !tracked ? original : null, ...(copy ? {} : { file: diskOf(path) }) });
   while (opened.size > KEEP) opened.delete(opened.keys().next().value!);
   const shown = (copy ?? original)!;
   return {
@@ -106,7 +114,7 @@ async function fixHere(saved: Uint8Array, original: Uint8Array, measure: boolean
   return { bytes: changed.size ? writeHwp5(out, changed) : saved, lost };
 }
 
-export async function editorWrite(p: { path: string; data_b64: string; token?: string; overwrite?: boolean; backup?: boolean }): Promise<{ path: string; backup_path?: string; tails_lost?: boolean }> {
+export async function editorWrite(p: { path: string; data_b64: string; token?: string; overwrite?: boolean; backup?: boolean; force?: boolean }): Promise<{ path: string; backup_path?: string; tails_lost?: boolean }> {
   if (typeof p.data_b64 !== 'string' || !p.data_b64) throw new Error('저장할 내용이 없습니다.');
   let bytes: Uint8Array = Buffer.from(p.data_b64, 'base64');
   const hwp = /\.hwp$/i.test(p.path);
@@ -118,6 +126,12 @@ export async function editorWrite(p: { path: string; data_b64: string; token?: s
   const doc = p.token ? opened.get(p.token) : undefined;
   // 열 때 받은 표가 없다 = 엔진이 다시 켜졌다. 보정 없이 쓰면 메모·바탕쪽이 빠진 HWP 가 원본 자리에 남는다
   if (p.token && !doc && hwp) throw new Error(EDITOR_REOPEN_NEEDED);
+  // 연 그 파일에 다시 쓰는데 그사이 다른 프로그램(한/글)이 고쳐 저장했다: 묻지 않고 덮으면 그쪽 고침이 .bak 에만 남았다.
+  // 앱이 마지막으로 쓴 판이면(앱 저장 뒤) 그대로 쓴다
+  const now = doc?.file && doc.file.path === resolve(p.path) ? diskOf(p.path) : undefined;
+  if (!p.force && now && doc?.file && (now.size !== doc.file.size || Math.abs(now.mtimeMs - doc.file.mtimeMs) >= 2) && !(await sameAsLastWritten(p.path))) {
+    throw new Error(CHANGED_OUTSIDE);
+  }
   let lost = false;
   if (doc?.original && hwp) {
     const r = await fixHwp(bytes, doc.original);
@@ -127,5 +141,7 @@ export async function editorWrite(p: { path: string; data_b64: string; token?: s
   // 백업은 열 때 받은 표가 없어도(엔진이 다시 켜짐) 편집기가 쓴 판 기록으로 가린다
   const data_b64 = Buffer.from(bytes).toString('base64');
   const backup = await writeWithBackup(p.path, bytes, () => writeFileB64({ path: p.path, data_b64, overwrite: p.overwrite }), p.backup !== false);
+  // 이제 디스크의 판은 앱이 쓴 것: 다음 저장은 이것과 견준다
+  if (doc?.file && doc.file.path === resolve(p.path)) doc.file = diskOf(p.path);
   return { path: p.path, ...(backup ? { backup_path: backup } : {}), ...(lost ? { tails_lost: true } : {}) };
 }

@@ -297,8 +297,24 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       const data_b64 = bytesToB64(bytes.buffer as ArrayBuffer);
       // 앱 작업 사본(새로 쓰기 초안)을 다시 쓸 때는 .bak 을 남기지 않는다
       const backup = !(session.working && path === session.path);
-      const r = await rpc("editor_write", { path, data_b64, overwrite, backup, ...(session.token ? { token: session.token } : {}) });
+      const write = (force = false) => rpc("editor_write", { path, data_b64, overwrite, backup, ...(session.token ? { token: session.token } : {}), ...(force ? { force: true } : {}) });
+      let r: Awaited<ReturnType<typeof write>>;
+      try {
+        r = await write();
+      } catch (e) {
+        // 편집기로 연 뒤 한/글 같은 다른 프로그램이 고쳐 저장한 파일: 묻고 덮는다 (말없이 덮으면 그쪽 고침이 백업에만 남았다)
+        if (!/다른 프로그램에서 고쳐 저장한 파일/.test(errorText(e))) throw e;
+        const a = await askUser({
+          title: "다른 프로그램에서 고친 파일",
+          body: <p className="kd-text" style={{ overflowWrap: "anywhere" }}>{baseName(path)}을 편집기로 연 뒤 다른 프로그램에서 고쳐 저장했습니다. 덮어쓰면 그쪽에서 고친 판은 백업 파일로만 남습니다. 둘 다 남기려면 취소한 뒤 다른 이름으로 저장하세요.</p>,
+          choices: [{ id: "cancel", label: "취소", variant: "ghost" }, { id: "overwrite", label: "덮어쓰기" }],
+        });
+        if (a !== "overwrite") throw new Error("저장하지 않았습니다. 다른 이름으로 저장하면 두 판을 모두 남길 수 있습니다.");
+        r = await write(true);
+      }
       if (r.backup_path) toast(`덮어쓰기 전 파일을 ${baseName(r.backup_path)} 이름으로 남겼습니다`, "info");
+      // 작업대에 열린 같은 파일의 미리보기·쪽 수·점검을 다시 읽게 (같은 창이라 창 초점 이벤트가 오지 않아 옛 판이 남았다)
+      window.dispatchEvent(new CustomEvent("kordoc:file-written", { detail: [r.path] }));
       if (r.tails_lost) toast("바탕쪽이나 메모 일부를 옮기지 못했습니다. 한글에서 열어 확인하세요.", "error");
       await ed.call("saved", { name: baseName(r.path) }).catch(() => undefined);
       // 내보낸 뒤에 고친 게 있으면(저장하는 사이 입력) 그건 아직 저장 안 된 것으로 둔다
@@ -322,7 +338,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       return r.path;
     }
     throw new Error(editorState === "unavailable" || editorState === "error" ? FIELDS_LOST : NOT_READY);
-  }, [session, editorState, toast, dropRecovery, keepRecovery]);
+  }, [session, editorState, toast, dropRecovery, keepRecovery, askUser]);
 
   const suggestedName = useMemo(
     () => (session ? suggestFileName(session.title, settings?.org.dept ?? "") : ""),
@@ -462,7 +478,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
     let held = true;
     try {
       if (!(await ensureEditor())) {
-        if (recover || extOf(path) === "pdf") throw new Error("편집기를 준비하지 못했습니다. 편집기를 다시 연 뒤 시도하세요.");
+        if (recover || !/^hwpx?$/.test(extOf(path))) throw new Error("편집기를 준비하지 못했습니다. 편집기를 다시 연 뒤 시도하세요.");
         return true;
       }
       const ed = client.current!;
@@ -502,7 +518,8 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       } else {
         if (!loaded && client.current) stopEditor(OPEN_FAILED);
         // 가져오지 못한 PDF 는 "고치지 않은 그대로 저장"할 한글 문서가 없다: 세션을 남기지 않고 작성 단계로
-        if (!loaded && (recover || extOf(path) === "pdf")) { setSession(null); setStep("compose"); held = false; }
+        // HWPML 도 같다: 남겨 두면 저장 단추가 "HWPML로 저장하세요"(그런 저장은 없다)로만 답했다
+        if (!loaded && (recover || !/^hwpx?$/.test(extOf(path)))) { setSession(null); setStep("compose"); held = false; }
         toast(`문서를 편집기로 열지 못했습니다: ${errorText(e)}`, "error");
       }
     } finally {
@@ -530,7 +547,8 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       const gen = r.gen;
       try {
         const st = await ed.call("state", {});
-        if (!st.dirty || st.changeSeq === r.seq) return;
+        // 스튜디오 고침 표시만 보면 저장하는 사이 입력한 것(세션은 고친 상태, 스튜디오 표시는 저장으로 꺼짐)의 사본을 다음 입력까지 안 만들었다
+        if (st.changeSeq === r.seq) return;
         const bytes = await ed.save(format);
         // 그사이 저장·버리기·다른 문서 열기가 있었다
         if (opening.current || r.gen !== gen) return;

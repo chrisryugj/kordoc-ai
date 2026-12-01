@@ -87,6 +87,11 @@ export async function recoveryList(path?: string): Promise<{ entries: RecoveryEn
   return { entries: entries.sort((a, b) => b.saved_at - a.saved_at) };
 }
 
+/** 이 경로의 복구 사본이 있나 (새 작업 사본 이름을 고를 때: 옛 초안의 사본을 새 초안이 물려받지 않게) */
+export function hasRecovery(path: string): boolean {
+  return existsSync(files(path).meta);
+}
+
 /** 문서 경로의 사본 바이트 — 없으면 null */
 export function recoveryBytes(path: string): Buffer | null {
   const f = files(path);

@@ -20,7 +20,7 @@ const FS_HINTS: Record<string, string> = {
   ENAMETOOLONG: '파일 이름이나 경로가 너무 깁니다. 더 짧은 이름으로 저장하거나 덜 깊은 폴더를 고르세요.',
 };
 
-const OPEN_ELSEWHERE = '파일이 다른 프로그램(한글·엑셀 등)에서 열려 있거나 읽기 전용이라 저장하지 못했습니다. 그 프로그램에서 파일을 닫고 다시 저장하세요.';
+const OPEN_ELSEWHERE = '파일이 다른 프로그램(한글·엑셀 등)에서 열려 있거나 읽기 전용이라 저장하지 못했습니다. 그 프로그램에서 파일을 닫고 다시 저장하세요. 읽기 전용 파일이면 다른 이름으로 저장하세요.';
 
 /** 줄표 → 쌍점, 앞뒤 공백 정리 */
 export function cleanMessage(msg: string): string {

@@ -143,8 +143,11 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
   }, []);
   useEffect(() => {
     const onFocus = () => void refreshChanged();
+    // 앱 편집기가 같은 파일에 저장했다 (같은 창이라 초점 이벤트가 오지 않는다)
+    const onWritten = (e: Event) => void refreshChanged((e as CustomEvent<string[]>).detail);
+    window.addEventListener("kordoc:file-written", onWritten);
     window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
+    return () => { window.removeEventListener("focus", onFocus); window.removeEventListener("kordoc:file-written", onWritten); };
   }, [refreshChanged]);
   const [activePath, setActivePath] = useState<string | null>(null);
   const [focus, setFocus] = useState<Intent<WorkbenchFocus> | null>(null);

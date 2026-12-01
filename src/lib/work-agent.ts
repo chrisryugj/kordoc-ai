@@ -16,7 +16,11 @@ const DOCUMENT_REFERENCE = /첨부|붙인|원문|본문|내용|분량|이거|이
 const SKIP_ATTACHMENT = /(?:첨부|붙인|원문|파일|문서)[^\n]{0,14}(?:보지\s*말|읽지\s*말|무시|제외)/;
 const CHAT_ONLY = /(?:채팅|답변|여기)(?:창)?(?:으로|로|에)?\s*만|(?:파일|문서)[^\n]{0,10}(?:만들지|저장하지)\s*말/;
 /** 고친 문서가 아니라 보완할 점을 묻는 요청 ("보완할 점 알려줘"): 본문은 먼저 읽되 새 파일을 요구하지 않는다 */
-const ASKS_POINTS = /보완\s*(?:할|해야\s*할|이\s*필요한)\s*(?:점|부분|곳|사항)|보완\s*(?:점|사항)/;
+// "다듬을 곳"·"보완해야 될 점"·"보강할 만한 부분"·"보완이 필요해 보이는 곳"·"조언해줘"·"방향 제안해줘" 도 묻는 말이다 (예전엔 "보완할 점" 꼴만 봐서 새 파일을 강요했다)
+// 낱말 "제안·방향"만으로 보면 "제안서 내용 다듬어"·"추진 방향 내용 보강 바랍니다"까지 묻는 말이 됐다: 묻는 동사가 붙을 때만
+const ASKS_POINTS = /(?:할|될|을|만한|보이는|필요한)\s*(?:점|부분|곳|사항)|보완\s*(?:점|사항)|조언|(?:제안|추천)\s*해\s*(?:줘|주|봐)|방향\s*(?:을|좀)?\s*(?:알려|제안|추천)/;
+/** 고쳐 달라고 시키는 꼴 ("보강해줘"·"보강 부탁해"·"보완하고"·"다듬어 줄래"·"늘려줘"): 묻는 말이 섞여도 새 파일을 요구한다 */
+const COMMANDS_REVISE = /(?:보강|보완|확장)\s*(?:해\s*(?:줘|주|라|서|봐)|하고|하여|부탁|바랍)|다듬어(?!\s*야)|(?:늘려|채워)\s*(?:줘|주|라|서|봐)|(?:고쳐|다시)\s*(?:써|쓰)/;
 /** 고친 글을 문서로 달라는 말: 보완할 점을 말해도 이것이 있으면 새 파일을 요구한다 ("보완할 점 반영해서 다시 써줘") */
 const WANTS_FILE = /(?:다시|고쳐)\s*(?:써|쓰)|채워|반영|저장|파일로|hwpx/i;
 
@@ -47,7 +51,7 @@ export async function createWorkSkill(deps: {
       const revisesAttachment = files.length === 1 && TEXT_DOCUMENTS.has(formatOf(file)) && REVISE.test(request)
         && (DOCUMENT_REFERENCE.test(request) || ONE_PAGE.test(request)) && !SKIP_ATTACHMENT.test(request)
         && !(outputs.length && /방금\s*(?:만든|저장한|작성한)/.test(request) && !/첨부|붙인/.test(request));
-      needsRevisedFile = revisesAttachment && !CHAT_ONLY.test(request) && (WANTS_FILE.test(request) || !ASKS_POINTS.test(request));
+      needsRevisedFile = revisesAttachment && !CHAT_ONLY.test(request) && (WANTS_FILE.test(request) || COMMANDS_REVISE.test(request) || !ASKS_POINTS.test(request));
       const parts = [files.length ? `사용자가 붙인 파일·폴더:\n${files.map((f) => `- ${f}`).join("\n")}` : "사용자가 붙인 파일이 없습니다. 필요하면 파일을 붙여 달라고 하세요."];
       if (outputs.length) parts.push(`이 대화에서 만든 파일 (도구에는 이 전체 경로를 그대로 넣으세요):\n${outputs.map((f) => `- ${f}`).join("\n")}`);
       if (revisesAttachment) {

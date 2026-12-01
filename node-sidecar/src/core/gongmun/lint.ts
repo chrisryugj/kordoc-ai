@@ -77,8 +77,10 @@ const groupDigits = (s: string) => s.replace(/(?<![\d,.])\d{4,}(?![\d,.])/g, (n)
 function correctedOf(f: { rule: string; match: string; suggest?: string }, after: string): string | undefined {
   const m = f.match;
   switch (f.rule) {
-    case 'DATE_NO_SPACE': return /^\d{2,4}\.\d{1,2}\.(\d{1,2}\.)?$/.test(m) ? m.replace(/\.(?=\d)/g, '. ') : undefined;
-    case 'DATE_ZERO_PAD': return m.replace(/\.\s*0(\d)/g, '. $1');
+    // 0 붙은 월·일도 같이 뺀다: "2026.11.05." 에 띄어쓰기·0 지적이 겹쳐 한 번 고쳐서는 05 가 남았다
+    case 'DATE_NO_SPACE': return /^\d{2,4}\.\d{1,2}\.(\d{1,2}\.)?$/.test(m) ? m.replace(/\.(?=\d)/g, '. ').replace(/\. 0(\d)/g, '. $1') : undefined;
+    // 띄어쓰기도 같이: 엔진이 0 지적만 낸 "2026.11.05." 를 0 만 빼면 "2026.11. 5." 로 어긋났다
+    case 'DATE_ZERO_PAD': return m.replace(/\.(?=\d)/g, '. ').replace(/\.\s*0(\d)/g, '. $1');
     // "2026. 11. 5일까지" 는 점만 붙이면 "5.일까지" 가 된다 → 고칠 값을 정하지 않는다 (사람이 "5.까지" 로)
     case 'DATE_NO_END_DOT': return /^\s*일/.test(after) ? undefined : `${m}.`;
     case 'DATE_2DIGIT_YR': return /^['’]\d{2}\./.test(m) ? m.replace(/^['’](\d{2})/, '20$1') : undefined;
@@ -132,6 +134,16 @@ function locate(lines: string[], line: number | undefined, match: string, column
   return undefined;
 }
 
+/** 「」·『』·따옴표 안(인용한 제목·진술)인가: 같은 줄에서 앞에 연 따옴표가 아직 닫히지 않았다 */
+export function inQuote(text: string, at: number): boolean {
+  const before = text.slice(text.lastIndexOf('\n', at - 1) + 1, at);
+  const open = (o: string, c: string) => before.lastIndexOf(o) > before.lastIndexOf(c);
+  return open('「', '」') || open('『', '』') || open('“', '”') || (before.match(/"/g)?.length ?? 0) % 2 === 1;
+}
+
+/** 어느 쪽이 맞는지 앱이 모르는 지적: 숫자 금액과 한글 금액, 날짜와 요일. 한쪽으로 고치면 맞는 값을 틀리게 바꿀 수 있다 */
+const FACT_RULES = /^(MONEY_HANGUL_MISMATCH|WEEKDAY_MISMATCH)$/;
+
 /** 화면용 발췌 — 마크다운 표지(\~ ** | #)를 걷어 낸다 */
 export function plainText(s: string): string {
   return s.replace(/\\([\\`*_{}[\]()#+\-.!~$>|])/g, '$1').replace(/\*\*|__/g, '').replace(/^\s*(#{1,6}|[-*]|\|)\s+/, '').replace(/\s*\|\s*/g, ' · ').replace(/\s+/g, ' ').trim();
@@ -182,8 +194,13 @@ function toFinding(f: GongmunLintFinding | (Omit<GongmunLintFinding, 'severity'>
   }
   const weekday = f.rule === 'WEEKDAY_MISMATCH' && fix ? /(\d{1,2})\.\s*(\d{1,2})\.?\s*\(([일월화수목금토])\)\s*$/.exec(fix.to) : null;
   const message = weekday ? `${weekday[1]}월 ${weekday[2]}일은 ${weekday[3]}요일입니다.` : MESSAGES[f.rule] ?? cleanMessage(f.message);
+  // 인용한 글(「」 안)과 사실 판단 지적은 한 번에 고치기에서 뺀다: 인용한 계획 이름·진술의 날짜·시각까지 바꿨고,
+  // "금1,000,000원(금일십만원)" 은 한글 쪽이 맞아도 숫자 쪽으로 맞췄다. 고칠 값은 예시로만 보인다
+  const quoted = pos ? inQuote(lines![pos.row], pos.at) : false;
+  const held = fix && (quoted || FACT_RULES.test(f.rule)) ? fix.to : undefined;
+  if (held) fix = undefined;
   // 정해진 값이 없을 때만 예시를 보인다 ("예) …" → "예: …")
-  const suggestion = fix ? undefined : f.rule === 'RANGE_DASH' ? `${f.match.replace(/\s*[-–―~～]\s*/, '∼')}` : f.suggest ? cleanMessage(f.suggest).replace(/^예\)\s*/, '예: ') : undefined;
+  const suggestion = held ? (quoted ? `인용한 글이면 그대로 두세요. 고친다면: ${held}` : `${held} (어느 쪽이 맞는지 확인한 뒤 고치세요)`) : fix ? undefined : f.rule === 'RANGE_DASH' ? `${f.match.replace(/\s*[-–―~～]\s*/, '∼')}` : f.suggest ? cleanMessage(f.suggest).replace(/^예\)\s*/, '예: ') : undefined;
   return {
     rule: f.rule,
     severity: f.severity,
@@ -195,6 +212,13 @@ function toFinding(f: GongmunLintFinding | (Omit<GongmunLintFinding, 'severity'>
     ...(suggestion ? { suggestion } : {}),
     ...(fix ? { fix } : {}),
   };
+}
+
+/** "24시간 콜센터" 의 24시는 기간이다: 시각 표기 지적(TIME_24H)에서 뺀다 */
+function isDuration(f: { rule: string; match: string; line?: number; column?: number }, lines: string[]): boolean {
+  if (f.rule !== 'TIME_24H') return false;
+  const pos = locate(lines, f.line, f.match, f.column);
+  return !!pos && /^간/.test(lines[pos.row].slice(pos.at + f.match.length));
 }
 
 const ORDER = { error: 0, warning: 1, info: 2 } as const;
@@ -213,7 +237,7 @@ export function replaceWords(text: string, from: string, to: string): { text: st
     if (j < 0) break;
     const before = text[j - 1];
     const after = text[j + from.length];
-    if ((isWord(before) && isWord(from[0])) || (isWord(after) && isWord(from.at(-1)))) {
+    if ((isWord(before) && isWord(from[0])) || (isWord(after) && isWord(from.at(-1))) || inQuote(text, j)) {
       out += text.slice(i, j + 1);
       i = j + 1;
       continue;
@@ -232,6 +256,11 @@ export function dropSpreadingFixes(findings: LintFinding[], text: string): void 
   const flagged = new Map<string, number>();
   for (const f of findings) if (f.fix) flagged.set(key(f.fix), (flagged.get(key(f.fix)) ?? 0) + 1);
   for (const f of findings) if (f.fix && replaceWords(text, f.fix.from, f.fix.to).count > flagged.get(key(f.fix))!) delete f.fix;
+  // 한 날짜에 띄어쓰기·0 지적이 겹치면 띄어쓰기 고칠 값이 0 빼기까지 한다: 0 빼기를 먼저 바꾸면 "2026.11. 5." 로 어긋난 채 남았다
+  for (const f of findings) {
+    const part = f.excerpt;
+    if (f.rule === 'DATE_ZERO_PAD' && f.fix && part && findings.some((g) => g.rule === 'DATE_NO_SPACE' && g.fix && g.line === f.line && g.fix.from.includes(part))) delete f.fix;
+  }
 }
 
 /** 고른 지적을 문서 글에 바꿔 넣고 서식 그대로 사본으로 (kordoc patchHwpx 는 parse 결과 마크다운을 고친 것을 받는다) */
@@ -263,7 +292,7 @@ export async function lintFix(p: { path: string; fixes: Array<{ from: string; to
 /** 글 검사 — document: 완성 원고 규칙("끝."·붙임) 포함, parsed: 문서를 파싱한 글(원고 전용 규칙 제외) */
 export function lintText(text: string, opts: { document?: boolean; parsed?: boolean } = {}): LintFinding[] {
   const lines = text.split('\n');
-  const findings = lintGongmunText(text, { document: opts.document ?? true, parsed: opts.parsed }).map((f) => toFinding(f, lines));
+  const findings = lintGongmunText(text, { document: opts.document ?? true, parsed: opts.parsed }).filter((f) => !isDuration(f, lines)).map((f) => toFinding(f, lines));
   dropSpreadingFixes(findings, text);
   return findings;
 }
@@ -310,7 +339,7 @@ export async function lintWithText(
     const j = parseCliJson<CliLint>(res, '표기법 검사를 하지 못했습니다.');
     const lines = md.split('\n');
     findings = [
-      ...j.findings.map((f) => toFinding(f, lines)),
+      ...j.findings.filter((f) => !isDuration(f, lines)).map((f) => toFinding(f, lines)),
       ...(j.numbers?.review ?? []).map((r): LintFinding => ({
         rule: 'NUMBER_CHECK',
         severity: 'info',

@@ -118,7 +118,7 @@ export function BatchScreen({ active }: { active: boolean }) {
   useEffect(() => registerDrop("batch", (p) => {
     if (busyRef.current) { toast("작업 중에는 파일을 넣을 수 없습니다. 끝나거나 멈춘 뒤 넣으세요.", "info"); return; }
     // 파일 목록을 쓰지 않는 일(명부로 여러 장 만들기)에서는 받지 않는다: 받으면 보이지 않는 목록에 쌓이고 결과만 지워진다
-    if (TASKS.find((t) => t.id === lateRef.current.task)?.min === 0) { toast("이 일은 명부와 양식을 아래 칸에서 고릅니다. 놓은 파일은 넣지 않았습니다.", "info"); return; }
+    if (TASKS.find((t) => t.id === lateRef.current.task)?.min === 0) { toast(lateRef.current.task === "watch" ? "폴더 지켜보기는 아래 고르기로 지켜볼 폴더를 정합니다. 놓은 파일은 넣지 않았습니다." : "이 일은 명부와 양식을 아래 칸에서 고릅니다. 놓은 파일은 넣지 않았습니다.", "info"); return; }
     void add(p);
   }), [registerDrop, add, toast]);
   // 늦게 온 파일을 넣으면 다시 만들기 묻는 곳이 보이게 (결과 아래쪽에서 눌러도)
@@ -333,7 +333,7 @@ export function BatchScreen({ active }: { active: boolean }) {
                     <p className="kd-small kd-muted mt-0.5">{def.desc}{def.accepts ? ` (${def.accepts.map((a) => (a === "image" ? "그림" : a.toUpperCase())).join("·")} 파일만)` : ""}</p>
                   </div>
                   {plan && <p className="kd-batch-plan" role="status"><ArrowRight size={16} aria-hidden="true" />{plan}</p>}
-                  <div onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && (e.target as HTMLElement).dataset.runOnEnter !== undefined && !blocked) void start(); }}>
+                  <div onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && (e.target as HTMLElement).dataset.runOnEnter !== undefined && !blocked && !run.busy) void start(); }}>
                     <TaskOptions task={task} opts={opts} set={(p) => setOpts((o) => ({ ...o, ...p }))} formats={usable.map((f) => f.format)}
                       onPdfWork={usable.length ? () => startPdf({ paths: usable.map((f) => f.path) }) : undefined} />
                   </div>
@@ -354,8 +354,10 @@ export function BatchScreen({ active }: { active: boolean }) {
                         <p id="task-block" className="kd-small kd-muted">{blockReason}</p>
                         {needAi && <Button size="sm" variant="secondary" onClick={() => openSettings("set-ai")}><Sparkles size={13} /> AI 켜기</Button>}
                       </>
-                    ) : (done > 0 || failed > 0) && !run.result ? (
+                    ) : (done > 0 || failed > 0) && (!run.result || run.error) ? (
                       <p className="kd-small kd-num">완료 {num(done)} · 실패 {num(failed)}</p>
+                    ) : run.result && run.error ? (
+                      <p className="kd-small kd-muted">{run.error === "멈췄습니다" ? "이번에는 멈췄습니다." : "이번에는 끝내지 못했습니다."} 위 결과는 앞서 한 것입니다.</p>
                     ) : run.result ? (
                       <p className="kd-small kd-muted">완료. 결과는 위에 있습니다.</p>
                     ) : (

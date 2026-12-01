@@ -14,11 +14,27 @@ vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof imp
 let env: ReturnType<typeof setupEnv>;
 beforeAll(() => { env = setupEnv(); });
 
+describe('한 번에 고치기에서 뺄 것', () => {
+  it('「」 인용 안은 고칠 값을 싣지 않고 바꾸지도 않는다, 금액 한글 불일치·24시간·날짜 겹침', () => {
+    const q = lintText('관련: 「광진구 정보화 기본계획(2026.1.5.)」\n진술 요지: 「오후 6시에 전화했으나 받지 않음」');
+    expect(q.filter((f) => f.fix)).toEqual([]);
+    expect(q.some((f) => f.suggestion?.startsWith('인용한 글이면 그대로 두세요'))).toBe(true);
+    expect(replaceWords('「2026.1.5.」 그리고 2026.1.5.', '2026.1.5.', '2026. 1. 5.')).toEqual({ text: '「2026.1.5.」 그리고 2026. 1. 5.', count: 1 });
+    const money = lintText('금1,000,000원(금일십만원)').find((f) => f.rule === 'MONEY_HANGUL_MISMATCH');
+    if (money) expect(money.fix).toBeUndefined();
+    expect(lintText('24시간 콜센터 운영').some((f) => f.rule === 'TIME_24H')).toBe(false);
+    const date = lintText('2026.11.05. 회의').filter((f) => f.fix);
+    expect(date.map((f) => f.fix!.to)).toContain('2026. 11. 5.');
+  });
+});
+
 describe('날짜와 요일 (엔진)', () => {
-  it('년·월·일 꼴의 틀린 요일 — 맞는 요일과 공문서 날짜 꼴로 고칠 거리', () => {
+  it('년·월·일 꼴의 틀린 요일 — 맞는 요일과 공문서 날짜 꼴은 예시로만 (날짜·요일 가운데 어느 쪽이 틀렸는지 모른다)', () => {
     const f = weekdayFindings('설명회: 2026년 11월 2일(수) 14:00');
     expect(f).toHaveLength(1);
-    expect(f[0]).toMatchObject({ severity: 'error', category: '날짜와 요일', fix: { from: '2026년 11월 2일(수)', to: '2026. 11. 2.(월)' } });
+    expect(f[0]).toMatchObject({ severity: 'error', category: '날짜와 요일' });
+    expect(f[0].fix).toBeUndefined();
+    expect(f[0].suggestion).toContain('2026. 11. 2.(월)');
     expect(f[0].message).toContain('11월 2일은 월요일입니다');
   });
 
@@ -228,9 +244,10 @@ describe('precheck·find_pages', () => {
     expect(json).not.toContain('010-2345-6789'); // 개인정보는 가린 모양으로만
     expect(json).not.toContain('031-●●●'); // 남길 것은 짚지 않는다
     expect(json).not.toMatch(/"rule":"[A-Z_]+","severity":"[a-z]+","message"/); // 갈래 없이 코드만 있는 지적 없음
-    expect(r.fixable).toBeGreaterThanOrEqual(5);
-    // 표 합계·짐작한 연도의 요일은 고칠 값을 싣지 않는다 (사람이 확인할 것)
+    expect(r.fixable).toBeGreaterThanOrEqual(3);
+    // 표 합계·날짜와 요일은 고칠 값을 싣지 않는다 (어느 쪽이 맞는지 사람이 확인할 것)
     expect(r.items.find((f: { category: string }) => f.category === '표 합계').fix).toBeUndefined();
+    expect(r.items.filter((f: { category: string }) => f.category === '날짜와 요일').every((f: { fix?: unknown }) => !f.fix)).toBe(true);
     expect(r.checked).toEqual(expect.arrayContaining(['표기법', '날짜와 요일', '표 합계', '빈칸 안내 글자', '개인정보']));
 
     // 고칠 수 있는 것 모두 고치기 → 고친 사본을 다시 점검하면 고칠 것 0
@@ -238,7 +255,8 @@ describe('precheck·find_pages', () => {
     const fixed = await call('lint_fix', { path, fixes });
     expect(fixed.output_path).toMatch(/_수정\.hwpx$/);
     const again = await call('precheck', { path: fixed.output_path, keep: ['031-123-4567', '홍길동'] });
-    expect(again.counts.error).toBe(0);
+    // 남는 오류는 사람이 정할 날짜와 요일뿐
+    expect(again.items.filter((f: { severity: string }) => f.severity === 'error').every((f: { category: string }) => f.category === '날짜와 요일')).toBe(true);
     // 표 합계는 자동으로 고치지 않아 살필 것으로 남는다
     expect(again.items.find((f: { category: string }) => f.category === '표 합계')?.severity).toBe('warning');
 
@@ -251,13 +269,13 @@ describe('공문 서식(틀 표) 문서 고치기', () => {
   // 실측: 홈 "이어서 결재 전 점검" 에서 Gemma 가 만든 회신 기안문을 fix_notation 하자 엔진이
   // "편집 마크다운이 기본(보이는 대로) 출력에서 나왔습니다 … 틀 표" 로 거부했다. 패치용 글은 keep 출력이어야 한다
   it('generate_hwpx(official) 로 만든 문서도 점검 → lint_fix 가 서식 그대로 고친다', async () => {
-    const made = await call('generate_hwpx', { markdown: '# 도민체육대회 참가 회신\n\n1. 귀 기관의 협조 요청에 따라 아래와 같이 회신합니다.\n  가. 일시: 2026년 11월 2일(수) 14:00\n  나. 참가 인원: 20명  끝.', preset: 'official' });
+    const made = await call('generate_hwpx', { markdown: '# 도민체육대회 참가 회신\n\n1. 귀 기관의 협조 요청에 따라 아래와 같이 회신합니다.\n  가. 일시: 2026.11.2.(월) 14:00\n  나. 참가 인원: 20명  끝.', preset: 'official' });
     const r = await call('precheck', { path: made.output_path });
     const fixes = r.items.filter((f: { fix?: unknown }) => f.fix).map((f: { fix: { from: string; to: string } }) => f.fix);
     expect(fixes.length).toBeGreaterThan(0);
     const fixed = await call('lint_fix', { path: made.output_path, fixes });
     expect(fixed.replaced).toBeGreaterThan(0);
     const again = await call('precheck', { path: fixed.output_path });
-    expect(again.items.some((f: { category: string }) => f.category === '날짜와 요일')).toBe(false);
+    expect(again.items.some((f: { category: string }) => f.category === '날짜 표기')).toBe(false);
   }, 60000);
 });

@@ -224,7 +224,8 @@ button.kd-finding:hover { border-color: var(--color-border-hover); }
 .kd-filetable { display: flex; flex-direction: column; }
 .kd-filerow { display: flex; align-items: center; gap: 10px; padding: 8px 2px; border-bottom: 1px solid var(--color-border-subtle); }
 /* 이 일에 안 쓰는 파일: 이름만 흐리게, 까닭("이 일에는 쓰지 않는 형식")은 읽히게 흐림색 그대로 */
-.kd-filerow[data-off="true"] .kd-row-title, .kd-filerow[data-off="true"] .kd-format { color: var(--color-text-disabled); }
+/* 빼 둔 파일 이름도 읽을 글이다: 끈 단추 색(어두운 화면 대비 2.6:1)이 아니라 흐린 글자 색으로 */
+.kd-filerow[data-off="true"] .kd-row-title, .kd-filerow[data-off="true"] .kd-format { color: var(--color-text-muted); }
 /* 결과 메모가 길어도 파일 이름 칸을 밀어내지 않게 (넘치면 말줄임, 전체는 마우스를 올려서) */
 .kd-filerow > .kd-status { flex: 0 1 auto; min-width: 0; max-width: 38%; }
 .kd-status-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

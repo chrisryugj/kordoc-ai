@@ -623,7 +623,7 @@ describe('write_file·read_file_b64', () => {
     const p = join(env.work, '내보내기.hwpx');
     const data = readFileSync(sample('1-받은공문_도민체육대회 참가 협조 요청.hwpx'));
     await call('write_file', { path: p, data_b64: data.toString('base64') });
-    await expect(call('write_file', { path: p, data_b64: data.toString('base64') })).rejects.toThrow(/덮어쓰기/);
+    await expect(call('write_file', { path: p, data_b64: data.toString('base64') })).rejects.toThrow(/같은 이름의 파일이 있어/);
     await call('write_file', { path: p, data_b64: data.toString('base64'), overwrite: true });
     const r = await call('read_file_b64', { path: p });
     expect(r).toMatchObject({ name: '내보내기.hwpx', size: data.length });

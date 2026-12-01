@@ -378,6 +378,19 @@ describe('서식함', () => {
     await expect(call('template_remove', { id: 'builtin:gian' })).rejects.toThrow(/내장 서식/);
   });
 
+  it('HWP 서식은 HWPX 사본으로 넣어 누름틀 칸 채우기를 그대로 쓴다', async () => {
+    const { BUILTIN_TEMPLATES, readBuiltinTemplate } = await import('kordoc');
+    const { rhwpConvert } = await import('../src/core/render/rhwp.js');
+    const hwp = join(env.work, '기안 서식.hwp');
+    writeFileSync(hwp, await rhwpConvert(new Uint8Array(readBuiltinTemplate(BUILTIN_TEMPLATES[0]) as ArrayBuffer), 'hwp'));
+    const added = await call('template_add', { path: hwp, name: '기안 서식' });
+    expect(added.path).toMatch(/\.hwpx$/);
+    expect(added.format).toBe('hwpx');
+    expect(added.analysis.strategy).toBe('fill_fields');
+    expect(added.field_count).toBeGreaterThan(10);
+    expect(await call('template_remove', { id: added.id })).toBe(true);
+  }, 60_000);
+
   it('시작 서식 — 내 기관 정보로 머리·끝', async () => {
     const r = await call('template_starter', { preset: 'official' });
     const back = await parse(readFileSync(r.output_path));

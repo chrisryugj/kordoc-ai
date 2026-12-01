@@ -12,7 +12,7 @@ export function registerEditor(router: RpcRouter): void {
   const reg = registrar(router);
   reg('editor_open', (p) => editorOpen(reqPath(p.path), bool(p.recover)));
   reg('editor_write', (p) => editorWrite({
-    path: reqPath(p.path), data_b64: String(p.data_b64 ?? ''), token: str(p.token), overwrite: bool(p.overwrite), backup: bool(p.backup),
+    path: reqPath(p.path), data_b64: String(p.data_b64 ?? ''), token: str(p.token), overwrite: bool(p.overwrite), backup: bool(p.backup), force: bool(p.force),
   }));
   reg('recovery_write', (p) => recoveryWrite({ path: reqPath(p.path), data_b64: String(p.data_b64 ?? ''), title: str(p.title), working: bool(p.working) }));
   reg('recovery_list', (p) => recoveryList(str(p.path)));

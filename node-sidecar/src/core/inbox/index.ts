@@ -48,7 +48,8 @@ async function locked<T>(fn: () => Promise<T>): Promise<T> {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
       const since = await stat(lock).then((st) => Date.now() - st.mtimeMs, () => 0);
       if (since > 10_000) { await unlink(lock).catch(() => undefined); continue; }
-      if (i >= 100) throw new Error('받은 공문 목록을 다른 곳(AI 연결)에서 고치는 중입니다. 잠시 뒤 다시 시도하세요.');
+      // 죽은 엔진의 잠금(10초 뒤 치움)보다 오래 기다린다: 5초에 그만두면 MCP 엔진이 꺼진 뒤 10초 동안 받은 공문을 못 고쳤다
+      if (i >= 240) throw new Error('받은 공문 목록을 다른 곳(AI 연결)에서 고치는 중입니다. 잠시 뒤 다시 시도하세요.');
       await new Promise((r) => setTimeout(r, 50));
     }
   }
@@ -160,7 +161,10 @@ export async function inboxAdd(paths: string[], signal?: AbortSignal): Promise<{
       items.push(await mutate(async () => {
         const list = await load();
         const id = inboxId(path);
-        const prev = list.find((x) => x.id === id);
+        const found = list.find((x) => x.id === id);
+        // 같은 이름으로 새 공문을 받아 덮어쓴 파일(Downloads\공문.hwpx)은 다른 공문이다: 문서번호(없으면 제목)가 같을 때만
+        // 사람이 정한 끝냄·메모·기한을 이어받는다. 이어받으면 새 공문의 기한이 끝냄 목록에 숨었다
+        const prev = found && (found.doc_number && ex.doc_number ? found.doc_number === ex.doc_number : (found.title ?? '') === (ex.title ?? '')) ? found : undefined;
         const next = withDue({
           id, path, name: basename(path).normalize('NFC'), added_at: prev?.added_at ?? new Date().toISOString(),
           ...ex,
@@ -168,7 +172,7 @@ export async function inboxAdd(paths: string[], signal?: AbortSignal): Promise<{
           ...(prev?.note ? { note: prev.note } : {}),
           ...(prev?.manual_due !== undefined ? { manual_due: prev.manual_due } : {}),
         });
-        await save(prev ? list.map((x) => (x.id === id ? next : x)) : [...list, next]);
+        await save(found ? list.map((x) => (x.id === id ? next : x)) : [...list, next]);
         return view(next);
       }));
     } catch (err) {

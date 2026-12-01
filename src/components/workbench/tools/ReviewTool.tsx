@@ -274,7 +274,7 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
 
           {canFix && (
             <div className="kd-inset flex flex-col gap-2 p-3">
-              <p className="kd-small text-pretty kd-num">바르게 고칠 값이 정해진 곳 {fixes.length}곳</p>
+              <p className="kd-small text-pretty kd-num">바르게 고칠 값이 정해진 곳 {fixes.reduce((n, f) => n + f.count, 0)}곳</p>
               {fix.busy ? <Working label="고치는 중" /> : (
                 <div><Button variant="secondary" onClick={runFix} data-tip="서식 그대로 고친 사본을 만들고 그 사본을 다시 점검합니다. 원본은 그대로 둡니다."><Wand2 size={14} /> 고칠 수 있는 것 모두 고치기</Button></div>
               )}
