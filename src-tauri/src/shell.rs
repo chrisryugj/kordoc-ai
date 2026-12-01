@@ -496,7 +496,8 @@ const GATHER_MAX_MANY: Duration = Duration::from_secs(300);
 /// 파일을 묶어야 뜻이 있는 동작 — 파일 하나만 먼저 와도 짝을 기다린다
 fn batchy(action: &str) -> bool {
     // 영수증: 10장을 골라도 보안 프로그램이 실행 간격을 0.4초 넘게 벌리면 첫 장만 카드·지출조서 하나로 갈렸다
-    matches!(action, "join" | "xlsxmerge" | "pdfmerge" | "hwpmerge" | "compare" | "receipt")
+    // 그림 합치기·여러 파일 열기·수합·그림 크기도 고른 파일 전부가 한 일이다: 사진 10장이 "사진1_합본"(1쪽)과 나머지로 갈렸다
+    matches!(action, "join" | "xlsxmerge" | "pdfmerge" | "hwpmerge" | "compare" | "receipt" | "imgpdf" | "imghwpx" | "imgresize" | "collect" | "tools")
 }
 
 /// 묶음을 더 기다릴 시간 (None 이면 지금 넘긴다): 마지막 도착 뒤 조용한 시간, 첫 도착 뒤 최대 시간까지.
@@ -1680,7 +1681,7 @@ mod tests {
     #[test]
     fn pairing_actions_wait_for_their_partner() {
         // 합치기·비교는 파일 하나만 먼저 와도 넉넉히 기다린다 (꺼진 앱에서 두 파일을 고르면 하나씩 따로 온다)
-        for a in ["join", "xlsxmerge", "compare", "pdfmerge", "hwpmerge", "receipt"] {
+        for a in ["join", "xlsxmerge", "compare", "pdfmerge", "hwpmerge", "receipt", "imgpdf", "imghwpx", "imgresize", "collect", "tools"] {
             assert!(batchy(a), "{a}");
             assert!(is_action(a), "{a}");
         }

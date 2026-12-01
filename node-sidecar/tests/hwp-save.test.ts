@@ -8,7 +8,7 @@ import * as CFB from 'cfb';
 import init, { HwpDocument } from '@rhwp/core';
 import { TAG, ctrlId, inlineControls, readHwp5, readRecords, writeHwp5, writeRecord, type Hwp5 } from '../src/core/hwp-save/hwp5.js';
 import { fillTabWidths, hasZeroWidthTabs, restoreFieldKinds, restoreSectionTails, tailStart } from '../src/core/hwp-save/fixups.js';
-import { EDITOR_REOPEN_NEEDED, editorOpen, editorWrite, fixHwp, nameByBytes } from '../src/core/hwp-save/index.js';
+import { CHANGED_OUTSIDE, EDITOR_REOPEN_NEEDED, editorOpen, editorWrite, fixHwp, nameByBytes } from '../src/core/hwp-save/index.js';
 import { BACKUP_FAILED } from '../src/core/files/backup.js';
 
 const require = createRequire(import.meta.url);
@@ -211,6 +211,25 @@ describe('editor_open·editor_write (실제 엔진)', () => {
     expect(readFileSync(`${path}.bak`)).toEqual(Buffer.from(blankHwp('원래')));
   });
 
+  it('편집기로 연 뒤 한글에서 고쳐 저장한 파일은 묻지 않고 덮지 않는다 (force 면 덮고 그 판은 백업), 앱이 쓴 판 뒤로는 그대로', async () => {
+    const path = join(dir, '바깥.hwp');
+    writeFileSync(path, blankHwp('원래'));
+    const o = await editorOpen(path);
+    // 앱이 먼저 한 번 저장 → 다음 저장도 그대로 된다
+    await editorWrite({ path, data_b64: Buffer.from(blankHwp('앱 1')).toString('base64'), token: o.token, overwrite: true });
+    await editorWrite({ path, data_b64: Buffer.from(blankHwp('앱 2')).toString('base64'), token: o.token, overwrite: true });
+    // 한글에서 고쳐 저장
+    writeFileSync(path, blankHwp('한글에서 고친 판'));
+    utimesSync(path, new Date(), new Date(Date.now() + 5000));
+    const data_b64 = Buffer.from(blankHwp('앱 3')).toString('base64');
+    await expect(editorWrite({ path, data_b64, token: o.token, overwrite: true })).rejects.toThrow(CHANGED_OUTSIDE);
+    expect(readFileSync(path)).toEqual(Buffer.from(blankHwp('한글에서 고친 판')));
+    const w = await editorWrite({ path, data_b64, token: o.token, overwrite: true, force: true });
+    expect(readFileSync(w.backup_path!)).toEqual(Buffer.from(blankHwp('한글에서 고친 판')));
+    // 다른 이름으로 저장은 견주지 않는다
+    await editorWrite({ path: join(dir, '바깥_수정.hwp'), data_b64, token: o.token, overwrite: true });
+  });
+
   const b64 = (s: string) => Buffer.from(s).toString('base64');
 
   it('엔진이 다시 켜져 열 때 받은 표가 없어도 HWPX 를 원본 자리에 저장하면 원본을 .bak 으로 남긴다', async () => {
@@ -262,7 +281,7 @@ describe('editor_open·editor_write (실제 엔진)', () => {
     const o = await editorOpen(path);
     for (let i = 0; i < 2; i++) {
       // overwrite 없이 있는 파일에 쓰면 쓰기 단계에서 거절된다 (바꿔 넣기가 막힌 것과 같은 자리)
-      await expect(editorWrite({ path, data_b64: b64('PK고친 것'), token: o.token })).rejects.toThrow(/이미 있습니다/);
+      await expect(editorWrite({ path, data_b64: b64('PK고친 것'), token: o.token })).rejects.toThrow(/같은 이름의 파일이 있어/);
       expect(readdirSync(sub)).toEqual(['실패.hwpx']);
       await new Promise((r) => setTimeout(r, 1050)); // 날짜 백업 이름(초 단위)이 바뀌게
     }
@@ -277,7 +296,8 @@ describe('editor_open·editor_write (실제 엔진)', () => {
     const o = await editorOpen(path);
     writeFileSync(`${path}.bak`, 'PK처음 원본');
     writeFileSync(path, 'PK한글에서 고친 판');
-    const w = await editorWrite({ path, data_b64: b64('PK편집기'), token: o.token, overwrite: true });
+    // 연 뒤 바깥에서 고쳤다: 사용자가 덮어쓰기를 골랐을 때(force)
+    const w = await editorWrite({ path, data_b64: b64('PK편집기'), token: o.token, overwrite: true, force: true });
     expect(Buffer.byteLength(basename(w.backup_path!))).toBeLessThanOrEqual(255);
     expect(basename(w.backup_path!)).toMatch(/^a+….*\.\d{8}-\d{6}\.bak$/);
     expect(readFileSync(w.backup_path!, 'utf-8')).toBe('PK한글에서 고친 판');

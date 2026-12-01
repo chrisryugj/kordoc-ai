@@ -37,7 +37,14 @@ export function BatchResults({ outcome, onAddLate, onReceiptEdited }: { outcome:
   }
   if (outcome.kind === "files") {
     // 실패가 섞이면 초록 완료로 보이지 않게 (모두 실패해 저장 폴더가 없을 때도)
-    return outcome.dir ? <SavedFile path={outcome.dir} folder label={outcome.message} /> : <Note tone={outcome.warn ? "warn" : "ok"}>{outcome.message}</Note>;
+    if (!outcome.dir) return <Note tone={outcome.warn ? "warn" : "ok"}>{outcome.message}</Note>;
+    if (!outcome.warn) return <SavedFile path={outcome.dir} folder label={outcome.message} />;
+    return (
+      <div className="flex flex-col gap-3">
+        <Note tone="warn">{outcome.message}</Note>
+        <SavedFile path={outcome.dir} folder label="만든 파일을 저장한 폴더" />
+      </div>
+    );
   }
   if (outcome.kind === "single") {
     if (!outcome.notes?.length) return <SavedFile path={outcome.path} folder={outcome.folder} label={outcome.message} />;

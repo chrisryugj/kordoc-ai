@@ -61,7 +61,7 @@ export async function writeFileB64(p: { path: string; data_b64: string; overwrit
     await atomicWriteFile(p.path, data, !!p.overwrite);
   } catch (err) {
     if (!p.overwrite && (err as NodeJS.ErrnoException).code === 'EEXIST') {
-      throw new Error('같은 이름의 파일이 이미 있습니다. 덮어쓰려면 덮어쓰기를 고르세요.');
+      throw new Error('같은 이름의 파일이 있어 저장하지 않았습니다. 다른 이름을 넣거나, 저장 창에서 그 파일을 골라 덮어쓰세요.');
     }
     throw err;
   }

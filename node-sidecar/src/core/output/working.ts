@@ -4,10 +4,11 @@
  * 14일 지난 파일은 이 프로세스에서 처음 쓸 때 한 번 지운다.
  */
 
-import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { dataDir } from '../../infra/config.js';
-import { safeFileName, uniquePath } from './index.js';
+import { hasRecovery } from '../recovery/index.js';
+import { safeFileName } from './index.js';
 
 const KEEP_MS = 14 * 24 * 60 * 60 * 1000;
 let swept = false;
@@ -36,5 +37,9 @@ export function workingPath(name: string): { path: string; dir: string } {
   const ext = extname(name).toLowerCase().replace(/[^.a-z0-9]/g, '') || '.hwpx';
   const stem = safeFileName(extname(name) ? name.slice(0, -extname(name).length) : name, '새 문서');
   const dir = workingDir();
-  return { path: uniquePath(join(dir, `${stem}${ext}`)), dir };
+  // 복구 사본이 남은 이름도 쓴 것으로 본다: 14일 지나 작업 사본만 치워진 옛 초안 이름을 새 초안이 받으면,
+  // 열 때 옛 초안의 복구 사본을 "고친 내용으로 열기"로 내밀었고 새 초안의 자동 사본이 그것을 덮었다
+  let path = join(dir, `${stem}${ext}`);
+  for (let n = 2; existsSync(path) || hasRecovery(path); n++) path = join(dir, `${stem} (${n})${ext}`);
+  return { path, dir };
 }

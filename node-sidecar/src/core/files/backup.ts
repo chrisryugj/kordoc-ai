@@ -24,7 +24,7 @@ const marks = serial();
 async function readWritten(): Promise<Record<string, WrittenMark>> {
   try { return JSON.parse(await readFile(writtenFile(), 'utf-8')) as Record<string, WrittenMark>; } catch { return {}; }
 }
-async function sameAsLastWritten(path: string): Promise<boolean> {
+export async function sameAsLastWritten(path: string): Promise<boolean> {
   const mark = (await readWritten())[resolve(path)];
   if (!mark?.sha256) return false; // 이전 버전의 기록은 다음 저장에서 한 번 백업한다
   const st = await stat(path);

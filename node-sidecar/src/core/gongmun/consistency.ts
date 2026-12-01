@@ -49,7 +49,8 @@ export function weekdayFindings(text: string): LintFinding[] {
         rule: 'WEEKDAY_MISMATCH', severity: 'error', category: '날짜와 요일',
         message: `${mo}월 ${d}일은 ${real}요일입니다. 공문서 날짜는 숫자와 온점으로 적습니다.`,
         line: i + 1, excerpt: m[0], context: contextOf(line, m.index!, m.index! + m[0].length),
-        fix: { from: m[0], to: `${y}. ${mo}. ${d}.(${real})` },
+        // 날짜와 요일 가운데 어느 쪽이 틀렸는지 모른다: 한 번에 고치기에 넣지 않고 예시로만
+        suggestion: `${y}. ${mo}. ${d}.(${real}) (날짜가 맞으면 요일을, 요일이 맞으면 날짜를 고치세요)`,
       });
     }
     if (!year) return;

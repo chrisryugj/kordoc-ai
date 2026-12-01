@@ -97,7 +97,8 @@ export function checkArgs(tool: AgentToolDef, args: unknown): string | undefined
 
 /** 사용자가 개인정보를 가리라고 시킨 차례 — 모델이 ● 로 쓴 자리는 일부러 가린 것일 수 있어 도구 인자를 되돌리지 않는다.
  *  보낼 때 가린 모양과 모델이 가린 모양이 같아서, 되돌리면 "가렸습니다" 라는 답과 달리 문서에 원래 번호가 남았다 */
-const MASK_REQUEST = /(?:가려|가리|가림|감춰|감추|숨겨|숨기|마스킹|비식별|익명)/;
+// "가리키는"·"가리봉동" 은 가리라는 말이 아니다: 그 차례에 되돌리기를 꺼서 새 문서에 02-●●●-1234 가 남았다
+const MASK_REQUEST = /(?:가려|가리(?!키|봉)|가림|감춰|감추|숨겨|숨기|마스킹|비식별|익명)/;
 const PERSONAL = /(?:개인정보|주민|전화|휴대|연락처|번호|주소|이메일|메일|이름|성명|계좌|생년월일)/;
 export const asksToMaskText = (text: string) => MASK_REQUEST.test(text) && PERSONAL.test(text);
 /** 앞 요청을 이어 시키는 말 ("아래 표도 똑같이 해 줘") — 앞 요청이 가리기였으면 이 차례도 가리기다 */

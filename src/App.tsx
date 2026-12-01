@@ -148,7 +148,11 @@ function Shell() {
       // 점검은 AI 검토까지 이어서 돈다 → 요약과 같은 까닭으로 인터넷 AI 면 바로 시작하지 않는다
       openDocs(paths, { tool: "review" });
       toast(`${holdWhy} 점검 시작을 누르면 시작합니다.`, "info");
-    } else if (action === "precheck") openDocs(paths, { tool: "review", run: "precheck" });
+    } else if (action === "precheck") {
+      openDocs(paths, { tool: "review", run: "precheck" });
+      // 점검은 한 문서씩 돈다: 여럿을 고르면 하나만 점검되고 나머지는 열기만 해서 점검한 것처럼 보였다
+      if (paths.length > 1) toast(`결재 전 점검은 한 문서씩 합니다. 연 문서 ${paths.length}개 가운데 하나를 점검합니다. 나머지는 문서마다 점검 시작을 누르세요.`, "info");
+    }
     else if (action === "pdfwork") startPdf({ paths });
     // 그림 크기는 골라야 해서 창 없이 돌지 않고 여러 파일 화면의 크기 바꾸기에 올린다
     else if (action === "imgresize") startBatch({ paths, task: "imgresize" });
@@ -171,7 +175,10 @@ function Shell() {
     else if (action === "summarize" && outside) {
       openDocs(paths, { tool: "ai" });
       toast(`${holdWhy} 요약하기를 누르면 ${status ? "보냅니다" : "시작합니다"}.`, "info");
-    } else if (action === "summarize") openDocs(paths, { tool: "ai", run: "summarize" });
+    } else if (action === "summarize") {
+      openDocs(paths, { tool: "ai", run: "summarize" });
+      if (paths.length > 1) toast(`요약은 한 문서씩 합니다. 연 문서 ${paths.length}개 가운데 하나를 요약합니다. 나머지는 문서마다 요약하기를 누르세요.`, "info");
+    }
   }, [openDocs, startBatch, startPdf, startCreate, startCompare, quick, ai, toast]);
 
   const onLink = useCallback(async (p: DeepLinkPayload) => {

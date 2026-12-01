@@ -314,4 +314,11 @@ button.kd-row:hover { background: var(--color-bg-primary); }
     outline: 2px solid Highlight !important;
     outline-offset: 1px;
   }
+  /* 고른 항목은 배경·그림자로만 보였다: 고대비에서는 그 둘이 지워져 무엇을 골랐는지 안 보였다 */
+  .kd-nav-item[aria-current="page"],
+  .kd-seg button[aria-pressed="true"],
+  .kd-taskitem[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }

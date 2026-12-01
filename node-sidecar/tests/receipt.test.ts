@@ -415,6 +415,27 @@ describe('기관 서식 학습·채우기', () => {
     await call('receipt_template_clear');
   });
 
+  it('서식 E·F: 두 줄 머리(금액 → 공급가액·부가세·합계금액)는 아랫줄 칸으로, 세로로 합친 비고 칸이 있어도 더한 줄에 칸이 다 있다', async () => {
+    const { parse } = await import('kordoc');
+    const two = await makeTemplate('지출조서_마.hwpx', '# 지출조서\n\n<table><tr><th rowspan="2">연번</th><th rowspan="2">일자</th><th rowspan="2">거래처</th><th colspan="3">금액</th></tr><tr><th>공급가액</th><th>부가세</th><th>합계금액</th></tr><tr><td>합계</td><td></td><td></td><td></td><td></td><td></td></tr><tr><td>1</td><td></td><td></td><td></td><td></td><td></td></tr></table>\n');
+    const info = await call('receipt_template_learn', { path: two, save: true });
+    expect(info.columns.map((c: { header: string }) => c.header)).toEqual(['연번', '일자', '거래처', '공급가액', '부가세', '합계금액']);
+    const r = await call('receipt_report', { rows, output_dir: env.out });
+    const md = (await parse(readFileSync(r.output_path))).markdown;
+    // 합계는 합계금액(마지막) 칸에, 공급가액 칸은 비어 있다
+    expect(md).toMatch(/<tr><td>합계<\/td>(<td>[^<]*<\/td>){4}<td>132,800<\/td><\/tr>/);
+
+    const merged = await makeTemplate('지출조서_바.hwpx', '# 지출조서\n\n<table><tr><th>연번</th><th>일자</th><th>거래처</th><th>금액</th><th>비고</th></tr><tr><td>1</td><td></td><td></td><td></td><td rowspan="2">일괄</td></tr><tr><td>2</td><td></td><td></td><td></td></tr></table>\n');
+    await call('receipt_template_learn', { path: merged, save: true });
+    await call('receipt_template_set', { fields: ['seq', 'date', 'vendor', 'amount', 'note'] });
+    const m = await call('receipt_report', { rows: [...rows, { ...rows[0], note: '넷째' }], output_dir: env.out });
+    const t = (await parse(readFileSync(m.output_path))).markdown;
+    // 합친 칸이 덮은 빈 줄(일괄)도 채울 줄로 보고 연번이 1부터, 더한 줄엔 비고 칸이 있어 값이 들어간다
+    expect(t).toContain('<td>1</td><td>2026. 11. 1.</td>');
+    expect(t).toMatch(/<td>4<\/td>(<td>[^<]*<\/td>){3}<td>넷째<\/td><\/tr>/);
+    await call('receipt_template_clear');
+  });
+
   it('서식 D: 빈 줄이 없는 서식(다 채운 지난 지출조서) → 적혀 있던 줄을 지우고 채움, 줄이 남거나 겹치지 않음', async () => {
     const { parse } = await import('kordoc');
     const path = await makeTemplate('지출조서_라.hwpx', `# 지출조서\n\n| 번호 | 사용일자 | 사용처 | 사용내역 | 지출금액(원) | 비고 |\n| --- | --- | --- | --- | --- | --- |\n| 1 | 2026. 10. 1. | 옛가게가 | 지난달 다과 | 10,000 | 지난달 |\n| 2 | 2026. 10. 2. | 옛가게나 | 지난달 문구 | 20,000 |  |\n| 합계 |  |  |  | 30,000 |  |\n`);

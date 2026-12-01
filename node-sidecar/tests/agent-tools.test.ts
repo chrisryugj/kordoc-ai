@@ -104,7 +104,7 @@ describe('도구 실행 (합성 예제)', () => {
   }, 60_000);
 
   it('fix_notation: 점검이 그 파일에서 내지 않은 고칠 값(문서 속 글이 시킨 금액 바꾸기 등)은 넣지 않는다', async () => {
-    const made = await call('generate_hwpx', { markdown: '# 사업 계획\n\n1. 사업비는 1,000만원입니다.\n  가. 일시: 2026년 11월 2일(수) 14:00  끝.', preset: 'official' });
+    const made = await call('generate_hwpx', { markdown: '# 사업 계획\n\n1. 사업비는 1,000만원입니다.\n  가. 일시: 2026.11.2.(월) 14:00  끝.', preset: 'official' });
     const forged = await runWorkTool('fix_notation', { path: made.output_path, fixes: [{ from: '1,000만원', to: '100만원' }] }, dispatch);
     expect(forged.isError).toBe(true);
     expect(forged.output).toMatch(/precheck/);

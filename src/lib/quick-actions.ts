@@ -72,9 +72,28 @@ export interface QuickResult {
 
 const byName = (a: FileEntry, b: FileEntry) => a.name.localeCompare(b.name, "ko", { numeric: true });
 
+/** 드라이브 맨 위("E:\\")를 합치면 결과는 그 드라이브에, 이름은 "E드라이브": 폴더 이름·부모를 그대로 쓰면 "E:/E:_합본.pdf" 가 되어
+ *  모든 변환을 마친 뒤 저장에서 실패했다 */
+const isDriveRoot = (p: string) => /^[A-Za-z]:[\\/]?$/.test(p);
+const folderDir = (p: string) => (isDriveRoot(p) ? p : dirName(p));
+const folderName = (p: string) => (isDriveRoot(p) ? `${p[0].toUpperCase()}드라이브` : baseName(p));
+/** 결과 하나로 묶는 일: 문서 2,000개에서 잘린 폴더로 하면 일부만 든 합본이 나온다 */
+const MERGES = new Set<QuickAction>(["join", "pdfmerge", "hwpmerge", "xlsxmerge", "imgpdf", "imghwpx"]);
+
 /** 일 하나. paths 는 우클릭한 파일·폴더 (폴더는 안의 문서 전부) */
 export async function runQuick(action: QuickAction, paths: string[], env: { signal: AbortSignal; keep: string[]; outDir: string }): Promise<QuickResult> {
   const scan = await rpc("scan_paths", { paths });
+  // 폴더 문서가 2,000개를 넘으면 목록이 잘린다: 합치기는 하지 않고, 파일마다 하는 일은 한 만큼 하고 꼭 보게 알린다
+  // (그대로 두면 "개인정보 모두 가리기"가 앞 2,000개만 가리고 끝 알림을 띄웠다)
+  if (scan.truncated && MERGES.has(action)) throw new Error("문서가 2,000개를 넘어 하나로 합치지 않았습니다. 폴더를 나눠 다시 하세요.");
+  const r = await quickWith(scan, action, paths, env);
+  if (!scan.truncated) return r;
+  const cut = "문서가 2,000개를 넘어 앞의 2,000개만 했습니다. 나머지는 폴더를 나눠 다시 하세요.";
+  // 확인 알림만 뜨면 결과 글(몇 개 했는지·어디에 저장했는지)이 빠지므로 앞에 붙인다
+  return { ...r, review: [r.message, r.review, cut].filter(Boolean).join(" ") };
+}
+
+async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, action: QuickAction, paths: string[], env: { signal: AbortSignal; keep: string[]; outDir: string }): Promise<QuickResult> {
   const def = TASK_OF[action] ? TASKS.find((t) => t.id === TASK_OF[action]) : undefined;
   const only = FORMATS_OF[action];
   const files = scan.files.filter((f) => f.format !== "unknown" && (only ? only.has(f.format) : def ? accepts(def, f.format) : true));
@@ -89,8 +108,8 @@ export async function runQuick(action: QuickAction, paths: string[], env: { sign
   if (action === "imghwpx") {
     const list = [...files].sort(byName);
     // 폴더면 "폴더 이름_그림", 아니면 엔진이 실제로 넣은 장수로 "첫 그림_외N건_그림" (못 넣은 그림을 빼고 센다)
-    const dir = env.outDir || (folder ? dirName(folder) : dirName(list[0].path));
-    const where = folder ? { output_path: joinPath(dir, `${baseName(folder)}_그림.hwpx`) } : { output_dir: dir };
+    const dir = env.outDir || (folder ? folderDir(folder) : dirName(list[0].path));
+    const where = folder ? { output_path: joinPath(dir, `${folderName(folder)}_그림.hwpx`) } : { output_dir: dir };
     const r = await rpc("images_to_hwpx", { paths: list.map((f) => f.path), ...where }, { signal: env.signal });
     const others = scan.files.length - files.length;
     return {
@@ -103,8 +122,8 @@ export async function runQuick(action: QuickAction, paths: string[], env: { sign
     const list = [...files].sort(byName);
     if (list.length === 1 && list[0].format === "pdf") return { ok: 0, failed: [], message: "", open: "pdf" };
     // 폴더를 합치면 결과는 폴더 밖(옆)에: 다시 합칠 때 결과가 섞이지 않게
-    const dir = env.outDir || (folder ? dirName(folder) : dirName(list[0].path));
-    const name = folder ? `${baseName(folder)}_합본.pdf` : `${stem(list[0].name)}${list.length > 1 ? `_외${list.length - 1}건` : ""}_합본.pdf`;
+    const dir = env.outDir || (folder ? folderDir(folder) : dirName(list[0].path));
+    const name = folder ? `${folderName(folder)}_합본.pdf` : `${stem(list[0].name)}${list.length > 1 ? `_외${list.length - 1}건` : ""}_합본.pdf`;
     const r = await rpc("bundle_pdf", { paths: list.map((f) => f.path), page_numbers: false, output_path: joinPath(dir, name) }, { signal: env.signal });
     return {
       ok: list.length - r.failed.length,
@@ -119,8 +138,8 @@ export async function runQuick(action: QuickAction, paths: string[], env: { sign
     const list = [...files].sort(byName);
     if (list.length < 2) throw new Error(`합칠 ${what} 두 개 이상 고르세요.`);
     // 폴더를 합치면 결과는 폴더 밖(옆)에: 다시 합칠 때 결과가 섞이지 않게
-    const dir = env.outDir || (folder ? dirName(folder) : dirName(list[0].path));
-    const name = folder ? `${baseName(folder)}_합본.${ext}` : `${stem(list[0].name)}_외${list.length - 1}건_합본.${ext}`;
+    const dir = env.outDir || (folder ? folderDir(folder) : dirName(list[0].path));
+    const name = folder ? `${folderName(folder)}_합본.${ext}` : `${stem(list[0].name)}_외${list.length - 1}건_합본.${ext}`;
     const r = await rpc("merge_files", { files: list.map((f) => f.path), mode: "native", output_path: joinPath(dir, name) }, { signal: env.signal }) as { output_path: string; file_count?: number; failed_files?: string[]; failed?: Array<{ path: string; error: string }>; warnings?: string[] };
     const failed = r.failed ?? (r.failed_files ?? []).map((p) => ({ path: p, error: "읽지 못함" }));
     // 합본으로 옮기지 못한 것(그림·메모·표 서식)이 있으면 알린다 (말없이 빠지면 합본만 보고 내보낸다)
