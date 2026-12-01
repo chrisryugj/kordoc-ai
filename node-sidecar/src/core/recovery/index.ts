@@ -76,7 +76,10 @@ export async function recoveryList(path?: string): Promise<{ entries: RecoveryEn
       }
       if (!m.shown_at) await atomicWriteFile(full, JSON.stringify({ ...m, shown_at: now })).catch(() => undefined);
       const { shown_at: _shown, ...entry } = m;
-      entries.push({ ...entry, exists: existsSync(m.path) });
+      const orig = (() => { try { return statSync(m.path); } catch { return null; } })();
+      // 앱은 저장할 때 사본을 지운다: 사본이 남았는데 원본이 더 새 것이면 앱 밖(한글 등)에서 고쳐 저장한 것이다 (1초는 시계 오차)
+      const newer = !!orig && !entry.working && orig.mtimeMs > m.saved_at + 1000;
+      entries.push({ ...entry, exists: !!orig, ...(newer ? { original_newer: true } : {}) });
     } catch {
       /* 쓰는 중이던 메타는 다음에 */
     }

@@ -75,6 +75,8 @@ export async function docInfo(path: string, password?: string): Promise<DocInfo>
     path,
     name: basename(path),
     size: st.size,
+    // scan_paths 의 modified 와 같은 반올림 ms (소수 그대로면 바뀌지 않은 파일도 창으로 돌아올 때마다 다시 읽었다)
+    mtime_ms: Math.round(st.mtimeMs),
     format,
     encrypted: false,
     needs_ocr: format === 'image',

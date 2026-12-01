@@ -22,7 +22,7 @@ import { withVersionXml } from '../merge/hwpx-merge.js';
 import { exportPdf } from '../export/index.js';
 import { imageToPdf, redactPdf } from './pdf.js';
 import { pictureNotes, scanPictures, type PictureScan } from './pictures.js';
-import { sealPreview } from './preview.js';
+import { clearAuthors, leftInHwpx, sealPreview } from './preview.js';
 import { missedAddressHits, redactMarkdown, redactText } from './rules.js';
 
 export const ALL_RULES: readonly RedactRule[] = ['rrn', 'phone', 'email', 'card', 'account', 'passport', 'driver', 'brn', 'crn', 'ip', 'name', 'address'];
@@ -246,6 +246,18 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
           if (still) { leftover += still; more.push(`주소 ${still}곳은 가리지 못했습니다. 눈으로 확인하세요.`); }
         }
       }
+    }
+  }
+  // 가린 사본을 마지막으로 다시 훑어 아직 남은 개인정보 모양을 센다 (표 칸에 나눠 적은 번호·메모·문서 정보 등).
+  // 엔진·주소 규칙이 이미 남았다고 센 것보다 많으면 그만큼 더한다: 남은 곳이 있는데 "남은 곳이 없습니다"로 나가지 않게
+  if (report.output && !p.dry_run && format === 'hwpx') {
+    if (rules.includes('name')) await clearAuthors(report.output);
+    const find = (text: string) => redactText(text, { rules, maskChar }).hits.map((h) => text.slice(h.index, h.index + h.length)).filter((o) => !keep(o));
+    const found = await leftInHwpx(report.output, find).catch(() => 0);
+    const known = report.residual.length + leftover;
+    if (found > known) {
+      leftover += found - known;
+      more.push(`가린 사본에 개인정보로 보이는 글 ${found - known}곳이 남아 있습니다(표 칸에 나눠 적은 번호, 메모, 문서 정보 등). 한글에서 열어 확인하고 직접 지우세요.`);
     }
   }
   // 예전 판으로 만든 문서에는 version.xml 이 없다 → 가린 사본에는 넣어 둔다 (엄격한 판독기가 거부하지 않게)

@@ -52,7 +52,9 @@
     "windows": {
       "wix": {
         "upgradeCode": "213AB368-C5C7-4FFC-BA1B-3B56095BD135",
-        "language": "ko-KR"
+        "language": "ko-KR",
+        "fragmentPaths": ["./windows/fragments/kordoc-hooks.wxs"],
+        "componentRefs": ["KordocMsiHooks"]
       },
       "nsis": {
         "languages": [

@@ -2,7 +2,7 @@
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export function findBrowser(): string | null {
@@ -24,7 +24,8 @@ export function findBrowsers(): string[] {
         ...(local ? [join(local, 'Google', 'Chrome', 'Application', 'chrome.exe')] : []),
       ]
     : process.platform === 'darwin'
-      ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge']
+      // 관리자 권한이 없는 맥은 브라우저를 ~/Applications 에 깐다 (그 자리를 안 보면 PDF 만들기가 "Edge·Chrome 필요"로 끝났다)
+      ? ['/Applications', join(homedir(), 'Applications')].flatMap((d) => [join(d, 'Google Chrome.app/Contents/MacOS/Google Chrome'), join(d, 'Microsoft Edge.app/Contents/MacOS/Microsoft Edge')])
       : ['/usr/bin/google-chrome', '/usr/bin/chromium-browser', '/usr/bin/chromium', '/usr/bin/microsoft-edge'];
   return [...new Set([...(env ? [env] : []), ...candidates])].filter((p) => existsSync(p));
 }

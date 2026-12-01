@@ -235,7 +235,7 @@ export function dropSpreadingFixes(findings: LintFinding[], text: string): void 
 }
 
 /** 고른 지적을 문서 글에 바꿔 넣고 서식 그대로 사본으로 (kordoc patchHwpx 는 parse 결과 마크다운을 고친 것을 받는다) */
-export async function lintFix(p: { path: string; fixes: Array<{ from: string; to: string }>; output_path?: string }) {
+export async function lintFix(p: { path: string; fixes: Array<{ from: string; to: string; count?: number }>; output_path?: string }) {
   const fmt = formatOf(p.path);
   if (fmt !== 'hwpx' && fmt !== 'hwp') throw new Error('서식 그대로 고치기는 한글 문서(HWPX·HWP)만 됩니다.');
   // 패치할 글은 keep 출력이어야 한다: 공문 서식의 틀 표(테두리 없는 표)를 푼 기본 출력으로는 엔진이 원본 위치를 못 찾아 거부한다 (실측)
@@ -243,14 +243,21 @@ export async function lintFix(p: { path: string; fixes: Array<{ from: string; to
   if (!r.success) throw parseFailure(r, false);
   let md = r.markdown;
   let replaced = 0;
+  const held: Array<{ reason: string; excerpt?: string }> = [];
   for (const f of p.fixes) {
     if (!f.from || f.from === f.to) continue;
     const next = replaceWords(md, f.from, f.to);
+    // 점검이 지적한 곳보다 많이 바뀌면 맞게 쓴 다른 곳까지 고친다 ("2026. 11. 5.(목)" → "5..(목)"): 점검한 글과 지금 문서가 다르다
+    if (f.count && next.count > f.count) {
+      held.push({ reason: `지적한 곳(${f.count})보다 같은 글이 많아(${next.count}) 고치지 않았습니다. 다시 점검한 뒤 고치세요.`, excerpt: f.from });
+      continue;
+    }
     replaced += next.count;
     md = next.text;
   }
-  if (!replaced) throw new Error('고칠 곳을 문서에서 찾지 못했습니다. 문서가 바뀌었으면 다시 검사하세요.');
-  return { ...(await patchDocument({ path: p.path, markdown: md, output_path: p.output_path })), replaced };
+  if (!replaced) throw new Error(held.length ? `${held[0].reason}` : '고칠 곳을 문서에서 찾지 못했습니다. 문서가 바뀌었으면 다시 검사하세요.');
+  const out = await patchDocument({ path: p.path, markdown: md, output_path: p.output_path });
+  return { ...out, replaced, ...(held.length ? { skipped: [...(out.skipped ?? []), ...held] } : {}) };
 }
 
 /** 글 검사 — document: 완성 원고 규칙("끝."·붙임) 포함, parsed: 문서를 파싱한 글(원고 전용 규칙 제외) */

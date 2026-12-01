@@ -302,3 +302,16 @@ button.kd-row:hover { background: var(--color-bg-primary); }
 :root[data-mode="easy"] .kd-adv { display: none !important; }
 :root[data-mode="full"] .kd-easy { display: none !important; }
 :root[data-mode="easy"] #set-orgdocs, :root[data-mode="easy"] #set-engine, :root[data-mode="easy"] #set-store, :root[data-mode="easy"] #set-law { display: none; }
+
+/* Windows 고대비(강제 색) 테마: 그림자·테두리 색으로만 그린 초점 표시는 사라진다(outline: none 인 입력칸·카드·메뉴 항목).
+   시스템 강조색 윤곽선으로 다시 보이게 한다 */
+@media (forced-colors: active) {
+  :focus-visible,
+  input:focus,
+  textarea:focus,
+  select:focus,
+  [role="menuitem"]:focus {
+    outline: 2px solid Highlight !important;
+    outline-offset: 1px;
+  }
+}

@@ -202,7 +202,12 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
 
   const counts = { error: 0, warning: 0, info: 0 };
   for (const x of items) counts[x.severity]++;
-  const fixes = [...new Map(items.filter((x) => x.fix && x.key.startsWith("e-")).map((x) => [`${x.fix!.from}\u0000${x.fix!.to}`, x.fix!])).values()];
+  // 같은 고치기는 한 번만 보내고 지적한 곳 수를 같이 보낸다: 엔진이 문서에서 찾은 수가 더 많으면 맞게 쓴 다른 곳까지 바뀌므로 건너뛴다
+  const fixes = [...items.filter((x) => x.fix && x.key.startsWith("e-")).reduce((m, x) => {
+    const k = `${x.fix!.from}\u0000${x.fix!.to}`;
+    m.set(k, { ...x.fix!, count: (m.get(k)?.count ?? 0) + 1 });
+    return m;
+  }, new Map<string, { from: string; to: string; count: number }>()).values()];
   const canFix = hangul && fixes.length > 0;
   // 표기 지적을 한글 편집기에서 편집기 AI 가 찾아 고친다 (점검한 그 파일: 고친 사본이면 사본)
   const toAgent = sentPoints(items);

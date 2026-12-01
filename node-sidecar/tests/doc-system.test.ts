@@ -79,9 +79,11 @@ describe('models_status·models_import', () => {
 describe('detect_mcp_env·install_mcp_config (가짜 HOME)', () => {
   it('동봉 Node + 엔진 번들 --mcp, npx 없음, 주석 설정은 백업, 못 읽는 설정은 그대로, 예전 kordoc 항목 정리, Codex TOML', async () => {
     const home = join(env.base, 'home');
-    mkdirSync(join(home, '.zed'), { recursive: true });
+    // Zed 설정 자리: Windows %APPDATA%Zed, 그 밖 ~/.config/zed
+    const zedDir = process.platform === 'win32' ? join(home, 'AppData', 'Roaming', 'Zed') : join(home, '.config', 'zed');
+    mkdirSync(zedDir, { recursive: true });
     mkdirSync(join(home, '.gemini'), { recursive: true });
-    writeFileSync(join(home, '.zed', 'settings.json'), '// Zed 설정\n{\n  "theme": "One Dark", // 주석\n  "vim_mode": true,\n}\n');
+    writeFileSync(join(zedDir, 'settings.json'), '// Zed 설정\n{\n  "theme": "One Dark", // 주석\n  "vim_mode": true,\n}\n');
     writeFileSync(join(home, '.gemini', 'settings.json'), '{ 이건 JSON 이 아님');
     mkdirSync(join(home, '.cursor'), { recursive: true });
     writeFileSync(join(home, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { kordoc: { command: 'node', args: [kordocMcpPath()] }, other: { command: 'x' } } }));
@@ -104,7 +106,7 @@ describe('detect_mcp_env·install_mcp_config (가짜 HOME)', () => {
       expect(existsSync(cursor.args[0])).toBe(true);
       expect(cursor.env.KORDOC_ROOT).toBe(env.work);
       expect(JSON.stringify(cursor)).not.toContain('npx');
-      const zed = JSON.parse(readFileSync(join(home, '.zed', 'settings.json'), 'utf-8'));
+      const zed = JSON.parse(readFileSync(join(zedDir, 'settings.json'), 'utf-8'));
       expect(zed.theme).toBe('One Dark');
       expect(zed.context_servers['kordoc-ai'].command.path).toBe(process.execPath);
       const toml = readFileSync(join(home, '.codex', 'config.toml'), 'utf-8');
@@ -114,7 +116,7 @@ describe('detect_mcp_env·install_mcp_config (가짜 HOME)', () => {
       expect(toml.match(/\[mcp_servers\.kordoc-ai/g)).toHaveLength(1);
       expect(toml).toContain(`args = [${JSON.stringify(cursor.args[0])}, "--mcp"]`);
       expect(toml).toContain(`KORDOC_ROOT = ${JSON.stringify(env.work)}`);
-      expect(existsSync(join(home, '.zed', 'settings.json.kordoc-backup'))).toBe(true);
+      expect(existsSync(join(zedDir, 'settings.json.kordoc-backup'))).toBe(true);
       expect(readFileSync(join(home, '.gemini', 'settings.json'), 'utf-8')).toBe('{ 이건 JSON 이 아님');
       const after = await call('detect_mcp_env');
       expect(after.clients.find((c: { id: string }) => c.id === 'cursor')).toMatchObject({ configured: true });

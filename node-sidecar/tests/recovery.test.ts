@@ -56,6 +56,20 @@ describe('recovery', () => {
     expect(e).toMatchObject({ path, name: '공문.hwp', format: 'hwp', title: '공문', exists: true, size: Buffer.byteLength('고친 것') });
   });
 
+  it('사본을 남긴 뒤 원본을 다른 프로그램에서 고쳤으면 그렇다고 알린다 (되살리면 그 고침이 빠진다)', async () => {
+    const path = join(work, '계획.hwpx');
+    writeFileSync(path, 'x');
+    const old = new Date(Date.now() - 3_600_000);
+    utimesSync(path, old, old);
+    await (await mod()).recoveryWrite({ path, data_b64: b64('고친 것') });
+    vi.resetModules();
+    expect((await (await mod()).recoveryList(path)).entries[0].original_newer).toBeUndefined();
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(path, later, later);
+    vi.resetModules();
+    expect((await (await mod()).recoveryList(path)).entries[0].original_newer).toBe(true);
+  });
+
   it('경로로 찾을 때 한글 이름의 조합 방식이 달라도 같은 파일', async () => {
     const nfc = join(work, '한글 문서.hwpx');
     await (await mod()).recoveryWrite({ path: nfc, data_b64: b64('a') });

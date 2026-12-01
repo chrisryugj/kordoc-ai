@@ -38,7 +38,8 @@ export function compareRows(diffs: BlockDiff[]): Row[] {
 
 /** 가운데 두 쪽 블록 수를 곱한 값이 이만큼을 넘으면 기준점으로 잘라 비교한다.
  *  kordoc 은 1e7(약 3,163개씩)을 넘으면 차례대로만 짝짓고, 그 아래에서도 1,000×1,000 짝을 견주는 데 20초 걸렸다(실측) */
-const ANCHOR_FROM = 1e5;
+// 작은 문서도 기준점으로 자른다: 짧고 비슷한 줄(예산 항목)은 엔진이 내용보다 자리로 짝지어, 한 줄을 옮기면 모든 줄이 "변경"으로 나왔다
+const ANCHOR_FROM = 0;
 const blockKey = (b: IRBlock) => `${b.type}\u0000${blockText(b)}`;
 
 /** 양쪽 가운데에 한 번씩만 나오는 같은 블록 짝 중 차례가 어긋나지 않는 가장 긴 줄 (나눠 비교할 기준점) */
@@ -175,6 +176,9 @@ function lineDiff(a: string, b: string): { old: Seg[]; new: Seg[] } {
 /** 어절 단위 차이 — 같은 어절은 그대로, 다른 어절만 changed.
  *  여러 줄 글은 줄마다 견준다: 통째로 견주면 큰 표(어절 2,000개 넘게)는 아래 한도에 걸려 몇 칸만 바뀌어도 표 전체가 바뀐 것으로 나왔고,
  *  줄 끝과 다음 줄 첫머리가 함께 바뀌면 굵게가 줄바꿈을 넘어 대비표에 별표가 글자로 찍혔다 */
+/** 낱말 비교에서 빈칸 덩어리는 길이·종류(빈칸·탭)가 달라도 같다 */
+const sameWord = (x: string, y: string) => x === y || (/^\s+$/.test(x) && /^\s+$/.test(y));
+
 export function wordDiff(a: string, b: string): { old: Seg[]; new: Seg[] } {
   if (a.includes('\n') || b.includes('\n')) return lineDiff(a, b);
   const A = a.match(/\s+|\S+/g) ?? [];
@@ -184,7 +188,7 @@ export function wordDiff(a: string, b: string): { old: Seg[]; new: Seg[] } {
   const dp = new Uint32Array((A.length + 1) * w);
   for (let i = A.length - 1; i >= 0; i--) {
     for (let j = B.length - 1; j >= 0; j--) {
-      dp[i * w + j] = A[i] === B[j] ? dp[(i + 1) * w + j + 1] + 1 : Math.max(dp[(i + 1) * w + j], dp[i * w + j + 1]);
+      dp[i * w + j] = sameWord(A[i], B[j]) ?dp[(i + 1) * w + j + 1] + 1 : Math.max(dp[(i + 1) * w + j], dp[i * w + j + 1]);
     }
   }
   const old: Seg[] = [];
@@ -197,7 +201,7 @@ export function wordDiff(a: string, b: string): { old: Seg[]; new: Seg[] } {
   let i = 0;
   let j = 0;
   while (i < A.length && j < B.length) {
-    if (A[i] === B[j]) { push(old, A[i++], false); push(neu, B[j++], false); }
+    if (sameWord(A[i], B[j])) { push(old, A[i++], false); push(neu, B[j++], false); }
     else if (dp[(i + 1) * w + j] >= dp[i * w + j + 1]) push(old, A[i++], true);
     else push(neu, B[j++], true);
   }
@@ -297,8 +301,10 @@ export async function diffFiles(oldPath: string, newPath: string, signal?: Abort
   signal?.throwIfAborted();
   // 엔진은 99% 넘게 닮은 문단·표를 "같음"으로 낸다. 긴 조문에서 금액 한 글자("1,000만원" → "9,000만원")나
   // "할 수 있으며" → "할 수 없으며" 만 바뀐 것이 "바뀐 곳 없음"으로 나가면 안 된다 → 글이 한 글자라도 다르면 "변경"
+  // 띄어쓰기·탭만 다른 것은 같다 (HWP 는 고르게 벌린 "일    시"·탭을 그대로, HWPX 는 빈칸 하나로 읽어 같은 문서가 16곳 "변경"으로 나왔다)
+  const flat = (b?: IRBlock) => blockText(b).replace(/\s+/g, ' ').trim();
   for (const d of diff.diffs) {
-    if (d.type !== 'unchanged' || blockText(d.before) === blockText(d.after)) continue;
+    if (d.type !== 'unchanged' || flat(d.before) === flat(d.after)) continue;
     d.type = 'modified';
     diff.stats.unchanged--;
     diff.stats.modified++;

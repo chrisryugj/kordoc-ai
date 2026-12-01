@@ -66,7 +66,7 @@ function Recovered({ active }: { active: boolean }) {
           <div key={it.path} className="kd-row">
             <span className="kd-row-main">
               <span className="kd-row-title block" style={{ overflowWrap: "anywhere" }}>{it.working && it.title ? it.title : it.name}</span>
-              <span className="kd-row-desc block">{timeAgo(it.saved_at)} 고친 내용이 남아 있습니다{it.exists || it.working ? "" : ". 원래 파일이 없어 저장할 때 새로 만듭니다"}</span>
+              <span className="kd-row-desc block">{timeAgo(it.saved_at)} 고친 내용이 남아 있습니다{it.exists || it.working ? "" : ". 원래 파일이 없어 저장할 때 새로 만듭니다"}{it.original_newer ? ". 그 뒤 원본을 다른 프로그램에서 고쳤습니다: 되살리면 그 고침은 빠집니다" : ""}</span>
             </span>
             <span className="kd-row-aside">
               <ConfirmRemove ask="고친 내용을 버릴까요?" verb="버리기" onConfirm={() => void rpc("recovery_discard", { path: it.path }).finally(load)}>

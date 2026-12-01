@@ -156,7 +156,8 @@ export interface RpcMethods {
   seal: [{ path: string; image_path: string; anchor: string; output_path?: string }, { output_path: string; placed: number; anchor?: string; reason?: string; others?: number }];
   /** 고친 글(md)을 원본 HWPX·HWP 에 서식 그대로 반영. 글은 convert(keep_layout:true) 로 뽑은 것 */
   /** 고른 표기 지적(fix)만 문서에 반영한 사본 — 서식 그대로(kordoc 패치·무결성 검사). HWPX·HWP */
-  lint_fix: [{ path: string; fixes: Array<{ from: string; to: string }>; output_path?: string }, { output_path: string; replaced: number; applied: number; skipped: Array<{ reason: string; excerpt?: string }> }];
+  /** fixes[].count: 점검이 지적한 곳 수. 문서에서 찾은 같은 글이 더 많으면(그 뒤 문서가 바뀜·지적 밖 같은 글) 그 고치기는 건너뛴다 */
+  lint_fix: [{ path: string; fixes: Array<{ from: string; to: string; count?: number }>; output_path?: string }, { output_path: string; replaced: number; applied: number; skipped: Array<{ reason: string; excerpt?: string }> }];
   patch_document: [{ path: string; markdown: string; output_path?: string }, { output_path: string; applied: number; skipped: Array<{ reason: string; excerpt?: string }> }];
   validate_hwpx: [{ path: string }, { ok: boolean; issues: Array<{ severity: string; message: string; part?: string }> }];
   /** 폴더 감시 — 새 문서가 들어오면 자동 변환. 알림 `watch_event` { id, path, ok, output_path?, error? }.
@@ -502,6 +503,8 @@ export interface RecoveryEntry {
   size: number;
   /** 원본 파일이 아직 있다 */
   exists: boolean;
+  /** 원본을 사본보다 나중에 고쳤다 (앱이 꺼진 뒤 한글 등에서 저장). 사본으로 열면 그 고침이 빠진다 */
+  original_newer?: boolean;
 }
 
 export interface DocInfo {
@@ -519,6 +522,8 @@ export interface DocInfo {
   needs_ocr: boolean;
   /** 쪽 미리보기(render_pages) 가능 */
   has_layout: boolean;
+  /** 파일을 고친 시각(ms). 화면이 디스크에서 바뀐 문서를 다시 읽는 데 쓴다 */
+  mtime_ms?: number;
   /** 서식 보존 편집·채우기 가능 (HWPX) */
   editable: boolean;
   warnings: string[];

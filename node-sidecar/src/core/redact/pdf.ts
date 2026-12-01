@@ -72,6 +72,10 @@ const OBJ_FORM = 5;
 const TEXT_ANNOTS = new Set([3, 13, 20]);
 /** 이보다 큰 그림은 글이 들었을 수 있다고 본다 (쪽 넓이의 2%: 신분증·통장 사본. 기관 표지·직인은 그보다 작다) */
 const BIG_IMAGE = 0.02;
+/** 넓이가 작아도 글 한 줄이 들어가는 그림(가로 40pt·세로 8pt 이상)은 읽는다: 230×30pt 그림의 "담당 이영희 010-…"(쪽의 1.4%)가
+ *  읽히지 않은 채 쪽 그림에 그대로 찍혀 나갔다. 읽기는 이 PC 안에서만 돌아 드는 것은 시간뿐이다 */
+const LINE_W = 40;
+const LINE_H = 8;
 
 /** 글자층이 있어도 글자층 밖에 글이 있을 만한 쪽인가 — 큰 그림(붙여 넣은 신분증·통장 사본)이나 글이 찍히는 주석.
  *  글자층만 보면 그 글은 검사도 못 하고 쪽 그림에는 그대로 찍혀 나간다 */
@@ -91,7 +95,7 @@ function textOutsideLayer(page: PDFiumPage, pageArea: number): 'image' | 'annot'
       if (!holdsImage(obj, 0)) continue;
       if (!M._FPDFPageObj_GetBounds(obj, p, p + 4, p + 8, p + 12)) return 'image';
       const [l, b, r, t] = new Float32Array(M.HEAPU8.buffer, p, 4);
-      if ((r - l) * (t - b) >= pageArea * BIG_IMAGE) return 'image';
+      if ((r - l) * (t - b) >= pageArea * BIG_IMAGE || (r - l >= LINE_W && t - b >= LINE_H)) return 'image';
     }
     for (let i = 0, n = M._FPDFPage_GetAnnotCount(pageIdx); i < n; i++) {
       const annot = M._FPDFPage_GetAnnot(pageIdx, i);

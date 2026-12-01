@@ -65,9 +65,11 @@ export async function pageTexts(path: string, signal?: AbortSignal): Promise<str
 /** 글이 처음 나오는 쪽 (1부터). 긴 글은 앞 40자로, 너무 짧은 글(2자 이하)은 찾지 않는다 */
 export function findPage(pages: string[] | null, text: string | undefined): number | undefined {
   if (!pages || !text) return undefined;
-  const needle = squash(text).slice(0, 40);
+  // 점검 글은 표 칸을 " · " 로 이어 쓴다(lint plainText). 쪽 글에는 그 이음표가 없어 표 안 지적은 쪽을 못 찾았다 → 양쪽에서 "·" 를 빼고 견준다
+  const dot = (s: string) => s.replace(/·/g, '');
+  const needle = dot(squash(text)).slice(0, 40);
   if (needle.length < 3) return undefined;
-  const i = pages.findIndex((p) => p.includes(needle));
+  const i = pages.findIndex((p) => dot(p).includes(needle));
   return i >= 0 ? i + 1 : undefined;
 }
 

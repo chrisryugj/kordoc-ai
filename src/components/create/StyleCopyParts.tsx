@@ -125,6 +125,8 @@ export function StyleResults({ results, onOpen }: { results: BatchItemResult[]; 
             </div>
           ) : null}
           {r.ok && r.note ? <p className="kd-small kd-muted break-keep text-pretty">{r.note}</p> : null}
+          {/* 엔진이 확인할 것(스캔 쪽·옮기지 못한 서식)은 경고로 싣는다: 보통 글 줄(note)에 첫 하나만 싣던 것을 모두 보이게 */}
+          {r.ok && r.warnings?.length ? <p className="kd-small break-keep text-pretty" style={{ color: "var(--color-warning)" }}>{r.warnings.join(" ")}</p> : null}
           {!r.ok && r.error ? <p className="kd-small">{baseName(r.path)}: {r.error}</p> : null}
         </li>
       ))}

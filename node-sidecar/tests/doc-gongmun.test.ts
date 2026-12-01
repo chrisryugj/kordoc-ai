@@ -135,6 +135,13 @@ describe('lint', () => {
     expect(md).toContain('오늘 회의를 2026. 3. 5.에 개최함');
     expect(md).toContain('장애자');
     await expect(call('lint_fix', { path, fixes: [{ from: '없는말', to: '바꿈' }] })).rejects.toThrow(/찾지 못했습니다/);
+    // 지적한 곳 수보다 문서의 같은 글이 많으면(점검 뒤 문서가 바뀜) 그 고치기는 건너뛰고 다른 고치기는 한다
+    const twice = join(env.work, '두번.hwpx');
+    writeFileSync(twice, Buffer.from(await markdownToHwpx('# 알림\n\n1. 금일 회의를 엽니다.\n2. 금일 점검을 합니다.\n3. 장애자 편의 시설을 봅니다.')));
+    const held = await call('lint_fix', { path: twice, fixes: [{ from: '금일', to: '오늘', count: 1 }, { from: '장애자', to: '장애인', count: 1 }] });
+    expect(held.replaced).toBe(1);
+    expect(held.skipped.some((s: { reason: string }) => /다시 점검/.test(s.reason))).toBe(true);
+    expect((await parse(readFileSync(held.output_path))).markdown).toContain('금일 회의');
   });
 
   it('글 + 수치 대조 — 표에 없는 본문 수치를 확인 목록으로', async () => {
