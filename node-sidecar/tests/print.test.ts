@@ -196,8 +196,8 @@ describe('인쇄용 임시 PDF 지우기 (8차 LOW 13)', () => {
       await new Promise((r) => setImmediate(r));
       expect(existsSync(pdf)).toBe(true);
       vi.advanceTimersByTime(10 * 60_000);
-      for (let i = 0; i < 20 && existsSync(pdf); i++) await new Promise((r) => setImmediate(r));
-      expect(existsSync(pdf)).toBe(false);
+      // 지우기는 비동기 unlink 라 느린 CI(Windows)에서는 몇 바퀴로 모자랐다: 지워질 때까지 기다린다
+      await vi.waitFor(() => expect(existsSync(pdf)).toBe(false), { timeout: 5_000, interval: 20 });
     } finally {
       vi.useRealTimers();
     }
