@@ -11,10 +11,14 @@ import type { AgentSkill, ExecutedToolCall, ToolExecution } from "./hwp-agent/ty
 const CLAIMS = /(만들었|저장했|바꿨|바꾸었|채웠|가렸|합쳤|고쳤)습니다/;
 const TEXT_DOCUMENTS = new Set(["hwp", "hwpx", "hwpml", "pdf", "docx", "md", "txt"]);
 const ONE_PAGE = /(?:한|1)\s*(?:쪽|장|페이지)/;
-const REVISE = /보강|보완|늘려|늘리|확장|다듬|재작성|풀어\s*(?:써|쓰)|(?:고쳐|다시)\s*(?:써|쓰)|(?:한|1)\s*(?:쪽|장|페이지)[^\n]{0,16}채워/;
+const REVISE = /보강|보완|늘려|늘리|확장(?!자)|다듬|재작성|풀어\s*(?:써|쓰)|(?:고쳐|다시)\s*(?:써|쓰)|(?:한|1)\s*(?:쪽|장|페이지)[^\n]{0,16}채워/;
 const DOCUMENT_REFERENCE = /첨부|붙인|원문|본문|내용|분량|이거|이\s*(?:문서|파일|글)/;
 const SKIP_ATTACHMENT = /(?:첨부|붙인|원문|파일|문서)[^\n]{0,14}(?:보지\s*말|읽지\s*말|무시|제외)/;
 const CHAT_ONLY = /(?:채팅|답변|여기)(?:창)?(?:으로|로|에)?\s*만|(?:파일|문서)[^\n]{0,10}(?:만들지|저장하지)\s*말/;
+/** 고친 문서가 아니라 보완할 점을 묻는 요청 ("보완할 점 알려줘"): 본문은 먼저 읽되 새 파일을 요구하지 않는다 */
+const ASKS_POINTS = /보완\s*(?:할|해야\s*할|이\s*필요한)\s*(?:점|부분|곳|사항)|보완\s*(?:점|사항)/;
+/** 고친 글을 문서로 달라는 말: 보완할 점을 말해도 이것이 있으면 새 파일을 요구한다 ("보완할 점 반영해서 다시 써줘") */
+const WANTS_FILE = /(?:다시|고쳐)\s*(?:써|쓰)|채워|반영|저장|파일로|hwpx/i;
 
 export async function createWorkSkill(deps: {
   files: () => string[]; onFiles: (files: string[]) => void; onSaved?: (minutes: number) => void; outputs?: string[];
@@ -43,7 +47,7 @@ export async function createWorkSkill(deps: {
       const revisesAttachment = files.length === 1 && TEXT_DOCUMENTS.has(formatOf(file)) && REVISE.test(request)
         && (DOCUMENT_REFERENCE.test(request) || ONE_PAGE.test(request)) && !SKIP_ATTACHMENT.test(request)
         && !(outputs.length && /방금\s*(?:만든|저장한|작성한)/.test(request) && !/첨부|붙인/.test(request));
-      needsRevisedFile = revisesAttachment && !CHAT_ONLY.test(request);
+      needsRevisedFile = revisesAttachment && !CHAT_ONLY.test(request) && (WANTS_FILE.test(request) || !ASKS_POINTS.test(request));
       const parts = [files.length ? `사용자가 붙인 파일·폴더:\n${files.map((f) => `- ${f}`).join("\n")}` : "사용자가 붙인 파일이 없습니다. 필요하면 파일을 붙여 달라고 하세요."];
       if (outputs.length) parts.push(`이 대화에서 만든 파일 (도구에는 이 전체 경로를 그대로 넣으세요):\n${outputs.map((f) => `- ${f}`).join("\n")}`);
       if (revisesAttachment) {
