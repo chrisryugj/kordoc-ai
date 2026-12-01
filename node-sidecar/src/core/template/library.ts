@@ -14,6 +14,7 @@ import type { TemplateAnalysis, TemplateEntry } from '../../types/rpc-contract.j
 import { dataDir, getSettings } from '../../infra/config.js';
 import { readListFile, serial } from '../../infra/list-file.js';
 import { cleanMessage } from '../errors.js';
+import { formBlocks } from '../fill/index.js';
 import { parseDoc } from '../converter/index.js';
 import { formatOf } from '../files/format.js';
 import { atomicWriteFile } from '../files/io.js';
@@ -76,7 +77,7 @@ export async function templateAnalyze(path: string, signal?: AbortSignal): Promi
   const format = formatOf(path);
   if (format !== 'hwp' && format !== 'hwpx') throw new Error('서식은 HWP·HWPX 파일만 됩니다.');
   const r = await parseDoc(path, { images: false, ocr: 'off', keepLayout: true, signal });
-  const schema = extractFormSchema(r.blocks).fields;
+  const schema = extractFormSchema(formBlocks(r.blocks)).fields;
   const seen = new Set<string>();
   const label_fields = schema
     .map((f) => ({ label: f.label.replace(/\s*\n\s*/g, ' ').trim(), type: f.type, empty: f.empty }))

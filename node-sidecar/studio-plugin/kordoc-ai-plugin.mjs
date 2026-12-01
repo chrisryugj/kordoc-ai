@@ -43,11 +43,18 @@ export const aiPlugin = {
       },
     });
 
+    // 스튜디오는 트랜잭션 안에서 난 오류를 StudioCommandError("Studio 편집 명령을 완료하지 못했습니다.", { cause }) 로 싸서 다시 던진다.
+    // 싼 것만 보면 모델이 "occurrence 로 몇 번째인지 정하세요" 같은 거절 까닭을 못 받고 같은 호출을 되풀이했다 → cause 를 따라 찾는다
+    const opError = (e) => {
+      for (let x = e, i = 0; x && i < 5; x = x.cause, i++) if (x instanceof ops.OpError) return x;
+      return null;
+    };
     const guard = (fn) => {
       try {
         return fn();
       } catch (e) {
-        if (e instanceof ops.OpError) return { error: e.message };
+        const op = opError(e);
+        if (op) return { error: op.message };
         throw e;
       }
     };

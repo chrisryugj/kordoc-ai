@@ -23,9 +23,18 @@ export function kordocPages(spec: string): string {
 const KIND: Record<string, Kind> = { 'semantic-table': 'data', 'non-tabular-layout': 'layout', uncertain: 'uncertain' };
 const KIND_LABEL: Record<Kind, string> = { data: '자료표', layout: '배치용 표', uncertain: '판단 보류' };
 
-/** 표 → 칸 글 격자 (병합으로 덮인 칸은 빈 글) */
+/** 칸 글의 마크다운 링크 [글](주소) 를 사람이 읽는 꼴로 (kordoc 4.25.35 부터 XLSX 칸에도 링크가 실린다: 엑셀로 내보내면 기호가 그대로 찍혔다).
+ *  메일 주소·주소 그대로인 링크는 글만, 그 밖은 "글 (주소)" */
+export function plainLinks(text: string): string {
+  return text.replace(/\[([^\]]*)\]\(([^)\s]+)\)/g, (_, label: string, url: string) => {
+    const bare = url.replace(/^mailto:/i, '');
+    return !label || label === url || label === bare ? (label || bare) : `${label} (${url})`;
+  });
+}
+
+/** 표 → 칸 글 격자 (병합으로 덮인 칸은 빈 글, 링크는 글로) */
 export function tableGrid(t: IRTable): string[][] {
-  return Array.from({ length: t.rows }, (_, r) => Array.from({ length: t.cols }, (_, c) => t.cells[r]?.[c]?.text ?? ''));
+  return Array.from({ length: t.rows }, (_, r) => Array.from({ length: t.cols }, (_, c) => plainLinks(t.cells[r]?.[c]?.text ?? '')));
 }
 
 export function tableMerges(t: IRTable): Sheet['merges'] {

@@ -81,11 +81,15 @@ export async function contextCharBudget(opts: { reserveTokens?: number; signal?:
   if (!opts.provider) await primeHost();
   const p = opts.provider ?? getProvider();
   const known = await p.contextTokens?.(opts.signal).catch(() => undefined);
-  // 인터넷 API 는 넉넉히. 구독 프로그램(Claude Code·Codex)처럼 창 크기를 밝히는 클라우드는 그 값으로
-  if (p.isCloud && !known) return 400_000;
+  // 인터넷 API 는 넉넉히. 구독 프로그램(Claude Code·Codex)처럼 창 크기를 밝히는 클라우드는 그 값으로.
+  // 창을 모르면 15만 자: 40만 자는 한국어 토큰 비율로 128K~200K 창을 넘어 큰 문서가 "prompt too long" 으로 실패했다(골라 읽기로 넘어가지 못하고)
+  if (p.isCloud && !known) return 150_000;
   const tokens = known ?? (p.id === 'embedded' ? getSettings().ai.embedded.context_size : UNKNOWN_LOCAL_CONTEXT);
   return Math.max(1500, Math.floor((tokens - (opts.reserveTokens ?? 2048)) * CHARS_PER_TOKEN));
 }
+
+/** 외부 AI 로 나가는 글과 같은 기준으로 가린 글 (MCP 도구 결과를 기관 정책대로 가릴 때) */
+export const maskForCloud = (text: string): string => redactMarkdown(text, { rules: CLOUD_RULES }).text;
 
 /** 가린 모양 → 원래 값 대응표 — 외부 AI 로 보낼 때 가린 값("02-●●●-7114")이 답에 그대로 실려 오면 원래 값으로 되돌리는 데 쓴다.
  *  source 는 보낸 글(가리기 전). 고쳐 쓴 글·칸 값은 문서에 그대로 들어가므로, 되돌리지 않으면 전화·전자우편·주소가 ● 로 바뀐 문서가 만들어진다.

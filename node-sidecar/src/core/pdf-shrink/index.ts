@@ -9,7 +9,7 @@
  * 한글·워드 등은 PDF로 바꾼 뒤 줄인다(export 의 docToPdf).
  */
 
-import { writeFile } from 'node:fs/promises';
+import { atomicWriteFile } from '../files/io.js';
 import { inflateSync } from 'node:zlib';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, type PDFObject } from 'pdf-lib';
 import { docToPdf } from '../export/index.js';
@@ -252,7 +252,7 @@ export async function pdfShrink(p: ShrinkParams, signal?: AbortSignal): Promise<
       return { output_path: null, before_bytes: before, after_bytes: before, level_used: null, images: 0, images_shrunk: 0, under_target: true, text_kept: true, note: `이미 한도 ${p.target_mb}MB 안(${mb(before)})이라 줄이지 않았습니다.` };
     }
     const outPath = outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: p.path, name: `${stemOf(p.path)}.pdf` });
-    await writeFile(outPath, source);
+    await atomicWriteFile(outPath, source);
     return { output_path: outPath, before_bytes: before, after_bytes: before, level_used: null, images: 0, images_shrunk: 0, under_target: true, text_kept: true, note: `PDF로 바꿨습니다(${mb(before)}). 이미 한도 안이라 더 줄이지 않았습니다.` };
   }
 
@@ -298,7 +298,7 @@ export async function pdfShrink(p: ShrinkParams, signal?: AbortSignal): Promise<
     };
   }
   const outPath = outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: p.path, name: `${stemOf(p.path)}_용량줄임.pdf` });
-  await writeFile(outPath, best.bytes);
+  await atomicWriteFile(outPath, best.bytes);
   const notes: string[] = [`${mb(before)} → ${mb(after)}`];
   if (target && !underTarget) notes.push(`한도 ${p.target_mb}MB를 아직 넘습니다${p.allow_raster ? '' : '. "쪽을 그림으로 바꿔서라도 줄이기"를 켜면 더 줄일 수 있습니다'}`);
   if (!textKept) notes.push('쪽을 그림으로 바꿔 글자 복사·검색이 되지 않습니다');

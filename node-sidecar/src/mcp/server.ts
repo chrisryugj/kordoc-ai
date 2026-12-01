@@ -10,7 +10,8 @@ import type { RpcRouter } from '../rpc/router.js';
 import { routerDispatch } from '../rpc/dispatch.js';
 import { WORK_SYSTEM, runWorkTool, workToolDefs } from '../core/agent-tools/index.js';
 import { muteNotifications } from '../infra/progress.js';
-import { reloadIfChanged } from '../infra/config.js';
+import { maskForCloud } from '../infra/llm/index.js';
+import { getSettings, reloadIfChanged } from '../infra/config.js';
 import { mcpBlocked, syncOfflineEnv } from '../infra/net-guard.js';
 import { confineOutputs } from '../core/output/index.js';
 import { logger } from '../infra/logger.js';
@@ -57,7 +58,10 @@ export function createMcpHandler(router: RpcRouter, opts: { version: string; roo
         const ac = new AbortController();
         running.set(msg.id, ac);
         try {
-          const r = await runWorkTool(name, input, routerDispatch(router, ac.signal), { root: opts.root });
+          // 기관 정책이 가리기를 켠 채 잠갔으면 바깥 에이전트로 나가는 문서 글도 가린다 (켜 두기만 한 기본값은 종전대로)
+          const s = getSettings();
+          const locked = s.ai.redact_before_cloud && !!s.policy?.locked.includes('ai.redact_before_cloud');
+          const r = await runWorkTool(name, input, routerDispatch(router, ac.signal), { root: opts.root, ...(locked ? { mask: maskForCloud } : {}) });
           // 멈춘 요청에는 답을 보내지 않는다 (MCP 규격)
           if (ac.signal.aborted) return null;
           return ok({ content: [{ type: 'text', text: `${r.summary}\n\n${r.output}` }], isError: !!r.isError });

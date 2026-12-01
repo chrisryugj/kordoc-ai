@@ -52,6 +52,8 @@ pub const ALLOWED_METHODS: &[&str] = &[
     "generate_hwpx",
     "get_settings",
     "gongmun_meta",
+    "image_resize_batch",
+    "images_to_hwpx",
     "inbox_add",
     "inbox_export",
     "inbox_list",

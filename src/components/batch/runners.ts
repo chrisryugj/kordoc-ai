@@ -18,7 +18,7 @@ export interface RowState {
 }
 
 export type Outcome =
-  | { kind: "files"; message: string; dir?: string }
+  | { kind: "files"; message: string; dir?: string; warn?: boolean }
   | { kind: "single"; message: string; path: string; folder?: boolean; notes?: string[] }
   | { kind: "extract"; message: string; path: string; columns: string[]; rows: Array<Record<string, string>> }
   | { kind: "search"; message: string; query: string; results: RpcResult<"search_files">["results"] }
@@ -97,8 +97,10 @@ async function eachFile(env: RunEnv, work: (f: FileEntry) => Promise<{ output?: 
   let empty = 0;
   let check = 0;
   let first = "";
-  for (const f of env.files) {
+  for (const [i, f] of env.files.entries()) {
     if (env.signal.aborted) break;
+    // 파일마다 몇 번째인지 알린다 (없으면 200개를 돌려도 끝없는 막대만 보였다)
+    env.onProgress({ current: i, total: env.files.length, message: f.name });
     env.setRow(f.path, { status: "run" });
     try {
       const r = await work(f);
@@ -112,10 +114,13 @@ async function eachFile(env: RunEnv, work: (f: FileEntry) => Promise<{ output?: 
       env.setRow(f.path, { status: "fail", error: errorText(e) });
     }
   }
+  // 멈추기로 끝났으면 완료로 알리지 않는다 (종전에는 "3개 완료, 27개 실패 또는 멈춤"이 초록 완료·끝 알림으로 떴다).
+  // 만든 파일의 줄은 그대로 "완료"로 남는다
+  if (env.signal.aborted) throw new DOMException("멈췄습니다", "AbortError");
   const fail = env.files.length - ok - empty;
   const message = `${ok}개 완료${empty ? `, ${empty}개는 뽑을 것 없음` : ""}${fail ? `, ${fail}개 실패 또는 멈춤` : ""}${check ? `. ${check}개는 확인할 것이 있습니다(목록의 경고 줄)` : ""}`;
   const dir = ok ? env.opts.outDir || dirName(first) : "";
-  return { message, ...(dir ? { dir } : {}) };
+  return { message, ...(dir ? { dir } : {}), ...(fail ? { warn: true } : {}) };
 }
 
 export async function runTask(task: BatchTaskId, env0: RunEnv): Promise<Outcome | null> {
@@ -225,6 +230,19 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
         const r = await rpc("tables_extract", { path: f.path, format: opts.tablesFormat, only_data: true, allow_empty: true, ...(opts.outDir ? { output_path: joinPath(opts.outDir, `${stem(f.name)}_표.${opts.tablesFormat}`) } : {}) }, { signal });
         return r.tables.length ? { output: r.output_path, note: `표 ${r.tables.length}개` } : { empty: true, note: "표 없음" };
       })) };
+    case "imgshrink":
+    case "imgresize": {
+      paths.forEach((p) => env.setRow(p, { status: "run" }));
+      const size = task === "imgshrink" ? { shrink: true } : opts.imgBy === "scale" ? { scale: opts.imgScale } : { max_edge: opts.imgEdge };
+      const r = await rpc("image_resize_batch", { paths, ...size, ...outDirOf(opts) }, live(env, batchRow));
+      return { kind: "files", message: applyBatch(env, r.results), dir: r.output_dir };
+    }
+    case "imghwpx": {
+      paths.forEach((p) => env.setRow(p, { status: "run" }));
+      const r = await rpc("images_to_hwpx", { paths, ...outDirOf(opts) }, o);
+      files.forEach((f) => { const x = r.failed.find((b) => b.path === f.path); env.setRow(f.path, x ? { status: "fail", error: x.error } : { status: "ok" }); });
+      return { kind: "single", message: `그림 ${r.count}장을 한글 문서 하나로 합쳤습니다${r.failed.length ? ` (${r.failed.length}개는 넣지 못함)` : ""}`, path: r.output_path };
+    }
     case "images":
       return { kind: "files", ...(await eachFile(env, async (f) => {
         const r = await rpc("extract_images", { path: f.path, allow_empty: true, ...(opts.outDir ? { output_dir: joinPath(opts.outDir, `${stem(f.name)}_그림`) } : {}) }, { signal });

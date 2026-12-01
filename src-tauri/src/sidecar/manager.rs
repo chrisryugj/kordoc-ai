@@ -94,9 +94,9 @@ const WATCH_EVERY: Duration = Duration::from_secs(15);
 const HUNG_AFTER: Duration = Duration::from_secs(120);
 
 /// 넣은 파일 수만큼 오래 걸리는 메서드 (이름이 _batch 로 끝나는 것 말고)
-const BATCH_METHODS: [&str; 15] = [
+const BATCH_METHODS: [&str; 16] = [
     "collect_gather", "collect_run", "search_files", "inbox_add", "style_apply", "mail_merge", "merge_files", "bundle_pdf",
-    "pdf_compose", "pdf_to_images", "print_files", "receipt_read", "org_corpus_add", "template_add", "agent_tool_run",
+    "pdf_compose", "pdf_to_images", "print_files", "receipt_read", "org_corpus_add", "template_add", "agent_tool_run", "images_to_hwpx",
 ];
 
 /// 엔진을 다시 켰을 때 화면에 보내는 이벤트 (화면 src/state/app.tsx 가 듣고 폴더 지켜보기를 다시 건다)

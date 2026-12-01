@@ -60,6 +60,8 @@ function ConvertStart({ file, setFile }: { file: string; setFile: (p: string) =>
         busy={task.busy && <Working label="한글 문서로 다시 짜는 중" progress={task.progress} onCancel={task.cancel} />}>
         <Button size="lg" disabled={!file} data-tip="원본은 그대로 두고 새 한글 문서를 만들어 편집기에서 엽니다" onClick={() => void task.run(async ({ signal, onProgress }) => {
           const r = await rpc("to_hwpx", { path: file, preset, ocr, output_path: await workingFile(`${stem(file)}.hwpx`) }, { signal, onProgress });
+          // 바꾸기가 끝난 직후 멈추기를 누르면 "멈췄습니다"가 뜨고도 편집기가 열렸다
+          signal.throwIfAborted();
           await openInEditor(r.output_path, { title: stem(file), working: true });
           // 엔진이 알린 것(글자 층 없는 스캔 쪽, 서식 그대로 옮기지 못함)은 편집기로 넘어간 뒤에도 보이게 남긴다
           for (const w of r.warnings ?? []) toast(w, "error");

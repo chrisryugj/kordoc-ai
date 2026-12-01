@@ -80,6 +80,9 @@ pub const ACTIONS: &[Action] = &[
     Action { skip: &[".pdf"], folder: Some("모두 PDF로 저장"), mac: true, ..act(Change, "pdf", "PDF로 저장", true) },
     Action { skip: &[".hwpx"], folder: Some("모두 한글 문서로 바꾸기"), mac: true, ..act(Change, "hwpx", "한글 문서로 바꾸기", true) },
     Action { only: &[".pdf", ".hwp", ".hwpx", ".docx"], mac: true, ..act(Change, "shrink", "PDF 용량 줄이기", true) },
+    // 그림: 용량 줄이기는 창 없이(긴 변 1920px), 크기는 골라야 해서 여러 파일 화면으로
+    Action { only: IMAGES, ..act(Change, "imgshrink", "그림 용량 줄이기", true) },
+    Action { only: IMAGES, ..act(Change, "imgresize", "그림 크기 바꾸기…", false) },
     Action { only: &[".pdf"], ..act(Change, "pagenum", "쪽 번호 넣기", true) },
     Action { only: &[".pdf", ".hwp", ".hwpx"], ..act(Change, "pdfimages", "쪽마다 그림으로 저장", true) },
     Action { skip: &[".png", ".jpg", ".jpeg", ".webp", ".xls", ".xlsx"], ..act(Change, "tables", "표를 엑셀로 뽑기", true) },
@@ -89,7 +92,10 @@ pub const ACTIONS: &[Action] = &[
     // 합치기·나누기: 형식은 화면이 고른 파일을 보고 정한다 (src/lib/quick-actions.ts)
     //   하나로 합치기: 전부 한글 문서면 서식 그대로 HWPX 하나, 하나라도 다른 형식이 섞이면 PDF 한 권
     //   나누기: 한글 문서는 구역·쪽 나눔마다, PDF 는 쪽마다
-    Action { folder: Some("하나로 합치기 (이름 차례)"), mac: true, ..act(Join, "join", "하나로 합치기", true) },
+    //   그림은 PDF·한글 문서 중 고르게 따로 둔다 (하나로 합치기는 그림 메뉴에서 뺀다: 그림을 PDF 하나로와 같은 일)
+    Action { only: IMAGES, ..act(Join, "imgpdf", "그림을 PDF 하나로", true) },
+    Action { only: IMAGES, ..act(Join, "imghwpx", "그림을 한글 문서 하나로", true) },
+    Action { skip: IMAGES, folder: Some("하나로 합치기 (이름 차례)"), mac: true, ..act(Join, "join", "하나로 합치기", true) },
     // 엑셀은 파일마다 시트 하나 (.xls 는 엔진의 서식 유지 합치기가 받지 않는다)
     Action { only: &[".xlsx"], folder: Some("엑셀 하나로 합치기 (이름 차례)"), ..act(Join, "xlsxmerge", "엑셀 하나로 합치기", true) },
     Action { only: &[".pdf", ".hwp", ".hwpx"], ..act(Join, "split", "나누기", true) },
@@ -110,7 +116,7 @@ pub const ACTIONS: &[Action] = &[
 
 /// 메뉴 판. 항목을 바꾸면 올린다 → 켤 때 깔려 있으면 다시 깐다 (옛 항목이 남지 않게)
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
-const MENU_VERSION: &str = "11";
+const MENU_VERSION: &str = "12";
 
 #[cfg_attr(not(windows), allow(dead_code))]
 const EXTS: &[&str] = &[
@@ -1528,7 +1534,14 @@ mod tests {
         assert!(!ids(".hwp").contains(&"receipt") && !ids(".docx").contains(&"receipt") && !ids(".xlsx").contains(&"receipt"));
         assert!(is_card("receipt") && !is_quick("receipt") && ACTIONS.iter().all(|a| a.id != "receipt" || (a.folder.is_none() && !a.mac)));
         let png = ids(".png");
-        assert!(png.contains(&"join") && png.contains(&"pdfwork") && !png.contains(&"tables") && !png.contains(&"compare") && !png.contains(&"split"));
+        assert!(png.contains(&"pdfwork") && !png.contains(&"tables") && !png.contains(&"compare") && !png.contains(&"split"));
+        // 그림은 하나로 합치기 대신 PDF·한글 문서 하나로를 따로, 용량 줄이기(창 없이)·크기 바꾸기(화면)도 그림에만
+        for e in IMAGES {
+            let got = ids(e);
+            assert!(!got.contains(&"join") && got.contains(&"imgpdf") && got.contains(&"imghwpx") && got.contains(&"imgshrink") && got.contains(&"imgresize"), "{e}: {got:?}");
+        }
+        assert!(EXTS.iter().filter(|e| !IMAGES.contains(e)).all(|e| ids(e).iter().all(|id| !id.starts_with("img"))));
+        assert!(is_quick("imgpdf") && is_quick("imghwpx") && is_quick("imgshrink") && !is_quick("imgresize"));
         // 폴더에만 있는 것은 파일 메뉴에 없다
         assert!(EXTS.iter().all(|e| !ids(e).contains(&"collect") && !ids(e).contains(&"tools")));
         // 하위 키 이름은 두 자리 숫자로 차례 (10번째 넘어도 탐색기가 차례를 바꾸지 않게)

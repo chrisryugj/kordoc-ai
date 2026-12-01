@@ -176,7 +176,12 @@ export async function downloadModel(item: CatalogEntry, signal: AbortSignal): Pr
     if (start < item.size) {
       const res = await getFollow(item.url, start ? { range: `bytes=${start}-` } : {}, signal);
       if (res.statusCode === 200) start = 0; // 서버가 이어받기를 모르면 처음부터
-      else if (res.statusCode !== 206) {
+      else if (res.statusCode === 206 && start && !String(res.headers['content-range'] ?? '').startsWith(`bytes ${start}-`)) {
+        // 다른 자리부터 보낸 206(일부 프록시): 이어 붙이면 해시 검사에서 수 GB 를 통째로 버린다 → 이번 응답은 버리고 처음부터 다시
+        res.resume();
+        await rm(part);
+        throw new Error('이어받기 자리가 맞지 않아 받던 조각을 지웠습니다. 다시 받기를 누르면 처음부터 받습니다.');
+      } else if (res.statusCode !== 206) {
         res.resume();
         throw new Error(`모델을 받지 못했습니다 (${res.statusCode}). 인터넷 연결을 확인하고 다시 시도하세요.`);
       }

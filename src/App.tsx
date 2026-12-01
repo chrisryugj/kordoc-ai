@@ -150,6 +150,8 @@ function Shell() {
       toast(`${holdWhy} 점검 시작을 누르면 시작합니다.`, "info");
     } else if (action === "precheck") openDocs(paths, { tool: "review", run: "precheck" });
     else if (action === "pdfwork") startPdf({ paths });
+    // 그림 크기는 골라야 해서 창 없이 돌지 않고 여러 파일 화면의 크기 바꾸기에 올린다
+    else if (action === "imgresize") startBatch({ paths, task: "imgresize" });
     else if (action === "compare") {
       // 탐색기는 고른 파일을 제멋대로의 순서로 넘긴다 → 먼저 고친 파일이 고치기 전 문서다
       const order = await rpc("scan_paths", { paths }).then((r) => [...r.files].sort((a, b) => (a.modified ?? 0) - (b.modified ?? 0)).map((f) => f.path), () => [] as string[]);

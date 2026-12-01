@@ -478,7 +478,20 @@ function outsideScope(input: Record<string, unknown>, scope: WorkScope): string 
   });
 }
 
-export async function runWorkTool(name: string, input: Record<string, unknown>, d: Dispatch, opts: { app?: boolean; root?: string; scope?: WorkScope } = {}): Promise<WorkToolResult> {
+/** 가리지 않을 결과 키: 경로·이름·형식·번호처럼 다음 도구 호출에 그대로 다시 넣는 값 (가리면 "D:/광진구 ●●● …/010-●●●●" 경로가 되어 못 쓴다) */
+const KEEP_KEY = /^(?:path|paths|dir|file|files|name|source|format|ext|kind|status|mode|preset|url|id|latest|outputs|seen|[a-z_]*_(?:path|paths|dir|name|id))$/i;
+/** 도구가 받은 엔진 결과의 글을 가린다 (경로·이름 같은 값은 둔다) */
+function maskDeep(v: unknown, mask: (t: string) => string, key = ''): unknown {
+  if (typeof v === 'string') return KEEP_KEY.test(key) ? v : mask(v);
+  if (Array.isArray(v)) return v.map((x) => maskDeep(x, mask, key));
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, maskDeep(x, mask, k)]));
+  return v;
+}
+
+/** 시험용 */
+export const maskDeepForTest = maskDeep;
+
+export async function runWorkTool(name: string, input: Record<string, unknown>, d: Dispatch, opts: { app?: boolean; root?: string; scope?: WorkScope; mask?: (t: string) => string } = {}): Promise<WorkToolResult> {
   const tool = WORK_TOOLS.find((t) => t.name === name && (opts.app || !t.appOnly));
   if (!tool) return { output: `"${name}" 라는 도구는 없습니다.`, summary: `모르는 도구 ${name}`, isError: true };
   const root = opts.root;
@@ -505,8 +518,11 @@ export async function runWorkTool(name: string, input: Record<string, unknown>, 
       return { files, skipped: s.skipped + s.files.length - files.length, ...(s.truncated ? { truncated: true } : {}) } as never;
     }) as Dispatch
     : d;
+  // 기관 정책으로 "외부 AI 로 보내기 전 가리기"가 잠겨 있으면 MCP 로 나가는 문서 글도 가린다 (바깥 에이전트가 받은 글은 그 회사 AI 로 간다)
+  const mask = opts.mask;
+  const out: Dispatch = mask ? (async (m, p) => (m === 'scan_paths' ? run(m, p) : maskDeep(await run(m, p), mask) as never)) as Dispatch : run;
   try {
-    return await tool.run(input ?? {}, run);
+    return await tool.run(input ?? {}, out);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     return { output: msg, summary: `${name} 실패 · ${msg.slice(0, 40)}`, isError: true };

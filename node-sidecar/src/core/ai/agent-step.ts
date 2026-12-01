@@ -126,6 +126,8 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
   const system = systemText(p.system, p.tools);
   // 맥락 크기를 못 알아내면(공급자 설정 오류 등) 줄이지 않고 보낸다: 오류는 ask 가 제대로 알린다
   const room = await contextCharBudget({ signal }).catch(() => Infinity);
+  // 지시문·도구 목록만으로 모델이 한 번에 읽는 길이를 넘으면 앞쪽(지시문)이 잘려 답 형식이 깨진다 (4K 로컬 모델: 약 2,500자 < 6,800자)
+  if (room < system.length) throw new Error('지금 AI 모델은 한 번에 읽는 길이가 짧아 문서 일을 맡길 수 없습니다. 설정 › AI 연결에서 한 번에 읽는 길이를 8192 이상으로 올리거나 더 큰 모델을 고르세요.');
   const messages = fitMessages(p.events, Math.max(2_000, room - system.length));
   let r = await ask({ system, messages, schema: REPLY, signal, stream: false });
   let reply: { say?: unknown; calls?: unknown };

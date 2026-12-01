@@ -4,8 +4,9 @@
  * fillHwpx 가 누름틀 이름으로 먼저 채우고 남은 키는 라벨로 찾는다 (원본 서식 바이트 보존).
  */
 
+import { atomicWriteFile } from '../files/io.js';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   extractClickHereFields, extractFormSchema, fillHwpx, fillWithUniqueGuard, formatFillValue, readBuiltinTemplate, readBuiltinTemplateSample, resolveBuiltinTemplate,
@@ -17,7 +18,7 @@ import { parseCsv } from '../excel/csv.js';
 import { tableGrid, tableMerges } from '../excel/index.js';
 import { formatOf } from '../files/format.js';
 import { dropPartial, outputDir, outputFile, safeFileName, stemOf, uniquePath } from '../output/index.js';
-import { isHeaderField } from '../fill/index.js';
+import { formBlocks, isHeaderField } from '../fill/index.js';
 import { orgAutofill } from './org.js';
 import { readSheetView } from './xlsx-view.js';
 import type { MailMergePlan } from '../../types/rpc-contract.js';
@@ -63,7 +64,7 @@ export async function templateFields(p: { template?: string; path?: string }): P
   }
   const r = await parseDoc(p.path!, { images: false, ocr: 'off', keepLayout: true });
   // "항목 | 내용" 같은 표 머리 행은 칸이 아니다
-  const labels = [...new Set(extractFormSchema(r.blocks).fields.filter((f) => !isHeaderField(f.label, f.value)).map((f) => f.label.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean))];
+  const labels = [...new Set(extractFormSchema(formBlocks(r.blocks)).fields.filter((f) => !isHeaderField(f.label, f.value)).map((f) => f.label.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean))];
   return { fields: labels.map((name) => ({ name, ...(MULTILINE.test(name) ? { multiline: true } : {}) })) };
 }
 
@@ -78,7 +79,7 @@ export async function templateFill(p: { template?: string; path?: string; values
   const r = t.source ? await fillWithUniqueGuard(values, (v, blocked) => fillHwpx(t.buf, v, blocked)) : { ...(await fillHwpx(t.buf, values)), rejected: [] as string[] };
   const name = t.source ? `${t.name}_채움.hwpx` : `${safeFileName(values['제목'] ?? '', t.name)}.hwpx`;
   const outPath = outputFile({ output_path: p.output_path, source: t.source, name });
-  await writeFile(outPath, Buffer.from(r.buffer));
+  await atomicWriteFile(outPath, Buffer.from(r.buffer));
   return { output_path: outPath, filled: [...new Set(r.filled.map((f) => f.label))], unmatched: r.unmatched, ...(r.rejected.length ? { rejected: r.rejected } : {}) };
 }
 
@@ -240,7 +241,7 @@ export async function mailMerge(
         }
         const base = nameCol >= 0 ? safeFileName(r.cells[nameCol] ?? '', '') : '';
         const outPath = outputFile({ output_dir: dir, name: `${base || `${t.name}_${i + 1}`}.hwpx` });
-        await writeFile(outPath, Buffer.from(res.buffer));
+        await atomicWriteFile(outPath, Buffer.from(res.buffer));
         outputs.push(outPath);
       } catch (err) {
         if (signal.aborted) throw err;

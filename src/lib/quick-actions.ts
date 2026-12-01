@@ -16,6 +16,7 @@ import { runTask, type RowState } from "../components/batch/runners";
 export const QUICK_ACTIONS = [
   "pdf", "hwpx", "shrink", "pagenum", "pdfimages", "tables", "convert",
   "join", "xlsxmerge", "split", "redact", "inbox",
+  "imgpdf", "imghwpx", "imgshrink",
   "pdfmerge", "hwpmerge", "pdfsplit", "hwpsplit",
 ] as const;
 export type QuickAction = (typeof QUICK_ACTIONS)[number];
@@ -25,6 +26,7 @@ export const QUICK_LABEL: Record<QuickAction, string> = {
   pdfmerge: "PDF 하나로 합치기", pdf: "PDF로 저장", pdfsplit: "PDF 쪽마다 나누기", shrink: "PDF 용량 줄이기", pdfimages: "쪽마다 그림으로 저장",
   hwpx: "한글 문서로 바꾸기", hwpmerge: "한글 문서 하나로 합치기", hwpsplit: "한글 문서 나누기", redact: "개인정보 가리기", tables: "표를 엑셀로 뽑기", convert: "글로 바꾸기",
   pagenum: "쪽 번호 넣기", xlsxmerge: "엑셀 하나로 합치기", inbox: "받은 공문 접수하기", join: "하나로 합치기", split: "나누기",
+  imgpdf: "그림을 PDF 하나로", imghwpx: "그림을 한글 문서 하나로", imgshrink: "그림 용량 줄이기",
 };
 
 type Fallback = { screen: "pdf" } | { screen: "inbox" } | { screen: "batch"; task: BatchTaskId };
@@ -36,6 +38,7 @@ export const QUICK_FALLBACK: Record<QuickAction, Fallback> = {
   inbox: { screen: "inbox" }, join: { screen: "pdf" }, split: { screen: "pdf" },
   pdf: { screen: "batch", task: "pdf" }, shrink: { screen: "batch", task: "shrink" }, hwpx: { screen: "batch", task: "hwpx" },
   redact: { screen: "batch", task: "redact" }, tables: { screen: "batch", task: "tables" }, convert: { screen: "batch", task: "convert" },
+  imgpdf: { screen: "pdf" }, imghwpx: { screen: "batch", task: "imghwpx" }, imgshrink: { screen: "batch", task: "imgshrink" },
 };
 
 const PAGE_FORMATS = new Set(["pdf", "hwp", "hwpx", "docx"]);
@@ -52,8 +55,9 @@ const FORMATS_OF: Partial<Record<QuickAction, Set<string>>> = {
   pdfsplit: new Set(["pdf"]), pagenum: new Set(["pdf"]), split: new Set(["pdf", "hwp", "hwpx"]), hwpmerge: HANGUL_FORMATS, hwpsplit: HANGUL_FORMATS, pdfimages: PAGE_FORMATS,
   // .xls 는 엔진의 서식 유지 합치기가 받지 않는다
   xlsxmerge: new Set(["xlsx"]), inbox: new Set(["hwp", "hwpx", "pdf"]),
+  imghwpx: new Set(["image"]),
 };
-const TASK_OF: Partial<Record<QuickAction, BatchTaskId>> = { pdf: "pdf", shrink: "shrink", hwpx: "hwpx", redact: "redact", tables: "tables", convert: "convert" };
+const TASK_OF: Partial<Record<QuickAction, BatchTaskId>> = { pdf: "pdf", shrink: "shrink", hwpx: "hwpx", redact: "redact", tables: "tables", convert: "convert", imgshrink: "imgshrink" };
 
 export interface QuickResult {
   ok: number;
@@ -78,6 +82,22 @@ export async function runQuick(action: QuickAction, paths: string[], env: { sign
   const folder = paths.length === 1 && !scan.files.some((f) => f.path === paths[0]) ? paths[0] : "";
   // 하나로 합치기: 전부 한글 문서면 서식 그대로 HWPX 하나, 다른 형식이 하나라도 섞이면 PDF 한 권
   if (action === "join") action = files.every((f) => HANGUL_FORMATS.has(f.format)) ? "hwpmerge" : "pdfmerge";
+  // 그림 메뉴의 PDF 하나로: 그림과 함께 고른 PDF·문서도 이름 차례로 한 권에 (bundle_pdf 가 그림을 A4 쪽에 맞춘다)
+  if (action === "imgpdf") action = "pdfmerge";
+
+  // 그림 여러 장을 한글 문서 하나로 (이름 차례, 그림 아래 파일 이름)
+  if (action === "imghwpx") {
+    const list = [...files].sort(byName);
+    // 폴더면 "폴더 이름_그림", 아니면 엔진이 실제로 넣은 장수로 "첫 그림_외N건_그림" (못 넣은 그림을 빼고 센다)
+    const dir = env.outDir || (folder ? dirName(folder) : dirName(list[0].path));
+    const where = folder ? { output_path: joinPath(dir, `${baseName(folder)}_그림.hwpx`) } : { output_dir: dir };
+    const r = await rpc("images_to_hwpx", { paths: list.map((f) => f.path), ...where }, { signal: env.signal });
+    const others = scan.files.length - files.length;
+    return {
+      ok: r.count, failed: r.failed.map((x) => ({ path: x.path, error: x.error ?? "" })),
+      message: `${baseName(r.output_path)} (그림 ${r.count}장)${r.failed.length ? `. ${r.failed.length}개는 넣지 못했습니다` : ""}${others ? `. 그림이 아닌 파일 ${others}개는 뺐습니다` : ""}`,
+    };
+  }
 
   if (action === "pdfmerge") {
     const list = [...files].sort(byName);

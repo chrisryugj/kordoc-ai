@@ -377,11 +377,11 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
     if (cell) {
       const cc = cap.cells?.[cell.row]?.[cell.col];
       if (cap.capability !== "cell-text" || !cc?.editable) {
-        showToast(`여기는 고칠 수 없습니다: ${cc?.reason || cap.reason || "지원하지 않는 영역"}`, "info");
+        showToast(`여기는 고칠 수 없습니다: ${cc?.reason || cap.reason || "지원하지 않는 영역"}. 한글 편집기로 열어 고치세요.`, "info");
         return;
       }
     } else if (cap.capability !== "text") {
-      showToast(`여기는 고칠 수 없습니다: ${cap.reason || "지원하지 않는 영역"}`, "info");
+      showToast(`여기는 고칠 수 없습니다: ${cap.reason || "지원하지 않는 영역"}. 한글 편집기로 열어 고치세요.`, "info");
       return;
     }
 
@@ -558,6 +558,8 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
                   onChange={(e) => setEditing((s) => (s ? { ...s, value: e.target.value } : s))}
                   onKeyDown={(e) => {
                     if (e.nativeEvent.isComposing || e.keyCode === 229) return; // 한글 조합 중 Enter 는 글자 확정이다
+                    // 적용하는 동안 Enter 를 또 누르면 같은 고치기가 두 번 갔다 (적용 단추는 막혀 있어도 키는 열려 있었다)
+                    if (busy !== "" && e.key === "Enter") { e.preventDefault(); return; }
                     if (e.key === "Enter" && !e.shiftKey && !editing.cell) { e.preventDefault(); void doPatch(); }
                     if (e.key === "Enter" && e.ctrlKey) { e.preventDefault(); void doPatch(); }
                   }}

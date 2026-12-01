@@ -5,8 +5,8 @@
  * (미리보기·복사 표도 저장 파일과 같은 차례).
  */
 
+import { atomicWriteFile } from '../files/io.js';
 import { existsSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
 import { markdownToHwpx } from 'kordoc';
 import type { ReceiptRow } from '../../types/rpc-contract.js';
 import { getSettings } from '../../infra/config.js';
@@ -148,6 +148,6 @@ export async function receiptReport(p: { rows: ReceiptRow[]; save?: boolean; tem
     bytes = await defaultHwpx(table, p.title?.trim() || '지출조서');
   }
   const output_path = outputFile({ output_path: p.output_path, output_dir: p.output_dir, name: `지출조서_${stamp()}.hwpx` });
-  await writeFile(output_path, bytes);
+  await atomicWriteFile(output_path, bytes);
   return { ...out, output_path };
 }

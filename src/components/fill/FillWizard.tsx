@@ -216,8 +216,8 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       try {
         const res = await sidecarCall("form_schema", { input_path: file.path, include_doc: true }) as FormSchemaRes;
         if (cancelled) return;
-        if (!res.success) { setLoadError(res.error || "양식을 읽지 못했습니다"); return; }
-        if (!res.fillable) { setLoadError(res.fillable_reason || "채우기를 지원하지 않는 형식입니다"); return; }
+        if (!res.success) { setLoadError(`${(res.error || "양식을 읽지 못했습니다").replace(/[.\s]+$/, "")}. 한글에서 열리는지 확인하고, HWP 면 HWPX 로 저장한 뒤 다시 고르세요.`); return; }
+        if (!res.fillable) { setLoadError(`${(res.fillable_reason || "채우기를 지원하지 않는 형식입니다").replace(/[.\s]+$/, "")}. 한글 편집기로 열어 직접 채우세요.`); return; }
         setFields(res.fields);
         // 기존 값은 초기값 + 출처 '양식 기존 값'
         const init: Record<string, string> = {};
@@ -338,7 +338,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       const res = await sidecarCall("convert", { path: rosterPath, format: "json", save: false }) as { content: string };
       const t = findFirstTable(JSON.parse(res.content));
       if (!t) {
-        showToast("명부에서 표를 찾지 못했습니다", "error");
+        showToast("명부에서 표를 찾지 못했습니다. 첫 줄이 항목 이름인 엑셀·CSV 명부를 고르세요.", "error");
         return;
       }
       if (t.rows < 2) { showToast("명부에 값이 든 행이 없습니다(제목 행 아래 1행 이상 필요)", "error"); return; }
