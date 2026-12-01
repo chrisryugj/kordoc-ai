@@ -18,7 +18,7 @@ import { parseCsv } from '../excel/csv.js';
 import { tableGrid, tableMerges } from '../excel/index.js';
 import { formatOf } from '../files/format.js';
 import { dropPartial, outputDir, outputFile, safeFileName, stemOf, uniquePath } from '../output/index.js';
-import { fillExact, fillGuarded, formBlocks, isHeaderField } from '../fill/index.js';
+import { fillGuarded, formBlocks, isHeaderField } from '../fill/index.js';
 import { orgAutofill } from './org.js';
 import { readSheetView } from './xlsx-view.js';
 import type { MailMergePlan } from '../../types/rpc-contract.js';
@@ -186,7 +186,10 @@ async function planMerge(p: MergeParams, t: LoadedTemplate, header: string[], ro
   const columns: MailMergePlan['columns'] = [];
   for (const [c, name] of header.entries()) {
     const v = sample(c) ?? name;
-    const res = await fillExact(t.buf, { [name]: v });
+    // 꼭 맞는 칸이 하나면 그 칸만(주소 열이 주소지 칸까지 짝으로 보이지 않게). 같은 이름 칸이 여러 곳이라 막이가 뺐으면 그 칸들을 다 보여
+    // 아래 rejected 로 알린다
+    const g = await fillGuarded(t.buf, { [name]: v });
+    const res = g.rejected.length ? await fillHwpx(t.buf, { [name]: v }) : g;
     columns.push({ name, fields: [...new Set(res.filled.map((f) => f.label.replace(/\s*\n\s*/g, ' ').trim()))], ...(sample(c) ? { sample: sample(c) } : {}) });
   }
   const all = Object.fromEntries(columns.filter((c) => c.fields.length).map((c) => [c.name, c.sample ?? c.name]));
