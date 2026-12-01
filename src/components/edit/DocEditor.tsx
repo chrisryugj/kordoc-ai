@@ -350,7 +350,8 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") { if (!e.isComposing) setEditing(null); return; }
-      if (!e.ctrlKey || busy !== "") return;
+      // 맥은 ⌘ (Ctrl 만 보면 ⌘Z 가 메뉴의 빈 되돌리기로 가서 아무 일도 없었다)
+      if (!(e.ctrlKey || e.metaKey) || busy !== "") return;
       const k = e.key.toLowerCase();
       if (k === "z" && !e.shiftKey && canUndo && !editing) { e.preventDefault(); void doHistory("undo"); }
       else if ((k === "y" || (k === "z" && e.shiftKey)) && canRedo && !editing) { e.preventDefault(); void doHistory("redo"); }
@@ -561,7 +562,7 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
                     // 적용하는 동안 Enter 를 또 누르면 같은 고치기가 두 번 갔다 (적용 단추는 막혀 있어도 키는 열려 있었다)
                     if (busy !== "" && e.key === "Enter") { e.preventDefault(); return; }
                     if (e.key === "Enter" && !e.shiftKey && !editing.cell) { e.preventDefault(); void doPatch(); }
-                    if (e.key === "Enter" && e.ctrlKey) { e.preventDefault(); void doPatch(); }
+                    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void doPatch(); }
                   }}
                 />
                 <div className="flex items-center justify-between mt-2">

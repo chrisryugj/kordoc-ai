@@ -109,6 +109,9 @@ function Card({ input }: { input: CardInput }) {
   const [info, setInfo] = useState<DocInfo | null>(null);
   const [vers, setVers] = useState<VersionsResult | null>(null);
   const [versBusy, setVersBusy] = useState(false);
+  /** 다른 판 찾기가 실패했다 (단추를 다시 누를 수 있게) · 다시 찾은 횟수 */
+  const [versErr, setVersErr] = useState(false);
+  const [versTry, setVersTry] = useState(0);
   const [versOpen, setVersOpen] = useState(input.action === "versions");
   // 링크로 연 카드는 다른 판 찾기(같은 폴더 문서 읽기)를 누를 때 시작한다
   const [versGo, setVersGo] = useState(!input.hold);
@@ -146,9 +149,13 @@ function Card({ input }: { input: CardInput }) {
   }, [ready, single, first]);
   useEffect(() => {
     if (!ready || !single || !versGo || !VERSIONABLE.has(fmt)) return;
+    // 카드를 닫으면 멈춘다: 그대로 두면 문서 읽기 자리를 쥔 채 돌고, 카드로 켜진 앱도 끝날 때까지 남았다
+    const ac = new AbortController();
     setVersBusy(true);
-    void rpc("find_versions", { path: first }).then(setVers, (e) => toast(errorText(e), "error")).finally(() => setVersBusy(false));
-  }, [ready, single, versGo, first, fmt, toast]);
+    setVersErr(false);
+    void rpc("find_versions", { path: first }, { signal: ac.signal }).then(setVers, (e) => { if (ac.signal.aborted) return; setVersErr(true); toast(errorText(e), "error"); }).finally(() => { if (!ac.signal.aborted) setVersBusy(false); });
+    return () => ac.abort();
+  }, [ready, single, versGo, first, fmt, toast, versTry]);
 
   const handoff = (action: string, ps: string[]) => invokeCmd("card_handoff", { action, paths: ps }).then(() => true, (e) => { toast(errorText(e), "error"); return false; });
   const runDirect = async (d: Direct) => {
@@ -201,10 +208,10 @@ function Card({ input }: { input: CardInput }) {
       <main className="kd-card-body">
         {single && VERSIONABLE.has(fmt) && (
           <section className="kd-card-vers" aria-label="같은 문서의 다른 판">
-            <button type="button" onClick={() => { if (versGo) setVersOpen((o) => !o); else { setVersGo(true); setVersOpen(true); } }} aria-expanded={versOpen} disabled={versBusy || (versGo && !vers)}>
+            <button type="button" onClick={() => { if (versErr) setVersTry((n) => n + 1); else if (versGo) setVersOpen((o) => !o); else { setVersGo(true); setVersOpen(true); } }} aria-expanded={versOpen} disabled={versBusy || (versGo && !vers && !versErr)}>
               {versBusy ? <Loader2 size={16} className="kd-spin" /> : <History size={16} />}
               <span className="min-w-0 flex-1">
-                {!versGo ? "같은 문서의 다른 판 찾기" : versBusy ? "같은 문서의 다른 판을 찾는 중" : !vers ? "다른 판을 찾지 못했습니다" : others === 0 ? "다른 판 없음 · 이 문서가 하나뿐입니다" : <>다른 판 {others}개 · 최종으로 보이는 것 <b>{vers.latest === first ? "이 문서" : latestName}</b></>}
+                {!versGo ? "같은 문서의 다른 판 찾기" : versBusy ? "같은 문서의 다른 판을 찾는 중" : !vers ? (versErr ? "다른 판을 찾지 못했습니다 · 다시 찾기" : "같은 문서의 다른 판을 찾는 중") : others === 0 ? "다른 판 없음 · 이 문서가 하나뿐입니다" : <>다른 판 {others}개 · 최종으로 보이는 것 <b>{vers.latest === first ? "이 문서" : latestName}</b></>}
               </span>
               {vers && others > 0 && (versOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />)}
             </button>
@@ -308,7 +315,7 @@ export function CardApp({ raw }: { raw: string }) {
   useCloseGuard();
   return (
     <AppProvider toast={showToast}>
-      {input?.action === "receipt" ? <ReceiptCard paths={input.paths} hold={input.hold} /> : input ? <Card input={input} /> : <p className="kd-text p-6">문서 정보를 읽지 못했습니다. 탐색기에서 다시 우클릭하세요.</p>}
+      {input?.action === "receipt" ? <ReceiptCard paths={input.paths} hold={input.hold} /> : input ? <Card input={input} /> : <p className="kd-text p-6">문서 정보를 읽지 못했습니다. 파일을 다시 우클릭하세요.</p>}
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       <TipLayer />
     </AppProvider>

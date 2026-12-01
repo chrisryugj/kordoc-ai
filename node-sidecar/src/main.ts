@@ -68,10 +68,12 @@ async function main(): Promise<void> {
   }
 
   try { seedBundledModels(); } catch (err) { logger.warn(`[main] OCR 모델 시드 실패: ${err}`); }
-  // 지난 실행에서 못 지운 구독 프로그램 임시 폴더(문서 그림이 남았을 수 있음)
-  void sweepStaleTempDirs().then((n) => { if (n) logger.info(`[main] 남은 구독 프로그램 임시 폴더 ${n}개를 지웠습니다`); });
-  // 지난 실행이 꺼지며 못 지운 Antigravity CLI 대화 기록(보낸 문서 전문)
-  void sweepAgyLeftovers().catch(() => {});
+  // 지난 실행에서 못 지운 구독 프로그램 임시 폴더·Antigravity CLI 대화 기록(보낸 문서 전문). 앱 엔진만:
+  // MCP 엔진은 바깥 AI 프로그램이 켤 때마다 따로 뜨고 자기 실행 목록이 비어 있어, 앱 엔진이 지금 쓰는 대화·임시 폴더를 지웠다
+  if (!process.argv.includes('--mcp')) {
+    void sweepStaleTempDirs().then((n) => { if (n) logger.info(`[main] 남은 구독 프로그램 임시 폴더 ${n}개를 지웠습니다`); });
+    void sweepAgyLeftovers().catch(() => {});
+  }
 
   const router = new RpcRouter();
   registerAllMethods(router);

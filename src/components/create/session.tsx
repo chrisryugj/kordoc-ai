@@ -41,6 +41,8 @@ export interface DocSession {
   existing?: boolean;
   /** 편집기로 연 원본의 표 — 저장할 때 rhwp 가 빠뜨린 것을 원본에서 되붙인다 (editor_write) */
   token?: string;
+  /** 앱이 마지막으로 본 디스크 파일의 수정 시각 (열 때·저장할 때). 엔진이 다시 켜져 표를 다시 받을 때 견준다 */
+  diskMtime?: number;
 }
 
 /** 새로 쓰기 초안을 둘 작업 사본 경로 (앱 데이터 폴더, 문서 폴더에 쌓이지 않게) */
@@ -260,6 +262,14 @@ export function CreateProvider({ children }: { children: ReactNode }) {
   // 처음 쓸 때 받아 와서 그때 영어 fetch 오류로 실패했다 → 새 엔진에 서버를 다시 띄우고, 포트가 바뀌었으면 다시 열라고 알린다
   useEffect(() => {
     const on = async () => {
+      // HWP 저장 보정 표는 엔진 메모리에 있어 다시 켜지면 없어진다: 그대로 두면 이 세션 내내 제자리 저장이 거절됐다.
+      // 지금 디스크 파일(원본이거나 앱이 마지막으로 저장한 판)로 새 표를 받는다
+      const s = sessionRef.current;
+      if (s?.token && extOf(s.path) === "hwp") {
+        // 그사이 바깥에서 고쳤으면 엔진이 거절한다: 새 표를 받지 않아 저장이 거절된 채로 남는다 (바깥 고침을 말없이 덮지 않게)
+        const r = await rpc("editor_open", { path: s.path, ...(s.diskMtime !== undefined ? { expect_mtime_ms: s.diskMtime } : {}) }).catch(() => null);
+        if (r?.token) setSession((x) => (x && x.path === s.path ? { ...x, token: r.token } : x));
+      }
       if (!client.current || !hostOrigin.current) return;
       const r = await rpc("editor_server", {}).catch(() => null);
       if (r?.host_url && new URL(r.host_url).origin === hostOrigin.current) return;
@@ -326,7 +336,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       if (session.working && r.path === session.path) void keepRecovery(rec, recGen, session.path, data_b64, session.title, before?.changeSeq);
       else dropRecovery(session.path);
       // 작업 사본에 쓴 것은 사용자가 저장한 게 아니다 (작업 사본 표시·저장 창 위치를 그대로 둔다)
-      setSession((s) => (s ? { ...s, path: r.path, name: baseName(r.path), format: fmt, dirty: editedMeanwhile, ...(s.working && r.path === s.path ? { parked: true } : { working: false, parked: false, savedAt: Date.now() }) } : s));
+      setSession((s) => (s ? { ...s, path: r.path, name: baseName(r.path), format: fmt, dirty: editedMeanwhile, ...(r.mtime_ms !== undefined ? { diskMtime: r.mtime_ms } : {}), ...(s.working && r.path === s.path ? { parked: true } : { working: false, parked: false, savedAt: Date.now() }) } : s));
       return r.path;
     }
     // 편집기가 없거나 못 열렸으면 고칠 수도 없었으니 디스크의 지금 파일이 곧 문서다: 그대로 복사해 쓴다
@@ -483,7 +493,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       }
       const ed = client.current!;
       const file = await rpc("editor_open", { path, ...(recover ? { recover: true } : {}) });
-      setSession((s) => (s && s.path === path ? { ...s, token: file.token } : s));
+      setSession((s) => (s && s.path === path ? { ...s, token: file.token, ...(file.mtime_ms !== undefined ? { diskMtime: file.mtime_ms } : {}) } : s));
       if (file.tracked) toast("변경 내용 추적이 든 문서입니다. 고친 흔적이 함께 보일 수 있고, 저장하면 보이는 그대로 본문이 되며 추적 기록은 남지 않습니다. 처음 덮어쓸 때 원본은 .bak 파일로 남습니다.", "info");
       const bytes = new Uint8Array(b64ToBuffer(file.data_b64));
       // PDF 는 가져오기 창이 답을 기다리는 10분, 그 밖은 2분: 안내 문장도 그에 맞춘다

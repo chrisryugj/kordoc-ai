@@ -45,7 +45,7 @@ function Row({ mark, title, desc, children }: { mark: string; title: string; des
 }
 
 export function OutputStep({ active }: { active: boolean }) {
-  const { settings, openSettings } = useApp();
+  const { settings, openSettings, toast } = useApp();
   const { session, editorState, docSeq, call, saveTo, outputFile, saveDir, syncDirty, suggestedName } = useCreate();
   const [fileName, setFileName] = useState("");
   const [ask, setAsk] = useState<{ count: number; resolve: (a: GuideAnswer) => void } | null>(null);
@@ -157,7 +157,8 @@ export function OutputStep({ active }: { active: boolean }) {
     return outputFile();
   };
 
-  const name = (fileName || stem(session?.name ?? "문서")).trim();
+  // 파일 이름에 쓸 수 없는 글자는 빈칸으로: "3/4분기 보고" 가 하위 폴더를 만들고 "보고서: 최종" 은 영어 오류로 실패했다
+  const name = (fileName || stem(session?.name ?? "문서")).replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").trim() || "문서";
   const near = session ? (settings?.convert.output_dir || saveDir) : "";
   /** 저장 창 — 처음 위치는 출력 폴더 또는 사용자 파일 옆 (작업 사본 폴더가 아니다) */
   const askTarget = (file: string, filter: { name: string; extensions: string[] }) => pickSavePath(near ? joinPath(near, file) : file, [filter]);
@@ -193,7 +194,10 @@ export function OutputStep({ active }: { active: boolean }) {
     if (!target) return;
     void pdf.run(async ({ signal }) => {
       const path = await latest(p);
-      return (await rpc("export_pdf", { path, output_path: target.path, overwrite: target.overwrite }, { signal })).output_path;
+      const r = await rpc("export_pdf", { path, output_path: target.path, overwrite: target.overwrite }, { signal });
+      // 원본대로 그리지 못해 다른 방식으로 만든 PDF 면 알린다 (버리면 표·쪽 나눔이 달라진 PDF 를 그대로 냈다)
+      if (r.warnings?.length) toast(r.warnings.join(" "), "info");
+      return r.output_path;
     });
   })();
 

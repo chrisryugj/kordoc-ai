@@ -8,7 +8,7 @@
 import { readFile } from 'node:fs/promises';
 import { atomicWriteFile } from '../files/io.js';
 import { basename } from 'node:path';
-import { extractClickHereFields, fillHwpx, markdownToPdf, renderDocument } from 'kordoc';
+import { blocksToMarkdown, extractClickHereFields, fillHwpx, markdownToPdf, renderDocument } from 'kordoc';
 import { PDFDocument } from 'pdf-lib';
 import type { BatchItemResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
@@ -45,8 +45,23 @@ async function imageToPdf(path: string): Promise<Uint8Array> {
   return doc.save();
 }
 
+/** 글자 파일(.txt)을 줄 모양 그대로 마크다운으로: 줄마다 줄바꿈, 앞 빈칸은 그대로, 마크다운 표지(*·#·1) 등)는 글자로.
+ *  그대로 넘기면 한 줄에 한 사람씩 적은 명단이 한 문단으로 붙고 "* " 줄은 글머리표가 됐다 */
+export function plainTextMarkdown(text: string): string {
+  return text.replace(/\r\n?/g, '\n').split('\n')
+    // & 는 엔티티로(&amp; 가 &로 보였다), = 도 글자로("====" 밑줄이 제목이 됐다), 앞 탭도 빈칸으로(코드 블록이 됐다)
+    .map((line) => line.replace(/&/g, '&amp;').replace(/([\\`*_{}[\]()#+\-.!|<>~=])/g, '\\$1').replace(/^[ \t]+/, (s) => '\u00a0'.repeat(s.replace(/\t/g, '    ').length)))
+    .join('  \n');
+}
+
 /** 글 변환본 PDF — 그림은 data URI 로 본문에 넣는다 */
 async function textToPdf(path: string, signal?: AbortSignal): Promise<Uint8Array> {
+  const fmt = formatOf(path);
+  // CSV 는 표로 (쉼표로 이은 한 문단이 됐다), 글자 파일은 줄 모양 그대로
+  if (fmt === 'csv' || fmt === 'txt') {
+    const r = await parseDoc(path, { signal });
+    return markdownToPdf(fmt === 'csv' && r.blocks.length ? blocksToMarkdown(r.blocks) : plainTextMarkdown(r.markdown), { preset: 'default' });
+  }
   // 브라우저 인쇄라 BMP·TIFF 그림은 그려지지 않는다: 그런 그림만 PNG 로. PDF 그림은 읽는 차례 제자리에
   const r = await parseDoc(path, { images: true, drawableImages: true, imagePlacement: 'flow', signal });
   const byName = new Map((r.images ?? []).map((i) => [i.filename, `data:${i.mimeType};base64,${Buffer.from(i.data).toString('base64')}`]));

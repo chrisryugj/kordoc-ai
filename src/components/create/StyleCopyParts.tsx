@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { FileDown, FilePen, FolderOpen, Trash2 } from "lucide-react";
 import type { BatchItemResult, StyleEntry, StyleFormat } from "../../lib/contract";
 import { rpc, errorText } from "../../lib/rpc";
+import { useApp } from "../../state/app";
 import { baseName, formatOf } from "../../lib/format";
 import { useTask } from "../../hooks/useTask";
 import { Button } from "../ui/Button";
@@ -99,6 +100,7 @@ export function SavedStyleList({ styles, selected, onSelect, onDelete }: {
 /** 결과 목록 — 편집기에서 열기 · 폴더에서 보기 · PDF로 저장 */
 export function StyleResults({ results, onOpen }: { results: BatchItemResult[]; onOpen: (path: string) => void }) {
   const pdf = useTask<string>();
+  const { toast } = useApp();
   const [pdfDone, setPdfDone] = useState<Record<string, string>>({});
   return (
     <ul className="flex flex-col gap-2">
@@ -117,7 +119,9 @@ export function StyleResults({ results, onOpen }: { results: BatchItemResult[]; 
                 <Button variant="secondary" size="sm" onClick={() => void rpc("reveal_file", { path: pdfDone[r.output_path!] }).catch(() => undefined)}><FileDown size={13} /> PDF 보기</Button>
               ) : (
                 <Button variant="secondary" size="sm" disabled={pdf.busy} onClick={() => void pdf.run(async () => {
-                  const out = (await rpc("export_pdf", { path: r.output_path! })).output_path;
+                  const made = await rpc("export_pdf", { path: r.output_path! });
+                  if (made.warnings?.length) toast(made.warnings.join(" "), "info");
+                  const out = made.output_path;
                   setPdfDone((d) => ({ ...d, [r.output_path!]: out }));
                   return out;
                 })}><FileDown size={13} /> PDF로 저장</Button>

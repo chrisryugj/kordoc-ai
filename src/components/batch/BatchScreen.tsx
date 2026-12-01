@@ -13,7 +13,8 @@ import { useTask } from "../../hooks/useTask";
 import { detectFileType } from "../../utils/fileType";
 import { ScreenHeader } from "../shell/ScreenHeader";
 import { Button } from "../ui/Button";
-import { useAsk } from "../ui/useAsk";
+import { askQuit, useAsk } from "../ui/useAsk";
+import { onQuitGuard } from "../../lib/quit";
 import { ErrorLine, Note, Working } from "../common/Status";
 import { FormatBadge } from "../common/FormatBadge";
 import { OrderList } from "../common/OrderList";
@@ -56,12 +57,15 @@ export function BatchScreen({ active }: { active: boolean }) {
   lateRef.current = { task, gatherPrev };
   // 한 번 더 하기를 멈추거나 실패해도 앞 결과는 남긴다: 사람이 고친 영수증 표, 수합 결과 카드, 만든 묶음의 합치기·인쇄 단추가 여기 달려 있다
   const run = useTask<Outcome | null>({ keepOnFail: true });
+  const runBusy = run.busy;
   const filesRef = useRef(files);
   filesRef.current = files;
   const busyRef = useRef(false);
   busyRef.current = run.busy;
   const handled = useRef(0);
   const { ask, dialog: askDialog } = useAsk();
+  // 일괄 작업이 도는 중에 완전 종료·⌘Q 를 누르면 묻는다 (묻지 않고 엔진째 꺼져 남은 파일은 만들지 않은 채 아무 알림도 없었다)
+  useEffect(() => onQuitGuard(async () => !runBusy || askQuit(ask, "여러 파일 작업이 도는 중입니다", "지금 끄면 아직 하지 않은 파일은 만들지 않습니다. 끝까지 하게 두려면 취소를 누르세요.", "멈추고 끄기")), [runBusy, ask]);
   /** 결과의 지출조서 표를 사람이 고쳤고 아직 저장 전이다 (ReceiptEditor 가 알린다) */
   const receiptEdited = useRef(false);
   const onReceiptEdited = useCallback((v: boolean) => { receiptEdited.current = v; }, []);

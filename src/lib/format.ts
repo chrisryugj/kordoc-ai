@@ -12,6 +12,13 @@ export function dirName(path: string): string {
 }
 
 /** 폴더 경로가 쓰는 구분자(\ 또는 /)를 따라 붙인다 */
+/** 같은 파일인지 견줄 열쇠: 한글 이름의 조합 방식(맥 끌어 놓기·Finder 는 NFD, 열기 창은 NFC)과 Windows 대소문자·구분자 차이는 같은 파일.
+ *  파일을 읽을 때는 원래 경로를 쓴다 (엔진의 경로 열쇠 idOf 와 같은 규칙) */
+export function pathKey(p: string): string {
+  const n = p.normalize("NFC");
+  return /^[A-Za-z]:[\\/]|^\\\\/.test(n) ? n.replace(/\//g, "\\").toLowerCase() : n;
+}
+
 export function joinPath(dir: string, name: string): string {
   if (!dir) return name;
   const sep = dir.includes("\\") && !dir.includes("/") ? "\\" : "/";

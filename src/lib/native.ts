@@ -5,6 +5,9 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { invokeCmd, isTauri, loadMock } from "./rpc";
 import { isExternalHref } from "./links";
+import { appliedZoom } from "./zoom";
+
+const IS_MAC = /Mac/i.test(navigator.userAgent);
 
 export const DOC_EXTENSIONS = [
   "hwp", "hwpx", "hml", "pdf", "xls", "xlsx", "docx", "pptx",
@@ -98,7 +101,9 @@ export function watchFileDrop(cb: DropCallbacks): () => void {
   if (isTauri) {
     let off: (() => void) | null = null;
     let disposed = false;
-    const dpr = () => window.devicePixelRatio || 1;
+    // 끌어 놓기 자리 → CSS 화소. Windows(WebView2)는 물리 화소라 devicePixelRatio(화면 배율·앱 배율 포함)로 나눈다.
+    // 맥(WKWebView)은 이미 포인트로 준다: devicePixelRatio 로 나누면 Retina 에서 절반 자리를 짚어 다른 놓는 칸에 들어갔다. 앱 배율만 나눈다
+    const dpr = () => (IS_MAC ? appliedZoom() : window.devicePixelRatio || 1);
     void getCurrentWindow().onDragDropEvent((event) => {
       const p = event.payload;
       if (p.type === "leave") { cb.onLeave(); return; }

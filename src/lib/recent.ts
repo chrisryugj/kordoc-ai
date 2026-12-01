@@ -1,6 +1,7 @@
 /** 최근 문서 — 이 PC 화면 편의용 기록 (브라우저 저장소, 없어도 동작) */
 
 import type { DocFormat } from "./contract";
+import { pathKey } from "./format";
 
 export interface RecentDoc {
   path: string;
@@ -30,9 +31,13 @@ export function saveRecent(list: RecentDoc[]) {
   }
 }
 
+/** 붙여 넣은 글·그림으로 앱이 만든 임시 파일(7일 뒤 지운다): 최근 문서에 넣으면 진짜 문서를 밀어내고 지워진 줄로 남았다 */
+const TEMP_PASTE = /[\\/]kordoc-ai[\\/]clipboard_\d+\.\w+$/i;
+
 export function pushRecent(list: RecentDoc[], docs: RecentDoc[]): RecentDoc[] {
-  const paths = new Set(docs.map((d) => d.path));
-  return [...docs, ...list.filter((d) => !paths.has(d.path))].slice(0, MAX);
+  const fresh = docs.filter((d) => !TEMP_PASTE.test(d.path));
+  const paths = new Set(fresh.map((d) => pathKey(d.path)));
+  return [...fresh, ...list.filter((d) => !paths.has(pathKey(d.path)))].slice(0, MAX);
 }
 
 /** 화면 기본값 같은 작은 기록용 */

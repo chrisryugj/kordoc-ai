@@ -128,6 +128,38 @@ describe('detect_mcp_env·install_mcp_config (가짜 HOME)', () => {
       }
     }
   });
+
+  it('주석 설정 값 속 쉼표는 그대로, 다시 연결하면 직전 판도 백업, 옛 자리를 가리키는 등록은 "다시 연결 필요", Windows 스토어판 Claude Desktop 자리', async () => {
+    const home = join(env.base, 'home2');
+    const zedDir = process.platform === 'win32' ? join(home, 'AppData', 'Roaming', 'Zed') : join(home, '.config', 'zed');
+    mkdirSync(zedDir, { recursive: true });
+    writeFileSync(join(zedDir, 'settings.json'), '// 주석\n{\n  "default_prompt": "short, }",\n  "vim_mode": true,\n}\n');
+    mkdirSync(join(home, '.cursor'), { recursive: true });
+    writeFileSync(join(home, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { 'kordoc-ai': { command: join(home, 'gone', 'node.exe'), args: ['x'] } } }));
+    const local = join(home, 'AppData', 'Local');
+    mkdirSync(join(local, 'Claude-Data', 'claude_abc123'), { recursive: true });
+    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA };
+    Object.assign(process.env, { HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: local });
+    try {
+      const before = await call('detect_mcp_env');
+      expect(before.clients.find((c: { id: string }) => c.id === 'cursor')).toMatchObject({ configured: false, stale: true });
+      if (process.platform === 'win32') {
+        expect(before.clients.find((c: { id: string }) => c.id === 'claude-desktop').config_path).toBe(join(local, 'Claude-Data', 'claude_abc123', 'claude_desktop_config.json'));
+      }
+      await call('install_mcp_config', { clients: ['zed', 'cursor'] });
+      expect(JSON.parse(readFileSync(join(zedDir, 'settings.json'), 'utf-8')).default_prompt).toBe('short, }');
+      await call('install_mcp_config', { clients: ['zed'] });
+      expect(existsSync(join(zedDir, 'settings.json.kordoc-backup'))).toBe(true);
+      expect(existsSync(join(zedDir, 'settings.json.kordoc-backup-last'))).toBe(true);
+      expect(existsSync(join(home, '.cursor', 'mcp.json.kordoc-backup'))).toBe(true);
+      expect((await call('detect_mcp_env')).clients.find((c: { id: string }) => c.id === 'cursor')).toMatchObject({ configured: true });
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
 });
 
 describe('watch_start·watch_stop·watch_list', () => {

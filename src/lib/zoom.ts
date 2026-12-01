@@ -15,6 +15,8 @@ const MIN_APP_WIDTH = 960;
 const MIN_APP_HEIGHT = 560;
 /** 지금 웹뷰에 걸린 배율 — 창 폭을 배율 1 기준으로 되돌려 재는 데 쓴다 (브라우저 미리보기는 늘 1) */
 let applied = 1;
+/** 지금 웹뷰에 걸린 배율 (맥 끌어 놓기 자리 환산에 쓴다) */
+export const appliedZoom = () => applied;
 
 /** 고른 화면 크기 (창 폭 때문에 낮춰 건 것과 다를 수 있다) */
 export function savedZoom(): number {

@@ -28,12 +28,12 @@ PC에 깔린 다른 AI 프로그램(Claude Code, Codex, Claude Desktop, Cursor, 
 | --- | --- |
 | Claude Code | 사용자 폴더의 `.claude.json` |
 | Codex | 사용자 폴더의 `.codex\config.toml` |
-| Claude Desktop | `%APPDATA%\Claude\claude_desktop_config.json` |
+| Claude Desktop | `%APPDATA%\Claude\claude_desktop_config.json` (스토어에서 받은 판은 `%LOCALAPPDATA%\Claude-Data\claude_…\claude_desktop_config.json`) |
 | Cursor | 사용자 폴더의 `.cursor\mcp.json` |
 | VS Code | `%APPDATA%\Code\User\mcp.json` |
 | Windsurf | 사용자 폴더의 `.codeium\windsurf\mcp_config.json` |
 | Gemini CLI | 사용자 폴더의 `.gemini\settings.json` |
-| Zed | 사용자 폴더의 `.zed\settings.json` |
+| Zed | `%APPDATA%\Zed\settings.json` |
 
 **설정 파일 위치** 탭에서 이 PC의 실제 경로를 볼 수 있습니다.
 

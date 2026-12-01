@@ -39,6 +39,27 @@ describe('splitName', () => {
     expect(splitName('보고서_241103_수정본.hwpx').core).toBe('보고서');
     expect(splitName('2026 교육계획 final.docx').core).toBe('2026교육계획');
   });
+  it('낱말 안의 같은 글자는 판 표시가 아니다 (최종보고회·변경계약서·검토의견서·Server)', () => {
+    expect(splitName('용역 최종보고회 자료.hwpx').markers).toEqual([]);
+    expect(splitName('변경계약서.hwpx').core).toBe('변경계약서');
+    expect(splitName('검토의견서.hwpx').core).toBe('검토의견서');
+    expect(splitName('Server 점검 결과.hwpx').core).toBe('server점검결과');
+    expect(splitName('보고서_수정안.hwpx')).toEqual({ core: '보고서', markers: ['수정안'] });
+    // 이어 붙은 판 표시는 한꺼번에
+    for (const n of ['보고서_최종최종', '보고서_최종수정본', '보고서_수정완료', '보고서_검토완료', '보고서_최종final', '보고서_finalfinal']) expect(splitName(`${n}.hwpx`).core, n).toBe('보고서');
+  });
+});
+
+describe('find_versions 날짜만 다른 되풀이 문서', () => {
+  it('간부회의 회의록_261103·_261110 은 같은 서식이어도 서로의 판이 아니다', async () => {
+    const meet = join(dir, '..', '회의록');
+    mkdirSync(meet, { recursive: true });
+    const head = ['# 간부회의 회의록', '', '□ 일시: 매주 월요일 09:00', '□ 장소: 본관 소회의실', '□ 참석: 국장, 과장', ''];
+    const a = await make(join('..', '회의록', '간부회의 회의록_261103.hwpx'), [...head, '□ 안건: 동절기 제설 대책', '  ㅇ 제설제 확보 현황 보고'], 9);
+    await make(join('..', '회의록', '간부회의 회의록_261110.hwpx'), [...head, '□ 안건: 연말 예산 집행 점검', '  ㅇ 부서별 집행률 확인'], 10);
+    const r: VersionsResult = await call('find_versions', { path: a });
+    expect(r.versions).toHaveLength(1);
+  }, 60_000);
 });
 
 describe('find_versions', () => {

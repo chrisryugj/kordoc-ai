@@ -314,7 +314,22 @@ function insertRows(xml: string, t: ScanTable, r: number, k: number, after = r, 
     }
   }
   const shift = (s: string, by: number) => s.replace(/(<(?:\w+:)?cellAddr\b[^>]*?\browAddr=")(\d+)(")/g, (_m, a, n, b) => `${a}${Number(n) + by}${b}`);
-  const copies = Array.from({ length: k }, (_, j) => shift(rowXml, after - r + j + 1)).join('');
+  // 줄 사본은 바깥 칸마다 제 cellAddr(칸 끝 쪽의 마지막 것)만 옮긴다: 칸 안 표의 줄 번호까지 밀면 그 표가 깨졌다
+  const shiftRow = (row: string, by: number) => {
+    let out = '';
+    let i = 0;
+    const re = /<(?:\w+:)?tc\b[^>]*>/g;
+    for (let m = re.exec(row); m; m = re.exec(row)) {
+      const end = tcEnd(row, m.index);
+      const chunk = row.slice(m.index, end);
+      const own = [...chunk.matchAll(/<(?:\w+:)?cellAddr\b[^>]*?\browAddr="\d+"/g)].at(-1);
+      out += row.slice(i, m.index) + (own ? chunk.slice(0, own.index) + shift(own[0], by) + chunk.slice(own.index! + own[0].length) : chunk);
+      i = end;
+      re.lastIndex = end;
+    }
+    return out + row.slice(i);
+  };
+  const copies = Array.from({ length: k }, (_, j) => shiftRow(rowXml, after - r + j + 1)).join('');
   const at = t.rowRanges[after].end;
   const edits: SpliceEdit[] = [{ start: at, end: at, replacement: copies }];
   for (let i = after + 1; i < t.rows.length; i++) {
