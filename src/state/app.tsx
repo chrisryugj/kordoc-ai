@@ -129,6 +129,23 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
   const [ai, setAi] = useState<AiStatus | null>(null);
   const [system, setSystem] = useState<SystemInfo | null>(null);
   const [docs, setDocs] = useState<OpenDoc[]>([]);
+  const docsRef = useRef(docs);
+  docsRef.current = docs;
+  /** 연 문서 중 디스크에서 바뀐 것(한글·편집기 AI 가 저장)은 문서 정보를 비워 다시 읽게 한다: 미리보기·쪽 수·점검 결과가 옛 파일 것으로 남아
+   *  점검 지적을 누르면 옛 조판의 쪽으로 갔다. 안 바뀐 문서는 그대로 (도구 결과를 지우지 않게) */
+  const refreshChanged = useCallback(async (paths?: string[]) => {
+    const open = docsRef.current.filter((d) => d.info?.mtime_ms && (!paths || paths.includes(d.path)));
+    if (!open.length) return;
+    const scan = await rpc("scan_paths", { paths: open.map((d) => d.path) }).catch(() => null);
+    const now = new Map((scan?.files ?? []).map((f) => [f.path, f.modified]));
+    const stale = open.filter((d) => now.has(d.path) && now.get(d.path) !== d.info!.mtime_ms).map((d) => d.path);
+    if (stale.length) setDocs((prev) => prev.map((d) => (stale.includes(d.path) ? { ...d, info: undefined } : d)));
+  }, []);
+  useEffect(() => {
+    const onFocus = () => void refreshChanged();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refreshChanged]);
   const [activePath, setActivePath] = useState<string | null>(null);
   const [focus, setFocus] = useState<Intent<WorkbenchFocus> | null>(null);
   const [batchIntent, setBatchIntent] = useState<Intent<BatchStart> | null>(null);
@@ -299,6 +316,8 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
     }
     const clean = given.filter((p) => formatOf(p) !== "unknown");
     if (!clean.length) return;
+    // 이미 연 문서를 다시 열면 디스크에서 바뀌었는지 본다 (홈의 결재 전 점검이 새 파일을 옛 미리보기와 견주지 않게)
+    void refreshChanged(clean);
     move("workbench", () => {
       setDocs((prev) => {
         const have = new Set(prev.map((d) => d.path));
@@ -312,10 +331,8 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
       });
       if (f && (f.page || f.tool || f.run)) setFocus(intent({ path: clean[0], ...f }));
     });
-  }, [toast, move]);
+  }, [toast, move, refreshChanged]);
 
-  const docsRef = useRef(docs);
-  docsRef.current = docs;
   const closeDoc = useCallback((path: string) => {
     const prev = docsRef.current;
     const idx = prev.findIndex((d) => d.path === path);

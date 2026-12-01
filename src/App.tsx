@@ -230,7 +230,8 @@ function Shell() {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = e.key.toLowerCase();
-      if (k === "o") {
+      // 한글 입력 상태면 e.key 가 "ㅐ" 라 자판 자리(e.code)로 본다 (맥은 앱 메뉴에 열기가 없어 이 키가 유일한 길이다)
+      if (k === "o" || e.code === "KeyO") {
         e.preventDefault();
         if (dialogOpen()) return;
         // PDF 작업 화면에서는 그 책상에 놓는다

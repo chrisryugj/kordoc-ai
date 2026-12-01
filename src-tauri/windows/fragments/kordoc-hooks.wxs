@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  KorDoc AI MSI hooks: the same two jobs as the NSIS hooks (windows/hooks.nsh).
+  1. Stop engines before files are checked or replaced (install, upgrade, uninstall).
+     Another AI app connected over MCP keeps running <INSTALLDIR>\node\node.exe; a locked node.exe
+     made the installer ask to close programs or leave old and new files mixed.
+     Only node.exe under INSTALLDIR is stopped (other Node programs are left alone).
+  2. On a real uninstall (not an upgrade), remove the Explorer right-click menu keys that the app itself
+     added under HKCU (src-tauri/src/shell.rs EXTS and FOLDER_KEYS; a unit test there checks this list).
+     The MSI installs per machine and may be removed by an administrator or SYSTEM (GPO), so the keys
+     are removed from the current user and from every user hive that is loaded at that moment.
+  MSI formats these command lines: [NAME] is replaced by a property, so the scripts use no square brackets.
+  The command column (CustomAction.Target) holds at most 255 characters (ICE03), so the scripts are
+  property values and the command line refers to them. A property value is not formatted again, so
+  INSTALLDIR goes into the command line itself.
+  Both actions ignore failure: a missing PowerShell must not block installing or removing the app.
+  The engines are found with Get-Process, not WMI: a broken WMI service (not rare on managed PCs) hung Get-CimInstance
+  and with it the whole install. -Command does not use the execution policy, so no -ExecutionPolicy switch.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <DirectoryRef Id="TARGETDIR">
+      <!-- Referenced from tauri.conf.json (bundle.windows.wix.componentRefs) so this fragment is linked. -->
+      <Component Id="KordocMsiHooks" Guid="6F1C2E8A-6B0D-4C55-9A61-2D8E4B7C9F31">
+        <RegistryValue Root="HKLM" Key="Software\KorDoc\KorDoc AI" Name="MsiHooks" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Property Id="KordocStopScript" Value="if(!$d){exit};$d=$d.TrimEnd('\')+'\';Get-Process node -EA 0|?{$_.Path -and $_.Path.StartsWith($d,5)}|Stop-Process -Force -EA 0" />
+    <Property Id="KordocMenuScript" Value="$e='.hwp','.hwpx','.hml','.hwpml','.pdf','.docx','.xls','.xlsx','.pptx','.png','.jpg','.jpeg','.webp';$k=@($e|%{'Software\Classes\SystemFileAssociations\'+$_+'\shell\KorDoc'})+'Software\Classes\Directory\shell\KorDoc','Software\Classes\Directory\Background\shell\KorDoc';foreach($r in @('HKCU:')+@(Get-ChildItem Registry::HKEY_USERS -EA 0|%{'Registry::'+$_.Name})){foreach($x in $k){Remove-Item -LiteralPath ($r+'\'+$x) -Recurse -Force -EA 0}}" />
+
+    <CustomAction Id="KordocStopEngines" Directory="TARGETDIR" Execute="immediate" Return="ignore"
+      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;$d='[INSTALLDIR]';[KordocStopScript]&quot;" />
+
+    <CustomAction Id="KordocRemoveMenus" Directory="TARGETDIR" Execute="immediate" Return="ignore"
+      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;[KordocMenuScript]&quot;" />
+
+    <InstallExecuteSequence>
+      <!-- Before the files-in-use check, every time (install, repair, upgrade, uninstall). -->
+      <Custom Action="KordocStopEngines" Before="InstallValidate" />
+      <!-- Real uninstall only: an upgrade removes the old product with UPGRADINGPRODUCTCODE set and keeps the menu. -->
+      <Custom Action="KordocRemoveMenus" After="KordocStopEngines">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

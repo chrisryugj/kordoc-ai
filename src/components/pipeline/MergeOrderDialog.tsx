@@ -56,19 +56,20 @@ function SortableFileItem({
     <div
       ref={setNodeRef}
       className="flex items-center gap-2 px-3 py-2 rounded-lg transition-shadow"
-      {...attributes}
       style={{
         ...style,
         backgroundColor: isDragging ? "var(--color-bg-secondary)" : "var(--color-bg-tertiary)",
         boxShadow: isDragging ? "var(--shadow-lg)" : undefined,
       }}
     >
-      {/* 드래그 핸들 */}
+      {/* 드래그 핸들: 끌기 속성·키 처리를 함께 둔다 (줄에 속성만 있으면 Tab 이 멈추는데 Space 로 들리지 않았다).
+          키보드로는 이 단추에서 Space 로 들고 위·아래 화살표로 옮긴 뒤 Space 로 놓는다 */}
       <button
+        type="button"
+        {...attributes}
         {...listeners}
         className="kd-icon-btn cursor-grab active:cursor-grabbing shrink-0"
-        tabIndex={-1}
-        aria-label="끌어서 순서 바꾸기"
+        aria-label={`${file.name} 끌어서 순서 바꾸기`}
       >
         <GripVertical size={16} />
       </button>

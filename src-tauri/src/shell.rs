@@ -1482,6 +1482,20 @@ mod tests {
             let sub = k.strip_prefix(r"HKCU\").unwrap().to_string();
             assert!(nsh.contains(&format!(r#"DeleteRegKey HKCU "{}""#, sub)), "hooks.nsh 에 {} 지우기가 없습니다", k);
         }
+        // MSI 제거 동작(windows/fragments/kordoc-hooks.wxs)도 같은 확장자·폴더 메뉴를 지운다 (확장자 목록 + 폴더 키 두 개)
+        let wxs = include_str!("../windows/fragments/kordoc-hooks.wxs");
+        for e in EXTS {
+            assert!(wxs.contains(&format!("'{e}'")), "kordoc-hooks.wxs 확장자 목록에 {e} 가 없습니다");
+        }
+        assert!(wxs.contains(r"'Software\Classes\SystemFileAssociations\'+$_+'\shell\KorDoc'"));
+        for (k, _) in FOLDER_KEYS {
+            let sub = k.strip_prefix(r"HKCU\").unwrap();
+            assert!(wxs.contains(&format!("'{sub}'")), "kordoc-hooks.wxs 에 {k} 지우기가 없습니다");
+        }
+        // 255자 칸(CustomAction.Target)에 긴 스크립트를 넣지 않는다 (ICE03): 명령 줄은 속성 이름만 가리킨다
+        for line in wxs.lines().filter(|l| l.trim_start().starts_with("ExeCommand=")) {
+            assert!(line.trim().len() < 255, "ExeCommand 가 255자를 넘습니다: {}", line.trim().len());
+        }
         // 앱 없이 메뉴를 지우는 파일(MSI 로 지운 뒤 남은 메뉴용, docs/remove-explorer-menu.reg)도 앱의 메뉴 빼기와 같은 글이다
         let file = include_str!("../../docs/remove-explorer-menu.reg").replace("\r\n", "\n");
         assert_eq!(file, reg_remove_script().replace("\r\n", "\n"), "docs/remove-explorer-menu.reg 을 EXTS·FOLDER_KEYS 에 맞추세요");

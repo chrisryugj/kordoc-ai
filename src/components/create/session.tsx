@@ -428,8 +428,13 @@ export function CreateProvider({ children }: { children: ReactNode }) {
         if (copy) {
           const a = await askUser({
             title: "저장하지 않은 사본이 있습니다",
-            body: <p className="kd-text" style={{ overflowWrap: "anywhere" }}>{baseName(path)}을 고치다 저장하지 않은 채 앱이 꺼졌습니다({new Date(copy.saved_at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}). 그때 고친 내용으로 열까요? 원본으로 열면 사본은 지웁니다.</p>,
-            choices: [{ id: "cancel", label: "취소", variant: "ghost" }, { id: "original", label: "원본 열기", variant: "secondary" }, { id: "recover", label: "고친 내용으로 열기" }],
+            body: <p className="kd-text" style={{ overflowWrap: "anywhere" }}>{baseName(path)}을 고치다 저장하지 않은 채 앱이 꺼졌습니다({new Date(copy.saved_at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}). {copy.original_newer
+              ? "그 뒤에 원본을 다른 프로그램에서 고쳐 저장했습니다. 고친 내용으로 열면 원본의 그 뒤 고침은 빠지니, 보통은 원본을 여세요. 원본으로 열면 사본은 지웁니다."
+              : "그때 고친 내용으로 열까요? 원본으로 열면 사본은 지웁니다."}</p>,
+            // 원본이 더 새 것이면 원본 열기를 주 단추로 (사본으로 열면 한글에서 저장한 고침이 말없이 빠졌다)
+            choices: copy.original_newer
+              ? [{ id: "cancel", label: "취소", variant: "ghost" }, { id: "recover", label: "옛 사본으로 열기", variant: "secondary" }, { id: "original", label: "원본 열기" }]
+              : [{ id: "cancel", label: "취소", variant: "ghost" }, { id: "original", label: "원본 열기", variant: "secondary" }, { id: "recover", label: "고친 내용으로 열기" }],
           });
           if (a === "cancel") return false;
           discardAfterOpen = a === "original";

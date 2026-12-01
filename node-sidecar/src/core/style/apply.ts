@@ -241,7 +241,8 @@ export async function applyStyle(
       const r = await restyle(path, p.format, signal);
       const out = outputFile({ output_dir: p.output_dir, source: path, name: `${safeFileName(stemOf(path))}_우리서식.hwpx` });
       await atomicWriteFile(out, r.bytes);
-      results.push({ path, ok: true, output_path: out, ...(r.warnings.length ? { note: r.warnings[0] } : {}) });
+      // 경고를 모두 경고 줄로 (첫 하나만 보통 줄 글로 두면 스캔 쪽·옮기지 못한 것이 "완료"에 묻혔다)
+      results.push({ path, ok: true, output_path: out, ...(r.warnings.length ? { warnings: r.warnings } : {}) });
     } catch (err) {
       if (signal?.aborted) throw err;
       results.push({ path, ok: false, error: errorText(err) });

@@ -51,7 +51,8 @@ function clientDefs(): ClientDef[] {
     { id: 'windsurf', name: 'Windsurf', key: 'mcpServers', configPath: join(home, '.codeium', 'windsurf', 'mcp_config.json'),
       probes: win ? [join(local, 'Programs', 'windsurf')] : mac ? ['/Applications/Windsurf.app'] : [] },
     { id: 'gemini-cli', name: 'Gemini CLI', key: 'mcpServers', configPath: join(home, '.gemini', 'settings.json'), probes: [] },
-    { id: 'zed', name: 'Zed', key: 'context_servers', configPath: win || mac ? join(home, '.zed', 'settings.json') : join(home, '.config', 'zed', 'settings.json'),
+    // Zed 설정 자리 (Zed 문서): macOS·Linux ~/.config/zed, Windows %APPDATA%Zed. ~/.zed 에 쓰면 Zed 가 읽지 않아 연결했다고만 나왔다
+    { id: 'zed', name: 'Zed', key: 'context_servers', configPath: win ? join(appData, 'Zed', 'settings.json') : join(home, '.config', 'zed', 'settings.json'),
       probes: mac ? ['/Applications/Zed.app'] : [] },
   ];
 }

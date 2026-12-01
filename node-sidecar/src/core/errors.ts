@@ -42,7 +42,11 @@ export function toUserError(err: unknown): unknown {
     // 바꿔 넣기(rename)·지우기가 막힌 것은 거의 그 파일이 다른 프로그램에서 열려 있는 것이다(Windows 는 이것을 EPERM 으로 알린다).
     // 이름은 사용자가 아는 파일 이름으로: 바꿔 넣기의 대상(dest), 임시 파일 꼬리(.kordoc-tmp)는 뗀다
     const locked = (e.code === 'EPERM' || e.code === 'EACCES' || e.code === 'EBUSY') && (e.syscall === 'rename' || e.syscall === 'unlink');
-    const hint = locked ? OPEN_ELSEWHERE : FS_HINTS[e.code];
+    // 맥: 서류·데스크탑·다운로드 폴더는 시스템 설정에서 허락해야 한다(서명하지 않은 판은 업데이트마다 허락이 풀린다). "다른 폴더를 고르세요"만으로는 고칠 길을 몰랐다
+    const macPrivate = process.platform === 'darwin' && (e.code === 'EPERM' || e.code === 'EACCES') && /\/(Documents|Desktop|Downloads)(\/|$)/.test(e.path ?? '');
+    const hint = locked ? OPEN_ELSEWHERE : macPrivate
+      ? '이 폴더에 접근할 권한이 없습니다. 시스템 설정 › 개인정보 보호 및 보안 › 파일 및 폴더에서 KorDoc AI 를 켜거나, 다른 폴더를 고르세요.'
+      : FS_HINTS[e.code];
     const shown = (e.syscall === 'rename' ? e.dest : undefined) ?? e.path;
     // Windows 꼴 경로(드라이브 문자·네트워크 경로)는 어느 OS 에서 읽든 Windows 규칙으로 이름을 뗀다 — 맥 엔진 시험이 "D:\\a\\문서.hwpx" 를 통째로 보였다
     const name = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(shown ?? '') ? win32.basename(shown!) : basename(shown ?? '');

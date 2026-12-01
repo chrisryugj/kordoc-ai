@@ -228,7 +228,8 @@ export async function convertBatch(p: ConvertParams & { paths: string[] }, signa
     sendProgress(step);
     try {
       const r = await convert({ ...p, path, save: true }, signal, true);
-      results.push({ path, ok: true, output_path: r.output_path });
+      // 엔진 경고(글자 층 없는 스캔 쪽·그림 상한)를 버리면 거의 빈 결과가 "완료"로 보였다 (to_hwpx_batch 와 같이 싣는다)
+      results.push({ path, ok: true, output_path: r.output_path, ...(r.warnings?.length ? { warnings: r.warnings } : {}) });
     } catch (err) {
       if (signal.aborted) throw err;
       results.push({ path, ok: false, error: errorText(err) });

@@ -30,6 +30,15 @@ export async function sealPreview(path: string, format: 'hwp' | 'hwpx', pairs: R
       const after = swap(before);
       if (after !== before) { zip.file(txt.name, after); changed = true; }
     }
+    // 본문 패치가 닿지 않는 문서 정보(content.hpf 제목·키워드)·메모·머리말의 같은 글도 가린다 (XML 글자 꼴로 바꿔 견준다).
+    // 남겨 두면 본문만 가린 채 "남은 곳 없음"으로 나갔다
+    const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const swapXml = (s: string) => pairs.reduce((t, [orig, masked]) => t.split(xml(orig)).join(xml(masked)), s);
+    for (const part of zip.file(/\.(xml|hpf)$/i)) {
+      const before = await part.async('string');
+      const after = swapXml(before);
+      if (after !== before) { zip.file(part.name, after); changed = true; }
+    }
     if (blankImage) {
       for (const img of zip.file(/^Preview\/PrvImage\./i)) {
         if (!isPng(await img.async('uint8array'))) { imageLeft = true; continue; }
@@ -61,4 +70,43 @@ export async function sealPreview(path: string, format: 'hwp' | 'hwpx', pairs: R
   }
   if (changed) await writeFile(path, freeUnusedSectors(Buffer.from(CFB.write(cfb, { type: 'buffer' }) as Buffer)));
   return { imageLeft };
+}
+
+/** 가린 HWPX 사본의 모든 글(본문·머리말·메모 XML, 문서 정보 content.hpf 의 값, 첫 쪽 글)을 다시 훑어 아직 남은 개인정보 모양의 수.
+ *  엔진은 표 칸에 나눠 적은 번호(| 900101 | - | 1234567 |)를 칸마다 보아 못 가리고, 앱 주소 규칙은 본문만 고친다:
+ *  여기서 세지 않으면 남은 곳이 있어도 "남은 곳이 없습니다"로 나갔다. 같은 글은 한 번만 센다 */
+export async function leftInHwpx(path: string, find: (text: string) => string[]): Promise<number> {
+  const zip = await JSZip.loadAsync(await readFile(path));
+  const left = new Set<string>();
+  const unxml = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  for (const part of zip.file(/\.(xml|hpf|txt)$/i)) {
+    const raw = await part.async('string');
+    // 칸·문단 경계는 빈칸으로 (칸에 나눠 적은 번호가 한 줄로 이어져 보이게), 문서 정보는 content·value 값까지
+    const values = [...raw.matchAll(/\b(?:content|value)="([^"]*)"/g)].map((m) => m[1]);
+    const text = unxml(`${raw.replace(/<[^>]+>/g, ' ')} ${values.join(' ')}`).replace(/\s+/g, ' ');
+    for (const hit of find(text)) left.add(hit);
+  }
+  return left.size;
+}
+
+/** 이름을 가릴 때 HWPX 작성자 칸도 비운다: 문서 정보의 지은이·마지막 저장한 사람(content.hpf creator·lastsaveby)과 메모 작성자(Author).
+ *  사람 이름만 홀로 적힌 칸이라 이름 규칙(앞에 "신청인" 같은 말이 있어야 잡는다)이 보지 못해 가린 사본에 그대로 남았다 */
+export async function clearAuthors(path: string): Promise<void> {
+  const zip = await JSZip.loadAsync(await readFile(path));
+  let changed = false;
+  const fix = async (name: string, re: RegExp) => {
+    const f = zip.file(name);
+    if (!f) return;
+    const before = await f.async('string');
+    const after = before.replace(re, '$1$2');
+    if (after !== before) { zip.file(name, after); changed = true; }
+  };
+  await fix('Contents/content.hpf', /(<opf:meta name="(?:creator|lastsaveby)"[^>]*>)[^<]*(<\/opf:meta>)/g);
+  // 변경 추적 작성자(header.xml)도 이름만 홀로 적힌 칸이다
+  await fix('Contents/header.xml', /(<hh:trackChangeAuthor\b[^>]*\bname=")[^"]*(")/g);
+  for (const sec of zip.file(/^Contents\/section\d+\.xml$/i)) await fix(sec.name, /(<hp:stringParam name="Author">)[^<]*(<\/hp:stringParam>)/g);
+  if (!changed) return;
+  const mimetype = await zip.file('mimetype')?.async('uint8array');
+  if (mimetype) zip.file('mimetype', mimetype, { compression: 'STORE' });
+  await writeFile(path, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } }));
 }

@@ -24,7 +24,7 @@ export function Toast({ toast, onDismiss }: { toast: ToastData; onDismiss: (id: 
 
   return (
     <div className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-[opacity,transform] duration-200 ${isVisible ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-2"}`}
-      style={{ backgroundColor: "var(--color-tip-bg)", color: "var(--color-tip-text)", border: "1px solid var(--color-tip-border)", boxShadow: "var(--shadow-xl)", minWidth: 280, maxWidth: 460 }} role={toast.type === "error" ? "alert" : "status"}
+      style={{ backgroundColor: "var(--color-tip-bg)", color: "var(--color-tip-text)", border: "1px solid var(--color-tip-border)", boxShadow: "var(--shadow-xl)", minWidth: 280, maxWidth: 460 }}
       onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)}>
       <span className="grid place-items-center w-4 h-4 shrink-0" style={{ color: iconColor }} aria-hidden="true">
         {toast.type === "success" ? <CheckCircle2 size={16} /> : toast.type === "error" ? <XCircle size={16} /> : toast.type === "loading" ? <Loader2 size={16} className="kd-spin" /> : <Info size={16} />}
@@ -41,10 +41,18 @@ export function Toast({ toast, onDismiss }: { toast: ToastData; onDismiss: (id: 
 }
 
 export function ToastContainer({ toasts, onDismiss }: { toasts: ToastData[]; onDismiss: (id: string) => void }) {
-  if (toasts.length === 0) return null;
+  // 읽어 주기 자리는 늘 떠 있게 둔다: 알림마다 글과 함께 새로 생긴 status 자리는 화면 낭독기가 건너뛰는 일이 많았다
+  // (빠른 동작 결과는 이 알림으로만 나온다). 오류는 바로(assertive), 그 밖은 하던 말 뒤에(polite)
+  const last = toasts[toasts.length - 1];
   return (
-    <div className="fixed top-4 left-1/2 -translate-x-1/2 flex flex-col gap-2 items-center" style={{ zIndex: "var(--z-toast)" }}>
-      {toasts.map((t) => <Toast key={t.id} toast={t} onDismiss={onDismiss} />)}
-    </div>
+    <>
+      <div className="sr-only" aria-live="polite" aria-atomic="true">{last && last.type !== "error" ? last.message : ""}</div>
+      <div className="sr-only" aria-live="assertive" aria-atomic="true">{last?.type === "error" ? last.message : ""}</div>
+      {toasts.length > 0 && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 flex flex-col gap-2 items-center" style={{ zIndex: "var(--z-toast)" }}>
+          {toasts.map((t) => <Toast key={t.id} toast={t} onDismiss={onDismiss} />)}
+        </div>
+      )}
+    </>
   );
 }
