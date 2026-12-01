@@ -18,6 +18,7 @@ const FS_HINTS: Record<string, string> = {
   EISDIR: '파일 자리에 폴더가 지정됐습니다. 파일을 고르세요.',
   ENOTDIR: '폴더 자리에 파일이 지정됐습니다. 폴더를 고르세요.',
   ENAMETOOLONG: '파일 이름이나 경로가 너무 깁니다. 더 짧은 이름으로 저장하거나 덜 깊은 폴더를 고르세요.',
+  EINVAL: '파일 이름에 쓸 수 없는 글자(\\ / : * ? " < > |)가 있습니다. 그 글자를 빼고 다시 저장하세요.',
 };
 
 const OPEN_ELSEWHERE = '파일이 다른 프로그램(한글·엑셀 등)에서 열려 있거나 읽기 전용이라 저장하지 못했습니다. 그 프로그램에서 파일을 닫고 다시 저장하세요. 읽기 전용 파일이면 다른 이름으로 저장하세요.';
@@ -38,7 +39,8 @@ const CHROMIUM_MISSING = /Chromium 실행 파일을 찾을 수 없습니다|Coul
 export function toUserError(err: unknown): unknown {
   if (err instanceof DOMException && err.name === 'AbortError') return err;
   const e = err as NodeJS.ErrnoException & { dest?: string };
-  if (e && typeof e.code === 'string' && FS_HINTS[e.code]) {
+  // EINVAL 은 경로가 붙은 파일 작업일 때만 파일 이름 안내 (프로그램 띄우기 같은 다른 EINVAL 에 이름 탓을 하지 않게)
+  if (e && typeof e.code === 'string' && FS_HINTS[e.code] && !(e.code === 'EINVAL' && !e.path)) {
     // 바꿔 넣기(rename)·지우기가 막힌 것은 거의 그 파일이 다른 프로그램에서 열려 있는 것이다(Windows 는 이것을 EPERM 으로 알린다).
     // 이름은 사용자가 아는 파일 이름으로: 바꿔 넣기의 대상(dest), 임시 파일 꼬리(.kordoc-tmp)는 뗀다
     const locked = (e.code === 'EPERM' || e.code === 'EACCES' || e.code === 'EBUSY') && (e.syscall === 'rename' || e.syscall === 'unlink');

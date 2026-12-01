@@ -328,13 +328,21 @@ fn exit_if_idle(app: &AppHandle) {
     if app.webview_windows().keys().any(|l| l.starts_with("card-")) {
         return;
     }
+    // 탐색기가 보낸 다음 파일을 모으는 중이다 (카드·여러 파일 열기는 아직 창이 없다): 지금 끄면 그 파일들이 사라진다
+    if app.try_state::<ShellCollector>().map(|c| c.gathering()).unwrap_or(false) {
+        return;
+    }
     // 엔진이 아직 일하는 중이면(카드에서 시킨 변환, 막 넘어온 다음 묶음) 끝난 뒤 다시 본다. 지금 끄면 반쯤 된 결과만 남는다
     let busy = app.try_state::<std::sync::Arc<crate::sidecar::manager::SidecarManager>>().map(|m| m.busy()).unwrap_or(false);
     if busy {
         let app = app.clone();
+        let gen = QUICK_GEN.load(Ordering::SeqCst);
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_secs(2)).await;
-            exit_if_idle(&app);
+            // 그사이 새 우클릭 동작이 왔으면 그 동작이 끝날 때 다시 본다
+            if QUICK_GEN.load(Ordering::SeqCst) == gen {
+                exit_if_idle(&app);
+            }
         });
         return;
     }
@@ -464,6 +472,11 @@ impl ShellCollector {
     }
 
     /// 빠른 동작을 아직 묶는 중인가
+    /** 묶는 중이거나 넘기지 않은 묶음이 있다 */
+    fn gathering(&self) -> bool {
+        self.timing.lock().unwrap_or_else(|e| e.into_inner()).is_some() || !self.queue.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+
     fn gathering_quick(&self) -> bool {
         self.timing.lock().unwrap_or_else(|e| e.into_inner()).is_some() && self.queue.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(a, _)| is_quick(a))
     }

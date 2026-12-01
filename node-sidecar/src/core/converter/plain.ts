@@ -14,17 +14,28 @@ const URL_CHARS = '[\\w\\-./?%&=#:~+@]';
 const LINK = new RegExp(`\\[(?!\\s*\\d+(?:\\s*,\\s*\\d+)*\\s*\\])([^\\]]*)\\]\\((?:<[^>]*>|(?:https?:|mailto:|tel:|file:|#|\\/|\\.{1,2}\\/|www\\.)[^)\\s]*|${URL_CHARS}*[./]${URL_CHARS}*)(?:\\s+"[^"]*")?\\)`, 'g');
 
 /** 줄 안 표시: 그림·링크·굵게·취소선·코드·태그·이스케이프 */
+// 이스케이프한 글자(\< \* \_)는 먼저 사용자 영역 글자로 바꿔 둔다: 표시를 걷은 뒤에 풀면 "\<Enter>" 가 태그로 지워져 "\" 만 남았다
+const hide = (s: string) => s.replace(/\\([\\`*_{}[\]()#+\-.!|~<>"'=:^])/g, (_m, c: string) => String.fromCharCode(0xe000 + c.charCodeAt(0)));
+const unhide = (s: string) => s.replace(/[-]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xe000));
+
 function inline(s: string, br: string): string {
+  // 그 영역 글자가 원래 든 글(기호 글꼴)은 감추기를 쓰지 않고 예전처럼 끝에서 이스케이프를 푼다 (감추면 원래 글자가 바뀐다)
+  if (/[-]/.test(s)) return strip(s, br).replace(/\\([\\`*_{}[\]()#+\-.!|~<>"'=:^])/g, '$1');
+  return unhide(strip(hide(s), br));
+}
+
+function strip(s: string, br: string): string {
   return s
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(LINK, '$1')
     .replace(/<br\s*\/?>/gi, br)
     .replace(/<\/?[a-z][^>]*>/gi, '')
-    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
+    .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '$1')
+    // __굵게__ 는 낱말 밖에서만: "report__final__v2" 가 "reportfinalv2" 가 됐다
+    .replace(/(?<![\p{L}\p{N}])__(?=\S)([\s\S]*?\S)__(?![\p{L}\p{N}])/gu, '$1')
     .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
-    .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m)
-    .replace(/\\([\\`*_{}[\]()#+\-.!|~<>"'=:^])/g, '$1');
+    .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m);
 }
 
 /** GFM 표 한 줄 → 칸 (escaped `\|` 는 칸 경계가 아니다) */
@@ -45,8 +56,42 @@ function htmlTable(html: string): string {
     .join('\n');
 }
 
+/** 맨 바깥 표마다 fn (칸 안 표는 깊이로 건너뛴다: 짧게 맞추는 정규식은 안쪽 표의 닫는 태그에서 멈춰 바깥 칸 글이 붙었다) */
+function outerTables(md: string, fn: (table: string) => string): string {
+  const re = /<(\/?)table\b[^>]*>/gi;
+  let out = '';
+  let from = 0;
+  let depth = 0;
+  let start = -1;
+  for (let m = re.exec(md); m; m = re.exec(md)) {
+    if (!m[1]) { if (depth++ === 0) start = m.index; continue; }
+    if (depth === 0) continue;
+    if (--depth === 0) {
+      out += md.slice(from, start) + fn(md.slice(start, m.index + m[0].length));
+      from = m.index + m[0].length;
+    }
+  }
+  return out + md.slice(from);
+}
+
+/** 이미 푼 글을 다음 단계(표 태그 찾기·줄마다 표시 걷기)에 다시 넘길 때: 칸 글의 "<table>"·"<b>" 같은 글자가 태그로 읽혀
+ *  끝없이 돌거나 지워졌다 */
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** 칸 안의 표는 한 줄 글로 (바깥 표의 칸 하나에 들어간다) */
+function flattenInner(table: string): string {
+  const innermost = /<table\b(?:(?!<table\b)[\s\S])*?<\/table>/i;
+  let t = table;
+  while ((t.match(/<table\b/gi) ?? []).length > 1) {
+    const next = t.replace(innermost, (x) => esc(htmlTable(x).replace(/[\t\n]+/g, ' ')));
+    if (next === t) break;
+    t = next;
+  }
+  return t;
+}
+
 export function markdownToPlain(md: string): string {
-  const src = md.replace(/\r\n?/g, '\n').replace(/<table[\s\S]*?<\/table>/gi, (t) => `\n${htmlTable(t)}\n`);
+  const src = outerTables(md.replace(/\r\n?/g, '\n'), (t) => `\n${esc(htmlTable(flattenInner(t)))}\n`);
   const out: string[] = [];
   let fence = false;
   for (const line of src.split('\n')) {

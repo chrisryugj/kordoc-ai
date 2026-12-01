@@ -154,6 +154,8 @@ export function MCPSetupDialog({ isOpen, onClose, showToast }: MCPSetupDialogPro
                         <span className="kd-mcp-name">{client.name}</span>
                         {client.configured ? (
                           <span className="kd-mcp-state" data-tone="ok"><Check size={12} /> 연결됨</span>
+                        ) : client.stale ? (
+                          <span className="kd-mcp-state" data-tone="accent" data-tip="예전 설치 자리를 가리키고 있어 이 앱의 도구가 뜨지 않습니다. 골라 다시 연결하세요">다시 연결 필요</span>
                         ) : client.installed ? (
                           <span className="kd-mcp-state" data-tone="accent">깔려 있음</span>
                         ) : (

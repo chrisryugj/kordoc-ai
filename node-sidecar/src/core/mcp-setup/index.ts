@@ -7,7 +7,7 @@
  * 읽을 수 없는 설정 파일은 덮어쓰지 않는다 (사용자 설정 보호). Codex 는 TOML 이라 우리 서버 표만 바꿔 쓴다.
  */
 
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { chmod, copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -32,6 +32,18 @@ export function engineEntryPath(): string {
   return /bundle\.mjs$/.test(self) ? self : resolve(dirname(self), '..', '..', '..', 'dist', 'bundle.mjs');
 }
 
+/** Windows Claude Desktop 설정 자리: 스토어(MSIX)판은 %LOCALAPPDATA%\\Claude-Data\\claude_<id>\\ 에 둔다 (예전 %APPDATA%\\Claude 에는 옮겼다는 표시만 남는다).
+ *  거기에 쓰지 않으면 "연결됨"으로만 보이고 Claude Desktop 은 도구를 읽지 않았다 */
+function claudeDesktopConfig(appData: string, local: string): string {
+  const name = 'claude_desktop_config.json';
+  const first = (dir: string, re: RegExp) => { try { return readdirSync(dir).find((d) => re.test(d)); } catch { return undefined; } };
+  const data = first(join(local, 'Claude-Data'), /^claude_/i);
+  if (data) return join(local, 'Claude-Data', data, name);
+  const pkg = first(join(local, 'Packages'), /^Claude_/i);
+  if (pkg && existsSync(join(local, 'Packages', pkg, 'LocalCache', 'Roaming', 'Claude'))) return join(local, 'Packages', pkg, 'LocalCache', 'Roaming', 'Claude', name);
+  return join(appData, 'Claude', name);
+}
+
 function clientDefs(): ClientDef[] {
   const home = homedir();
   const win = process.platform === 'win32';
@@ -42,8 +54,8 @@ function clientDefs(): ClientDef[] {
   return [
     { id: 'claude-code', name: 'Claude Code', key: 'mcpServers', configPath: join(home, '.claude.json'), probes: [join(home, '.claude')], probeOnly: true },
     { id: 'codex', name: 'Codex', key: 'toml', configPath: join(home, '.codex', 'config.toml'), probes: [join(home, '.codex')] },
-    { id: 'claude-desktop', name: 'Claude Desktop', key: 'mcpServers', configPath: join(userCfg, 'Claude', 'claude_desktop_config.json'),
-      probes: win ? [join(local, 'AnthropicClaude'), join(local, 'Programs', 'claude-desktop')] : mac ? ['/Applications/Claude.app'] : [] },
+    { id: 'claude-desktop', name: 'Claude Desktop', key: 'mcpServers', configPath: win ? claudeDesktopConfig(appData, local) : join(userCfg, 'Claude', 'claude_desktop_config.json'),
+      probes: win ? [join(local, 'AnthropicClaude'), join(local, 'Programs', 'claude-desktop'), join(local, 'Claude-Data')] : mac ? ['/Applications/Claude.app'] : [] },
     { id: 'cursor', name: 'Cursor', key: 'mcpServers', configPath: join(home, '.cursor', 'mcp.json'),
       probes: win ? [join(local, 'Programs', 'cursor')] : mac ? ['/Applications/Cursor.app'] : [] },
     { id: 'vscode', name: 'VS Code', key: 'servers', configPath: join(userCfg, 'Code', 'User', 'mcp.json'),
@@ -55,6 +67,22 @@ function clientDefs(): ClientDef[] {
     { id: 'zed', name: 'Zed', key: 'context_servers', configPath: win ? join(appData, 'Zed', 'settings.json') : join(home, '.config', 'zed', 'settings.json'),
       probes: mac ? ['/Applications/Zed.app'] : [] },
   ];
+}
+
+/** 문자열 밖의 끝 쉼표(",}"·",]")만 뺀다: 글 전체에 바꾸기를 걸면 값 "short, }" 의 쉼표까지 지웠다 */
+function dropTrailingCommas(text: string): string {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j;
+    } else if (ch === ',' && /^\s*[}\]]/.test(text.slice(i + 1))) continue;
+    else out += ch;
+  }
+  return out;
 }
 
 /** 주석·끝 쉼표를 뺀 JSON (문자열 안은 건드리지 않음) */
@@ -76,7 +104,7 @@ function stripJsonc(text: string): string {
       i++;
     } else out += ch;
   }
-  return out.replace(/,(\s*[}\]])/g, '$1');
+  return dropTrailingCommas(out);
 }
 
 /** 설정 파일 읽기 — 없으면 {}, JSONC 면 hadComments, 아예 못 읽으면 오류 */
@@ -110,7 +138,8 @@ function serverEntry(key: Key, env: Record<string, string>): Record<string, unkn
 function isOldAppEntry(v: unknown): boolean {
   const e = v as { args?: unknown; command?: { args?: unknown } } | undefined;
   const args = Array.isArray(e?.args) ? e.args : Array.isArray(e?.command?.args) ? e.command.args : [];
-  return typeof args[0] === 'string' && resolve(args[0]) === resolve(kordocMcpPath());
+  // 설치 자리가 바뀐 앱(NSIS → MSI, 개발 빌드)의 kordoc 도 앱 것: 경로 끝이 kordoc/dist/mcp.js 면 뺀다
+  return typeof args[0] === 'string' && (resolve(args[0]) === resolve(kordocMcpPath()) || (/[\\/]node_modules[\\/]kordoc[\\/]dist[\\/]mcp\.js$/i.test(args[0]) && /[\\/](?:KorDoc AI|kordoc-ai)[\\/]/i.test(args[0])));
 }
 
 /** TOML 표 머리 [a.b]·[[a.b]] — 값 줄의 배열("[1, 2],")·여러 줄 배열 조각과 가르려고 ] 뒤에는 주석만 허용 */
@@ -157,10 +186,12 @@ export function withTomlServer(text: string, env: Record<string, string>): strin
   return `${keep.length ? `${keep.join('\n')}\n\n` : ''}${block.join('\n')}\n`;
 }
 
-/** 사용자 원래 설정을 한 번만 남긴다 (두 번째 등록부터 앱이 고친 것으로 덮이지 않게) */
-async function backupOnce(path: string): Promise<void> {
+/** 바꿔 쓰기 전 백업: 처음 원본(.kordoc-backup)은 한 번만, 그 뒤로는 바꾸기 직전 판(.kordoc-backup-last)을 남긴다.
+ *  원본만 남기면 두 번째 연결이 그사이 사용자가 적은 주석·설정을 어디에도 남기지 않고 지웠다 */
+async function backupBefore(path: string): Promise<void> {
+  if (!existsSync(path)) return;
   const bak = `${path}.kordoc-backup`;
-  if (!existsSync(bak)) await copyFile(path, bak);
+  await copyFile(path, existsSync(bak) ? `${path}.kordoc-backup-last` : bak);
 }
 
 /** 설정 파일을 통째로 바꿔 쓴다 (옆에 다 쓴 뒤 바꿔치기). 다른 프로그램(Claude·Codex 등)의 설정이라,
@@ -179,18 +210,25 @@ async function writeWhole(path: string, text: string): Promise<void> {
   }
 }
 
-async function isConfigured(c: ClientDef): Promise<boolean> {
-  if (!existsSync(c.configPath)) return false;
-  if (c.key === 'toml') return stripTomlServer(await readFile(c.configPath, 'utf-8')).found;
-  const servers = (await readConfig(c.configPath)).data[c.key];
-  return !!servers && typeof servers === 'object' && SERVER_NAME in (servers as object);
+/** 등록 상태: 없음 · 지금 앱을 가리킴 · 다른 자리(지운 옛 설치·개발 빌드)를 가리킴 */
+async function registration(c: ClientDef): Promise<'none' | 'ok' | 'stale'> {
+  if (!existsSync(c.configPath)) return 'none';
+  if (c.key === 'toml') return stripTomlServer(await readFile(c.configPath, 'utf-8')).found ? 'ok' : 'none';
+  const servers = (await readConfig(c.configPath)).data[c.key] as Record<string, unknown> | undefined;
+  const e = servers && typeof servers === 'object' ? servers[SERVER_NAME] as { command?: unknown; args?: unknown } | undefined : undefined;
+  if (!e) return 'none';
+  const flat = typeof e.command === 'object' && e.command ? e.command as { path?: unknown; args?: unknown } : undefined;
+  const command = flat ? flat.path : e.command;
+  const args = flat ? flat.args : e.args;
+  const same = (a: unknown, b: string) => typeof a === 'string' && (process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b));
+  return same(command, process.execPath) && Array.isArray(args) && same(args[0], engineEntryPath()) ? 'ok' : 'stale';
 }
 
 export async function detectMcpEnv(): Promise<McpEnv> {
   const clients = await Promise.all(clientDefs().map(async (c) => {
     const installed = c.probes.some((p) => existsSync(p)) || (!c.probeOnly && (existsSync(c.configPath) || existsSync(dirname(c.configPath))));
-    const configured = await isConfigured(c).catch(() => false); // 못 읽는 설정 — 등록 안 된 것으로
-    return { id: c.id, name: c.name, installed, configured, config_path: c.configPath };
+    const reg = await registration(c).catch(() => 'none' as const); // 못 읽는 설정은 등록 안 된 것으로
+    return { id: c.id, name: c.name, installed, configured: reg === 'ok', ...(reg === 'stale' ? { stale: true } : {}), config_path: c.configPath };
   }));
   return { clients };
 }
@@ -217,7 +255,7 @@ export async function installMcpConfig(ids: string[], rootDir?: string): Promise
       await mkdir(dirname(c.configPath), { recursive: true });
       if (c.key === 'toml') {
         const old = existsSync(c.configPath) ? await readFile(c.configPath, 'utf-8') : '';
-        if (old) await backupOnce(c.configPath);
+        if (old) await backupBefore(c.configPath);
         await writeWhole(c.configPath, withTomlServer(old, env));
       } else {
         const { data, hadComments } = await readConfig(c.configPath);
@@ -225,7 +263,9 @@ export async function installMcpConfig(ids: string[], rootDir?: string): Promise
         if (isOldAppEntry(servers.kordoc)) delete servers.kordoc;
         servers[SERVER_NAME] = serverEntry(c.key, env);
         data[c.key] = servers;
-        if (hadComments) await backupOnce(c.configPath);
+        // JSON 도 통째로 다시 쓰니(~/.claude.json 등) 주석이 없어도 남긴다
+        void hadComments;
+        await backupBefore(c.configPath);
         await writeWhole(c.configPath, `${JSON.stringify(data, null, 2)}\n`);
       }
       logger.info(`[mcp-setup] ${c.name}: ${SERVER_NAME} MCP 등록 → ${c.configPath}`);

@@ -30,6 +30,17 @@ describe('markdownToPlain', () => {
     expect(markdownToPlain(md)).toBe('앞 글\n\n구분\n가 나\t& 다\n\n뒤 글\n');
   });
 
+  it('이스케이프한 꺾쇠·밑줄은 글자로, 낱말 속 __ 는 굵게가 아니다, 칸 안 표는 그 칸 한 줄로', () => {
+    expect(markdownToPlain('a\\<b 그리고 x\\>y, 키 \\<Enter\\>')).toBe('a<b 그리고 x>y, 키 <Enter>\n');
+    expect(markdownToPlain('report__final__v2.docx 그리고 __굵게__')).toBe('report__final__v2.docx 그리고 굵게\n');
+    const nested = '<table><tr><td>바깥1</td><td><table><tr><td>안1</td><td>안2</td></tr></table></td></tr><tr><td>끝줄</td><td>마지막 값</td></tr></table>';
+    expect(markdownToPlain(nested)).toBe('바깥1\t안1 안2\n끝줄\t마지막 값\n');
+    // 기호 글꼴의 사용자 영역 글자는 그대로
+    expect(markdownToPlain('ab')).toBe('ab\n');
+    // 칸 글의 "&lt;table&gt;" 은 글자다 (표 태그로 읽어 끝없이 돌았다)
+    expect(markdownToPlain('<table><tr><td>A</td><td><table><tr><td>&lt;table&gt;</td><td>&lt;table&gt;</td></tr></table></td></tr></table>')).toBe('A\t<table> <table>\n');
+  });
+
   it('항목 기호·들여쓰기·번호는 그대로 둔다', () => {
     const md = '1. 관련: 가온도\n 가. 일시: 2026. 11. 13.\n    - 세부 사항\n○ 추진 배경\n* 별표 목록';
     expect(markdownToPlain(md)).toBe('1. 관련: 가온도\n 가. 일시: 2026. 11. 13.\n    - 세부 사항\n○ 추진 배경\n- 별표 목록\n');

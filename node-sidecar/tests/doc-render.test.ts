@@ -106,6 +106,20 @@ describe.skipIf(!hasBrowser)('export_pdf·bundle_pdf (Chromium 필요)', () => {
     expect(Math.round(pdf.getPage(0).getWidth())).toBe(595);
   }, 60_000);
 
+  it('글자 파일은 줄 모양 그대로, CSV 는 표로 PDF 에', async () => {
+    const { parse } = await import('kordoc');
+    const txt = join(env.work, '명단.txt');
+    writeFileSync(txt, '참석자 명단\n김가온 총무과\n* 이가온 기획과\n1) 박가온');
+    const t = await parse(readFileSync((await call('export_pdf', { path: txt })).output_path));
+    // 줄 모양만 본다: 맥 Chromium PDF 를 다시 읽으면 낱말 사이 빈칸이 빠진다(CI macOS 실측)
+    const solid = (s: string | false) => (s || '').replace(/[  ]/g, '');
+    expect(solid(t.success && t.markdown)).toMatch(/김가온총무과\s*\n[\s\S]*이가온기획과\s*\n[\s\S]*1\)박가온/);
+    const csv = join(env.work, '예산.csv');
+    writeFileSync(csv, '항목,금액\n인건비,1000000\n교재비,200000');
+    const c = await parse(readFileSync((await call('export_pdf', { path: csv })).output_path));
+    expect(solid(c.success && c.markdown)).toMatch(/\|인건비\|1000000\|/);
+  }, 60_000);
+
   it('같은 이름이 있으면 (2), 저장 창에서 고른 경로(overwrite)면 그 파일을 바꾼다', async () => {
     const target = join(env.work, '내보낸.pdf');
     writeFileSync(target, 'old');

@@ -36,7 +36,7 @@ const opened = new Map<string, OpenedDoc>();
 const KEEP = 8;
 const TRACKED = 0x4000;
 
-export const EDITOR_REOPEN_NEEDED = '편집기 엔진이 다시 시작돼 이 문서의 저장 보정 정보가 없어졌습니다. 원본을 지키려고 저장하지 않았습니다. HWPX로 저장하거나, 문서를 닫고 다시 연 뒤 고쳐 주세요.';
+export const EDITOR_REOPEN_NEEDED = '편집기 엔진이 다시 시작돼 이 문서의 저장 보정 정보가 없어졌습니다. 원본을 지키려고 저장하지 않았습니다. 잠시 뒤 다시 저장하세요. 같은 알림이 또 나오면 HWPX로 저장하세요.';
 export const RECOVERY_GONE = '되살릴 사본이 없습니다. 이미 저장했거나 버린 문서입니다. 문서를 그냥 여세요.';
 
 /** 바이트가 말하는 형식의 이름 (ZIP → .hwpx, 복합 문서 → .hwp, 그 밖은 그대로) */
@@ -46,7 +46,12 @@ export function nameByBytes(name: string, bytes: Uint8Array): string {
   return name.replace(/\.[^.\\/]*$/, '') + ext;
 }
 
-export async function editorOpen(path: string, recover = false): Promise<{ data_b64: string; name: string; size: number; token: string; tracked: boolean }> {
+export async function editorOpen(path: string, recover = false, expectMtime?: number): Promise<{ data_b64: string; name: string; size: number; token: string; tracked: boolean; mtime_ms?: number }> {
+  // 엔진이 다시 켜져 표를 다시 받는 경우: 그사이 바깥(한/글)에서 고친 판을 새 원본으로 잡으면 바깥 고침을 묻지 않고 덮었다
+  if (expectMtime !== undefined) {
+    const now = diskOf(path);
+    if (!now || Math.abs(now.mtimeMs - expectMtime) >= 2) throw new Error(CHANGED_OUTSIDE);
+  }
   const copy = recover ? recoveryBytes(path) : null;
   if (recover && !copy) throw new Error(RECOVERY_GONE);
   let original: Buffer | null = null;
@@ -71,6 +76,7 @@ export async function editorOpen(path: string, recover = false): Promise<{ data_
     size: shown.length,
     token,
     tracked,
+    ...(diskOf(path) ? { mtime_ms: diskOf(path)!.mtimeMs } : {}),
   };
 }
 
@@ -143,5 +149,6 @@ export async function editorWrite(p: { path: string; data_b64: string; token?: s
   const backup = await writeWithBackup(p.path, bytes, () => writeFileB64({ path: p.path, data_b64, overwrite: p.overwrite }), p.backup !== false);
   // 이제 디스크의 판은 앱이 쓴 것: 다음 저장은 이것과 견준다
   if (doc?.file && doc.file.path === resolve(p.path)) doc.file = diskOf(p.path);
-  return { path: p.path, ...(backup ? { backup_path: backup } : {}), ...(lost ? { tails_lost: true } : {}) };
+  const written = diskOf(p.path);
+  return { path: p.path, ...(backup ? { backup_path: backup } : {}), ...(lost ? { tails_lost: true } : {}), ...(written ? { mtime_ms: written.mtimeMs } : {}) };
 }

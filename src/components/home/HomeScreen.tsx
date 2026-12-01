@@ -12,7 +12,7 @@ import { HomeSamples } from "./HomeSamples";
 import { HomeTasks } from "./HomeTasks";
 import { HomeAgent } from "./HomeAgent";
 import { readPref, writePref } from "../../lib/recent";
-import { rpc } from "../../lib/rpc";
+import { errorText, rpc } from "../../lib/rpc";
 import { pickFiles } from "../../lib/native";
 import { baseName, dirName, num, stem, timeAgo } from "../../lib/format";
 import type { RecoveryEntry, UsageReport } from "../../lib/contract";
@@ -47,7 +47,7 @@ function ImpactLine({ active }: { active: boolean }) {
 
 /** 한글 편집기에서 저장하지 않은 채 앱이 꺼진 문서 (복구 사본). 없으면 자리도 없다 */
 function Recovered({ active }: { active: boolean }) {
-  const { ready, startCreate } = useApp();
+  const { ready, startCreate, toast } = useApp();
   const [items, setItems] = useState<RecoveryEntry[]>([]);
   // 엔진은 목록을 한 번 보여 준 사본을 14일 뒤 지운다: 셋까지만 보이고 나머지를 숨기면 본 적 없는 사본이 지워진다 → "더 보기"로 다 연다
   const [all, setAll] = useState(false);
@@ -69,7 +69,7 @@ function Recovered({ active }: { active: boolean }) {
               <span className="kd-row-desc block">{timeAgo(it.saved_at)} 고친 내용이 남아 있습니다{it.exists || it.working ? "" : ". 원래 파일이 없어 저장할 때 새로 만듭니다"}{it.original_newer ? ". 그 뒤 원본을 다른 프로그램에서 고쳤습니다: 되살리면 그 고침은 빠집니다" : ""}</span>
             </span>
             <span className="kd-row-aside">
-              <ConfirmRemove ask="고친 내용을 버릴까요?" verb="버리기" onConfirm={() => void rpc("recovery_discard", { path: it.path }).finally(load)}>
+              <ConfirmRemove ask="고친 내용을 버릴까요?" verb="버리기" onConfirm={() => void rpc("recovery_discard", { path: it.path }).catch((e) => toast(`버리지 못했습니다: ${errorText(e)}`, "error")).finally(load)}>
                 {(open) => <Button size="sm" variant="ghost" onClick={open} data-tip="저장하지 않은 고친 내용을 지웁니다. 원래 파일은 그대로 둡니다">버리기</Button>}
               </ConfirmRemove>
               <Button size="sm" onClick={() => startCreate({ path: it.path, recover: { title: it.title, working: it.working } })}>되살리기</Button>

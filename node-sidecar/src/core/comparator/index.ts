@@ -40,7 +40,9 @@ export function compareRows(diffs: BlockDiff[]): Row[] {
  *  kordoc 은 1e7(약 3,163개씩)을 넘으면 차례대로만 짝짓고, 그 아래에서도 1,000×1,000 짝을 견주는 데 20초 걸렸다(실측) */
 // 작은 문서도 기준점으로 자른다: 짧고 비슷한 줄(예산 항목)은 엔진이 내용보다 자리로 짝지어, 한 줄을 옮기면 모든 줄이 "변경"으로 나왔다
 const ANCHOR_FROM = 0;
-const blockKey = (b: IRBlock) => `${b.type}\u0000${blockText(b)}`;
+// 빈칸 묶음은 하나로 (HWP 는 "일    시" 의 여러 빈칸·탭을 지키고 HWPX 는 한 칸으로 줄인다): 그대로 견주면 HWP 와 HWPX 판 사이에
+// 맞는 문단이 없어 옮긴 문단이 모두 "바뀜"으로 셌다
+const blockKey = (b: IRBlock) => `${b.type}\u0000${blockText(b).replace(/\s+/g, ' ').trim()}`;
 
 /** 양쪽 가운데에 한 번씩만 나오는 같은 블록 짝 중 차례가 어긋나지 않는 가장 긴 줄 (나눠 비교할 기준점) */
 function anchors(ka: string[], kb: string[], i0: number, i1: number, j0: number, j1: number): Array<[number, number]> {

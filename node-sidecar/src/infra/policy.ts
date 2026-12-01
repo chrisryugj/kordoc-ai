@@ -1,7 +1,7 @@
 /** 기관 배포 설정 — 정보통신 담당자가 파일 하나로 여러 PC에 같은 설정을 미리 넣고 일부는 고정한다
  *
- * 찾는 곳(처음 찾은 하나만): 환경변수 KORDOC_AI_POLICY → 기계 전체(Windows %ProgramData%\KorDoc AI\policy.json,
- * macOS /Library/Application Support/KorDoc AI/policy.json) → 설치 폴더(동봉 Node <resources>/node/node 의 위 폴더 policy.json).
+ * 찾는 곳(처음 찾은 하나만): 기계 전체(Windows %ProgramData%\KorDoc AI\policy.json,
+ * macOS /Library/Application Support/KorDoc AI/policy.json) → 환경변수 KORDOC_AI_POLICY → 설치 폴더(동봉 Node <resources>/node/node 의 위 폴더 policy.json).
  * 형식 v1: { "version": 1, "notice": "…", "defaults": { 설정 일부 }, "locked": { 설정 일부 } }
  * 값은 기본 설정과 같은 자리·같은 타입만 받고 나머지는 그 값만 버린다(로그).
  * 파일 자체가 깨졌으면(못 읽음·UTF-8 아님·JSON 아님·version 다름) 통째로 무시하고 error 로 화면에 알린다.
@@ -40,14 +40,16 @@ export const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !
  *  그때 이 자리를 후보에서 빼면 기관이 고정한 폐쇄망 모드·AI 서버 주소가 MCP 쪽에서만 풀린다 → 다른 변수와 기본 자리로 찾는다 */
 const programData = (env: NodeJS.ProcessEnv): string => env.ProgramData || env.PROGRAMDATA || env.ALLUSERSPROFILE || `${env.SystemDrive || 'C:'}\\ProgramData`;
 
-/** 찾을 자리, 앞에서부터 */
+/** 찾을 자리, 앞에서부터. 기계 전체 자리가 먼저: 환경 변수가 먼저면 일반 사용자가 자기 계정 변수 하나로 기관 파일 대신 빈 정책을 읽혀
+ *  폐쇄망 모드·AI 서버 주소 고정이 모두 풀렸다(관리자 권한 불필요). 환경 변수 자리는 기계 정책이 없거나 믿지 못할 때만 쓰이고,
+ *  그때도 믿지 못한 기계 정책의 조이는 고정값은 남는다(withSkipped) */
 export function policyCandidates(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, execPath = process.execPath): string[] {
   const path = platform === 'win32' ? win32 : posix;
   const out: string[] = [];
-  const fromEnv = env.KORDOC_AI_POLICY?.trim();
-  if (fromEnv) out.push(fromEnv);
   if (platform === 'win32') out.push(path.join(programData(env), 'KorDoc AI', 'policy.json'));
   if (platform === 'darwin') out.push('/Library/Application Support/KorDoc AI/policy.json');
+  const fromEnv = env.KORDOC_AI_POLICY?.trim();
+  if (fromEnv) out.push(fromEnv);
   // 설치본은 동봉 Node(<resources>/node/node[.exe])로 돈다 → <resources>/policy.json (Windows 는 설치 폴더)
   const nodeDir = path.dirname(execPath);
   if (path.basename(nodeDir) === 'node' && /^node(\.exe)?$/i.test(path.basename(execPath))) out.push(path.join(path.dirname(nodeDir), 'policy.json'));

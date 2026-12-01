@@ -23,7 +23,11 @@ const FAMILY: Partial<Record<DocFormat, string>> = {
 };
 
 /** 이름의 판 표시 — 떼어 낸 것은 markers 로 */
-const MARK_WORDS = /(?:진짜\s*)*(?:최최종|최종본?|수정본?|변경|교정|검토|보완|완료|확정|제출본?|결재본?|초안|원본|사본|복사본|final|draft|copy|rev|ver)(?:\s*\d+)?/gi;
+// 낱말 안의 같은 글자는 판 표시가 아니다: "최종보고회"·"변경계약서"·"검토의견서"·"Server" 를 판 표시로 떼어 다른 문서와 같은 이름으로 봤다
+// 판 표시끼리는 이어 붙어도 된다("최종수정본"·"수정완료"·"finalfinal"): 뒤에 판 표시가 아닌 글자가 올 때만 낱말 속으로 본다
+const MARK_KO = '(?:최최종|최종|수정|변경|교정|검토|보완|완료|확정|제출|결재|초안|원본|사본|복사본)(?:본|안)?';
+const MARK_EN = '(?:final|draft|copy|rev|ver)';
+const MARK_WORDS = new RegExp(`(?:진짜\\s*)*(?:${MARK_KO}|(?<![A-Za-z])${MARK_EN})(?:\\s*\\d+)?(?:[\\s_\\-]*(?:${MARK_KO}|${MARK_EN})(?:\\s*\\d+)?)*(?![가-힣A-Za-z])`, 'gi');
 const MARK_V = /(?:^|[\s_\-.(\[])v\s*\d+(?:\.\d+)*/gi;
 const MARK_DATE = /(?:20)?\d{2}[.\-_]?(?:0[1-9]|1[0-2])[.\-_]?(?:0[1-9]|[12]\d|3[01])/g;
 const MARK_NUM = /\(\d+\)|[_\-\s]\d{1,2}$/g;
@@ -124,7 +128,11 @@ export async function findVersions(path: string, signal?: AbortSignal, within?: 
   const same = all.filter((p) => p !== target && FAMILY[formatOf(p)] === family && stemOf(p) !== myStem);
   const scored = await Promise.all(same.map(async (p) => ({ p, st: await stat(p), name: dice(me.core, splitName(p).core) })));
   scored.sort((a, b) => b.name - a.name || b.st.mtimeMs - a.st.mtimeMs);
-  const toRead = scored.filter((c) => c.name >= 0.5 || dirname(c.p) === dirname(target)).slice(0, MAX_PARSE);
+  // 이름이 다른 같은 폴더 문서는 최근 10개만 읽는다: 내려받기·바탕 화면에서 카드를 열 때마다 60개를 다 풀었다
+  const near = scored.filter((c) => c.name < 0.5 && dirname(c.p) === dirname(target)).sort((a, b) => b.st.mtimeMs - a.st.mtimeMs).slice(0, 10);
+  const toRead = [...scored.filter((c) => c.name >= 0.5), ...near].slice(0, MAX_PARSE);
+  const dateOf = (markers: string[]) => markers.find((m) => /^\d{6,8}$|^\d{2,4}[.\-_]\d{2}[.\-_]\d{2}$/.test(m))?.replace(/\D/g, '').slice(-6);
+  const myDate = dateOf(me.markers);
 
   const versions: Array<VersionEntry & { body: Body | null }> = [];
   const tst = await stat(target);
@@ -134,6 +142,9 @@ export async function findVersions(path: string, signal?: AbortSignal, within?: 
     const body = await bodyOf(c.p, signal);
     const text = myBody && body ? overlap(myBody.shingles, body.shingles) : 0;
     const sameCore = !!me.core && me.core === splitName(c.p).core;
+    // 이름의 날짜가 서로 다르면(간부회의 회의록_261103·_261110) 되풀이 문서일 수 있다: 같은 서식만으로 판이 되지 않게 본문이 거의 같아야 한다
+    const theirDate = dateOf(splitName(c.p).markers);
+    if (myDate && theirDate && myDate !== theirDate && text < 0.85) continue;
     if (!(text >= 0.5 || (c.name >= 0.8 && text >= 0.15) || (sameCore && (text >= 0.1 || !myBody || !body)))) continue;
     versions.push({ path: c.p, name: basename(c.p), format: formatOf(c.p), size: c.st.size, modified: c.st.mtimeMs, chars: body?.chars ?? 0, name_score: Math.round(c.name * 100) / 100, text_score: Math.round(text * 100) / 100, markers: splitName(c.p).markers, target: false, body });
   }

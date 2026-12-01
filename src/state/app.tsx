@@ -6,7 +6,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AiStatus, DeepPartial, DocFormat, DocInfo, Settings, SystemInfo } from "../lib/contract";
 import { rpc, errorText, listenEvent } from "../lib/rpc";
-import { baseName, formatOf } from "../lib/format";
+import { baseName, formatOf, pathKey } from "../lib/format";
 import { notifySystem } from "../lib/native";
 import { loadRecent, pushRecent, readPref, saveRecent, writePref, type RecentDoc } from "../lib/recent";
 import { useSidecar, type SidecarStatus } from "../hooks/useSidecar";
@@ -317,7 +317,8 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
       const names = `${baseName(skipped[0])}${skipped.length > 1 ? ` 외 ${skipped.length - 1}개` : ""}`;
       toast(`열 수 없는 형식이라 열지 않았습니다(${names}). 한글·PDF·워드·엑셀·파워포인트·그림·글 파일을 여세요.`, "error");
     }
-    const clean = given.filter((p) => formatOf(p) !== "unknown");
+    // 이미 연 문서와 같은 파일(한글 조합 방식·대소문자만 다름)이면 그 탭의 경로로: 그대로 두면 같은 파일이 탭 두 개로 열렸다
+    const clean = given.filter((p) => formatOf(p) !== "unknown").map((p) => docsRef.current.find((d) => pathKey(d.path) === pathKey(p))?.path ?? p);
     if (!clean.length) return;
     // 이미 연 문서를 다시 열면 디스크에서 바뀌었는지 본다 (홈의 결재 전 점검이 새 파일을 옛 미리보기와 견주지 않게)
     void refreshChanged(clean);
