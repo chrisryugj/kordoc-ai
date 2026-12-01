@@ -4,7 +4,8 @@
  */
 
 import { readFile, writeFile } from 'node:fs/promises';
-import { blocksToMarkdown, extractTables, type IRTable } from 'kordoc';
+import { blocksToMarkdown, collectTableBlocks, extractTables, type IRTable } from 'kordoc';
+import { parseBytes } from '../converter/index.js';
 import type { TablesResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
 import { outputFile, stemOf } from '../output/index.js';
@@ -13,6 +14,12 @@ import { toCsv } from './csv.js';
 import { buildXlsx, type Sheet } from './xlsx.js';
 
 type Kind = TablesResult['tables'][number]['kind'];
+
+/** 앱 쪽 표기("3~5", "7-" 끝까지, 전각 쉼표·、)를 kordoc 이 읽는 꼴("3-5", "7-99999", ",")로. kordoc 은 끝 쪽을 실제 쪽 수로 줄인다 */
+export function kordocPages(spec: string): string {
+  return spec.replace(/[，、]/g, ',').replace(/~/g, '-').split(',').map((s) => s.trim()).filter(Boolean)
+    .map((s) => (/^\d+\s*-$/.test(s) ? `${s.replace(/\s*-$/, '')}-99999` : s.replace(/\s+/g, ''))).join(',');
+}
 const KIND: Record<string, Kind> = { 'semantic-table': 'data', 'non-tabular-layout': 'layout', uncertain: 'uncertain' };
 const KIND_LABEL: Record<Kind, string> = { data: '자료표', layout: '배치용 표', uncertain: '판단 보류' };
 
@@ -35,12 +42,26 @@ export async function tablesExtract(
 ): Promise<TablesResult> {
   assertPageSpec(p.pages);
   sendProgress({ current: 0, total: 2, message: '표 찾는 중' });
-  const found = await extractTables(await readFile(p.path), { policy: 'none' });
-  signal?.throwIfAborted();
+  const buf = await readFile(p.path);
+  const pdf = buf.subarray(0, 5).toString('latin1') === '%PDF-';
+  let found: Array<{ page: number; table: IRTable; kind?: string }>;
+  if (pdf) {
+    // PDF 는 다른 변환과 같은 읽기 경로: 큰 문서는 작업자 스레드에서(엔진이 멈추지 않고 멈추기가 먹는다), 적은 쪽만 읽는다.
+    // kordoc extractTables 는 문서 전체를 주 스레드에서 읽어 156쪽 PDF 의 3쪽 표 하나에 118초·1.9GB 를 썼다(쪽 범위 무시)
+    const parsed = await parseBytes(buf, { filePath: p.path, classifyTables: true, layoutTables: 'keep', ...(p.pages?.trim() ? { pages: kordocPages(p.pages) } : {}) },
+      (current, total) => sendProgress({ current, total, message: '표 찾는 중' }), signal);
+    signal?.throwIfAborted();
+    if (!parsed.success) throw new Error(`문서를 읽지 못했습니다: ${parsed.error}`);
+    found = collectTableBlocks(parsed.blocks).flatMap((b) => (b.table ? [{ page: b.pageNumber ?? 1, table: b.table, kind: b.table.classification?.kind }] : []));
+  } else {
+    // 한글·워드 문서의 쪽 번호는 조판(렌더)해야 맞다: 읽기만 하면 구역·쪽 나누기만 세어 482쪽 문서가 12쪽으로 나왔다
+    found = (await extractTables(buf, { policy: 'none' })).map((t) => ({ page: t.page, table: t.table, kind: t.classification.kind }));
+    signal?.throwIfAborted();
+  }
   // "5-"(끝까지)는 표가 나온 가장 뒤 쪽까지
   const pages = new Set(parsePageSpec(p.pages, Math.max(0, ...found.map((t) => t.page ?? 0)) || undefined));
   const picked = found
-    .map((t, i) => ({ ...t, index: i, kind: KIND[t.classification.kind] ?? 'uncertain' }))
+    .map((t, i) => ({ ...t, index: i, kind: (t.kind && KIND[t.kind]) || 'uncertain' }))
     // 쪽을 적었으면 그 쪽만: 적은 쪽이 표가 나온 쪽보다 뒤라 목록이 비어도 "제한 없음"으로 읽지 않는다
     .filter((t) => (!p.pages?.trim() || pages.has(t.page)) && (!p.only_data || t.kind === 'data'));
   if (!picked.length) {

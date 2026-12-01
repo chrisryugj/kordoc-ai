@@ -43,11 +43,29 @@ export function HelpScreen({ active }: { active: boolean }) {
     if (!t) return null;
     return CHAPTERS.flatMap((c) => {
       const line = findLine(c.body, t);
-      return line === null ? [] : [{ c, line }];
+      if (line === null) return [];
+      // 찾은 글이 든 절(바로 앞 ## 제목): 긴 장의 맨 위가 아니라 그 절로 간다
+      const at = c.body.toLowerCase().indexOf(t.toLowerCase());
+      const head = at < 0 ? undefined : [...c.body.slice(0, at).matchAll(/^## (.+)$/gm)].pop()?.[1]?.trim();
+      return [{ c, line, head }];
     });
   }, [q]);
 
-  useEffect(() => { body.current?.scrollTo({ top: 0 }); }, [cur]);
+  /** 장을 바꾼 뒤 갈 절 제목 (찾기 결과를 눌렀을 때) */
+  const jump = useRef("");
+  const toHead = (h: string) => document.getElementById(`h-${slug(h)}`)?.scrollIntoView({ block: "start" });
+  useEffect(() => {
+    const h = jump.current;
+    jump.current = "";
+    if (!h || !document.getElementById(`h-${slug(h)}`)) body.current?.scrollTo({ top: 0 });
+    else toHead(h);
+  }, [cur]);
+  const openHit = (id: string, head?: string) => {
+    setQ("");
+    if (id === cur) { if (head) toHead(head); return; }
+    jump.current = head ?? "";
+    setCur(id);
+  };
 
   return (
     <div className="kd-screen" hidden={!active}>
@@ -62,9 +80,9 @@ export function HelpScreen({ active }: { active: boolean }) {
           {hits ? (
             <ul className="kd-help-hits">
               {hits.length === 0 && <li className="kd-small kd-muted px-2 py-2">찾는 말이 설명서에 없습니다.</li>}
-              {hits.map(({ c, line }) => (
+              {hits.map(({ c, line, head }) => (
                 <li key={c.id}>
-                  <button type="button" onClick={() => { setCur(c.id); setQ(""); }}>
+                  <button type="button" onClick={() => openHit(c.id, head)}>
                     <b>{c.title}</b><span>…{line}…</span>
                   </button>
                 </li>

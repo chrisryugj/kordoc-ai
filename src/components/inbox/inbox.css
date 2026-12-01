@@ -9,7 +9,8 @@
 .kd-inbox-w-due { width: 112px; }
 .kd-inbox-w-from { width: 168px; }
 .kd-inbox-w-state { width: 80px; }
-.kd-inbox-w-act { width: 132px; }
+/* AI 꺼짐이면 단추가 "서식으로 회신 쓰기"(13px 약 150px)라 132px 칸 밖으로 넘쳤다 */
+.kd-inbox-w-act { width: 172px; }
 .kd-inbox-table td { vertical-align: top; }
 .kd-inbox-row { cursor: pointer; }
 .kd-inbox-row:hover > td { background: var(--color-bg-primary); }

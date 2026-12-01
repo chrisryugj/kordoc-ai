@@ -77,6 +77,21 @@ describe('편집기 AI 가린 값', () => {
     expect((await go('공손하게 다시 써 줘')).text).toBe(`문의는 ${original} 로 주시기 바랍니다.`);
   });
 
+  it('작업 에이전트 write_document 본문(markdown)도 가리는 차례면 모델이 쓴 ● 를 둔다 (가려서 다시 쓴 보고서에 원래 번호가 들어갔다)', async () => {
+    const write = { name: 'write_document', description: '새 문서', inputSchema: { type: 'object', properties: { markdown: str, preset: str }, required: ['markdown', 'preset'] } };
+    answer = JSON.stringify({ say: '가렸습니다', calls: [{ tool: 'write_document', args: { markdown: `# 보고\n문의 ${masked}`, preset: 'report' } }] });
+    const go = (text: string) => agentStep({ system: '', tools: [write], events: [{ role: 'user', text }] }, new AbortController().signal);
+    expect((await go('첨부 문서의 전화번호를 가려서 보고서로 다시 써 줘')).calls[0].input).toEqual({ markdown: `# 보고\n문의 ${masked}`, preset: 'report' });
+    expect((await go('첨부 문서를 보고서로 다시 써 줘')).calls[0].input).toEqual({ markdown: `# 보고\n문의 ${original}`, preset: 'report' });
+  });
+
+  it('AI 초안: 연락처를 가려서 쓰라는 지시면 ● 를 되돌리지 않는다', async () => {
+    const { draftDocument } = await import('../src/core/ai/draft.js');
+    answer = `# 행사 안내\n\n1. 문의: ${masked}`;
+    expect((await draftDocument({ instruction: '행사 안내문을 쓰고 담당자 연락처는 가려서 써 줘', preset: 'report' } as never, new AbortController().signal)).markdown).toContain(masked);
+    expect((await draftDocument({ instruction: '행사 안내문을 써 줘', preset: 'report' } as never, new AbortController().signal)).markdown).toContain(original);
+  });
+
   it('사용자가 이미 가려 둔 자리 판정은 literal 글에서만 — 앞 답에 실린 가린 꼴은 되돌리기를 끄지 않는다', () => {
     const doc = `문의 ${original}`;
     const shape = maskTable(doc)[0]?.[0];

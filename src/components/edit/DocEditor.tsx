@@ -462,7 +462,7 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
           <button type="button" onClick={() => void doHistory("undo")} disabled={!canUndo || busy !== ""} className="kd-icon-btn" aria-label="되돌리기 (Ctrl+Z)" title="되돌리기 (Ctrl+Z)">
             <Undo2 size={15} />
           </button>
-          <button type="button" onClick={() => void doHistory("redo")} disabled={!canRedo || busy !== ""} className="kd-icon-btn" aria-label="다시 실행 (Ctrl+Y)" title="다시 실행 (Ctrl+Y)">
+          <button type="button" onClick={() => void doHistory("redo")} disabled={!canRedo || busy !== ""} className="kd-icon-btn" aria-label="다시 실행 (Ctrl+Shift+Z)" title="다시 실행 (Ctrl+Shift+Z)">
             <Redo2 size={15} />
           </button>
           <button

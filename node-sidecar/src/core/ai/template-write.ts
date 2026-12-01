@@ -15,6 +15,7 @@ import { rhwpConvert } from '../render/rhwp.js';
 import { outputFile, stemOf } from '../output/index.js';
 import { loadDocs } from './docs.js';
 import { fixLines, referenceText } from './draft.js';
+import { asksToMaskText } from './agent-step.js';
 import { cleanOutput, FIDELITY_RULES, orgContext, todayText, tokensFor } from './prompts.js';
 
 export interface TemplateWriteParams {
@@ -101,14 +102,16 @@ export async function writeFromTemplate(p: TemplateWriteParams, signal: AbortSig
   redacted += first.redacted;
   // 끊긴 답을 넣으면 뒤쪽에 견본의 옛 내용이 그대로 남은 문서가 된다
   if (first.truncated) throw new Error('AI 답이 길이 한도에서 끊겨 문서를 끝까지 쓰지 못했습니다. 견본이 길면 나눠 쓰거나, 설정 › AI 연결에서 답을 더 길게 쓰는 모델을 고르세요.');
-  let markdown = cleanOutput(first.restore(first.text)).trim();
+  // 가려서 쓰라는 지시면 모델이 쓴 ● 를 둔다 (draft·rewrite 와 같다)
+  const keepMasks = asksToMaskText(instruction);
+  let markdown = cleanOutput(keepMasks ? first.text : first.restore(first.text)).trim();
   if (!markdown) throw new Error('AI가 문서를 쓰지 못했습니다. 지시를 조금 더 구체적으로 적어 다시 시도하세요.');
 
   sendProgress({ current: 3, total: 4, message: '공문서 점검을 하는 중' });
   let gate = gongmunGate(markdown, { parsed: true });
   const fixable = gate.blocking.filter(lineFixable);
   if (fixable.length) {
-    const fix = await fixLines(markdown, fixable.map((f) => ({ line: f.line, text: `"${f.match}": ${f.message}${f.suggest ? ` (${f.suggest})` : ''}` })), SYSTEM, signal);
+    const fix = await fixLines(markdown, fixable.map((f) => ({ line: f.line, text: `"${f.match}": ${f.message}${f.suggest ? ` (${f.suggest})` : ''}` })), SYSTEM, signal, keepMasks);
     redacted += fix.redacted;
     const next = gongmunGate(fix.markdown, { parsed: true });
     if (next.blocking.length < gate.blocking.length) { markdown = fix.markdown; gate = next; }

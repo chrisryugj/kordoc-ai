@@ -85,7 +85,8 @@ function SortableFileItem({
       <Badge variant={getFileTypeBadgeVariant(file.name)}>{file.type.toUpperCase()}</Badge>
 
       {/* 파일명 */}
-      <span className="kd-small flex-1 truncate" style={{ color: "var(--color-text-primary)" }}>
+      {/* 부서 제출본은 앞부분이 같은 긴 이름이 많아 잘린 끝을 볼 수 있게 */}
+      <span className="kd-small flex-1 truncate" style={{ color: "var(--color-text-primary)" }} title={file.path}>
         {file.name}
       </span>
 
@@ -95,7 +96,7 @@ function SortableFileItem({
           onClick={onMoveUp}
           disabled={index === 0}
           className="kd-icon-btn"
-          aria-label="위로 옮기기"
+          aria-label={`${file.name} 위로 옮기기`}
         >
           <ChevronUp size={14} />
         </button>
@@ -103,7 +104,7 @@ function SortableFileItem({
           onClick={onMoveDown}
           disabled={index === total - 1}
           className="kd-icon-btn"
-          aria-label="아래로 옮기기"
+          aria-label={`${file.name} 아래로 옮기기`}
         >
           <ChevronDown size={14} />
         </button>
@@ -224,6 +225,8 @@ export function MergeOrderDialog({ files, uniformType, outputDir: globalOutputDi
             </h3>
             <p className="kd-small" style={{ color: "var(--color-text-muted)" }}>
               끌어서 순서를 정하세요 · {items.length}개 파일
+              {/* 제출본은 "01_총무과…"·"붙임1…" 처럼 번호로 오는 일이 많다: 숫자는 크기대로(2 가 10 앞) */}
+              {" · "}<button type="button" className="kd-link kd-small" onClick={() => setItems((prev) => [...prev].sort((a, b) => a.name.localeCompare(b.name, "ko", { numeric: true })))}>이름 차례로</button>
             </p>
           </div>
           {/* 다른 대화상자처럼 오른쪽 위 닫기 */}

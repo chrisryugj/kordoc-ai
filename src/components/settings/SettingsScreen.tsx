@@ -172,7 +172,7 @@ export function SettingsScreen({ active }: { active: boolean }) {
             {settings?.policy && (
               <Note tone={settings.policy.error ? "warn" : "info"}>
                 {settings.policy.error
-                  ? `기관 배포 설정 파일을 읽지 못했습니다: ${settings.policy.error}.`
+                  ? `기관 배포 설정 파일을 읽지 못했습니다: ${settings.policy.error}. 아래 파일 위치를 정보화 담당자에게 알려 확인을 요청하세요.`
                   : `기관 배포 설정이 적용됐습니다${settings.policy.notice ? `: ${settings.policy.notice}` : "."}`}
                 <span className="kd-path block">{settings.policy.source}</span>
               </Note>
@@ -196,7 +196,8 @@ export function SettingsScreen({ active }: { active: boolean }) {
           </div>
         </div>
       </div>
-      <Modal isOpen={!!leaving} onClose={stay} title="저장하지 않은 설정이 있습니다" size="sm" closable={!savingAll}
+      {/* 저장하는 동안은 Esc 도 막는다: 닫히면 저장이 끝난 뒤 나가기 보호가 풀려 그 뒤 고친 설정을 묻지 않고 버렸다 */}
+      <Modal isOpen={!!leaving} onClose={savingAll ? undefined : stay} title="저장하지 않은 설정이 있습니다" size="sm" closable={!savingAll}
         footer={(
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="ghost" onClick={stay} disabled={savingAll}>계속 고치기</Button>

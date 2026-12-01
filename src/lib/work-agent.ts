@@ -88,7 +88,7 @@ export async function createWorkSkill(deps: {
       const output = r.isError && /찾을 수 없습니다/.test(r.output) && known.length
         ? `${r.output}\n쓸 수 있는 파일 (이 전체 경로를 그대로 넣으세요):\n${known.map((f) => `- ${f}`).join("\n")}`
         : r.output;
-      return { output, summary: r.summary, ...(r.isError ? { isError: true } : {}), ...(r.files?.length ? { mutated: true } : {}) };
+      return { output, summary: r.summary, ...(r.isError ? { isError: true } : {}), ...(r.files?.length ? { mutated: true, adds: true } : {}) };
     },
   };
 }

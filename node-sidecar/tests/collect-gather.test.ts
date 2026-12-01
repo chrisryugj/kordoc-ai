@@ -1,7 +1,7 @@
 /** 문서 수합 — 같은 서식 한글 5개 + 엑셀·CSV 제출물 + 서식이 다른 문서 + 부서 명단 → 엑셀(수합·제출 현황)·미제출·독촉 글·다시 만들기 */
 
 import { describe, it, expect, beforeAll, vi } from 'vitest';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import JSZip from 'jszip';
 import { markdownToHwpx, parse } from 'kordoc';
@@ -293,6 +293,23 @@ describe('collect_gather', () => {
       expect(s.paths).toHaveLength(s.files.length);
       s.paths.forEach((p, i) => { expect(files.slice(0, 5)).toContain(p); expect(basename(p)).toBe(s.files[i]); });
     }
+  }, 60_000);
+
+  it('같은 부서가 고쳐 다시 낸 문서는 나중 판만 합계에 넣는다 (그 부서가 두 번 더해지지 않게)', async () => {
+    const again = join(dir, '교육수요조사서_총무과_수정.hwpx');
+    copyFileSync(files[0], again);
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(again, later, later);
+    const totals = (r: { columns: Array<{ label: string; total?: string | number }> }) => r.columns.filter((c) => c.total !== undefined).map((c) => [c.label, c.total]);
+    const once = await call('collect_gather', { paths: files.slice(0, 5), roster: DEPTS, output_dir: join(env.work, 'a') });
+    const twice = await call('collect_gather', { paths: [...files.slice(0, 5), again], roster: DEPTS, output_dir: join(env.work, 'b') });
+    expect(totals(twice)).toEqual(totals(once));
+    expect(totals(once).length).toBeGreaterThan(0);
+    // 사람마다 따로 낸 문서(이름이 판 표시 말고도 다름)는 같은 부서여도 모두 센다
+    const person = join(dir, '교육수요조사서_총무과_홍길동.hwpx');
+    copyFileSync(files[0], person);
+    const each = await call('collect_gather', { paths: [...files.slice(0, 5), person], roster: DEPTS, output_dir: join(env.work, 'c') });
+    expect(totals(each)).not.toEqual(totals(once));
   }, 60_000);
 
   it('하위 폴더의 같은 이름 파일을 경로로 가른다', async () => {

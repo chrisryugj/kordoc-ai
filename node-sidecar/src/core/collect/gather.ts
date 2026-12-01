@@ -7,7 +7,7 @@
  * 열 이름은 띄어쓰기·괄호 설명을 지우고 맞춘다(희망 인원(명) = 희망인원). 부서·담당자·연락처는 흔한 다른 이름도 같은 열로 친다.
  */
 
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { BatchItemResult, CollectGatherParams, CollectGatherResult } from '../../types/rpc-contract.js';
@@ -26,6 +26,7 @@ import { atomicWriteFile } from '../files/io.js';
 import { outputFile, safeFileName, stemOf } from '../output/index.js';
 import { buildBook, buildStatus, reminderText, type Column, type GatherRow } from './book.js';
 import { matchDept, norm, rosterFromFile, rosterFromText } from './dept.js';
+import { splitName } from '../versions/index.js';
 
 const EXCEL = new Set(['xlsx', 'xls', 'csv']);
 const DEPT_KEY = '부서명';
@@ -181,9 +182,13 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   const filed: Array<{ file: string; path: string; dept: string; in_roster: boolean }> = [];
   const separate: CollectGatherResult['separate'] = [];
   const docDept = (d: DocSub) => matchDept(roster, { path: d.path, values: d.fields.filter((f) => colKey(f.label) === DEPT_KEY).map((f) => f.value), text: d.text });
+  /** 문서 한 건 = 한 줄인 행 → 그 문서 경로 (같은 부서가 다시 낸 판 가리기) */
+  const docRows = new Map<GatherRow, string>();
   const pushDoc = (d: DocSub, cells: Map<string, string>, note?: string, skip = false) => {
     const m = docDept(d);
-    rows.push({ file: basename(d.path), dept: m.dept, cells, ...(note ? { note } : {}), ...(skip ? { skip } : {}) });
+    const row: GatherRow = { file: basename(d.path), dept: m.dept, cells, ...(note ? { note } : {}), ...(skip ? { skip } : {}) };
+    rows.push(row);
+    docRows.set(row, d.path);
     filed.push({ file: basename(d.path), path: d.path, ...m });
     return m;
   };
@@ -250,6 +255,24 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
     const m = matchDept(roster, { path: f.path, values: [], text: '' });
     rows.push({ file: basename(f.path), dept: m.dept, cells: new Map(), note: '읽지 못함', skip: true });
     filed.push({ file: basename(f.path), path: f.path, ...m });
+  }
+  // 같은 부서가 고쳐 다시 낸 문서(…_수정.hwpx)는 가장 늦게 고친 판만 합계에 넣는다. 둘 다 넣으면 그 부서가 합계에 두 번 들어갔다.
+  // 같은 부서의 같은 문서인지는 판 표시(수정·최종·(2)·날짜)를 뗀 이름으로 본다: 사람마다 따로 낸 문서(…_홍길동)는 모두 센다.
+  // 엑셀 제출본은 한 파일에 여러 줄이 정상이라 문서(한 건 한 줄)만 본다
+  const byDept = new Map<string, Array<{ row: GatherRow; at: number }>>();
+  for (const [row, path] of docRows) {
+    if (row.skip || !row.dept) continue;
+    const at = (await stat(path).catch(() => null))?.mtimeMs ?? 0;
+    const key = `${row.dept}|${splitName(path).core}`;
+    byDept.set(key, [...(byDept.get(key) ?? []), { row, at }]);
+  }
+  for (const list of byDept.values()) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => b.at - a.at);
+    for (const { row } of list.slice(1)) {
+      row.skip = true;
+      row.note = `같은 부서가 나중에 낸 ${list[0].row.file}을(를) 합계에 넣고 이 판은 뺐습니다`;
+    }
   }
   // 명단 순서 → 파일 이름 순 (부서를 모르면 뒤로)
   const rank = (d: string) => { const i = roster.indexOf(d); return i >= 0 ? i : d ? roster.length : roster.length + 1; };

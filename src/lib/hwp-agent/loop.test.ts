@@ -111,6 +111,24 @@ describe("runAgent — 헛도는 모델", () => {
     expect(step).toHaveBeenCalledTimes(6);
   });
 
+  it("더하는 호출(새 파일·문단 넣기)은 결과 글이 달라도 같은 값으로 세 번 이어지면 멈춘다 (24개가 쌓였다)", async () => {
+    step.mockReset().mockResolvedValue({ text: "", redacted: 0, calls: [{ id: "1", name: "write_document", input: { markdown: "# 보고" } }] });
+    let n = 0;
+    const run = vi.fn(async () => ({ output: `저장함: 보고 (${++n}).hwpx`, summary: "만듦", mutated: true, adds: true }));
+    const r = await runAgent({ skill: skill(run), events: [], request: "보고서 써", signal: ac(), hooks: hooks() });
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(r.text).toMatch(/되풀이/);
+    expect(r.cut).toBe(true);
+  });
+
+  it("같은 번호로 한 줄씩 지우는 것(뒤 줄이 당겨 온다)은 되풀이로 세지 않는다", async () => {
+    let n = 0;
+    step.mockReset().mockImplementation(async () => (n++ < 5 ? { text: "", redacted: 0, calls: [{ id: "1", name: "remove_rows", input: { table: "0.1.0", row: 2 } }] } : { text: "다 지웠습니다", redacted: 0, calls: [] }));
+    const r = await runAgent({ skill: skill(async () => ({ output: "1줄 지움", summary: "지움", mutated: true })), events: [], request: "2행부터 다섯 줄 지워", signal: ac(), hooks: hooks() });
+    expect(r.text).toBe("다 지웠습니다");
+    expect(r.cut).toBeFalsy();
+  });
+
   it("부르는 도구마다 실패하는 차례가 다섯 번 이어지면 멈춘다", async () => {
     let n = 0;
     step.mockReset().mockImplementation(async () => call({ path: `없는 파일 ${n++}` }));

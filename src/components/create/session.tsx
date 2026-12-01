@@ -148,6 +148,8 @@ export function CreateProvider({ children }: { children: ReactNode }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const client = useRef<HwpEditorClient | null>(null);
   const starting = useRef<Promise<boolean> | null>(null);
+  /** 편집기 서버(127.0.0.1 임시 포트)의 출처. 엔진이 다시 켜졌을 때 같은 주소로 다시 떴는지 보려고 */
+  const hostOrigin = useRef("");
   /** 편집기에 문서를 여는 중 — 그동안 편집기 상태는 앞 문서 것이라 믿지 않는다 */
   const opening = useRef(false);
   const savingNow = useRef(false);
@@ -221,6 +223,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       try {
         const { host_url } = await rpc("editor_server", {});
         if (!host_url) { setEditorState("unavailable"); return false; }
+        hostOrigin.current = new URL(host_url).origin;
         for (let i = 0; i < 50 && !frameRef.current; i++) await new Promise((r) => setTimeout(r, 40));
         if (!frameRef.current) throw new Error("편집기 자리를 찾지 못했습니다");
         client.current?.destroy(); // 앞서 실패한 연결이 남아 있으면 정리
@@ -252,6 +255,19 @@ export function CreateProvider({ children }: { children: ReactNode }) {
     })();
     return starting.current;
   }, [stopEditor]);
+
+  // 편집기 서버는 엔진 안에 있다. 엔진이 다시 켜지면 서버도 같이 사라지는데, 스튜디오는 찾기·문단 바꾸기·AI 대화에 쓰는 파일을
+  // 처음 쓸 때 받아 와서 그때 영어 fetch 오류로 실패했다 → 새 엔진에 서버를 다시 띄우고, 포트가 바뀌었으면 다시 열라고 알린다
+  useEffect(() => {
+    const on = async () => {
+      if (!client.current || !hostOrigin.current) return;
+      const r = await rpc("editor_server", {}).catch(() => null);
+      if (r?.host_url && new URL(r.host_url).origin === hostOrigin.current) return;
+      toast("문서 엔진이 다시 켜져 한글 편집기의 찾기·AI 대화를 쓸 수 없습니다. 지금 문서를 저장한 뒤 편집기를 닫았다가 다시 여세요.", "error");
+    };
+    window.addEventListener("kordoc:engine-rearmed", on);
+    return () => window.removeEventListener("kordoc:engine-rearmed", on);
+  }, [toast]);
 
   const call = useCallback<HwpEditorClient["call"]>((op, args, transfer) => {
     if (!client.current) return Promise.reject(new Error("한글 편집기가 아직 열리지 않았습니다"));

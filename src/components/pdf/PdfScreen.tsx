@@ -264,7 +264,8 @@ export function PdfScreen({ active }: { active: boolean }) {
       const r = await rpc("pdf_compose", {
         ...common, outputs,
         ...(opts.pageNumbers ? { page_numbers: true } : {}),
-        ...(opts.useWatermark && opts.watermark.trim() ? { watermark: opts.watermark.trim() } : {}),
+        // 칸을 비우면 흐린 안내 글자 "대외비"가 보이고 "함께 넣기" 수에도 든다: 보이는 대로 넣는다 (비우면 빠져 표시 없는 PDF 가 나갔다)
+        ...(opts.useWatermark ? { watermark: opts.watermark.trim() || "대외비" } : {}),
         ...(opts.shrink ? { shrink: "normal" as const } : {}),
         ...(opts.fitA4 ? { fit_a4: true } : {}),
       }, { signal, onProgress });
@@ -361,7 +362,8 @@ export function PdfScreen({ active }: { active: boolean }) {
         { label: "고르기 풀기", shortcut: "Esc", disabled: !sel.keys.size, onClick: () => setSel(NO_SELECTION) },
         SEP,
         { label: "되돌리기", shortcut: "Ctrl+Z", icon: <Undo2 size={14} />, disabled: !past.current.length, onClick: undo },
-        { label: "다시 실행", shortcut: "Ctrl+Y", icon: <Redo2 size={14} />, disabled: !future.current.length, onClick: redo },
+        // 한글 편집기에서 Ctrl+Y 는 한 줄 지우기라 다시 실행은 두 화면 모두 되는 Ctrl+Shift+Z 로 안내한다 (Ctrl+Y 도 그대로 된다)
+        { label: "다시 실행", shortcut: "Ctrl+Shift+Z", icon: <Redo2 size={14} />, disabled: !future.current.length, onClick: redo },
       ],
     });
   };
@@ -497,7 +499,7 @@ export function PdfScreen({ active }: { active: boolean }) {
               <button type="button" className="kd-pdf-tool" onClick={moreMenu} aria-haspopup="menu" aria-expanded={menu?.from === "more"} aria-label="더 보기"><Ellipsis size={16} /></button>
               <span className="kd-sep" />
               <button type="button" className="kd-pdf-tool" disabled={!past.current.length} title="되돌리기 (Ctrl+Z)" aria-label="되돌리기" onClick={undo}><Undo2 size={16} /><span className="kd-pdf-tool-label">되돌리기</span></button>
-              <button type="button" className="kd-pdf-tool" disabled={!future.current.length} title="다시 실행 (Ctrl+Y)" aria-label="다시 실행" onClick={redo}><Redo2 size={16} /></button>
+              <button type="button" className="kd-pdf-tool" disabled={!future.current.length} title="다시 실행 (Ctrl+Shift+Z)" aria-label="다시 실행" onClick={redo}><Redo2 size={16} /></button>
             </div>
           )}
 

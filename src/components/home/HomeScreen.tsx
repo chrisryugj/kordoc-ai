@@ -22,13 +22,14 @@ import { useToday } from "../inbox/useToday";
 /** 기한 임박: 할 일 가운데 기한이 지났거나 7일 안인 것 */
 const SOON_DAYS = 7;
 
-function ImpactLine() {
+function ImpactLine({ active }: { active: boolean }) {
   const { ready, go } = useApp();
   const [r, setR] = useState<UsageReport | null>(null);
   useEffect(() => {
-    if (!ready) return;
+    // 다른 화면에서 문서를 처리하고 돌아오면 늘어난 수를 다시 읽는다
+    if (!ready || !active) return;
     rpc("usage_report", { range: "month" }).then(setR).catch(() => setR(null));
-  }, [ready]);
+  }, [ready, active]);
   // 처음 쓰는 달(처리 0건)에는 "0건 · 0시간" 을 보이지 않는다
   if (!r || !r.total_count) return null;
   const hours = Math.round(r.total_saved_min / 60);
@@ -127,7 +128,9 @@ function RecentDocs() {
     <section className="kd-home-block" aria-labelledby="recent-t">
       <div className="kd-block-head">
         <h2 id="recent-t" className="kd-h2 flex items-center gap-2"><History size={16} className="kd-muted" /> 최근 문서</h2>
-        <button type="button" className="kd-link kd-small" onClick={clearRecent}>최근 목록 지우기</button>
+        <ConfirmRemove ask="최근 문서 목록을 모두 지울까요? 파일은 지우지 않습니다." verb="목록 지우기" onConfirm={clearRecent}>
+          {(open) => <button type="button" className="kd-link kd-small" onClick={open}>최근 목록 지우기</button>}
+        </ConfirmRemove>
       </div>
       <div className="kd-rows">
         {recent.slice(0, 4).map((d) => (
@@ -165,7 +168,7 @@ export function HomeScreen({ active }: { active: boolean }) {
           <DueSoon active={active} />
           <Recovered active={active} />
           <HomeAgent />
-          {!easy && <ImpactLine />}
+          {!easy && <ImpactLine active={active} />}
           <HomeTasks />
           {/* 문서를 놓는 자리는 맨 위 말로 시키기 입력창 (홈 어디에 놓아도 거기 붙는다) */}
           {recent.length > 0 ? <RecentDocs /> : <HomeSamples />}

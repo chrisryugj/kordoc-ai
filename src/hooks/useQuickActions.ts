@@ -4,13 +4,15 @@
  * 다 끝나면 shell_quick_done: 꺼진 앱이 빠른 동작으로 켜졌고 그 사이 창을 열지 않았으면 Rust 가 앱을 끈다.
  */
 
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useApp } from "../state/app";
 import { errorText, invokeCmd, isAbort } from "../lib/rpc";
 import { notifyQuick } from "../lib/native";
 import { baseName } from "../lib/format";
 import { QUICK_LABEL, quickFallback, runQuick, type QuickAction } from "../lib/quick-actions";
 import { keepFromSettings } from "../components/workbench/tools/ReviewTool";
+import { askQuit, useAsk } from "../components/ui/useAsk";
+import { onQuitGuard } from "../lib/quit";
 
 /** 넘겨받는 중인 우클릭 동작 수 — 여러 파일 동작은 목록 파일을 읽은 뒤에야 차례에 들어온다.
  *  그 사이 앞 동작이 끝나 "다 끝났다"고 알리면 Rust 가 막 시작하려는 다음 동작과 함께 앱을 끈다 */
@@ -34,6 +36,20 @@ export function useQuickActions() {
   appRef.current = app;
   const queue = useRef<Array<{ action: QuickAction; paths: string[] }>>([]);
   const running = useRef(false);
+  /** 지금 도는 동작과 파일 수 (끄기 전에 묻는 말) */
+  const current = useRef<{ label: string; count: number } | null>(null);
+  const { ask, dialog } = useAsk();
+  // 창 없이 도는 빠른 동작이 남아 있으면 트레이 "완전 종료" 전에 묻는다 (묻지 않으면 묶음 중간에 꺼져 나머지는 만들어지지 않고 알림도 없다)
+  useEffect(() => onQuitGuard(async () => {
+    const waiting = queue.current.reduce((n, q) => n + q.paths.length, 0);
+    if (!current.current && !waiting) return true;
+    await invokeCmd("shell_show").catch(() => undefined);
+    const cur = current.current;
+    const state = cur && waiting ? `"${cur.label}"(파일 ${cur.count}개)을 처리하는 중이고, 파일 ${waiting}개가 더 기다리고 있습니다.`
+      : cur ? `"${cur.label}"(파일 ${cur.count}개)을 처리하는 중입니다.`
+      : `빠른 동작으로 넘긴 파일 ${waiting}개가 기다리고 있습니다.`;
+    return askQuit(ask, "빠른 동작이 끝나지 않았습니다", `${state} 지금 끄면 끝난 파일만 남고 나머지는 만들어지지 않습니다.`, "그래도 끄기");
+  }), [ask]);
   // 도는 것도, 기다리는 것도, 넘겨받는 것도 없을 때만 다 끝났다고 알린다
   settle = () => {
     if (!running.current && !queue.current.length && arriving === 0) void invokeCmd("shell_quick_done").catch(() => undefined);
@@ -53,6 +69,7 @@ export function useQuickActions() {
       while (queue.current.length) {
         const { action, paths } = queue.current.shift()!;
         const label = QUICK_LABEL[action];
+        current.current = { label, count: paths.length };
         const back = quickFallback(action, paths);
         const openInApp = async (why: string) => {
           await invokeCmd("shell_show").catch(() => undefined);
@@ -96,12 +113,14 @@ export function useQuickActions() {
       }
     } finally {
       running.current = false;
+      current.current = null;
       settle?.();
     }
   }, []);
 
-  return useCallback((action: QuickAction, paths: string[]) => {
+  const run = useCallback((action: QuickAction, paths: string[]) => {
     queue.current.push({ action, paths });
     void pump();
   }, [pump]);
+  return { run, dialog };
 }

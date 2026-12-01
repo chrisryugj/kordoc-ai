@@ -9,6 +9,7 @@ import { ask, contextCharBudget, parseJsonLoose, type JsonSchema } from '../../i
 import { sendProgress } from '../../infra/progress.js';
 import { orgCorpusReference } from '../org-corpus/index.js';
 import { condense } from './condense.js';
+import { asksToMaskText } from './agent-step.js';
 import { loadDocs, selectPassages, type LoadedDoc } from './docs.js';
 import {
   KIND_GUIDE, KIND_PRESET, LENGTH_GUIDE, LENGTH_TOKENS, MARKDOWN_RULES, PRESET_GUIDE, PRESET_LABEL, type DraftKind,
@@ -71,7 +72,7 @@ const FIX_SCHEMA: JsonSchema = {
 };
 
 /** 지적된 줄만 고쳐 받아 그 줄에 바꿔 넣는다. 초안 전체를 다시 쓰게 하면 초안만큼 한 번 더 생성해서 CPU 에서 몇 분이 더 걸린다 */
-export async function fixLines(md: string, errors: Array<{ line: number; text: string }>, system: string, signal: AbortSignal): Promise<{ markdown: string; redacted: number }> {
+export async function fixLines(md: string, errors: Array<{ line: number; text: string }>, system: string, signal: AbortSignal, keepMasks = false): Promise<{ markdown: string; redacted: number }> {
   const lines = md.split('\n');
   const nums = [...new Set(errors.map((e) => e.line))].filter((n) => n >= 1 && n <= lines.length);
   if (!nums.length) return { markdown: md, redacted: 0 };
@@ -90,7 +91,7 @@ export async function fixLines(md: string, errors: Array<{ line: number; text: s
   for (const it of parsed.lines ?? []) {
     const n = Number(it?.line);
     if (!nums.includes(n) || typeof it.text !== 'string' || !it.text.trim() || it.text.includes('\n')) continue;
-    out[n - 1] = r.restore(it.text).trimEnd();
+    out[n - 1] = (keepMasks ? it.text : r.restore(it.text)).trimEnd();
   }
   return { markdown: out.join('\n'), redacted: r.redacted };
 }
@@ -173,13 +174,15 @@ export async function draftDocument(params: DraftParams, signal: AbortSignal): P
   sendProgress({ current: 1, total: 3, message: `${PRESET_LABEL[preset]} 초안 쓰는 중` });
   const first = await ask({ system, messages: [{ role: 'user', content: parts.join('\n\n') }], maxTokens, signal });
   redacted += first.redacted;
-  let markdown = finish(first.restore(first.text));
+  // 가려서 쓰라는 지시면 모델이 쓴 ● 는 일부러 가린 것이라 되돌리지 않는다 (rewrite.ts 와 같다. 되돌리면 가리라던 연락처가 초안에 들어갔다)
+  const keepMasks = asksToMaskText(instruction);
+  let markdown = finish(keepMasks ? first.text : first.restore(first.text));
   if (!markdown.replace(/^#.*$/m, '').trim()) throw new Error('AI가 초안을 쓰지 못했습니다. 지시를 조금 더 구체적으로 적어 다시 시도하세요.');
 
   const errors = lintErrors(markdown, preset);
   if (errors.length) {
     sendProgress({ current: 2, total: 3, message: `표기법 오류 ${errors.length}건 고쳐 쓰는 중` });
-    const fix = await fixLines(markdown, errors, system, signal);
+    const fix = await fixLines(markdown, errors, system, signal, keepMasks);
     redacted += fix.redacted;
     const fixed = finish(fix.markdown);
     // 오류가 줄지 않으면 첫 초안 유지
