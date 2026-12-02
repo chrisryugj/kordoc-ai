@@ -42,7 +42,8 @@ const headerWord = (s: string) => HEADER_WORDS.has(s.replace(/[\s:：()（）·*
 const circled = (s: string) => { const c = s.trim().codePointAt(0) ?? 0; return c >= 0x2460 && c <= 0x2473 ? c - 0x245f : 0; };
 
 /** 라벨과 값이 모두 머리 말이면 표 머리 행 (예: 항목 | 내용).
- *  번호가 하나씩 이어지는 머리 칸("③ 추진일정 | ④ 업무비중")도 머리 행이다. kordoc 4.25.38 은 원문자 항목명을 라벨로 보면서 옆 머리 칸을 값으로 잡는다 */
+ *  번호가 하나씩 이어지는 머리 칸("③ 추진일정 | ④ 업무비중")도 머리 행이다. kordoc 4.25.39 는 머리 칸이 모두 번호 항목명일 때만 머리 행으로 보아,
+ *  번호 없는 묶음 머리("목표 달성도 평가")가 같은 줄에 있으면 옆 머리 칸을 값으로 잡는다 */
 export function isHeaderField(label: string, value: string): boolean {
   const n = circled(label);
   return (headerWord(label) && headerWord(value)) || (n > 0 && circled(value) === n + 1);
@@ -73,9 +74,8 @@ export interface FormSchemaRpcResult {
   error?: string;
 }
 
-/** 칸 찾기용 블록. kordoc 칸 찾기는 일반 문단에서만 "라벨: 값" 줄을 본다. kordoc 은 큰 글자 줄이라도 라벨이 둘 이상이면("성명: 작성일자:")
- *  문단으로 두지만(4.25.37), 라벨 하나("성명:")면 제목으로 읽어 그 칸이 사라진다 → 라벨 쌍점이 든 제목 줄은 문단으로 본다
- *  (양식·서식 분석이 같이 쓴다) */
+/** 칸 찾기용 블록: 라벨 쌍점이 든 제목 줄은 문단으로 본다(양식·서식 분석이 같이 쓴다). kordoc 4.25.39 는 제목 블록의 "라벨: 값" 줄도 보지만
+ *  글머리 기호가 기호 글꼴 문자(사용자 정의 영역, 예: U+F06D)인 줄(" 발주기관: 서울특별시 광진구청")은 놓친다 */
 export function formBlocks(blocks: IRBlock[]): IRBlock[] {
   return blocks.map((b) => (b.type === 'heading' && /[:：]/.test(b.text ?? '') ? { ...b, type: 'paragraph' as const } : b));
 }
