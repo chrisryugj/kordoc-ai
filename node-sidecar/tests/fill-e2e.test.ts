@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
+import { markdownToHwpx } from 'kordoc';
 
 // progress가 stdout(JSON-RPC 채널)에 쓰는 것 방지
 import { vi } from 'vitest';
@@ -165,6 +166,17 @@ describe('표 머리 행·넣은 곳·같은 이름 칸 (예제 서식)', () => 
     const labels = r.fields.map((f) => f.label);
     expect(labels).not.toContain('항목');
     expect(labels).toContain('담당자');
+  });
+
+  it('"③ 추진일정 | ④ 업무비중" 처럼 번호가 이어지는 머리 칸은 서로의 값이 아니다', async () => {
+    const md = '| ① 업무명 | ② 성과목표 | ③ 추진일정 | ④ 업무비중(%) |\n| --- | --- | --- | --- |\n| 소식지 발행 | 연 12회 | 매월 | 40 |\n\n'
+      + '| 선택 | ① 예 ② 아니오 |\n| --- | --- |\n| 성명 | |\n';
+    const p = join(tmpDir, 'numbered-head.hwpx');
+    await writeFile(p, Buffer.from(await markdownToHwpx(md)));
+    const r = await formSchema({ input_path: p });
+    const pairs = r.fields.map((f) => `${f.label}=${f.value}`);
+    expect(pairs.filter((x) => /^[①-⑳].*=[①-⑳]/.test(x))).toEqual([]);
+    expect(pairs).toContain('선택=① 예 ② 아니오'); // 선택지 값은 머리 칸이 아니다
   });
 
   it('값을 넣은 표 칸 좌표(target)를 돌려준다', async () => {
