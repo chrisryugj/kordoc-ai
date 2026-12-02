@@ -38,9 +38,14 @@ const MAX_INLINE_DOC_BYTES = 30 * 1024 * 1024;
 const HEADER_WORDS = new Set(['항목', '항목명', '내용', '세부내용', '구분', '분류', '비고', '값', '사항', '기재사항', '기재내용', '기재란', '작성란', '입력란']);
 const headerWord = (s: string) => HEADER_WORDS.has(s.replace(/[\s:：()（）·*※★]/g, ''));
 
-/** 라벨과 값이 모두 머리 말이면 표 머리 행 (예: 항목 | 내용) */
+/** 원문자 번호(①=1 … ⑳=20), 아니면 0 */
+const circled = (s: string) => { const c = s.trim().codePointAt(0) ?? 0; return c >= 0x2460 && c <= 0x2473 ? c - 0x245f : 0; };
+
+/** 라벨과 값이 모두 머리 말이면 표 머리 행 (예: 항목 | 내용).
+ *  번호가 하나씩 이어지는 머리 칸("③ 추진일정 | ④ 업무비중")도 머리 행이다. kordoc 4.25.38 은 원문자 항목명을 라벨로 보면서 옆 머리 칸을 값으로 잡는다 */
 export function isHeaderField(label: string, value: string): boolean {
-  return headerWord(label) && headerWord(value);
+  const n = circled(label);
+  return (headerWord(label) && headerWord(value)) || (n > 0 && circled(value) === n + 1);
 }
 
 /** 값을 넣은 곳 — 표 칸 좌표(0부터). 누름틀·표 밖 본문은 target 없음 */
