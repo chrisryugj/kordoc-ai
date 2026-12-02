@@ -169,8 +169,10 @@ describe('표 머리 행·넣은 곳·같은 이름 칸 (예제 서식)', () => 
   });
 
   it('"③ 추진일정 | ④ 업무비중" 처럼 번호가 이어지는 머리 칸은 서로의 값이 아니다', async () => {
-    // 번호 없는 묶음 머리가 같은 줄에 있는 꼴(근무평정 서식). kordoc 4.25.39 는 이때 옆 머리 칸을 값으로 잡는다
+    // 번호 없는 묶음 머리가 같은 줄에 있는 꼴(근무평정 서식)과 그림 줄 사이에 낀 그림 설명 줄(공모전 서식).
+    // kordoc 4.25.40 은 앞의 것은 고쳤고, 뒤의 것은 아직 옆 설명 칸을 값으로 잡는다
     const md = '| ① 단위목표 | ② 성과측정 기준 | ③ 추진일정 | ④ 업무비중(%) | 목표 달성도 평가 |\n| --- | --- | --- | --- | --- |\n| 소식지 발행 | 연 12회 | 매월 | 40 | |\n\n'
+      + '| 지도 화면 | 결론 카드 |\n| --- | --- |\n| ① 다발 구역 지도 | ② 결론 카드 |\n| 질의 화면 | 그래프 화면 |\n| ③ AI 질의응답 | ④ 근거 그래프 |\n\n'
       + '| 선택 | ① 예 ② 아니오 |\n| --- | --- |\n| 성명 | |\n';
     const p = join(tmpDir, 'numbered-head.hwpx');
     await writeFile(p, Buffer.from(await markdownToHwpx(md)));
@@ -178,6 +180,15 @@ describe('표 머리 행·넣은 곳·같은 이름 칸 (예제 서식)', () => 
     const pairs = r.fields.map((f) => `${f.label}=${f.value}`);
     expect(pairs.filter((x) => /^[①-⑳].*=[①-⑳]/.test(x))).toEqual([]);
     expect(pairs).toContain('선택=① 예 ② 아니오'); // 선택지 값은 머리 칸이 아니다
+  });
+
+  it('대괄호로 싼 제목 줄 "[부서명: 스마트정보과]" 도 칸이다', async () => {
+    // 예산편성 요구 서식. kordoc 4.25.40 은 □ 글머리 제목 줄은 칸으로 보지만 대괄호로 시작하는 제목 줄은 놓친다
+    const p = join(tmpDir, 'bracket-head.hwpx');
+    await writeFile(p, Buffer.from(await markdownToHwpx('### [부서명: 스마트정보과]\n\n본문 문단입니다.\n\n### □ 담당자: 홍길동\n')));
+    const labels = (await formSchema({ input_path: p })).fields.map((f) => f.label);
+    expect(labels).toContain('부서명');
+    expect(labels).toContain('담당자');
   });
 
   it('값을 넣은 표 칸 좌표(target)를 돌려준다', async () => {
