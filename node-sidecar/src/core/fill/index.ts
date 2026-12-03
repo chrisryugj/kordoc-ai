@@ -12,7 +12,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import {
   parse, extractFormSchema, fillHwpx, fillWithUniqueGuard, patchHwpxBlocks, compare, diffBlocks,
-  type FormFieldSchema, type BlockEdit, type DiffResult, type IRBlock,
+  type FormFieldSchema, type BlockEdit, type DiffResult,
 } from 'kordoc';
 import { outputFile, sameFile, stemOf } from '../output/index.js';
 import { atomicWriteFile } from '../files/io.js';
@@ -38,15 +38,9 @@ const MAX_INLINE_DOC_BYTES = 30 * 1024 * 1024;
 const HEADER_WORDS = new Set(['항목', '항목명', '내용', '세부내용', '구분', '분류', '비고', '값', '사항', '기재사항', '기재내용', '기재란', '작성란', '입력란']);
 const headerWord = (s: string) => HEADER_WORDS.has(s.replace(/[\s:：()（）·*※★]/g, ''));
 
-/** 원문자 번호(①=1 … ⑳=20), 아니면 0 */
-const circled = (s: string) => { const c = s.trim().codePointAt(0) ?? 0; return c >= 0x2460 && c <= 0x2473 ? c - 0x245f : 0; };
-
-/** 라벨과 값이 모두 머리 말이면 표 머리 행 (예: 항목 | 내용).
- *  번호가 하나씩 이어지는 칸("① 다발 구역 지도 | ② 결론 카드")도 서로의 값이 아니다. kordoc 4.25.40 은 표 머리 행은 알아보지만,
- *  그림 줄 아래 놓인 그림 설명 줄은 옆 설명 칸을 값으로 잡는다 */
+/** 라벨과 값이 모두 머리 말이면 표 머리 행 (예: 항목 | 내용) */
 export function isHeaderField(label: string, value: string): boolean {
-  const n = circled(label);
-  return (headerWord(label) && headerWord(value)) || (n > 0 && circled(value) === n + 1);
+  return headerWord(label) && headerWord(value);
 }
 
 /** 값을 넣은 곳 — 표 칸 좌표(0부터). 누름틀·표 밖 본문은 target 없음 */
@@ -74,12 +68,6 @@ export interface FormSchemaRpcResult {
   error?: string;
 }
 
-/** 칸 찾기용 블록: 라벨 쌍점이 든 제목 줄은 문단으로 본다(양식·서식 분석이 같이 쓴다). kordoc 4.25.40 은 제목 블록의 "□ 라벨: 값" 줄도 보지만
- *  대괄호로 시작하는 줄("[부서명: 스마트정보과]")은 놓친다 */
-export function formBlocks(blocks: IRBlock[]): IRBlock[] {
-  return blocks.map((b) => (b.type === 'heading' && /[:：]/.test(b.text ?? '') ? { ...b, type: 'paragraph' as const } : b));
-}
-
 /** 같은 이름 칸 막이(fillWithUniqueGuard)를 더한 채우기 */
 export const fillGuarded = (buf: ArrayBuffer, values: Parameters<typeof fillHwpx>[1]) =>
   fillWithUniqueGuard(values, (v, blocked) => fillHwpx(buf, v, blocked));
@@ -98,7 +86,7 @@ export async function formSchema(params: FormSchemaParams, signal?: AbortSignal)
     return { success: false, fields: [], confidence: 0, fillable: false, error: result.error };
   }
 
-  const raw = extractFormSchema(formBlocks(result.blocks));
+  const raw = extractFormSchema(result.blocks);
   const schema = { ...raw, fields: raw.fields.filter((f) => !isHeaderField(f.label, f.value)) };
   const hwpx = isZip(buffer) && result.fileType === 'hwpx';
   const out: FormSchemaRpcResult = {

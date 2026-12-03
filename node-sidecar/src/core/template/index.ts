@@ -18,7 +18,7 @@ import { parseCsv } from '../excel/csv.js';
 import { tableGrid, tableMerges } from '../excel/index.js';
 import { formatOf } from '../files/format.js';
 import { dropPartial, outputDir, outputFile, safeFileName, stemOf, uniquePath } from '../output/index.js';
-import { fillGuarded, formBlocks, isHeaderField } from '../fill/index.js';
+import { fillGuarded, isHeaderField } from '../fill/index.js';
 import { orgAutofill } from './org.js';
 import { readSheetView } from './xlsx-view.js';
 import type { MailMergePlan } from '../../types/rpc-contract.js';
@@ -64,7 +64,7 @@ export async function templateFields(p: { template?: string; path?: string }): P
   }
   const r = await parseDoc(p.path!, { images: false, ocr: 'off', keepLayout: true });
   // "항목 | 내용" 같은 표 머리 행은 칸이 아니다
-  const labels = [...new Set(extractFormSchema(formBlocks(r.blocks)).fields.filter((f) => !isHeaderField(f.label, f.value)).map((f) => f.label.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean))];
+  const labels = [...new Set(extractFormSchema(r.blocks).fields.filter((f) => !isHeaderField(f.label, f.value)).map((f) => f.label.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean))];
   return { fields: labels.map((name) => ({ name, ...(MULTILINE.test(name) ? { multiline: true } : {}) })) };
 }
 
