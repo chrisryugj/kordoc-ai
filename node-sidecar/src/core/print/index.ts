@@ -49,6 +49,8 @@ export interface PrintFilesResult {
   queued: number;
   jobIds: string[];
   failed: PrintFailure[];
+  /** 다른 방식으로 그렸거나 다시 짠 문서 ("파일 이름: 알림") */
+  warnings?: string[];
 }
 
 export interface Printer {
@@ -115,6 +117,7 @@ export async function printFiles(
 
   const failed: PrintFailure[] = [];
   const jobIds: string[] = [];
+  const warnings: string[] = [];
 
   for (let i = 0; i < params.files.length; i++) {
     signal.throwIfAborted();
@@ -133,7 +136,8 @@ export async function printFiles(
 
     let pdfPath: string | undefined;
     try {
-      const pdfBuf = await docToPdf(safePath, signal);
+      const notes: string[] = [];
+      const pdfBuf = await docToPdf(safePath, signal, (w) => notes.push(`${basename(safePath)}: ${w}`));
       // 임시 이름은 ASCII 로만 — 원래 이름은 인쇄 대기열에 보일 필요가 없다
       const pdfName = `print-${Date.now()}-${i}.pdf`;
       pdfPath = join(PRINT_TEMP_DIR, pdfName);
@@ -147,6 +151,7 @@ export async function printFiles(
         jobIds.push(/request id is (\S+)/.exec(stdout)?.[1] ?? pdfPath);
       }
       void scheduleTempCleanup(pdfPath);
+      warnings.push(...notes);
       done();
     } catch (e) {
       // 못 보낸 인쇄의 임시 PDF(문서 내용 그대로)를 다음 인쇄 때까지 임시 폴더에 남기지 않는다
@@ -160,7 +165,7 @@ export async function printFiles(
     }
   }
 
-  return { queued: jobIds.length, jobIds, failed };
+  return { queued: jobIds.length, jobIds, failed, ...(warnings.length ? { warnings } : {}) };
 }
 
 // Get-Printer PrinterStatus 코드 (CIM_Printer.PrinterStatus)

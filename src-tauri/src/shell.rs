@@ -1512,6 +1512,12 @@ mod tests {
         for line in wxs.lines().filter(|l| l.trim_start().starts_with("ExeCommand=")) {
             assert!(line.trim().len() < 255, "ExeCommand 가 255자를 넘습니다: {}", line.trim().len());
         }
+        // MSI 는 이 설치가 건 키(KorDocExe 표지가 이 설치의 exe_mark)와 표지 없는 옛 키만 지우고, kordoc:// 키도 지운다
+        assert!(wxs.contains(r"'Software\Classes\kordoc'") && wxs.contains("-Name KorDocExe") && wxs.contains("'kordoc-ai.exe'"));
+        // 제거 때 다른 AI 프로그램의 MCP 등록을 지우는 엔진 호출 (NSIS·MSI 둘 다, 동봉 Node 와 번들 자리)
+        assert!(nsh.contains(r#""$INSTDIR\node\node.exe" "$INSTDIR\node-sidecar\dist\bundle.mjs" --mcp-remove"#));
+        // MSI 는 숨긴 창·20초 제한으로 띄우고, 번들은 제 폴더에서 상대 경로로 (설치 경로를 큰따옴표로 감싸지 않게)
+        assert!(wxs.contains(r"($d+'node\node.exe') -ArgumentList 'bundle.mjs','--mcp-remove' -WorkingDirectory ($d+'node-sidecar\dist')") && wxs.contains("WaitForExit(20000)"));
         // 앱 없이 메뉴를 지우는 파일(MSI 로 지운 뒤 남은 메뉴용, docs/remove-explorer-menu.reg)도 앱의 메뉴 빼기와 같은 글이다
         let file = include_str!("../../docs/remove-explorer-menu.reg").replace("\r\n", "\n");
         assert_eq!(file, reg_remove_script().replace("\r\n", "\n"), "docs/remove-explorer-menu.reg 을 EXTS·FOLDER_KEYS 에 맞추세요");

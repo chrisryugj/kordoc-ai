@@ -157,6 +157,8 @@ export function PdfScreen({ active }: { active: boolean }) {
       // 이번 넣기가 마지막으로 만든 책상: 그사이 다른 고치기·되돌리기가 없을 때만 한 단계로 묶는다.
       // 묶기만 보면 여는 중 Ctrl+Z 가 앞 파일 넣기를 되돌린 책상에 다음 파일을 합쳐 한 파일이 말없이 빠졌다
       let last: Board | null = null;
+      /** PDF 로 바꿀 때 엔진이 알린 것 (다른 방식으로 그림·다시 짬) */
+      const notices: string[] = [];
       for (const [i, f] of list.entries()) {
         // 여는 중에 멈추기를 눌렀다 (문서가 많은 폴더를 잘못 놓았을 때: 안 멈추면 책상을 비워도 다음 파일이 계속 쌓인다)
         if (openRound.current !== round) break;
@@ -170,11 +172,13 @@ export function PdfScreen({ active }: { active: boolean }) {
           commit(next, { merge: !first && boardRef.current === last });
           last = next;
           first = false;
+          if (s.notice) notices.push(`${f.name}: ${s.notice}`);
         } catch (e) {
           failed.push(`${f.name}: ${errorText(e)}`);
         }
       }
       setOpening(null);
+      if (notices.length) toast(notices.join(" "), "info");
       if (failed.length) toast(failed.length === 1 ? `넣지 못했습니다. ${failed[0]}` : `${num(failed.length)}개를 넣지 못했습니다. ${failed[0]}`, "error");
     });
   }, [commit, toast, resetSave]);

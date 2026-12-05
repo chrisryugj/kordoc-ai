@@ -8,7 +8,7 @@ import { call, makePng, sample, setupEnv } from './doc-helpers.js';
 import { sendNotification } from '../src/infra/progress.js';
 import { APP_VERSION, ocrModelsReady } from '../src/core/system/index.js';
 import { kordocMcpPath } from '../src/core/kordoc-cli.js';
-import { withTomlServer } from '../src/core/mcp-setup/index.js';
+import { removeMcpConfig, withTomlServer } from '../src/core/mcp-setup/index.js';
 
 describe('withTomlServer (Codex config.toml)', () => {
   const env = { A: '1' };
@@ -170,6 +170,17 @@ describe('detect_mcp_env·install_mcp_config (가짜 HOME)', () => {
         expect(lstatSync(join(home, '.cursor', 'mcp.json')).isSymbolicLink()).toBe(true);
         expect(JSON.parse(readFileSync(real, 'utf-8')).mcpServers['kordoc-ai']).toBeTruthy();
       }
+      // 제거 때(엔진 --mcp-remove): 이 설치를 가리키는 등록만 지우고, 다른 자리를 가리키는 등록·다른 서버·다른 설정은 둔다
+      writeFileSync(join(zedDir, 'settings.json'), JSON.stringify({ vim_mode: true, context_servers: { 'kordoc-ai': { command: { path: join(home, 'dev', 'node'), args: ['x'] } } } }));
+      const removed = await removeMcpConfig();
+      expect(removed).toEqual(expect.arrayContaining(['Cursor', 'Codex']));
+      expect(removed).not.toContain('Zed');
+      expect(JSON.parse(readFileSync(join(home, '.cursor', 'mcp.json'), 'utf-8')).mcpServers['kordoc-ai']).toBeUndefined();
+      const toml = readFileSync(join(home, '.codex', 'config.toml'), 'utf-8');
+      expect(toml).toContain('model = "o4"');
+      expect(toml).not.toContain('kordoc-ai');
+      expect(JSON.parse(readFileSync(join(zedDir, 'settings.json'), 'utf-8')).context_servers['kordoc-ai']).toBeTruthy();
+      expect((await call('detect_mcp_env')).clients.find((c: { id: string }) => c.id === 'cursor')).toMatchObject({ configured: false });
       // CODEX_HOME 이 있으면 Codex 가 읽는 그 폴더의 config.toml 에 쓴다
       process.env.CODEX_HOME = join(home, 'codex-home');
       expect((await call('detect_mcp_env')).clients.find((c: { id: string }) => c.id === 'codex').config_path).toBe(join(home, 'codex-home', 'config.toml'));

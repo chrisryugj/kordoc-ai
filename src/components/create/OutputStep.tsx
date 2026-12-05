@@ -213,6 +213,8 @@ export function OutputStep({ active }: { active: boolean }) {
         const path = await latest(p);
         const r = await rpc("print_files", { files: [path], ...(printer ? { printer } : {}) });
         if (r.failed.length) throw new Error(r.failed[0].reason);
+        // 다른 방식으로 그린 문서: 인쇄물이 원본과 다를 수 있다
+        if (r.warnings?.length) toast(r.warnings.join(" "), "info");
         return printer || "기본 프린터";
       });
     } finally {
@@ -256,7 +258,10 @@ export function OutputStep({ active }: { active: boolean }) {
     void bundle.run(async ({ signal }) => {
       const path = await latest(p);
       // 저장 창이 덮어쓰기를 물어 확인받은 자리 (export_pdf 와 같다)
-      return rpc("bundle_pdf", { paths: [path, ...attach], output_path: target.path, overwrite: target.overwrite, page_numbers: pageNums, ...(watermark ? { watermark } : {}) }, { signal });
+      const r = await rpc("bundle_pdf", { paths: [path, ...attach], output_path: target.path, overwrite: target.overwrite, page_numbers: pageNums, ...(watermark ? { watermark } : {}) }, { signal });
+      // 다른 방식으로 그린·다시 짠 붙임, 쪽 그림으로 넣은 보안 PDF
+      if (r.warnings?.length) toast(r.warnings.join(" "), "info");
+      return r;
     });
   })();
 

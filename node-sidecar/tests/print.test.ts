@@ -74,7 +74,8 @@ describe('printFiles', () => {
     expect(result.queued).toBe(1);
     expect(result.failed).toEqual([]);
     expect(result.jobIds[0]).toMatch(/kordoc-print/);
-    expect(mockDocToPdf).toHaveBeenCalledWith(file, expect.anything());
+    // 셋째 인자: 다른 방식으로 그리거나 다시 짰을 때 알림을 받는 함수 (결과 warnings)
+    expect(mockDocToPdf).toHaveBeenCalledWith(file, expect.anything(), expect.any(Function));
     // execFile 가 PowerShell Start-Process 명령으로 호출됨
     // 이름만이 아니라 윈도 폴더의 절대 경로로 띄운다 (작업 폴더에 놓인 같은 이름 파일이 실행되지 않게)
     expect(mockExecFile).toHaveBeenCalledWith(expect.stringMatching(/\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i), expect.arrayContaining(['-NoProfile', '-NonInteractive', '-Command']), expect.anything());

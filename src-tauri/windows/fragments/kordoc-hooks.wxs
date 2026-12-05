@@ -13,7 +13,15 @@
   The command column (CustomAction.Target) holds at most 255 characters (ICE03), so the scripts are
   property values and the command line refers to them. A property value is not formatted again, so
   INSTALLDIR goes into the command line itself.
-  Both actions ignore failure: a missing PowerShell must not block installing or removing the app.
+  The menu keys and the kordoc:// key (Software\Classes\kordoc, which the app writes on every start) are removed only when they
+  belong to this install (their KorDocExe value is the hex of this install's kordoc-ai.exe path in lower case, as shell.rs exe_mark
+  writes it) or carry no mark (written by an old version): a separate per-user install on the same PC keeps its own menu.
+  3. On a real uninstall, the bundled engine runs once with the mcp-remove switch: it removes the kordoc-ai MCP entries that point
+     at this install from the other AI apps (Claude Desktop, Cursor, Codex ...) of the user running the uninstall, keeping a backup.
+     It is started by PowerShell with a hidden window (node.exe is a console program) and given up after 20 seconds (a home folder
+     on a network share that stops answering must not hang the uninstall). The bundle is given as a relative path from its own
+     folder so the command line needs no double quotes around an install path with spaces.
+  All actions ignore failure: a missing PowerShell must not block installing or removing the app.
   The engines are found with Get-Process, not WMI: a broken WMI service (not rare on managed PCs) hung Get-CimInstance
   and with it the whole install. -Command does not use the execution policy, so no -ExecutionPolicy switch.
 -->
@@ -27,19 +35,25 @@
     </DirectoryRef>
 
     <Property Id="KordocStopScript" Value="if(!$d){exit};$d=$d.TrimEnd('\')+'\';Get-Process node -EA 0|?{$_.Path -and $_.Path.StartsWith($d,5)}|Stop-Process -Force -EA 0" />
-    <Property Id="KordocMenuScript" Value="$e='.hwp','.hwpx','.hml','.hwpml','.pdf','.docx','.xls','.xlsx','.pptx','.png','.jpg','.jpeg','.webp';$k=@($e|%{'Software\Classes\SystemFileAssociations\'+$_+'\shell\KorDoc'})+'Software\Classes\Directory\shell\KorDoc','Software\Classes\Directory\Background\shell\KorDoc';foreach($r in @('HKCU:')+@(Get-ChildItem Registry::HKEY_USERS -EA 0|%{'Registry::'+$_.Name})){foreach($x in $k){Remove-Item -LiteralPath ($r+'\'+$x) -Recurse -Force -EA 0}}" />
+    <Property Id="KordocMenuScript" Value="$d=$d.TrimEnd('\')+'\';$m=-join((New-Object Text.UTF8Encoding).GetBytes(($d+'kordoc-ai.exe').ToLowerInvariant())|%{$_.ToString('x2')});$e='.hwp','.hwpx','.hml','.hwpml','.pdf','.docx','.xls','.xlsx','.pptx','.png','.jpg','.jpeg','.webp';$k=@($e|%{'Software\Classes\SystemFileAssociations\'+$_+'\shell\KorDoc'})+'Software\Classes\Directory\shell\KorDoc','Software\Classes\Directory\Background\shell\KorDoc','Software\Classes\kordoc';foreach($r in @('HKCU:')+@(Get-ChildItem Registry::HKEY_USERS -EA 0|%{'Registry::'+$_.Name})){foreach($x in $k){$p=$r+'\'+$x;$v=(Get-ItemProperty -LiteralPath $p -Name KorDocExe -EA 0).KorDocExe;if(!$v -or $v -eq $m){Remove-Item -LiteralPath $p -Recurse -Force -EA 0}}}" />
+
+    <Property Id="KordocMcpScript" Value="$d=$d.TrimEnd('\')+'\';$p=Start-Process -FilePath ($d+'node\node.exe') -ArgumentList 'bundle.mjs','--mcp-remove' -WorkingDirectory ($d+'node-sidecar\dist') -WindowStyle Hidden -PassThru -EA 0;if($p -and !$p.WaitForExit(20000)){$p.Kill()}" />
 
     <CustomAction Id="KordocStopEngines" Directory="TARGETDIR" Execute="immediate" Return="ignore"
       ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;$d='[INSTALLDIR]';[KordocStopScript]&quot;" />
 
     <CustomAction Id="KordocRemoveMenus" Directory="TARGETDIR" Execute="immediate" Return="ignore"
-      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;[KordocMenuScript]&quot;" />
+      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;$d='[INSTALLDIR]';[KordocMenuScript]&quot;" />
+
+    <CustomAction Id="KordocRemoveMcp" Directory="TARGETDIR" Execute="immediate" Return="ignore"
+      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;$d='[INSTALLDIR]';[KordocMcpScript]&quot;" />
 
     <InstallExecuteSequence>
       <!-- Before the files-in-use check, every time (install, repair, upgrade, uninstall). -->
       <Custom Action="KordocStopEngines" Before="InstallValidate" />
       <!-- Real uninstall only: an upgrade removes the old product with UPGRADINGPRODUCTCODE set and keeps the menu. -->
       <Custom Action="KordocRemoveMenus" After="KordocStopEngines">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="KordocRemoveMcp" After="KordocRemoveMenus">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
     </InstallExecuteSequence>
   </Fragment>
 </Wix>

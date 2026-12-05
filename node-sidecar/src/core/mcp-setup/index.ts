@@ -245,12 +245,49 @@ async function registration(c: ClientDef): Promise<'none' | 'ok' | 'stale'> {
     return !cmd || pointsHere(cmd.command, cmd.args) ? 'ok' : 'stale';
   }
   const servers = (await readConfig(c.configPath)).data[c.key] as Record<string, unknown> | undefined;
-  const e = servers && typeof servers === 'object' ? servers[SERVER_NAME] as { command?: unknown; args?: unknown } | undefined : undefined;
+  const e = servers && typeof servers === 'object' ? servers[SERVER_NAME] : undefined;
   if (!e) return 'none';
-  const flat = typeof e.command === 'object' && e.command ? e.command as { path?: unknown; args?: unknown } : undefined;
-  const command = flat ? flat.path : e.command;
-  const args = flat ? flat.args : e.args;
+  const { command, args } = entryCommand(e);
   return pointsHere(command, args) ? 'ok' : 'stale';
+}
+
+/** JSON 등록 항목의 command·args (Zed 는 command 안에 path·args) */
+function entryCommand(e: unknown): { command: unknown; args: unknown } {
+  const o = (e && typeof e === 'object' ? e : {}) as { command?: unknown; args?: unknown };
+  const flat = typeof o.command === 'object' && o.command ? o.command as { path?: unknown; args?: unknown } : undefined;
+  return { command: flat ? flat.path : o.command, args: flat ? flat.args : o.args };
+}
+
+/** 이 설치를 가리키는 kordoc-ai 등록만 지운다. 제거 프로그램이 앱 파일을 지우기 전에 엔진을 --mcp-remove 로 띄워 부른다:
+ *  남겨 두면 지운 node.exe 를 가리키는 등록 때문에 그 AI 프로그램을 켤 때마다 MCP 서버 오류가 떴다.
+ *  다른 설치·개발 빌드를 가리키는 등록과 읽지 못하는 설정은 둔다. 지운 프로그램 이름 */
+export async function removeMcpConfig(): Promise<string[]> {
+  const removed: string[] = [];
+  for (const c of clientDefs()) {
+    try {
+      if (!existsSync(c.configPath)) continue;
+      if (c.key === 'toml') {
+        const text = await readFile(c.configPath, 'utf-8');
+        const cmd = tomlCommand(text);
+        if (!cmd || !pointsHere(cmd.command, cmd.args)) continue;
+        await backupBefore(c.configPath);
+        await writeWhole(c.configPath, `${stripTomlServer(text).kept.join('\n').replace(/\n+$/, '')}\n`);
+      } else {
+        const { data } = await readConfig(c.configPath);
+        const servers = data[c.key] && typeof data[c.key] === 'object' ? (data[c.key] as Record<string, unknown>) : undefined;
+        if (!servers?.[SERVER_NAME]) continue;
+        const { command, args } = entryCommand(servers[SERVER_NAME]);
+        if (!pointsHere(command, args)) continue;
+        delete servers[SERVER_NAME];
+        await backupBefore(c.configPath);
+        await writeWhole(c.configPath, `${JSON.stringify(data, null, 2)}\n`);
+      }
+      removed.push(c.name);
+    } catch (err) {
+      logger.warn(`[mcp-setup] ${c.name} 등록을 지우지 못했습니다: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+  return removed;
 }
 
 export async function detectMcpEnv(): Promise<McpEnv> {

@@ -239,9 +239,15 @@ async function rasterize(bytes: Uint8Array, step: { dpi: number; quality: number
 const mb = (b: number) => (b >= MB ? `${(b / MB).toFixed(b < 10 * MB ? 1 : 0)}MB` : `${Math.max(1, Math.round(b / 1024))}KB`);
 
 export async function pdfShrink(p: ShrinkParams, signal?: AbortSignal): Promise<ShrinkResult> {
+  // 한글·워드를 PDF 로 바꿀 때 엔진이 알린 것(다른 방식으로 그림·다시 짬)을 결과 안내 앞에 싣는다
+  const pre: string[] = [];
+  const r = await shrinkBody(p, await docToPdf(p.path, signal, (w) => pre.push(w)), signal);
+  return pre.length ? { ...r, note: [...pre, r.note].filter(Boolean).join(' ') } : r;
+}
+
+async function shrinkBody(p: ShrinkParams, source: Uint8Array, signal?: AbortSignal): Promise<ShrinkResult> {
   const target = p.target_mb && p.target_mb > 0 ? p.target_mb * MB : undefined;
   const isPdf = /\.pdf$/i.test(p.path);
-  const source = await docToPdf(p.path, signal);
   const before = source.length;
   const startAt = ORDER.indexOf(p.level ?? (target ? 'light' : 'normal'));
   if (startAt < 0) throw new Error('단계는 가볍게·보통·강하게 가운데 하나를 고르세요.');

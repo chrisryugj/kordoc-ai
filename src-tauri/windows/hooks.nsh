@@ -30,10 +30,17 @@
   !insertmacro KORDOC_STOP_ENGINES
 !macroend
 
+; Other AI apps (Claude Desktop, Cursor, Codex ...) connected over MCP point at this folder's node.exe. After the files were gone
+; each of them showed an MCP server error on every start. A real uninstall runs the bundled engine once with --mcp-remove: it removes
+; only the kordoc-ai entries that point at this install (node-sidecar/src/core/mcp-setup removeMcpConfig), keeping a backup of each file.
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro KORDOC_STOP_ENGINES
   ${If} $UpdateMode <> 1
   ${AndIf} $EXEDIR != $INSTDIR
+    Push $0
+    nsExec::Exec /TIMEOUT=20000 '"$INSTDIR\node\node.exe" "$INSTDIR\node-sidecar\dist\bundle.mjs" --mcp-remove'
+    Pop $0
+    Pop $0
     DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.hwp\shell\KorDoc"
     DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.hwpx\shell\KorDoc"
     DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.hml\shell\KorDoc"

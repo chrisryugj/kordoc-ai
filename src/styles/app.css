@@ -317,7 +317,11 @@ button.kd-row:hover { background: var(--color-bg-primary); }
   /* 고른 항목은 배경·그림자로만 보였다: 고대비에서는 그 둘이 지워져 무엇을 골랐는지 안 보였다 */
   .kd-nav-item[aria-current="page"],
   .kd-seg button[aria-pressed="true"],
-  .kd-taskitem[aria-pressed="true"] {
+  .kd-taskitem[aria-pressed="true"],
+  /* 문서 도구 탭, 설정의 "AI를 돌릴 곳" 칸(외부 AI 로 보내는 설정인지 화면으로만 알 수 있다), 칩 */
+  .kd-tab[aria-selected="true"],
+  [role="radio"][aria-checked="true"],
+  .kd-chip[aria-pressed="true"] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }

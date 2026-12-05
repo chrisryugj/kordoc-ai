@@ -128,7 +128,7 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
     return {
       ok: list.length - r.failed.length,
       failed: r.failed.map((x) => ({ path: x.path, error: x.error ?? "" })),
-      message: `${baseName(r.output_path)} (${r.page_count}쪽)${r.failed.length ? `. ${r.failed.length}개는 넣지 못했습니다` : ""}`,
+      message: `${baseName(r.output_path)} (${r.page_count}쪽)${r.failed.length ? `. ${r.failed.length}개는 넣지 못했습니다` : ""}${r.warnings?.length ? `. ${r.warnings.join(" ")}` : ""}`,
     };
   }
 
@@ -162,17 +162,19 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
   if (action === "pagenum") {
     const outputs: string[] = [];
     const failed: QuickResult["failed"] = [];
+    const notes: string[] = [];
     for (const f of files) {
       env.signal.throwIfAborted();
       try {
         const r = await rpc("pdf_stamp", { path: f.path, page_numbers: true, ...(env.outDir ? { output_path: joinPath(env.outDir, `${stem(f.name)}_쪽번호.pdf`) } : {}) }, { signal: env.signal });
         outputs.push(r.output_path);
+        notes.push(...(r.warnings ?? []).map((w) => (files.length > 1 ? `${f.name}: ${w}` : w)));
       } catch (e) {
         if (isAbort(e)) throw e;
         failed.push({ path: f.path, error: errorText(e) });
       }
     }
-    return { ok: outputs.length, failed, message: outputs.length === 1 ? baseName(outputs[0]) : `${outputs.length}개 완료` };
+    return { ok: outputs.length, failed, message: `${outputs.length === 1 ? baseName(outputs[0]) : `${outputs.length}개 완료`}${notes.length ? `. ${notes.join(" ")}` : ""}` };
   }
 
   // 나누기: 한글 문서는 구역·쪽 나눔마다, PDF 는 쪽마다 (파일마다 고른다)
@@ -180,6 +182,8 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
     let ok = 0;
     let last = "";
     const failed: QuickResult["failed"] = [];
+    /** 보안 설정 PDF 라 쪽을 그림으로 나눴다는 알림 */
+    const notes: string[] = [];
     for (const f of files) {
       env.signal.throwIfAborted();
       const how = action === "split" ? (f.format === "pdf" ? "pdfsplit" : "hwpsplit") : action;
@@ -188,8 +192,9 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
           const r = await rpc("split_hangul", { path: f.path, ...(env.outDir ? { output_dir: joinPath(env.outDir, `${stem(f.name)}_나누기`) } : {}) }, { signal: env.signal });
           last = r.output_dir;
         } else if (how === "pdfsplit") {
-          const r = await rpc("split_pdf", { input_path: f.path, mode: "each", ...(env.outDir ? { output_dir: joinPath(env.outDir, `${stem(f.name)}_나누기`) } : {}) }, { signal: env.signal }) as { output_files?: string[] };
+          const r = await rpc("split_pdf", { input_path: f.path, mode: "each", ...(env.outDir ? { output_dir: joinPath(env.outDir, `${stem(f.name)}_나누기`) } : {}) }, { signal: env.signal }) as { output_files?: string[]; notice?: string };
           last = r.output_files?.[0] ? dirName(r.output_files[0]) : last;
+          if (r.notice) notes.push(r.notice);
         } else {
           last = (await rpc("pdf_to_images", { path: f.path, dpi: 150, format: "png", ...(env.outDir ? { output_dir: env.outDir } : {}) }, { signal: env.signal })).output_dir;
         }
@@ -199,7 +204,7 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
         failed.push({ path: f.path, error: errorText(e) });
       }
     }
-    return { ok, failed, message: `${ok}개 완료${failed.length ? `, ${failed.length}개 실패` : ""}${last ? `. ${baseName(last)} 폴더` : ""}` };
+    return { ok, failed, message: `${ok}개 완료${failed.length ? `, ${failed.length}개 실패` : ""}${last ? `. ${baseName(last)} 폴더` : ""}${notes.length ? `. ${notes.join(" ")}` : ""}` };
   }
 
   // 서무 도구와 같은 실행 (일괄 메서드·파일마다)

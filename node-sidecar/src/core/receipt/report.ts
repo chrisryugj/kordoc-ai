@@ -8,14 +8,13 @@
 import { atomicWriteFile } from '../files/io.js';
 import { existsSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
-import { markdownToHwpx } from 'kordoc';
+import { fillHwpx, fillWithUniqueGuard, markdownToHwpx } from 'kordoc';
 import type { ReceiptRow } from '../../types/rpc-contract.js';
 import { getSettings } from '../../infra/config.js';
 import { outputFile, safeFileName, stemOf } from '../output/index.js';
 import { formatOf } from '../files/format.js';
-import { fillGuarded } from '../fill/index.js';
 import { sampleBytes } from '../style/extract.js';
-import { fillTemplate, formColumns, headerKey, templateTotalAt } from './template.js';
+import { fillTemplate, formColumns, headerKey, receiptTableLabels, templateTotalAt } from './template.js';
 
 const DEFAULT_COLUMNS: Array<{ header: string; field: string }> = [
   { header: '연번', field: 'seq' }, { header: '지출일자', field: 'date' }, { header: '거래처', field: 'vendor' }, { header: '사업자등록번호', field: 'brn' },
@@ -158,7 +157,7 @@ function outsideValues(rows: ReceiptRow[], heads: string[], noTable: boolean): R
   put(['작성일', '작성일자', '작성연월일', '신청일', '신청일자', '청구일', '청구일자'], today());
   put(['부서', '부서명', '소속', '소속부서'], org.dept);
   put(['기관명'], org.name);
-  put(['작성자', '담당자'], org.person);
+  put(['작성자'], org.person);
   if (noTable && rows.length === 1) {
     const r = rows[0];
     put(['지급처', '거래처', '상호', '업체명'], r.vendor);
@@ -171,10 +170,18 @@ function outsideValues(rows: ReceiptRow[], heads: string[], noTable: boolean): R
   return Object.fromEntries(Object.entries(v).filter(([k]) => !taken.has(headerKey(k))));
 }
 
-/** 표 밖 칸 채우기 (양식 채우기와 같은 칸 찾기: 같은 이름 칸이 여러 곳이면 넣지 않는다). 채운 칸 이름 */
-async function fillOutside(bytes: Uint8Array, values: Record<string, string>): Promise<{ bytes: Uint8Array; filled: string[] }> {
+/** kordoc 양식 채우기가 칸 이름을 견주는 꼴 (fillHwpx 의 막을 칸 이름도 이 꼴로 받는다) */
+const labelKey = (s: string) => s.trim().replace(/[:：\s()（）·]/g, '');
+/** 결재란·서명란 직위: 칸 이름 앞부분만 같아도 맞추는 채우기가 "부서" 를 "부서장" 칸에 넣었다 */
+const SIGN_TITLES = ['담당', '담당자', '주무관', '주임', '계장', '팀장', '과장', '부서장', '국장', '실장', '소장', '부장', '차장', '원장', '센터장', '단장', '본부장', '처장', '청장', '기관장', '결재', '협조', '검토', '확인', '승인', '기안자', '검토자', '결재자', '확인자'];
+
+/** 표 밖 칸 채우기 (양식 채우기와 같은 칸 찾기: 같은 이름 칸이 여러 곳이면 넣지 않는다). 영수증 표 안의 칸(합계 줄 "총액" 옆 등)과
+ *  결재란 직위 칸은 막는다(blocked). 채운 칸 이름 */
+async function fillOutside(bytes: Uint8Array, values: Record<string, string>, tableLabels: string[]): Promise<{ bytes: Uint8Array; filled: string[] }> {
   if (!Object.keys(values).length) return { bytes, filled: [] };
-  const r = await fillGuarded(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, values);
+  const mine = new Set([...SIGN_TITLES, ...tableLabels].map(labelKey).filter(Boolean));
+  const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  const r = await fillWithUniqueGuard(values, (v, blocked) => fillHwpx(buf, v, new Set([...(blocked ?? []), ...mine])));
   return { bytes: new Uint8Array(r.buffer), filled: [...new Set(r.filled.map((x) => x.label.replace(/\s+/g, ' ').trim()).filter(Boolean))] };
 }
 
@@ -206,7 +213,7 @@ export async function receiptReport(p: { rows: ReceiptRow[]; save?: boolean; tem
     const r = await fillTemplate(tpl.template_path, tpl.columns, values, totals);
     warnings.push(...r.warnings);
     // 표 밖 칸(작성일·부서·지급총액 등)도
-    const o = await fillOutside(r.bytes, outsideValues(p.rows, tpl.columns.map((c) => c.header), false));
+    const o = await fillOutside(r.bytes, outsideValues(p.rows, tpl.columns.map((c) => c.header), false), await receiptTableLabels(r.bytes));
     bytes = o.bytes;
     if (o.filled.length) warnings.push(`표 밖 칸도 채웠습니다: ${o.filled.join('·')}. 맞는지 확인하세요.`);
   } else {
@@ -220,7 +227,6 @@ export async function receiptReport(p: { rows: ReceiptRow[]; save?: boolean; tem
 /** 고른 서식에 채우기: 영수증 표가 있으면 영수증마다 한 줄, 표 밖 칸(지급총액·건수·기간·작성일·부서)도. 표가 없으면 표 밖 칸만 */
 async function formReport(p: Parameters<typeof receiptReport>[0], form: Form, warnings: string[], signal: AbortSignal): Promise<Awaited<ReturnType<typeof receiptReport>>> {
   const columns = form.columns?.filter((c) => c.field) ?? [];
-  if (form.columns && !columns.length) warnings.push('서식 표에서 영수증 값을 넣을 칸을 찾지 못했습니다. 표 머리에 일자·거래처(지급처)·금액 같은 칸 이름이 있는지 확인하세요.');
   const table = buildTable(p.rows, columns.length ? columns : DEFAULT_COLUMNS, columns.length ? form.totalAt : 'top', columns.length > 0);
   const total = p.rows.reduce((sum, r) => sum + toNumber(r.amount), 0);
   const out = { tsv: toTsv(table), html: toHtml(table), total, count: p.rows.length, template: form.name, warnings };
@@ -236,7 +242,7 @@ async function formReport(p: Parameters<typeof receiptReport>[0], form: Form, wa
   } else if (!form.columns && p.rows.length > 1) {
     warnings.push(`서식에 영수증을 한 줄씩 넣을 표가 없어 표 밖 칸(합계·건수·기간 등)만 채웠습니다. 영수증 ${p.rows.length}장의 내역은 [표 복사]로 붙여 넣으세요.`);
   }
-  const o = await fillOutside(bytes, outsideValues(p.rows, form.columns?.map((c) => c.header) ?? [], !form.columns));
+  const o = await fillOutside(bytes, outsideValues(p.rows, form.columns?.map((c) => c.header) ?? [], !form.columns), form.columns ? await receiptTableLabels(bytes, true) : []);
   if (o.filled.length) warnings.push(`표 밖 칸도 채웠습니다: ${o.filled.join('·')}. 맞는지 확인하세요.`);
   else if (!columns.length) warnings.push('서식에서 채울 칸을 찾지 못했습니다. 칸 이름(지급처·금액·작성일 등) 옆에 빈칸이 있는 서식인지 확인하세요.');
   const output_path = outputFile({ output_path: p.output_path, output_dir: p.output_dir, name: `${safeFileName(stemOf(form.name))}_작성.hwpx` });

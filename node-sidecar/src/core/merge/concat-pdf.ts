@@ -9,7 +9,7 @@ import { logger } from '../../infra/logger.js';
 import type { MergeFilesParams, MergeFilesResult } from './types.js';
 import { atomicWriteFile } from '../files/io.js';
 import { dropPartial, resultDir, stemOf } from '../output/index.js';
-import { loadPdf } from '../export/index.js';
+import { loadPdf, securedNote } from '../export/index.js';
 
 /** 여러 PDF를 하나로 병합 */
 export async function concatPdf(
@@ -75,6 +75,8 @@ export interface SplitPdfResult {
   output_dir: string;
   output_files: string[];
   total_pages: number;
+  /** 보안 설정 PDF 라 쪽을 그림으로 나눴다 (글자 찾기·복사 안 됨) */
+  notice?: string;
 }
 
 /** 쉼표로 나눈 조각마다 한 묶음(0-based 쪽). "7-" 는 끝까지, "1~3" 도 범위. 읽지 못한 조각은 오류
@@ -178,7 +180,8 @@ export async function splitPdf(
   const { file, mode = 'each', ranges } = params;
   const buffer = await readFile(file);
   // 보안 설정만 걸린 PDF(발급 서류)는 쪽 그림으로 바꿔 나눈다 — 합본·PDF 작업 화면과 같게
-  const srcDoc = await loadPdf(buffer, { signal });
+  let notice: string | undefined;
+  const srcDoc = await loadPdf(buffer, { signal, onSecured: () => { notice = securedNote([basename(file)]); } });
   const totalPages = srcDoc.getPageCount();
   const outputFiles: string[] = [];
   // 맥 경로의 자소 갈라진 이름은 완성형으로, 대문자 .PDF 도 뺀다
@@ -235,5 +238,6 @@ export async function splitPdf(
     output_dir,
     output_files: outputFiles,
     total_pages: totalPages,
+    ...(notice ? { notice } : {}),
   };
 }

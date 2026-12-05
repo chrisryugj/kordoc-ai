@@ -89,6 +89,8 @@ async function locate(zip: JSZip, strict = false): Promise<Located | null> {
     for (const table of allTables([...scan.tables, ...scan.orphanTables])) {
       table.rows.slice(0, 8).forEach((_row, header) => {
         const heads = leafHeads(table, header);
+        // 고른 서식에서는 라벨과 빈칸이 번갈아 있는 줄(| 지급처 |  | 지급일 |  |)은 칸 머리가 아니라 라벨 칸이다: 영수증 표로 잡으면 라벨 자리에 값이 들어갔다
+        if (strict && heads.filter((h) => !h.text).length * 2 >= heads.filter((h) => h.text).length) return;
         const score = new Set(heads.map((h) => fieldOf(h.text)).filter((f) => f && f !== 'seq' && f !== 'note')).size;
         if (score >= 2 && (!best || score > best.score)) best = { section: s.name, sectionIndex: s.index, xml: s.xml, table, header, heads, score };
         if (!loose && header < 3 && header + 1 < table.rows.length && heads.length >= 4 && heads.every((h) => h.text && h.text.length <= 15 && !/^\d+$/.test(h.text))) {
@@ -111,6 +113,12 @@ export async function formColumns(bytes: Uint8Array): Promise<Array<{ header: st
     if (field) seen.add(field);
     return { header: h.text, field };
   });
+}
+
+/** 영수증 표 안의 모든 칸 글 (머리·합계 줄 이름 등). 표 밖 칸 채우기가 이 이름의 칸을 건드리지 않게 막는다 */
+export async function receiptTableLabels(src: string | Uint8Array, strict = false): Promise<string[]> {
+  const at = await locate(await openTemplate(src), strict);
+  return at ? [...new Set(at.table.rows.flatMap((row) => row.map(cellText)).filter(Boolean))] : [];
 }
 
 /** 서식: 등록한 사본 경로 또는 그때그때 고른 서식의 바이트(HWPX) */

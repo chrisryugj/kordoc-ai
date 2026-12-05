@@ -7,7 +7,7 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync, type Stats } from 'node:fs';
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { atomicWriteFile } from '../files/io.js';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -20,7 +20,7 @@ import type { PDFiumDocument } from '@hyzyla/pdfium';
 import type { PdfComposePage, PdfComposeParams, PdfComposeResult, PdfWorkSource } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
-import { docToPdf, loadPdf } from '../export/index.js';
+import { docToPdf, FALLBACK_NOTE, loadPdf } from '../export/index.js';
 import { pageBox, stampPdf } from '../export/stamp.js';
 import { shrinkImages } from '../pdf-shrink/index.js';
 import { formatOf } from '../files/format.js';
@@ -54,18 +54,32 @@ const workName = (path: string, st: Stats) => `${createHash('sha1').update(`${pa
 const origins = new Map<string, string>();
 const originNote = (pdf: string) => pdf.replace(/\.pdf$/, '.src');
 
-/** PDF 가 아닌 원본 → 임시 PDF. 같은 파일·같은 수정 시각이면 앞서 바꾼 것을 다시 쓴다 */
+/** 임시 PDF 를 만들 때 엔진이 알린 것(다른 방식으로 그림·다시 짬) — 여는 화면에 알린다 */
+const workNotes = new Map<string, string[]>();
+
+/** PDF 가 아닌 원본 → 임시 PDF. 같은 파일·같은 수정 시각이면 앞서 바꾼 것을 다시 쓴다.
+ *  대체 렌더로 만든 사본은 다시 쓰지 않고 다음에 다시 만들어 본다 (하루 동안 칸 안 줄바꿈이 무시된 판으로 작업했다) */
 async function convertedPdf(path: string, signal?: AbortSignal): Promise<string> {
   sweepWorkDir();
   const st = await stat(path);
   const out = join(WORK_DIR, workName(path, st));
+  const fallbackMark = `${out}.fallback`;
   origins.set(basename(out), path);
   try {
-    if (statSync(out).size > 0) return out;
+    if (statSync(out).size > 0 && !existsSync(fallbackMark)) {
+      // 엔진이 다시 켜졌으면 메모리의 알림이 없다 → 사본 옆에 적어 둔 것을 읽는다
+      if (!workNotes.has(basename(out))) workNotes.set(basename(out), (await readFile(`${out}.note`, 'utf8').catch(() => '')).split('\n').filter(Boolean));
+      return out;
+    }
   } catch { /* 없으면 만든다 */ }
-  const bytes = await docToPdf(path, signal);
+  const notes: string[] = [];
+  const bytes = await docToPdf(path, signal, (w) => notes.push(w));
   mkdirSync(WORK_DIR, { recursive: true });
   await atomicWriteFile(out, bytes);
+  workNotes.set(basename(out), notes);
+  await writeFile(`${out}.note`, notes.join('\n'), 'utf8').catch(() => undefined);
+  if (notes.includes(FALLBACK_NOTE)) await writeFile(fallbackMark, '').catch(() => undefined);
+  else await rm(fallbackMark, { force: true }).catch(() => undefined);
   await writeFile(originNote(out), path, 'utf8').catch(() => undefined);
   return out;
 }
@@ -128,7 +142,8 @@ export async function pdfOpen(p: { path: string }, signal?: AbortSignal): Promis
   } finally {
     check.destroy();
   }
-  return { source, converted, secured: !doc, page_count: count, pages };
+  const notice = converted ? workNotes.get(basename(source))?.join(' ') : undefined;
+  return { source, converted, secured: !doc, page_count: count, pages, ...(notice ? { notice } : {}) };
 }
 
 // ── 쪽 그림 ──

@@ -88,6 +88,30 @@ let sandboxBlocked = false;
 const unusable = new Set<string>();
 
 export async function pagesToPdf(pages: AsyncIterable<{ svg: string; width: number; height: number }>, onPage?: (n: number) => void, signal?: AbortSignal): Promise<Uint8Array> {
+  return withBrowser(signal, (browser) => printPages(browser, pages, onPage));
+}
+
+/** 다시 짠 HTML(글·워드·엑셀 문서) → A4 PDF. 쪽 그림과 같은 브라우저 고르기·잠금(스크립트 끔, data: 외 요청 차단).
+ *  kordoc 의 PDF 만들기는 첫 후보 하나만 띄우고 샌드박스를 늘 켜서, 한글 PDF 는 되는데 워드·글 PDF 만 "Edge·Chrome 필요"로 끝났다 */
+export async function htmlToPdf(html: string, signal?: AbortSignal): Promise<Uint8Array> {
+  return withBrowser(signal, async (browser) => {
+    const page = await browser.newPage();
+    await page.setJavaScriptEnabled(false);
+    await page.setRequestInterception(true);
+    page.on('request', (req) => void (/^(?:data|about):/i.test(req.url()) ? req.continue() : req.abort()));
+    await page.setContent(html, { waitUntil: 'load', timeout: 300_000 });
+    return new Uint8Array(await page.pdf({ format: 'A4', printBackground: true, timeout: 600_000 }));
+  });
+}
+
+/** 쓸 차례의 첫 브라우저 (앞서 못 띄운 것은 뒤로). 대체 렌더(kordoc renderDocument)에 넘긴다 */
+export function preferredBrowser(): string | undefined {
+  const found = findBrowsers();
+  return found.find((p) => !unusable.has(p)) ?? found[0];
+}
+
+/** 브라우저를 띄워 run 에 넘기고 끝나면 닫는다: 후보마다 시도, 샌드박스가 막힌 PC 기억, 멈추면 브라우저를 닫음 */
+async function withBrowser<T>(signal: AbortSignal | undefined, run: (browser: import('puppeteer-core').Browser) => Promise<T>): Promise<T> {
   const found = findBrowsers();
   if (!found.length) throw new Error(NO_BROWSER);
   const order = [...found.filter((p) => !unusable.has(p)), ...found.filter((p) => unusable.has(p))];
@@ -142,7 +166,7 @@ export async function pagesToPdf(pages: AsyncIterable<{ svg: string; width: numb
     signal?.addEventListener('abort', onAbort, { once: true });
     try {
       signal?.throwIfAborted();
-      return await printPages(open, pages, onPage);
+      return await run(open);
     } catch (err) {
       // 닫아서 난 연결 오류(Target closed 등)는 멈춤으로 알린다
       signal?.throwIfAborted();

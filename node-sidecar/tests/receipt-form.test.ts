@@ -67,6 +67,30 @@ describe('고른 서식 채우기', () => {
     expect(many.warnings.join(' ')).toMatch(/한 줄씩 넣을 표가 없어/);
   });
 
+  it('라벨과 빈칸이 번갈아 있는 지급조서는 영수증 표가 아니라 칸이다: 빈칸에 값을 넣는다', async () => {
+    const path = await form('지급조서_가로.hwpx', '# 지급조서\n\n| 지급처 |  | 지급일 |  |\n| --- | --- | --- | --- |\n| 지급액 |  | 내역 |  |\n| 작성일 |  | 부서 |  |\n');
+    const r = await call('receipt_report', { rows: [rows[1]], form_path: path, output_dir: env.out });
+    const md = (await parse(readFileSync(r.output_path))).markdown;
+    expect(md).toContain('| 지급처 | 가온문구 | 지급일 | 2026. 11. 2. |');
+    expect(md).toContain('| 지급액 | 45,100 | 내역 | 복사지 |');
+    expect(md).toContain('| 부서 | 총무과 |');
+  });
+
+  it('표 밖 칸 채우기는 영수증 표 안(합계 줄 "총액" 옆)과 결재란 직위 칸(부서장)을 건드리지 않는다. 등록한 기관 서식도', async () => {
+    const path = await form('지급조서_결재.hwpx', '# 지급조서\n\n| 담당 | 부서장 |\n| --- | --- |\n|  |  |\n\n| 연번 | 지급일 | 지급처 | 내역 | 지급액 | 비고 |\n| --- | --- | --- | --- | --- | --- |\n|  |  |  |  |  |  |\n| 총액 |  |  |  |  |  |\n');
+    const check = (md: string) => {
+      expect(md).toContain('| 담당 | 부서장 |\n| --- | --- |\n|  |  |');
+      expect(md).toMatch(/\| 총액 \|  \|  \|  \| 132,800 \|  \|/);
+      expect(md).not.toContain('총무과');
+    };
+    const r = await call('receipt_report', { rows, form_path: path, output_dir: env.out });
+    check((await parse(readFileSync(r.output_path))).markdown);
+    await call('receipt_template_learn', { path, save: true });
+    const reg = await call('receipt_report', { rows, output_dir: env.out });
+    check((await parse(readFileSync(reg.output_path))).markdown);
+    await call('receipt_template_clear', {});
+  });
+
   it('고른 서식이 없어졌으면 알리고 기본 서식으로, 한글 문서가 아니면 거절', async () => {
     const r = await call('receipt_report', { rows, save: false, form_path: join(env.work, '지운 서식.hwpx') });
     expect(r.template).toBeUndefined();

@@ -33,7 +33,8 @@ export function PrintTool({ doc, info }: ToolProps) {
   const doPrint = () => void print.run(async () => {
     const r = await rpc("print_files", { files: [doc.path], ...(printer ? { printer } : {}) });
     if (r.failed.length) throw new Error(r.failed[0].reason);
-    return printer || "기본 프린터";
+    // 다른 방식으로 그린·다시 짠 문서는 인쇄물이 원본과 다를 수 있다
+    return `${printer || "기본 프린터"}${r.warnings?.length ? `. ${r.warnings.map((w) => w.replace(/^[^:]+: /, "")).join(" ")}` : ""}`;
   });
 
   // 인쇄용 PDF 를 만드는 길(export_pdf 와 같다)이 아직 문서 암호를 받지 못한다

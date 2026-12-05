@@ -310,7 +310,9 @@ export const WORK_TOOLS: WorkTool[] = [
     description: '문서를 PDF 로 만듭니다(한글 문서는 조판 그대로).',
     inputSchema: obj({ path }, ['path']),
     async run(a, d) {
-      return saved((await d('export_pdf', { path: s(a.path) })).output_path, 'PDF 만듦');
+      const r = await d('export_pdf', { path: s(a.path) });
+      // 다른 방식으로 그렸거나 다시 짠 PDF 는 사용자에게 전하게 결과 글에 싣는다
+      return saved(r.output_path, 'PDF 만듦', r.warnings?.length ? `확인할 것: ${r.warnings.join(' ')}` : '');
     },
   },
   {
@@ -319,7 +321,9 @@ export const WORK_TOOLS: WorkTool[] = [
     inputSchema: obj({ paths, watermark: { type: 'string' }, page_numbers: { type: 'boolean' } }, ['paths']),
     async run(a, d) {
       const r = await d('bundle_pdf', { paths: list(a.paths), ...(s(a.watermark) ? { watermark: s(a.watermark) } : {}), page_numbers: a.page_numbers === true });
-      return saved(r.output_path, `합본 ${r.page_count}쪽`, r.failed.length ? `못 넣은 문서: ${r.failed.map((f) => f.path).join(', ')}` : '');
+      // 다른 방식으로 그린·다시 짠 문서, 쪽 그림으로 넣은 보안 PDF 는 사용자에게 전하게 결과 글에 싣는다
+      const note = r.warnings?.length ? `\n확인할 것: ${r.warnings.join(' ')}` : '';
+      return saved(r.output_path, `합본 ${r.page_count}쪽`, `${r.failed.length ? `못 넣은 문서: ${r.failed.map((f) => f.path).join(', ')}` : ''}${note}`);
     },
   },
   {
@@ -330,7 +334,7 @@ export const WORK_TOOLS: WorkTool[] = [
       const r = await d('pdf_shrink', { path: s(a.path), ...(typeof a.target_mb === 'number' ? { target_mb: a.target_mb } : {}) });
       const mb = (b: number) => `${(b / 1024 / 1024).toFixed(1)}MB`;
       if (!r.output_path) return { output: r.note ?? '더 줄일 수 없습니다.', summary: '줄일 것 없음' };
-      return saved(r.output_path, `${mb(r.before_bytes)} → ${mb(r.after_bytes)}`);
+      return saved(r.output_path, `${mb(r.before_bytes)} → ${mb(r.after_bytes)}`, r.note ?? '');
     },
   },
 

@@ -135,7 +135,7 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
 export function MailMergeResult({ message, result }: { message: string; result: RpcResult<"mail_merge"> }) {
   const { outputs, failed, output_dir: dir, rejected } = result;
   const merge = useTask<{ path: string; missed: number }>();
-  const pdf = useTask<{ output_path: string; page_count: number; failed?: Array<{ path: string }> }>();
+  const pdf = useTask<{ output_path: string; page_count: number; failed?: Array<{ path: string }>; warnings?: string[] }>();
   const print = useTask<string>();
   const [printer, setPrinter] = useState<string | null>(null);
   // 목록을 읽지 못한 것은 프린터가 없는 것과 다르다: 기본 프린터로는 보낼 수 있다
@@ -189,7 +189,7 @@ export function MailMergeResult({ message, result }: { message: string; result: 
                 <Button size="sm" onClick={() => { setConfirm(false); void print.run(async () => {
                   const r = await rpc("print_files", { files: outputs, ...(printer ? { printer } : {}) });
                   if (r.failed.length && !r.queued) throw new Error(r.failed[0].reason);
-                  return `${r.queued}장을 보냈습니다${r.failed.length ? `, ${r.failed.length}장은 보내지 못했습니다(${r.failed[0].reason})` : ""}`;
+                  return `${r.queued}장을 보냈습니다${r.failed.length ? `, ${r.failed.length}장은 보내지 못했습니다(${r.failed[0].reason})` : ""}${r.warnings?.length ? `. ${r.warnings.join(" ")}` : ""}`;
                 }); }}>보내기</Button>
                 <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>취소</Button>
               </div>
@@ -201,6 +201,7 @@ export function MailMergeResult({ message, result }: { message: string; result: 
           {pdf.busy && <Working label="합본 PDF를 만드는 중" progress={pdf.progress} onCancel={pdf.cancel} />}
           <ErrorLine message={pdf.error} />
           {pdf.result && <SavedFile path={pdf.result.output_path} label={`${pdf.result.page_count}쪽짜리 합본 PDF를 만들었습니다${pdf.result.failed?.length ? ` (${pdf.result.failed.length}장은 넣지 못했습니다. 만든 폴더의 문서를 확인하세요)` : ""}`} />}
+          {pdf.result?.warnings?.map((w) => <Note key={w} tone="warn">{w}</Note>)}
           {print.busy && <Working label="프린터로 보내는 중" />}
           <ErrorLine message={print.error} />
           {print.result && <Note tone="ok">{print.result}</Note>}

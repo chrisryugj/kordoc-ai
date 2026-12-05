@@ -158,7 +158,8 @@ try {
   }
   await ui.click('나눠 저장', { within: `${scr} .kd-pdf-side` });
   await ui.waitText('PDF 2개를 저장했습니다', 30000);
-  const parts = latest(SAVED).filter((f) => /_0[12]\.pdf$/.test(f)).sort();
+  // 여러 파일 나누어 저장은 "<이름>_나누기" 새 폴더에 (21차)
+  const parts = latest(join(SAVED, '가_나누기')).filter((f) => /_0[12]\.pdf$/.test(f)).sort();
   const pinfo = await Promise.all(parts.map(pdfInfo));
   check('나눠 저장: 두 파일, 2쪽·3쪽', parts.length === 2 && pinfo.map((x) => x.pages).join(',') === '2,3', parts.map((p) => basename(p)).join(', '));
 

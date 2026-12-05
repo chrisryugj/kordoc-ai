@@ -21,6 +21,7 @@ import { setWorkerEntry } from './infra/worker.js';
 import { sweepStaleTempDirs } from './infra/llm/subscription/program.js';
 import { sweepAgyLeftovers } from './infra/llm/gemini-cli.js';
 import { sweepWorkDir } from './core/pdf-pages/index.js';
+import { removeMcpConfig } from './core/mcp-setup/index.js';
 
 /** 짝 없는 서로게이트(글을 글자 중간에서 자른 확장 한자·이모지)를 U+FFFD 로 — Rust(serde_json)가 그 응답을 버려 호출이 시간 초과까지 멈춘다 */
 const wellFormed = (_k: string, v: unknown): unknown => (typeof v === 'string' ? (v as string & { toWellFormed(): string }).toWellFormed() : v);
@@ -49,6 +50,13 @@ process.on('uncaughtException', (err) => {
 
 /** 메인 서버 루프 */
 async function main(): Promise<void> {
+  // 제거 프로그램이 앱 파일을 지우기 전에 부른다 (windows/hooks.nsh·kordoc-hooks.wxs): 이 설치를 가리키는 다른 AI 프로그램의 MCP 등록만 지우고 끝낸다
+  if (process.argv.includes('--mcp-remove')) {
+    const removed = await removeMcpConfig().catch(() => [] as string[]);
+    logger.info(`[main] MCP 등록 지움: ${removed.join(', ') || '없음'}`);
+    flushUsage();
+    process.exit(0);
+  }
   // MCP 서버로 뜨면 현재 폴더는 AI 프로그램이 정한 작업 폴더다(받은 압축 파일을 푼 폴더일 수 있다). 이름만으로 프로그램·DLL 을
   // 찾는 길이 그 폴더를 먼저 보지 않게, 앱이 엔진을 띄울 때처럼 엔진 폴더로 옮긴다. 도구는 절대 경로만 받으므로 뜻이 달라지지 않는다
   if (process.argv.includes('--mcp')) {

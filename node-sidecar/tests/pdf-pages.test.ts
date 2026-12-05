@@ -341,6 +341,32 @@ describe('보안 설정 PDF — 쓰는 쪽만 그리고 취소가 먹는다 (8�
     writeFileSync(SEC, securedPdf(12));
   });
 
+  it('합본·쪽 번호·나누기도 쪽 그림으로 넣은 보안 PDF 를 알린다 (PDF 작업 화면만 알리던 것), 워드 붙임은 다시 짠 PDF 라고 알린다', async () => {
+    const b = await call('bundle_pdf', { paths: [A, SEC], output_path: join(env.base, 'sec-bundle.pdf') });
+    expect(b.warnings?.join(' ')).toMatch(/보안 설정이 걸린 PDF.*secured12\.pdf/);
+    const st = await call('pdf_stamp', { path: SEC, page_numbers: true, output_path: join(env.base, 'sec-stamp.pdf') });
+    expect(st.warnings?.join(' ')).toMatch(/보안 설정/);
+    const sp = await call('split_pdf', { input_path: SEC, output_dir: join(env.base, 'sec-split'), mode: 'range', ranges: '1-2' });
+    expect(sp.notice).toMatch(/보안 설정/);
+    expect((await call('bundle_pdf', { paths: [A], output_path: join(env.base, 'plain-bundle.pdf') })).warnings).toBeUndefined();
+    // 워드 붙임: 쪽 모양 그대로가 아니라 다시 짠 PDF
+    const JSZip = (await import('jszip')).default;
+    const zip = new JSZip();
+    zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+    zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+    zip.file('word/document.xml', '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>붙임 문서</w:t></w:r></w:p><w:sectPr/></w:body></w:document>');
+    const docx = join(env.work, '붙임.docx');
+    writeFileSync(docx, await zip.generateAsync({ type: 'nodebuffer' }));
+    const w = await call('bundle_pdf', { paths: [A, docx], output_path: join(env.base, 'docx-bundle.pdf') });
+    expect(w.warnings?.join(' ')).toMatch(/붙임\.docx: 이 형식\(워드·엑셀·파워포인트/);
+    // 넣지 못한 문서에는 알림을 붙이지 않는다 (실패 목록에만)
+    const broken = join(env.work, '깨진붙임.docx');
+    writeFileSync(broken, 'PK 깨진 파일');
+    const bad = await call('bundle_pdf', { paths: [A, broken], output_path: join(env.base, 'broken-bundle.pdf') });
+    expect(bad.failed.map((x: { path: string }) => x.path)).toEqual([broken]);
+    expect(bad.warnings).toBeUndefined();
+  }, 120_000);
+
   it('12쪽 가운데 한 쪽만 쓰면 그 쪽만 그린다', async () => {
     raster.mockClear();
     const r = await call('pdf_compose', { source: A, outputs: [{ name: 'sec-one', pages: [{ path: SEC, page: 3 }] }] });

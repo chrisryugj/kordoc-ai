@@ -8,18 +8,18 @@
 import { readFile } from 'node:fs/promises';
 import { atomicWriteFile } from '../files/io.js';
 import { basename } from 'node:path';
-import { blocksToMarkdown, extractClickHereFields, fillHwpx, markdownToPdf, renderDocument } from 'kordoc';
+import { blocksToMarkdown, extractClickHereFields, fillHwpx, renderDocument, renderHtml } from 'kordoc';
 import { PDFDocument } from 'pdf-lib';
 import type { BatchItemResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import { errorText } from '../errors.js';
 import { parseDoc } from '../converter/index.js';
-import { formatOf, tiffPages } from '../files/format.js';
+import { formatOf, TEXT_FORMATS, tiffPages } from '../files/format.js';
 import { outputFile, sameFile, stemOf } from '../output/index.js';
 import { openPdf, rasterPdfPage } from '../render/pdfium.js';
 import { rhwpPages, tooBigForRhwp } from '../render/rhwp.js';
-import { NO_BROWSER, pagesToPdf } from './chromium.js';
+import { htmlToPdf, NO_BROWSER, pagesToPdf, preferredBrowser } from './chromium.js';
 import { stampPdf } from './stamp.js';
 
 const A4: [number, number] = [595.28, 841.89];
@@ -60,17 +60,21 @@ async function textToPdf(path: string, signal?: AbortSignal): Promise<Uint8Array
   // CSV 는 표로 (쉼표로 이은 한 문단이 됐다), 글자 파일은 줄 모양 그대로
   if (fmt === 'csv' || fmt === 'txt') {
     const r = await parseDoc(path, { signal });
-    return markdownToPdf(fmt === 'csv' && r.blocks.length ? blocksToMarkdown(r.blocks) : plainTextMarkdown(r.markdown), { preset: 'default' });
+    return htmlToPdf(renderHtml(fmt === 'csv' && r.blocks.length ? blocksToMarkdown(r.blocks) : plainTextMarkdown(r.markdown), { preset: 'default' }), signal);
   }
   // 브라우저 인쇄라 BMP·TIFF 그림은 그려지지 않는다: 그런 그림만 PNG 로. PDF 그림은 읽는 차례 제자리에
   const r = await parseDoc(path, { images: true, drawableImages: true, imagePlacement: 'flow', signal });
   const byName = new Map((r.images ?? []).map((i) => [i.filename, `data:${i.mimeType};base64,${Buffer.from(i.data).toString('base64')}`]));
   const md = r.markdown.replace(/(!\[[^\]]*\]\()([^)\s]+)(\))/g, (m, a: string, src: string, b: string) => (byName.has(src) ? a + byName.get(src) + b : m));
-  return markdownToPdf(md, { preset: 'default' });
+  return htmlToPdf(renderHtml(md, { preset: 'default' }), signal);
 }
 
 /** 대체 렌더로 만든 PDF 에 붙이는 알림 — 표·쪽 나눔이 원본과 다를 수 있다 */
 export const FALLBACK_NOTE = '쪽을 원본대로 그리지 못해 다른 방식으로 PDF를 만들었습니다. 표·쪽 나눔이 원본과 다를 수 있습니다. 열어서 확인하세요.';
+/** 워드·엑셀·파워포인트·옛 한글 형식은 쪽 모양 그대로가 아니라 글·표·그림을 뽑아 A4 로 다시 짠다 (화면은 "인쇄 모양 그대로"라고 적혀 있다) */
+export const OFFICE_NOTE = '이 형식(워드·엑셀·파워포인트·옛 한글 HWP 3.0·HML 등)은 쪽 모양 그대로가 아니라 글·표·그림만 옮겨 A4 쪽으로 다시 짠 PDF입니다. 쪽 나눔·배치가 원본과 다를 수 있습니다.';
+/** 보안 설정 PDF 를 쪽 그림으로 넣었다는 알림 */
+export const securedNote = (names: string[]) => `보안 설정이 걸린 PDF는 쪽을 그림으로 넣어 글자 찾기·복사가 되지 않습니다: ${[...new Set(names)].join(', ')}`;
 
 /** 비워 둔 누름틀의 안내 글자("붙임을 입력하세요")를 공백으로 채운 사본. 한/글은 인쇄에 안내 글자를 찍지 않는데 rhwp 는 찍어서
  *  명부로 만든 공문 100장이 빨간 안내 글자째 인쇄됐다. 못 읽으면 받은 그대로 */
@@ -109,12 +113,13 @@ export async function docToPdf(path: string, signal?: AbortSignal, note?: (warni
     // 대체 렌더는 취소를 받지 못한다: 들어가기 전에 본다
     signal?.throwIfAborted();
     note?.(FALLBACK_NOTE);
-    const r = await renderDocument(Buffer.from(bytes), { format: 'pdf', title: stemOf(path) });
+    const r = await renderDocument(Buffer.from(bytes), { format: 'pdf', title: stemOf(path), browserExecutablePath: preferredBrowser() });
     const pdf = r.assets.find((a) => a.format === 'pdf');
     if (!pdf || typeof pdf.data === 'string') throw new Error('PDF를 만들지 못했습니다.');
     return new Uint8Array(pdf.data);
   }
   if (fmt === 'image') return imageToPdf(path);
+  if (!TEXT_FORMATS.has(fmt)) note?.(OFFICE_NOTE);
   return textToPdf(path, signal);
 }
 
@@ -123,13 +128,14 @@ const SECURED_MAX_PAGES = 500;
 
 /** pdf-lib 으로 열기 — 보안 설정 PDF 는 쪽 그림(약 150dpi JPEG)으로 다시 만든다.
  *  pages(0부터): 그 쪽만 그리고 나머지 쪽은 쪽 번호만 맞추는 빈 자리로 둔다 (한 쪽만 쓰는데 수백 쪽을 다 그리지 않게).
- *  signal: 쪽마다 취소를 본다 */
-export async function loadPdf(bytes: Uint8Array, opt: { pages?: ReadonlySet<number>; signal?: AbortSignal } = {}): Promise<PDFDocument> {
+ *  signal: 쪽마다 취소를 본다. onSecured: 쪽 그림으로 바꿀 때 부른다 (결과에 알리게) */
+export async function loadPdf(bytes: Uint8Array, opt: { pages?: ReadonlySet<number>; signal?: AbortSignal; onSecured?: () => void } = {}): Promise<PDFDocument> {
   try {
     return await PDFDocument.load(bytes, { updateMetadata: false });
   } catch (err) {
     if (!/encrypt/i.test(err instanceof Error ? `${err.name} ${err.message}` : String(err))) throw err;
     logger.info('[pdf] 보안 설정 PDF → 쪽 그림으로 합침');
+    opt.onSecured?.();
     const src = await openPdf(bytes);
     try {
       const out = await PDFDocument.create();
@@ -168,15 +174,23 @@ export async function exportPdf(p: { path: string; output_path?: string; overwri
 export async function bundlePdf(
   p: { paths: string[]; output_path?: string; watermark?: string; page_numbers?: boolean; overwrite?: boolean },
   signal: AbortSignal,
-): Promise<{ output_path: string; page_count: number; failed: BatchItemResult[] }> {
+): Promise<{ output_path: string; page_count: number; failed: BatchItemResult[]; warnings?: string[] }> {
   const merged = await PDFDocument.create();
   const failed: BatchItemResult[] = [];
+  // 다른 방식으로 그린 문서·다시 짠 문서·쪽 그림으로 넣은 보안 PDF: 성공에 묻히지 않게 결과에 싣는다
+  const warnings: string[] = [];
+  const secured: string[] = [];
   for (const [i, path] of p.paths.entries()) {
     signal.throwIfAborted();
     sendProgress({ current: i + 1, total: p.paths.length, message: `${basename(path)} 넣는 중 (${i + 1}/${p.paths.length})` });
     try {
-      const src = await loadPdf(await docToPdf(path, signal), { signal });
+      // 알림은 이 문서를 넣은 뒤에만 싣는다 (못 넣은 문서에 "다시 짠 PDF" 알림이 붙지 않게)
+      const notes: string[] = [];
+      let isSecured = false;
+      const src = await loadPdf(await docToPdf(path, signal, (w) => notes.push(`${basename(path)}: ${w}`)), { signal, onSecured: () => { isSecured = true; } });
       for (const page of await merged.copyPages(src, src.getPageIndices())) merged.addPage(page);
+      warnings.push(...notes);
+      if (isSecured) secured.push(basename(path));
     } catch (err) {
       if (signal.aborted) throw err;
       failed.push({ path, ok: false, error: errorText(err) });
@@ -189,15 +203,17 @@ export async function bundlePdf(
   const overwrite = !!p.overwrite && !!p.output_path && !p.paths.some((x) => sameFile(x, p.output_path!));
   const outPath = outputFile({ output_path: p.output_path, source: p.paths[0], name: `${stemOf(p.paths[0])}${p.paths.length > 1 ? `_외${p.paths.length - 1}건` : ''}_합본.pdf`, overwrite });
   await atomicWriteFile(outPath, await merged.save());
-  return { output_path: outPath, page_count: merged.getPageCount(), failed };
+  if (secured.length) warnings.push(securedNote(secured));
+  return { output_path: outPath, page_count: merged.getPageCount(), failed, ...(warnings.length ? { warnings } : {}) };
 }
 
-export async function pdfStamp(p: { path: string; watermark?: string; page_numbers?: boolean; output_path?: string }, signal?: AbortSignal): Promise<{ output_path: string }> {
+export async function pdfStamp(p: { path: string; watermark?: string; page_numbers?: boolean; output_path?: string }, signal?: AbortSignal): Promise<{ output_path: string; warnings?: string[] }> {
   if (!p.watermark?.trim() && !p.page_numbers) throw new Error('워터마크 글자나 쪽번호 중 하나를 고르세요.');
-  const doc = await loadPdf(await docToPdf(p.path, signal), { signal });
+  const warnings: string[] = [];
+  const doc = await loadPdf(await docToPdf(p.path, signal, (w) => warnings.push(w)), { signal, onSecured: () => warnings.push(securedNote([basename(p.path)])) });
   await stampPdf(doc, p);
   signal?.throwIfAborted();
   const outPath = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_${p.watermark?.trim() ? '워터마크' : '쪽번호'}.pdf` });
   await atomicWriteFile(outPath, await doc.save());
-  return { output_path: outPath };
+  return { output_path: outPath, ...(warnings.length ? { warnings } : {}) };
 }
