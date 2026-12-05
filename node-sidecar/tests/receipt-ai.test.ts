@@ -70,7 +70,8 @@ describe('receipt_template_learn ai', () => {
     writeFileSync(p, Buffer.from(await markdownToHwpx('| 순번 | 지급일 | 지급 상대방 | 산출내역 | 지급액 |\n| --- | --- | --- | --- | --- |\n|  |  |  |  |  |\n')));
     reply = () => JSON.stringify({ fields: ['seq', 'date', 'vendor', 'purpose', 'amount'] });
     const info = await templateLearn({ path: p, ai: true }, signal());
-    expect(info.columns.map((c) => `${c.field}:${c.by}`)).toEqual(['seq:rule', 'date:ai', 'vendor:ai', 'purpose:rule', 'amount:ai']);
+    // 지급일·지급액은 지급조서 칸 이름이라 이름으로 맞춘다
+    expect(info.columns.map((c) => `${c.field}:${c.by}`)).toEqual(['seq:rule', 'date:rule', 'vendor:ai', 'purpose:rule', 'amount:rule']);
     expect(lastUser(fake.chats().at(-1)!)).toContain('지급 상대방');
   });
 });

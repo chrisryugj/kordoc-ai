@@ -1,17 +1,20 @@
 /**
  * 영수증 → 지출조서: 읽은 값 표(칸마다 고칠 수 있고, 확실하지 않은 칸은 노란색) → 지출조서 미리보기 → 표 복사·HWPX 저장.
+ * 서식 고르기: 공문에 붙일 지급조서·지출조서 서식(HWP·HWPX)을 고르면 그 서식의 표와 표 밖 칸(지급총액·작성일·부서 등)을 채운다(마지막 고른 서식을 기억).
  * 문서 카드(우클릭 "영수증으로 지출조서 만들기")와 여러 파일 한꺼번에(서무 도구) 결과가 같이 쓴다.
  * 미리보기·복사 글은 엔진(receipt_report save:false)이 만든 것 그대로라 저장 파일과 칸이 같다.
  */
 
 import "./receipt.css";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ClipboardCheck, Copy, FileDown, Sparkles, Trash2 } from "lucide-react";
+import { ClipboardCheck, Copy, FileDown, FileInput, Sparkles, Trash2, X } from "lucide-react";
 import type { ReceiptRead, ReceiptRow } from "../../lib/contract";
 import { useApp } from "../../state/app";
 import { rpc, errorText } from "../../lib/rpc";
 import { copyTable } from "../../lib/clipboard";
 import { baseName } from "../../lib/format";
+import { FILTERS, pickFiles } from "../../lib/native";
+import { readPref, writePref } from "../../lib/recent";
 import { Button } from "../ui/Button";
 import { askQuit, useAsk } from "../ui/useAsk";
 import { onQuitGuard } from "../../lib/quit";
@@ -23,6 +26,8 @@ const EDIT = ["date", "vendor", "brn", "purpose", "amount", "payment", "note"] a
 type EditKey = (typeof EDIT)[number];
 const HEAD: Record<EditKey, string> = { date: "지출일자", vendor: "거래처", brn: "사업자등록번호", purpose: "적요(품목)", amount: "금액", payment: "결제", note: "비고" };
 const LOW = 0.8;
+/** 마지막으로 고른 서식 (지급조서 등) */
+const FORM_KEY = "kordoc-receipt-form";
 
 interface Line {
   key: string;
@@ -82,7 +87,10 @@ export function ReceiptEditor({ receipts, aiUsed = false, warnings = [], autoCop
   const [removed, setRemoved] = useState<{ line: Line; at: number } | null>(null);
   const failed = receipts.filter((r) => !r.ok);
   /** rows: 이 미리보기를 만든 줄들 (고친 뒤 아직 다시 안 만들었으면 지금 rows 와 다르다) */
-  const [preview, setPreview] = useState<{ tsv: string; html: string; total: number; template?: string; warnings: string[]; rows: ReceiptRow[] } | null>(null);
+  const [preview, setPreview] = useState<{ tsv: string; html: string; total: number; template?: string; warnings: string[]; rows: ReceiptRow[]; form: string } | null>(null);
+  /** 이번에 채울 서식 (비면 등록한 기관 서식이나 기본 서식) */
+  const [form, setForm] = useState(() => readPref<string>(FORM_KEY, ""));
+  const formArg = useMemo(() => (form ? { form_path: form } : {}), [form]);
   const [copied, setCopied] = useState<"" | "auto" | "manual" | "failed">("");
   const [saved, setSaved] = useState("");
   const [saving, setSaving] = useState(false);
@@ -107,16 +115,16 @@ export function ReceiptEditor({ receipts, aiUsed = false, warnings = [], autoCop
     if (!rows.length) { setPreview(null); return; }
     let stop = false;
     const t = setTimeout(() => {
-      rpc("receipt_report", { rows, save: false }).then((r) => { if (!stop) setPreview({ ...r, rows }); }, (e) => { if (!stop) toast(errorText(e), "error"); });
+      rpc("receipt_report", { rows, save: false, ...formArg }).then((r) => { if (!stop) setPreview({ ...r, rows, form }); }, (e) => { if (!stop) toast(errorText(e), "error"); });
     }, 300);
     return () => { stop = true; clearTimeout(t); };
-  }, [rows, toast]);
+  }, [rows, toast, form, formArg]);
 
   const copy = useCallback(async (how: "auto" | "manual") => {
     if (!preview) return;
     try {
       // 고친 직후라 미리보기가 아직 옛 값이면 지금 값으로 다시 만들어 넣는다
-      const p = preview.rows === rows ? preview : await rpc("receipt_report", { rows, save: false });
+      const p = preview.rows === rows && preview.form === form ? preview : await rpc("receipt_report", { rows, save: false, ...formArg });
       await copyTable(p.tsv, p.html);
       setCopied(how);
       if (how === "manual") toast("표를 복사했습니다. 한글·엑셀에 붙여 넣으세요", "success");
@@ -124,7 +132,7 @@ export function ReceiptEditor({ receipts, aiUsed = false, warnings = [], autoCop
       setCopied("failed");
       if (how === "manual") toast("클립보드에 넣지 못했습니다. 창을 한 번 누른 뒤 다시 복사하세요", "error");
     }
-  }, [preview, rows, toast]);
+  }, [preview, rows, toast, form, formArg]);
 
   useEffect(() => {
     if (!autoCopy || !preview || autoTried.current) return;
@@ -144,7 +152,7 @@ export function ReceiptEditor({ receipts, aiUsed = false, warnings = [], autoCop
   const save = async () => {
     setSaving(true);
     try {
-      const r = await rpc("receipt_report", { rows, ...(outputDir ? { output_dir: outputDir } : {}) });
+      const r = await rpc("receipt_report", { rows, ...formArg, ...(outputDir ? { output_dir: outputDir } : {}) });
       if (r.output_path) {
         setSaved(r.output_path);
         // 저장하는 사이 고친 칸이 있으면 rows 가 달라져 여전히 저장 전으로 남는다
@@ -158,6 +166,17 @@ export function ReceiptEditor({ receipts, aiUsed = false, warnings = [], autoCop
     } finally {
       setSaving(false);
     }
+  };
+
+  /** 서식 고르기·빼기: 저장한 파일·클립보드 표는 옛 서식 것이다 */
+  const chooseForm = async (clear = false) => {
+    const path = clear ? "" : (await pickFiles({ multiple: false, filters: FILTERS.hangul }))[0];
+    if (path === undefined) return;
+    setForm(path);
+    writePref(FORM_KEY, path);
+    setSaved("");
+    setLater([]);
+    staleCopy();
   };
 
   // 외부 AI 는 누를 때만 (영수증 글을 개인정보를 가린 뒤 보낸다)
@@ -263,20 +282,27 @@ export function ReceiptEditor({ receipts, aiUsed = false, warnings = [], autoCop
           )}
 
           <section className="kd-receipt-preview-wrap" aria-label="지출조서 미리보기">
-            <h3 className="kd-label">지출조서 미리보기 · {preview?.template ? `기관 서식(${preview.template})` : "기본 서식"}</h3>
+            <div className="kd-receipt-form-row">
+              <h3 className="kd-label">미리보기 · {form && preview?.template ? `고른 서식(${preview.template})` : preview?.template ? `기관 서식(${preview.template})` : "기본 지출조서"}</h3>
+              <Button variant="ghost" size="sm" onClick={() => void chooseForm()}
+                data-tip="공문에 붙일 지급조서·지출조서 서식(한글 파일)을 고르면 영수증마다 한 줄씩 넣고 지급총액·건수·기간·작성일·부서 칸도 채웁니다. 서식 원본은 그대로입니다">
+                <FileInput size={14} /> {form ? "서식 바꾸기" : "서식 고르기"}
+              </Button>
+              {form && <Button variant="ghost" size="sm" onClick={() => void chooseForm(true)} aria-label="고른 서식 빼기" data-tip="고른 서식을 빼고 기본 지출조서(또는 설정에 등록한 기관 서식)로 만듭니다"><X size={14} /> 서식 빼기</Button>}
+            </div>
             {/* 엔진이 칸 글을 모두 이스케이프한 표 */}
             {preview && <div className="kd-receipt-preview" dangerouslySetInnerHTML={{ __html: preview.html }} />}
           </section>
 
           {copied === "auto" && <Note tone="ok"><span className="flex items-center gap-1.5"><ClipboardCheck size={15} /> 표를 클립보드에 넣었습니다. 한글·엑셀에서 Ctrl+V로 붙여 넣으세요.</span></Note>}
           {copied === "failed" && <Note tone="info">표를 클립보드에 넣지 못했습니다. 아래 [표 복사]를 누르세요.</Note>}
-          {saved && <SavedFile path={saved} label="지출조서를 저장했습니다" />}
+          {saved && <SavedFile path={saved} label={form ? "서식을 채워 저장했습니다" : "지출조서를 저장했습니다"} />}
 
           <div className="kd-receipt-actions">
             <Button variant={copied === "failed" ? "primary" : "secondary"} onClick={() => void copy("manual")} disabled={!preview}
               data-tip="한글·워드에는 표로, 엑셀에는 칸마다 붙습니다. 고친 값이 그대로 들어갑니다"><Copy size={14} /> 표 복사</Button>
             <Button onClick={() => void save()} isLoading={saving} disabled={!preview}
-              data-tip={preview?.template ? "등록한 기관 서식 사본에 채워 새 HWPX로 저장하고 엽니다. 서식 원본은 그대로입니다" : "지출조서를 새 HWPX로 저장하고 엽니다. 영수증 원본은 그대로입니다"}>
+              data-tip={form ? "고른 서식 사본에 채워 새 HWPX로 저장하고 엽니다. 서식 원본은 그대로입니다" : preview?.template ? "등록한 기관 서식 사본에 채워 새 HWPX로 저장하고 엽니다. 서식 원본은 그대로입니다" : "지출조서를 새 HWPX로 저장하고 엽니다. 영수증 원본은 그대로입니다"}>
               <FileDown size={14} /> HWPX 저장·열기
             </Button>
             {ai?.configured && ai.is_cloud && !aiDone && (

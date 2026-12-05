@@ -397,8 +397,10 @@ export interface RpcMethods {
    *  ai: AI 가 켜져 있으면 적요(용도) 한 줄·품목 정리만 AI 로 (외부 AI 면 자동 마스킹). ai_used 는 실제로 AI 를 썼는가 */
   receipt_read: [{ paths: string[]; ai?: boolean }, { receipts: ReceiptRead[]; ai_used: boolean; redacted: number; warnings: string[] }];
   /** 지출조서: 줄들 → 클립보드용 TSV·HTML 표 (+ save 면 HWPX). 등록한 기관 서식이 있으면 그 서식에 채우고(template 끄면 기본 서식),
-   *  기본 서식은 합계 줄이 머리줄 바로 아래. save 가 false 면 파일 없이 표만 */
-  receipt_report: [{ rows: ReceiptRow[]; save?: boolean; template?: boolean; output_path?: string; output_dir?: string; title?: string },
+   *  기본 서식은 합계 줄이 머리줄 바로 아래. save 가 false 면 파일 없이 표만.
+   *  form_path: 이번에 고른 서식(공문에 붙일 지급조서 등, HWP·HWPX). 영수증 표가 있으면 영수증마다 한 줄, 표 밖 칸(지급총액·건수·기간·작성일·부서)도 채워
+   *  "<서식 이름>_작성.hwpx" 로. 표가 없으면 표 밖 칸만. template 는 그 서식 이름 */
+  receipt_report: [{ rows: ReceiptRow[]; save?: boolean; template?: boolean; form_path?: string; output_path?: string; output_dir?: string; title?: string },
     { output_path?: string; tsv: string; html: string; total: number; count: number; template?: string; warnings: string[] }];
   /** 기관 지출조서 서식(HWP·HWPX) 학습: 표 머리 칸 → 넣을 값 대응표. save 면 앱 데이터에 사본을 두고 설정(receipt)에 저장.
    *  ai: 이름으로 못 맞춘 칸을 AI 로 제안 */

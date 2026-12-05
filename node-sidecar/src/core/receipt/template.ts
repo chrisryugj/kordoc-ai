@@ -25,11 +25,11 @@ export const FIELDS: ReceiptColumn[] = ['seq', 'date', 'vendor', 'brn', 'purpose
 const SYNONYMS: Array<[ReceiptColumn, string[]]> = [
   ['seq', ['연번', '번호', '순번', '순', 'no']],
   ['brn', ['사업자등록번호', '사업자번호', '등록번호']],
-  ['date', ['지출일자', '지출일', '일자', '날짜', '거래일', '거래일자', '사용일', '사용일자', '집행일', '집행일자', '결제일', '결제일자', '구입일', '구입일자', '연월일', '년월일']],
+  ['date', ['지출일자', '지출일', '일자', '날짜', '거래일', '거래일자', '사용일', '사용일자', '집행일', '집행일자', '결제일', '결제일자', '구입일', '구입일자', '연월일', '년월일', '지급일', '지급일자']],
   ['vendor', ['거래처', '거래처명', '상호', '상호명', '지급처', '업체', '업체명', '가맹점', '가맹점명', '사용처', '판매처', '채주', '구입처']],
   ['supply', ['공급가액', '공급가']],
   ['vat', ['부가세', '부가가치세', '세액']],
-  ['amount', ['금액', '지출액', '지출금액', '합계금액', '결제금액', '사용금액', '집행액', '집행금액', '총액', '청구금액', '구입금액']],
+  ['amount', ['금액', '지출액', '지출금액', '합계금액', '결제금액', '사용금액', '집행액', '집행금액', '총액', '청구금액', '구입금액', '지급액', '지급금액']],
   ['purpose', ['적요', '내역', '품명', '품목', '내용', '사용내역', '지출내역', '용도', '사용목적', '지출내용', '구입내역', '사용용도']],
   ['payment', ['결제방법', '지급방법', '결제수단', '지급수단', '결제구분', '지출방법', '카드현금']],
   ['approval', ['승인번호']],
@@ -79,8 +79,9 @@ async function sections(zip: JSZip): Promise<Array<{ name: string; index: number
 }
 
 /** 머리 칸 이름이 가장 많이 맞는 표·줄 (두 칸 이상). 없으면 칸 이름이 낯선 서식도 쓰게(AI·사용자가 대응표를 고른다)
- *  짧은 이름이 네 칸 넘게 꽉 찬 줄 아래에 줄이 더 있는 첫 표 (결재란 세 칸 표는 빠진다) */
-async function locate(zip: JSZip): Promise<Located | null> {
+ *  짧은 이름이 네 칸 넘게 꽉 찬 줄 아래에 줄이 더 있는 첫 표 (결재란 세 칸 표는 빠진다).
+ *  strict: 칸 이름이 맞는 표만 (그때그때 고른 서식: 칸만 있는 지급조서의 정보 표를 영수증 표로 잡지 않게) */
+async function locate(zip: JSZip, strict = false): Promise<Located | null> {
   let best: (Located & { score: number }) | null = null;
   let loose: Located | null = null;
   for (const s of await sections(zip)) {
@@ -96,8 +97,24 @@ async function locate(zip: JSZip): Promise<Located | null> {
       });
     }
   }
-  return best ?? loose;
+  return best ?? (strict ? null : loose);
 }
+
+/** 그때그때 고른 서식(지급조서 등)의 영수증 표 칸 대응표 (칸 이름으로만, 같은 값은 앞 칸만). 영수증 표가 없으면 null */
+export async function formColumns(bytes: Uint8Array): Promise<Array<{ header: string; field: ReceiptColumn | '' }> | null> {
+  const at = await locate(await JSZip.loadAsync(bytes), true);
+  if (!at) return null;
+  const seen = new Set<string>();
+  return at.heads.map((h) => {
+    let field = fieldOf(h.text);
+    if (field && seen.has(field)) field = '';
+    if (field) seen.add(field);
+    return { header: h.text, field };
+  });
+}
+
+/** 서식: 등록한 사본 경로 또는 그때그때 고른 서식의 바이트(HWPX) */
+const openTemplate = async (src: string | Uint8Array) => JSZip.loadAsync(typeof src === 'string' ? await readFile(src) : src);
 
 /** 머리 칸: 머리가 두 줄이면(금액 칸이 공급가액·부가세·합계금액으로 갈림) 아랫줄 칸으로.
  *  윗줄만 보면 영수증 합계가 "금액" 아래 첫 칸(공급가액)에 들어가고 합계금액 칸은 비었다 */
@@ -368,8 +385,8 @@ function setCell(xml: string, cell: ScanCell | undefined, text: string, edits: S
 
 /** 서식에 값 넣기. values[i][field] = 그 줄의 칸 글, totals[field] = 합계 줄 값 */
 /** 서식 표의 합계 줄 자리 — 미리보기·복사 표를 저장 파일과 같은 차례로 (합계 줄이 없으면 none) */
-export async function templateTotalAt(templatePath: string): Promise<'top' | 'bottom' | 'none'> {
-  const at = await locate(await JSZip.loadAsync(await readFile(templatePath)));
+export async function templateTotalAt(templatePath: string | Uint8Array): Promise<'top' | 'bottom' | 'none'> {
+  const at = await locate(await openTemplate(templatePath));
   if (!at) return 'none';
   // 채울 줄은 저장 때와 같게(빈 줄 + 옛 자료 줄)
   const { rows, total } = fillRows(at, at.heads.map((h) => fieldOf(h.text)));
@@ -377,11 +394,11 @@ export async function templateTotalAt(templatePath: string): Promise<'top' | 'bo
   return rows.length && total > rows[0] ? 'bottom' : 'top';
 }
 
-export async function fillTemplate(templatePath: string, columns: Array<{ field: string }>, values: Array<Record<string, string>>, totals: Record<string, string>): Promise<{ bytes: Uint8Array; warnings: string[] }> {
-  const zip = await JSZip.loadAsync(await readFile(templatePath));
+export async function fillTemplate(templatePath: string | Uint8Array, columns: Array<{ field: string }>, values: Array<Record<string, string>>, totals: Record<string, string>): Promise<{ bytes: Uint8Array; warnings: string[] }> {
+  const zip = await openTemplate(templatePath);
   const warnings: string[] = [];
   let at = await locate(zip);
-  if (!at) throw new Error('서식에서 지출조서 표를 찾지 못했습니다. 설정 › 내 기관 정보의 지출조서 서식을 다시 넣으세요.');
+  if (!at) throw new Error('서식에서 영수증을 넣을 표를 찾지 못했습니다. 표 머리에 일자·거래처(지급처)·금액 같은 칸 이름이 있는 한글 서식인지 확인하세요.');
   // 서식이 바뀌어 칸 수가 달라졌으면 이름으로 다시 맞춘다
   const fields = at.heads.length === columns.length ? columns.map((c) => c.field) : at.heads.map((h) => fieldOf(h.text));
   if (at.heads.length !== columns.length) warnings.push('서식 표의 칸 수가 학습할 때와 달라 칸 이름으로 다시 맞췄습니다.');
@@ -447,6 +464,6 @@ export async function fillTemplate(templatePath: string, columns: Array<{ field:
   const mimetype = await zip.file('mimetype')?.async('uint8array');
   if (mimetype) zip.file('mimetype', mimetype, { compression: 'STORE' });
   const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } });
-  logger.info(`[receipt] 서식 채움 ${values.length}줄 (${basename(templatePath)})`);
+  logger.info(`[receipt] 서식 채움 ${values.length}줄 (${typeof templatePath === 'string' ? basename(templatePath) : '고른 서식'})`);
   return { bytes, warnings };
 }

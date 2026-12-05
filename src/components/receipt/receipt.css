@@ -23,6 +23,8 @@
 td[data-k="amount"] .kd-receipt-input { text-align: right; font-variant-numeric: tabular-nums; }
 
 .kd-receipt-preview-wrap { display: flex; flex-direction: column; gap: 6px; }
+.kd-receipt-form-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.kd-receipt-form-row .kd-label { margin-right: auto; }
 .kd-receipt-preview { overflow-x: auto; padding: 12px; border-radius: var(--radius-md); background: var(--color-bg-secondary); }
 /* 엔진 표의 검은 선·회색 머리는 붙여 넣을 곳(한글·워드) 모양이라 그대로, 글자색만 화면에 맞춘다 */
 .kd-receipt-preview table { background: var(--color-bg-primary); color: var(--color-text-primary); font-size: var(--fs-small) !important; }

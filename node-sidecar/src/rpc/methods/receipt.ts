@@ -21,7 +21,7 @@ export function registerReceipt(router: RpcRouter): void {
   const reg = registrar(router);
   reg('receipt_read', (p, signal) => receiptRead({ paths: reqPaths(p.paths), ai: bool(p.ai) }, signal), { heavy: true });
   reg('receipt_report', (p, signal) => receiptReport({
-    rows: rows(p.rows), save: bool(p.save), template: bool(p.template), output_path: optPath(p.output_path), output_dir: optPath(p.output_dir), title: str(p.title),
+    rows: rows(p.rows), save: bool(p.save), template: bool(p.template), form_path: optPath(p.form_path), output_path: optPath(p.output_path), output_dir: optPath(p.output_dir), title: str(p.title),
   }, signal), { heavy: true });
   reg('receipt_template_learn', (p, signal) => templateLearn({ path: reqPath(p.path), save: bool(p.save), ai: bool(p.ai) }, signal), { heavy: true });
   reg('receipt_template_get', () => templateGet());

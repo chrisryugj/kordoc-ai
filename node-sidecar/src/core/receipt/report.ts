@@ -6,12 +6,16 @@
  */
 
 import { atomicWriteFile } from '../files/io.js';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
+import { basename } from 'node:path';
 import { markdownToHwpx } from 'kordoc';
 import type { ReceiptRow } from '../../types/rpc-contract.js';
 import { getSettings } from '../../infra/config.js';
-import { outputFile } from '../output/index.js';
-import { fillTemplate, templateTotalAt } from './template.js';
+import { outputFile, safeFileName, stemOf } from '../output/index.js';
+import { formatOf } from '../files/format.js';
+import { fillGuarded } from '../fill/index.js';
+import { sampleBytes } from '../style/extract.js';
+import { fillTemplate, formColumns, headerKey, templateTotalAt } from './template.js';
 
 const DEFAULT_COLUMNS: Array<{ header: string; field: string }> = [
   { header: '연번', field: 'seq' }, { header: '지출일자', field: 'date' }, { header: '거래처', field: 'vendor' }, { header: '사업자등록번호', field: 'brn' },
@@ -120,10 +124,68 @@ function stamp(): string {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`;
 }
 
-export async function receiptReport(p: { rows: ReceiptRow[]; save?: boolean; template?: boolean; output_path?: string; output_dir?: string; title?: string }, signal: AbortSignal): Promise<{
+/** 그때그때 고른 서식(공문에 붙일 지급조서·지출조서 등). 미리보기가 고칠 때마다 부르므로 같은 파일이면 다시 읽지 않는다 */
+interface Form { key: string; name: string; bytes: Uint8Array; columns: Array<{ header: string; field: string }> | null; totalAt: ReportTable['totalAt'] }
+let formCache: Form | null = null;
+async function loadForm(path: string, signal: AbortSignal): Promise<Form> {
+  const fmt = formatOf(path);
+  if (fmt !== 'hwp' && fmt !== 'hwpx') throw new Error('서식은 한글 문서(HWP·HWPX)만 됩니다. 공문에 붙일 지급조서·지출조서 한글 파일을 고르세요.');
+  const st = statSync(path);
+  const key = `${path}|${st.size}|${st.mtimeMs}`;
+  if (formCache?.key === key) return formCache;
+  // HWP 는 서식 그대로 HWPX 로 (원본은 건드리지 않는다)
+  const bytes = await sampleBytes(path, signal);
+  const columns = await formColumns(bytes);
+  const totalAt = columns ? await templateTotalAt(bytes).catch(() => 'top' as const) : 'none';
+  formCache = { key, name: basename(path), bytes, columns, totalAt };
+  return formCache;
+}
+
+/** 표 밖 칸(라벨 옆 칸·「라벨: 값」)에 넣을 값. 영수증 표의 머리 칸과 같은 이름은 뺀다(그 머리 아래 첫 줄 칸을 덮는다).
+ *  noTable: 영수증 표가 없는 서식이면 영수증 한 장의 값(지급처·금액 등)도 칸에 */
+function outsideValues(rows: ReceiptRow[], heads: string[], noTable: boolean): Record<string, string> {
+  const { org } = getSettings();
+  const total = comma(rows.reduce((sum, r) => sum + toNumber(r.amount), 0));
+  const dates = rows.map((r) => r.date.trim()).filter(Boolean).sort();
+  const first = dates[0];
+  const last = dates[dates.length - 1];
+  const period = !first ? '' : first === last ? dateText(first) : `${dateText(first)} ~ ${dateText(last)}`;
+  const v: Record<string, string> = {};
+  const put = (names: string[], value: string | undefined) => { if (value?.trim()) for (const n of names) v[n] = value.trim(); };
+  put(['지급총액', '총지급액', '지출총액', '총지출액', '합계금액', '총액', '총금액', '금액합계'], total);
+  put(['건수', '총건수', '매수', '영수증매수', '증빙매수'], String(rows.length));
+  put(['기간', '지급기간', '지출기간', '사용기간', '집행기간'], period);
+  put(['작성일', '작성일자', '작성연월일', '신청일', '신청일자', '청구일', '청구일자'], today());
+  put(['부서', '부서명', '소속', '소속부서'], org.dept);
+  put(['기관명'], org.name);
+  put(['작성자', '담당자'], org.person);
+  if (noTable && rows.length === 1) {
+    const r = rows[0];
+    put(['지급처', '거래처', '상호', '업체명'], r.vendor);
+    put(['지급일', '지급일자', '지출일', '지출일자', '사용일자'], r.date && dateText(r.date));
+    put(['내역', '적요', '용도', '품명'], r.purpose);
+    put(['사업자등록번호'], r.brn);
+    put(['금액', '지급액', '지급금액', '지출금액'], r.amount && comma(toNumber(r.amount)));
+  }
+  const taken = new Set(heads.map(headerKey));
+  return Object.fromEntries(Object.entries(v).filter(([k]) => !taken.has(headerKey(k))));
+}
+
+/** 표 밖 칸 채우기 (양식 채우기와 같은 칸 찾기: 같은 이름 칸이 여러 곳이면 넣지 않는다). 채운 칸 이름 */
+async function fillOutside(bytes: Uint8Array, values: Record<string, string>): Promise<{ bytes: Uint8Array; filled: string[] }> {
+  if (!Object.keys(values).length) return { bytes, filled: [] };
+  const r = await fillGuarded(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, values);
+  return { bytes: new Uint8Array(r.buffer), filled: [...new Set(r.filled.map((x) => x.label.replace(/\s+/g, ' ').trim()).filter(Boolean))] };
+}
+
+export async function receiptReport(p: { rows: ReceiptRow[]; save?: boolean; template?: boolean; form_path?: string; output_path?: string; output_dir?: string; title?: string }, signal: AbortSignal): Promise<{
   output_path?: string; tsv: string; html: string; total: number; count: number; template?: string; warnings: string[];
 }> {
   const warnings: string[] = [];
+  if (p.form_path?.trim()) {
+    if (existsSync(p.form_path)) return formReport(p, await loadForm(p.form_path, signal), warnings, signal);
+    warnings.push(`고른 서식(${basename(p.form_path)})을 찾지 못해 ${getSettings().receipt?.template_path ? '등록한 기관 서식' : '기본 서식'}으로 만들었습니다. 서식을 다시 고르세요.`);
+  }
   const s = getSettings().receipt;
   const useTemplate = p.template !== false && !!s?.template_path;
   if (useTemplate && !existsSync(s.template_path)) warnings.push('등록한 지출조서 서식 사본이 없어 기본 서식으로 만들었습니다. 설정 › 내 기관 정보에서 서식을 다시 넣으세요.');
@@ -142,12 +204,42 @@ export async function receiptReport(p: { rows: ReceiptRow[]; save?: boolean; tem
     const values = p.rows.map((r, i) => Object.fromEntries(tpl.columns.filter((c) => c.field).map((c) => [c.field, cellOf(r, c.field, i)])));
     const totals = Object.fromEntries(table.fields.map((f, k) => [f, table.total[k]]).filter(([f]) => MONEY_FIELDS.has(f)));
     const r = await fillTemplate(tpl.template_path, tpl.columns, values, totals);
-    bytes = r.bytes;
     warnings.push(...r.warnings);
+    // 표 밖 칸(작성일·부서·지급총액 등)도
+    const o = await fillOutside(r.bytes, outsideValues(p.rows, tpl.columns.map((c) => c.header), false));
+    bytes = o.bytes;
+    if (o.filled.length) warnings.push(`표 밖 칸도 채웠습니다: ${o.filled.join('·')}. 맞는지 확인하세요.`);
   } else {
     bytes = await defaultHwpx(table, p.title?.trim() || '지출조서');
   }
   const output_path = outputFile({ output_path: p.output_path, output_dir: p.output_dir, name: `지출조서_${stamp()}.hwpx` });
   await atomicWriteFile(output_path, bytes);
+  return { ...out, output_path };
+}
+
+/** 고른 서식에 채우기: 영수증 표가 있으면 영수증마다 한 줄, 표 밖 칸(지급총액·건수·기간·작성일·부서)도. 표가 없으면 표 밖 칸만 */
+async function formReport(p: Parameters<typeof receiptReport>[0], form: Form, warnings: string[], signal: AbortSignal): Promise<Awaited<ReturnType<typeof receiptReport>>> {
+  const columns = form.columns?.filter((c) => c.field) ?? [];
+  if (form.columns && !columns.length) warnings.push('서식 표에서 영수증 값을 넣을 칸을 찾지 못했습니다. 표 머리에 일자·거래처(지급처)·금액 같은 칸 이름이 있는지 확인하세요.');
+  const table = buildTable(p.rows, columns.length ? columns : DEFAULT_COLUMNS, columns.length ? form.totalAt : 'top', columns.length > 0);
+  const total = p.rows.reduce((sum, r) => sum + toNumber(r.amount), 0);
+  const out = { tsv: toTsv(table), html: toHtml(table), total, count: p.rows.length, template: form.name, warnings };
+  if (p.save === false) return out;
+  signal.throwIfAborted();
+  let bytes = form.bytes;
+  if (columns.length) {
+    const values = p.rows.map((r, i) => Object.fromEntries(columns.map((c) => [c.field, cellOf(r, c.field, i)])));
+    const totals = Object.fromEntries(table.fields.map((f, k) => [f, table.total[k]]).filter(([f]) => MONEY_FIELDS.has(f)));
+    const r = await fillTemplate(form.bytes, form.columns!, values, totals);
+    bytes = r.bytes;
+    warnings.push(...r.warnings);
+  } else if (!form.columns && p.rows.length > 1) {
+    warnings.push(`서식에 영수증을 한 줄씩 넣을 표가 없어 표 밖 칸(합계·건수·기간 등)만 채웠습니다. 영수증 ${p.rows.length}장의 내역은 [표 복사]로 붙여 넣으세요.`);
+  }
+  const o = await fillOutside(bytes, outsideValues(p.rows, form.columns?.map((c) => c.header) ?? [], !form.columns));
+  if (o.filled.length) warnings.push(`표 밖 칸도 채웠습니다: ${o.filled.join('·')}. 맞는지 확인하세요.`);
+  else if (!columns.length) warnings.push('서식에서 채울 칸을 찾지 못했습니다. 칸 이름(지급처·금액·작성일 등) 옆에 빈칸이 있는 서식인지 확인하세요.');
+  const output_path = outputFile({ output_path: p.output_path, output_dir: p.output_dir, name: `${safeFileName(stemOf(form.name))}_작성.hwpx` });
+  await atomicWriteFile(output_path, o.bytes);
   return { ...out, output_path };
 }
