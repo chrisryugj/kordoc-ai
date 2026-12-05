@@ -103,7 +103,7 @@ export interface RpcMethods {
   reveal_file: [{ path: string }, boolean];
   list_files: [{ path: string }, Array<{ name: string; is_dir: boolean; size: number }>];
   /** 파일·폴더 섞인 목록 → 지원 문서만 펼친 목록 (폴더는 하위까지, 최대 2,000개) */
-  /** truncated: 문서가 2,000개를 넘어 앞의 2,000개만 담았다 (나머지가 있다고 알릴 것) */
+  /** truncated: 문서가 2,000개를 넘었거나 폴더가 12단계보다 깊어 일부만 담았다 (나머지가 있다고 알릴 것) */
   scan_paths: [{ paths: string[] }, { files: FileEntry[]; skipped: number; truncated?: boolean }];
   read_batch_manifest: [{ path: string }, { action: string; files: string[]; created_at?: string }];
   detect_mcp_env: [Record<string, never>, McpEnv];

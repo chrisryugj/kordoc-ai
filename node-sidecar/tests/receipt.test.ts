@@ -70,6 +70,10 @@ describe('값 뽑기 규칙', () => {
     expect(fields.payment?.value).toBe('현금');
   });
 
+  it('합계 줄 옆 칸의 괄호 말(부가세 포함)은 합계가 아니다', () => {
+    const r = parseReceipt(L('가온문구', '2026-11-04 13:22', ['합계금액', '12,000원', '(부가세 1,090원 포함)']));
+    expect(r.fields.total?.value).toBe('12000');
+  });
   it('칸 머리 아래 줄의 값 (간이영수증 "공급대가총액")', () => {
     const { fields } = parseReceipt(L(['작성년월일', '공급대가총액'], ['2026년11월3일', 'W36,000'], ['상호', '한결인쇄']));
     expect(fields.date?.value).toBe('2026-11-03');

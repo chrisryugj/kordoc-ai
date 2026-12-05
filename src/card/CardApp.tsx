@@ -20,6 +20,7 @@ import { rpc, errorText, invokeCmd, isTauri } from "../lib/rpc";
 import { canQuit, onQuitGuard } from "../lib/quit";
 import { baseName, formatOf } from "../lib/format";
 import { isQuick } from "../lib/quick-actions";
+import { applyCardZoom } from "../lib/zoom";
 import type { DocInfo, VersionsResult } from "../lib/contract";
 import { useWorkAgent } from "../hooks/useWorkAgent";
 import { AgentComposer, type Suggestion } from "../components/agent/AgentComposer";
@@ -313,6 +314,8 @@ export function CardApp({ raw }: { raw: string }) {
   const { toasts, showToast, dismissToast } = useToast();
   const input = useMemo(() => parseCard(raw), [raw]);
   useCloseGuard();
+  // 설정에서 고른 화면 크기(저시력 150% 등)를 카드에도
+  useEffect(() => { void applyCardZoom().catch(() => undefined); }, []);
   return (
     <AppProvider toast={showToast}>
       {input?.action === "receipt" ? <ReceiptCard paths={input.paths} hold={input.hold} /> : input ? <Card input={input} /> : <p className="kd-text p-6">문서 정보를 읽지 못했습니다. 파일을 다시 우클릭하세요.</p>}

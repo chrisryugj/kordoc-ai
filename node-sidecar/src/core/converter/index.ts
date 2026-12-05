@@ -18,6 +18,7 @@ import { parseCsv } from '../excel/csv.js';
 import { formatOf, TEXT_FORMATS } from '../files/format.js';
 import { zipXmlBytes } from '../files/zip-read.js';
 import { outputDir, outputFile, stemOf, uniquePath } from '../output/index.js';
+import { assertPageSpec, kordocPages } from '../render/index.js';
 import { markdownToPlain } from './plain.js';
 
 export type OcrMode = 'auto' | 'force' | 'off';
@@ -95,6 +96,7 @@ export function parseBytes(buf: Buffer, opts: Omit<ParseOptions, 'onProgress'>, 
 export async function parseDoc(path: string, opts: ParseDocOptions = {}): Promise<ParseSuccess> {
   const { signal } = opts;
   signal?.throwIfAborted();
+  assertPageSpec(opts.pages);
   if (TEXT_FORMATS.has(formatOf(path))) {
     const markdown = await readTextFile(path);
     return { success: true, fileType: 'unknown', markdown, blocks: formatOf(path) === 'csv' ? csvBlocks(markdown) : [] };
@@ -104,7 +106,7 @@ export async function parseDoc(path: string, opts: ParseDocOptions = {}): Promis
   const label = opts.progressLabel;
   const base: Omit<ParseOptions, 'onProgress'> = {
     filePath: path,
-    pages: opts.pages,
+    pages: opts.pages?.trim() ? kordocPages(opts.pages) : undefined,
     password: opts.password,
     ocr: ocrOption(opts.ocr ?? getSettings().convert.ocr),
     images: opts.images,

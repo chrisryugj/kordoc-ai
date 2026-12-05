@@ -15,7 +15,7 @@ import { sendProgress } from '../../infra/progress.js';
 import { errorText } from '../errors.js';
 import { parseDoc, readTextFile } from '../converter/index.js';
 import { parseCsv } from '../excel/csv.js';
-import { tableGrid, tableMerges } from '../excel/index.js';
+import { headerNames, tableGrid, tableMerges } from '../excel/index.js';
 import { formatOf } from '../files/format.js';
 import { dropPartial, outputDir, outputFile, safeFileName, stemOf, uniquePath } from '../output/index.js';
 import { fillGuarded, isHeaderField } from '../fill/index.js';
@@ -119,27 +119,10 @@ async function readRoster(dataPath: string): Promise<{ header: string[]; rows: A
   let hi = grid.findIndex((r) => filled(r) >= 2);
   if (hi < 0) hi = grid.findIndex((r) => filled(r) >= 1);
   if (hi < 0) throw new Error('명부가 비어 있습니다.');
-  const clean = (s: string | undefined) => (s ?? '').replace(/\s*\n\s*/g, ' ').trim();
   // 머리 줄에 합친 칸이 있으면 머리가 두 줄 (성명 | 연락처(전화·이메일)). 둘째 줄을 사람 한 명으로 읽지 않게 머리로 합친다
-  const headMerges = merges.filter((m) => m.r === hi && (m.rs > 1 || m.cs > 1));
-  let depth = 1;
-  let names = grid[hi].map((c) => clean(c));
-  if (headMerges.length) {
-    if (headMerges.some((m) => m.rs > 2) || merges.some((m) => m.r === hi + 1 && m.cs > 1)) {
-      throw new Error('명부 머리 줄이 세 줄 이상으로 합쳐져 있어 어느 열이 무엇인지 정하지 못했습니다. 엑셀에서 머리 칸 합치기를 풀고 첫 줄에 칸 이름을 한 줄로 적은 뒤 명부를 다시 고르세요.');
-    }
-    depth = 2;
-    const cover = (c: number, m: { c: number; cs: number }) => c >= m.c && c < m.c + m.cs;
-    const pairs = grid[hi].map((_, c) => {
-      const m = headMerges.find((x) => cover(c, x));
-      const top = clean(m ? grid[hi][m.c] : grid[hi][c]);
-      // 위아래로 합친 머리 칸은 아랫줄이 없다
-      const under = headMerges.some((x) => x.rs > 1 && cover(c, x)) ? '' : clean(grid[hi + 1]?.[c]);
-      return [top, under] as const;
-    });
-    // 아랫줄 이름(전화·이메일)을 열 이름으로, 같은 아랫줄 이름이 여럿이면 윗줄을 앞에 (1학기 점수·2학기 점수)
-    names = pairs.map(([top, under]) => (!under ? top : top && top !== under && pairs.filter(([, u]) => u === under).length > 1 ? `${top} ${under}` : under));
-  }
+  const head = headerNames(grid, merges, hi);
+  if (!head) throw new Error('명부 머리 줄이 세 줄 이상으로 합쳐져 있어 어느 열이 무엇인지 정하지 못했습니다. 엑셀에서 머리 칸 합치기를 풀고 첫 줄에 칸 이름을 한 줄로 적은 뒤 명부를 다시 고르세요.');
+  const { depth, names } = head;
   // 같은 이름의 열이 둘이면 뒤 것에 번호를 붙인다 (이름으로 값을 모으므로, 그대로 두면 뒤 열이 앞 열 값을 지운다)
   const seen = new Map<string, number>();
   const header = names.map((c, i) => {
@@ -164,7 +147,11 @@ function formatCell(column: string, v: string): string {
   const t = v.trim();
   // 엑셀 날짜·시각 칸은 열 이름과 상관없이 ISO 글(2026-10-01T09:00:00)로 온다 → 2026. 10. 1. 09:00 (자정이면 날짜만)
   const iso = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?Z?$/.exec(t);
+  // 시각만 든 칸(9:00)은 날짜 0 일(1899-12-30·31, 1900-01-01)에 시각이 붙어 온다 → 시각만
+  if (iso && /^(?:1899-12-3[01]|1900-01-01)$/.test(`${iso[1]}-${iso[2]}-${iso[3]}`)) return `${iso[4]}:${iso[5]}`;
   if (iso) return `${+iso[1]}. ${+iso[2]}. ${+iso[3]}.${iso[4] === '00' && iso[5] === '00' ? '' : ` ${iso[4]}:${iso[5]}`}`;
+  // 시각 없는 날짜 칸은 2026-10-01 로 온다: 열 이름이 "교육 일시"처럼 "일"로 끝나지 않아도 날짜로
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return formatFillValue(t, 'date:yyyy. m. d.');
   if (/(일자|날짜|일)$/.test(c) && /^(\d{4}[-./년\s]+\d{1,2}[-./월\s]+\d{1,2}[.일\s]*|\d{8})$/.test(t)) return formatFillValue(t, 'date:yyyy. m. d.');
   if (/(전화|연락처|휴대폰|핸드폰|팩스)/.test(c)) {
     // 일반 서식 숫자 칸은 앞의 0 이 빠진 채 온다 (1012345678 → 010-1234-5678, 21234567 → 02-123-4567).

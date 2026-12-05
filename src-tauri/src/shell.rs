@@ -592,6 +592,8 @@ fn build_card(app: AppHandle, label: String, action: String, paths: Vec<String>,
     let cfg = card_config(&app, &label, &action, &paths, hold);
     match WebviewWindowBuilder::from_config(&app, &cfg).and_then(|b| b.build()) {
         Ok(w) => {
+            // 작은 노트북(FHD 150%·1366x768)에서는 카드가 작업 영역보다 커서 가운데 맞추면 제목 줄이 화면 위로 나가 끌 수도 닫을 수도 없었다
+            crate::fit_to_work_area(&w);
             let _ = w.set_focus();
         }
         Err(e) if attempt < 4 => {

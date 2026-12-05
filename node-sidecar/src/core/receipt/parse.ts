@@ -95,9 +95,12 @@ export function amountsIn(text: string): number[] {
 function lastAmount(line: ReceiptLine, from = 0): number | undefined {
   // 이름표와 값이 한 조각("합계 18,000")이면 이름표·괄호 말("(VAT포함)"·"(1건)")을 뺀 뒤 글
   // OCR 이 천 단위 쉼표 뒤에 빈칸을 넣은 "12, 000" 은 붙인다 (안 붙이면 합계가 12)
+  // 칸이 여럿이어도 괄호 말("(부가세 1,090원 포함)" 칸)은 뺀다: 남기면 그 안의 부가세를 합계로 읽었다. 괄호 밖에 숫자가 없으면 그대로
+  const cells = line.cells.slice(from).join(' ');
+  const bare = cells.replace(/\([^)]*\)/g, ' ');
   const text = (from > 0 && line.cells.length <= from
     ? line.text.replace(/\([^)]*\)/g, ' ').replace(/^[^\d]*/, '')
-    : line.cells.slice(from).join(' ')).replace(/(\d),\s+(\d{3})(?!\d)/g, '$1,$2');
+    : /\d/.test(bare) ? bare : cells).replace(/(\d),\s+(\d{3})(?!\d)/g, '$1,$2');
   const withComma = [...text.matchAll(/(?<![\d,.])\d{1,3}(?:[,.]\d{3})+(?!\d)/g)].map((m) => Number(m[0].replace(/[,.]/g, '')));
   if (withComma.length) return withComma[withComma.length - 1];
   const all = amountsIn(text).filter((n) => n > 0 && n < 1e9);

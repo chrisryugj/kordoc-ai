@@ -22,8 +22,8 @@ import { withVersionXml } from '../merge/hwpx-merge.js';
 import { exportPdf } from '../export/index.js';
 import { imageToPdf, redactPdf } from './pdf.js';
 import { pictureNotes, scanPictures, type PictureScan } from './pictures.js';
-import { clearAuthors, leftInHwpx, sealPreview } from './preview.js';
-import { missedAddressHits, redactMarkdown, redactText } from './rules.js';
+import { clearAuthors, clearHwpAuthors, leftInHwpx, sealPreview } from './preview.js';
+import { missedAddressHits, redactMarkdown, redactMarkdownCells, redactText } from './rules.js';
 
 export const ALL_RULES: readonly RedactRule[] = ['rrn', 'phone', 'email', 'card', 'account', 'passport', 'driver', 'brn', 'crn', 'ip', 'name', 'address'];
 export const RULE_LABELS: Record<RedactRule, string> = {
@@ -81,7 +81,7 @@ export function blindSpots(warnings: readonly string[] = []): { count: number; n
   return { count: objects + (history ? 1 : 0) + (preview ? 1 : 0) + (slack ? 1 : 0) + (unknown ? 1 : 0), notes, pictures };
 }
 
-const norm = (s: string) => s.replace(/[\s\-–.()·,]/g, '').toLowerCase();
+const norm = (s: string) => s.replace(/[\s\-–.()·,|]/g, '').toLowerCase();
 
 /** 남길 것인가 — 같은 글이거나(띄어쓰기·하이픈 무시) 남길 글 안에 들어 있으면 */
 export function keepMatcher(keep?: string[]): (s: string) => boolean {
@@ -250,6 +250,8 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
   }
   // 가린 사본을 마지막으로 다시 훑어 아직 남은 개인정보 모양을 센다 (표 칸에 나눠 적은 번호·메모·문서 정보 등).
   // 엔진·주소 규칙이 이미 남았다고 센 것보다 많으면 그만큼 더한다: 남은 곳이 있는데 "남은 곳이 없습니다"로 나가지 않게
+  // HWP 요약 정보의 지은이·마지막 저장한 사람도 이름만 홀로 적힌 칸이다 (HWPX 는 아래 clearAuthors)
+  if (report.output && !p.dry_run && format === 'hwp' && rules.includes('name')) await clearHwpAuthors(report.output);
   if (report.output && !p.dry_run && format === 'hwpx') {
     if (rules.includes('name')) await clearAuthors(report.output);
     const find = (text: string) => redactText(text, { rules, maskChar }).hits.map((h) => text.slice(h.index, h.index + h.length)).filter((o) => !keep(o));
@@ -341,18 +343,20 @@ export async function redact(p: RedactParams, signal?: AbortSignal): Promise<Red
 
   const r = await parseDoc(p.path, { images: false, signal });
   const keep = keepMatcher(p.keep);
-  const masked = redactMarkdown(r.markdown, { rules, maskChar });
+  // 워드·엑셀 표 칸에 나눠 적은 번호(| 900101 | - | 1234567 |)도 가린다: 이 길은 가린 뒤 다시 훑는 단계가 없어 "남은 곳 0"으로 나갔다
+  const masked = redactMarkdownCells(r.markdown, { rules, maskChar });
   const hits = masked.hits.filter((h) => !keep(r.markdown.slice(h.index, h.index + h.length)));
   // 남길 것은 원문으로 되돌린다 (같은 길이라 자리 그대로)
   let text = masked.text;
   for (const h of masked.hits) if (!hits.includes(h)) text = text.slice(0, h.index) + r.markdown.slice(h.index, h.index + h.length) + text.slice(h.index + h.length);
-  const residual: RedactHit[] = hits.length ? redactMarkdown(text, { rules, maskChar }).hits.filter((h) => !keep(text.slice(h.index, h.index + h.length))) : [];
+  const residual: RedactHit[] = hits.length ? redactMarkdownCells(text, { rules, maskChar }).hits.filter((h) => !keep(text.slice(h.index, h.index + h.length))) : [];
   let outPath: string | undefined;
   if (!p.dry_run && hits.length) {
     outPath = outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: p.path, name: `${stem}_${p.suffix || '가림'}.md` });
     await writeFile(outPath, text, 'utf-8');
   }
-  return { ...(outPath ? { output_path: outPath } : {}), hits: summarize(hits), total: hits.length, residual: residual.length, preserved: false, unchecked_rules: unchecked(rules) };
+  // 사본 이름의 사람 이름도 가린다 (한글·PDF 와 같게)
+  return maskOutputNames(p, { ...(outPath ? { output_path: outPath } : {}), hits: summarize(hits), total: hits.length, residual: residual.length, preserved: false, unchecked_rules: unchecked(rules) }, rules, maskChar, signal);
 }
 
 /** 가린 사본 이름에 남은, 문서에서 가린 글(이름 등)을 가린다. 파일 이름만으로는 이름 규칙이 못 잡는다("홍길동_민원처리" 는 앞에

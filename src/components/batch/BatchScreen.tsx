@@ -99,7 +99,7 @@ export function BatchScreen({ active }: { active: boolean }) {
       }
       setSkipped(r.skipped);
       // 문서가 아주 많은 폴더는 앞의 2,000개만 담긴다: 말없이 빼면 수합·찾기가 일부만으로 끝난 줄 모른다
-      if (r.truncated) toast("문서가 2,000개를 넘어 앞의 2,000개만 올렸습니다. 나머지는 폴더를 나눠 다시 넣으세요.", "error");
+      if (r.truncated) toast("문서가 2,000개를 넘거나 폴더가 12단계보다 깊어 일부만 올렸습니다. 나머지는 폴더를 나눠 다시 넣으세요.", "error");
       const base = replace ? [] : filesRef.current;
       const have = new Set(base.map((f) => f.path));
       const fresh = r.files.filter((f) => !have.has(f.path));

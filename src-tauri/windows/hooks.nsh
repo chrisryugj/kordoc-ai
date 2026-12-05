@@ -14,12 +14,14 @@
 ; node.exe from this folder ("<INSTDIR>\node\node.exe ... --mcp"). Tauri only checks kordoc-ai.exe, so an upgrade
 ; or uninstall met a locked node.exe ("Error opening file for writing", or old and new files mixed).
 ; Stop only node.exe processes whose path is under $INSTDIR (other Node programs are left alone). The folder goes to
-; PowerShell through an environment variable, not inside the command, so any folder name is safe. Script (UTF-16LE, base64):
-;   $d=$env:KD_DIR;if(!$d){exit};$d=$d.TrimEnd('\')+'\';Get-CimInstance Win32_Process -Filter "Name='node.exe'"|?{"$($_.ExecutablePath)".StartsWith($d,5)}|%{Stop-Process -Id $_.ProcessId -Force}
+; PowerShell through an environment variable, not inside the command, so any folder name is safe. The engines are found with
+; Get-Process, not WMI (a broken WMI service, not rare on managed PCs, hung Get-CimInstance and the whole installer with it),
+; and nsExec gives up after 15 seconds. Same script as the MSI fragment. Script (UTF-16LE, base64):
+;   $d=$env:KD_DIR;if(!$d){exit};$d=$d.TrimEnd('\')+'\';Get-Process node -EA 0|?{$_.Path -and $_.Path.StartsWith($d,5)}|Stop-Process -Force -EA 0
 !macro KORDOC_STOP_ENGINES
   Push $0 ; keep the installer's $0 (nsExec leaves its exit code on the stack)
   System::Call 'Kernel32::SetEnvironmentVariable(t "KD_DIR", t "$INSTDIR")i'
-  nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -EncodedCommand JABkAD0AJABlAG4AdgA6AEsARABfAEQASQBSADsAaQBmACgAIQAkAGQAKQB7AGUAeABpAHQAfQA7ACQAZAA9ACQAZAAuAFQAcgBpAG0ARQBuAGQAKAAnAFwAJwApACsAJwBcACcAOwBHAGUAdAAtAEMAaQBtAEkAbgBzAHQAYQBuAGMAZQAgAFcAaQBuADMAMgBfAFAAcgBvAGMAZQBzAHMAIAAtAEYAaQBsAHQAZQByACAAIgBOAGEAbQBlAD0AJwBuAG8AZABlAC4AZQB4AGUAJwAiAHwAPwB7ACIAJAAoACQAXwAuAEUAeABlAGMAdQB0AGEAYgBsAGUAUABhAHQAaAApACIALgBTAHQAYQByAHQAcwBXAGkAdABoACgAJABkACwANQApAH0AfAAlAHsAUwB0AG8AcAAtAFAAcgBvAGMAZQBzAHMAIAAtAEkAZAAgACQAXwAuAFAAcgBvAGMAZQBzAHMASQBkACAALQBGAG8AcgBjAGUAfQA='
+  nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -EncodedCommand JABkAD0AJABlAG4AdgA6AEsARABfAEQASQBSADsAaQBmACgAIQAkAGQAKQB7AGUAeABpAHQAfQA7ACQAZAA9ACQAZAAuAFQAcgBpAG0ARQBuAGQAKAAnAFwAJwApACsAJwBcACcAOwBHAGUAdAAtAFAAcgBvAGMAZQBzAHMAIABuAG8AZABlACAALQBFAEEAIAAwAHwAPwB7ACQAXwAuAFAAYQB0AGgAIAAtAGEAbgBkACAAJABfAC4AUABhAHQAaAAuAFMAdABhAHIAdABzAFcAaQB0AGgAKAAkAGQALAA1ACkAfQB8AFMAdABvAHAALQBQAHIAbwBjAGUAcwBzACAALQBGAG8AcgBjAGUAIAAtAEUAQQAgADAA'
   Pop $0
   Pop $0
 !macroend

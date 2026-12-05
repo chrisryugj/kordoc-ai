@@ -183,6 +183,12 @@ describe('부서 이름 맞추기', () => {
     // 배수 단위와 단위 없는 값이 섞이면 같은 단위로 볼 수 없다 ("3만원" + "30,000" 은 30,003 이 아니다). 명·건은 섞여도 더한다
     expect([...columnTotals(cols, [row('3만원', '3명'), row('30,000', '2')])]).toEqual([['b', 5]]);
   });
+  it('합계: 비율·단가·평균 열은 더하지 않는다 (집행률 85.5 + 90 은 175.5 가 아니다)', () => {
+    const labels = ['집행률(%)', '단가(원)', '평균 점수', '달성(%)', '예산 비중', '집행액'];
+    const cols = labels.map((label, i) => ({ key: String(i), label, required: true }));
+    const row = (vals: string[]) => ({ file: vals[0], dept: '', cells: new Map(vals.map((v, i) => [String(i), v])) });
+    expect([...columnTotals(cols, [row(['85.5', '12,000', '80', '90', '40', '1,000']), row(['90', '15,000', '80', '95', '60', '2,000'])])]).toEqual([['5', 3000]]);
+  });
 });
 
 describe('collect_roster', () => {
@@ -310,6 +316,49 @@ describe('collect_gather', () => {
     copyFileSync(files[0], person);
     const each = await call('collect_gather', { paths: [...files.slice(0, 5), person], roster: DEPTS, output_dir: join(env.work, 'c') });
     expect(totals(each)).not.toEqual(totals(once));
+  }, 60_000);
+
+  it('같은 부서가 고쳐 다시 낸 엑셀·CSV 도 나중 판만 합계에 넣는다 (여러 부서를 모은 표는 그대로)', async () => {
+    const d = join(env.work, '엑셀 판');
+    mkdirSync(d, { recursive: true });
+    const a = join(d, '교육수요_총무과.csv');
+    const b = join(d, '교육수요_총무과_수정.csv');
+    const c = join(d, '교육수요_기획예산과.csv');
+    writeFileSync(a, '부서,희망인원\n총무과,3\n');
+    writeFileSync(b, '부서,희망인원\n총무과,5\n');
+    writeFileSync(c, '부서,희망인원\n기획예산과,2\n');
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(b, later, later);
+    const r = await call('collect_gather', { paths: [a, b, c], roster: ['총무과', '기획예산과'], output_dir: join(d, 'out') });
+    expect(r.columns.find((x: { label: string }) => x.label === '희망인원')?.total).toBe(7);
+    // 여러 부서를 한 파일에 모은 표 둘은 판이 아니다: 모두 센다
+    const m1 = join(d, '교육수요_모음.csv');
+    const m2 = join(d, '교육수요_모음_수정.csv');
+    writeFileSync(m1, '부서,희망인원\n총무과,1\n기획예산과,1\n');
+    writeFileSync(m2, '부서,희망인원\n총무과,2\n기획예산과,2\n');
+    const all = await call('collect_gather', { paths: [m1, m2], roster: ['총무과', '기획예산과'], output_dir: join(d, 'out2') });
+    expect(all.columns.find((x: { label: string }) => x.label === '희망인원')?.total).toBe(6);
+  }, 60_000);
+
+  it('머리가 두 줄인 엑셀(희망인원 > 남·여)은 아랫줄을 열 이름으로 읽는다', async () => {
+    const d = join(env.work, '두 줄 머리');
+    mkdirSync(d, { recursive: true });
+    const paths: string[] = [];
+    for (const [dept, m, w] of [['총무과', '3', '2'], ['세무과', '1', '4']]) {
+      const p = join(d, `교육수요_${dept}.xlsx`);
+      writeFileSync(p, await buildXlsx([{ name: '제출', rows: [['부서', '희망인원', ''], ['', '남', '여'], [dept, m, w]], merges: [{ r: 0, c: 0, rs: 2, cs: 1 }, { r: 0, c: 1, rs: 1, cs: 2 }] }]));
+      paths.push(p);
+    }
+    const r = await call('collect_gather', { paths, roster: ['총무과', '세무과'], output_dir: join(d, 'out') });
+    expect(r.rows).toBe(2);
+    expect(r.columns.filter((c: { total?: number }) => c.total !== undefined).map((c: { label: string; total: number }) => [c.label, c.total])).toEqual([['남', 4], ['여', 6]]);
+    // 가로로 합친 머리 칸 하나만 있는 한 줄 머리는 한 줄로 읽는다 (첫 자료 줄을 열 이름으로 삼지 않는다). 자료 줄도 같은 자리를 합쳐도
+    const one = join(d, '교육수요_기획예산과.xlsx');
+    writeFileSync(one, await buildXlsx([{ name: '제출', rows: [['부서', '추진 내용', '', '인원'], ['기획예산과', '교육', '연수', '3'], ['기획예산과', '워크숍', '', '2']], merges: [{ r: 0, c: 1, rs: 1, cs: 2 }, { r: 2, c: 1, rs: 1, cs: 2 }] }]));
+    const flat = await call('collect_gather', { paths: [one], roster: ['기획예산과'], output_dir: join(d, 'out2') });
+    expect(flat.failed).toEqual([]);
+    expect(flat.rows).toBe(2);
+    expect(flat.columns.find((c: { label: string }) => c.label === '인원')?.total).toBe(5);
   }, 60_000);
 
   it('하위 폴더의 같은 이름 파일을 경로로 가른다', async () => {

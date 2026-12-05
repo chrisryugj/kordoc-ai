@@ -13,6 +13,9 @@ const KEY = "kordoc-zoom";
 const MIN_APP_WIDTH = 960;
 /** 창 최소 높이(tauri.conf.json minHeight). 키워서 이보다 낮아지면 아래 단추·입력창이 잘린다 */
 const MIN_APP_HEIGHT = 560;
+/** 이 창이 키운 뒤에도 지켜야 할 가장 작은 크기 (본창 960×560, 문서 카드 창은 tauri minWidth·minHeight 420×520) */
+let minWidth = MIN_APP_WIDTH;
+let minHeight = MIN_APP_HEIGHT;
 /** 지금 웹뷰에 걸린 배율 — 창 폭을 배율 1 기준으로 되돌려 재는 데 쓴다 (브라우저 미리보기는 늘 1) */
 let applied = 1;
 /** 지금 웹뷰에 걸린 배율 (맥 끌어 놓기 자리 환산에 쓴다) */
@@ -26,7 +29,7 @@ export function savedZoom(): number {
 
 /** 이 배율로 키워도 앱이 창 안에 다 들어가는가 (100% 이하는 늘 된다) */
 export function zoomFits(z: number): boolean {
-  return z <= 1 || ((window.innerWidth * applied) / z >= MIN_APP_WIDTH && (window.innerHeight * applied) / z >= MIN_APP_HEIGHT);
+  return z <= 1 || ((window.innerWidth * applied) / z >= minWidth && (window.innerHeight * applied) / z >= minHeight);
 }
 
 /** 지금 창 폭에서 고를 수 있는 가장 큰 단계 */
@@ -78,6 +81,15 @@ export async function applyZoom(z: number): Promise<void> {
   if (!isTauri) return;
   watchResize();
   await setWebviewZoom(currentZoom(z));
+}
+
+/** 문서 카드 창: 본창에서 고른 화면 크기를 카드에도 건다 (카드 창 웹뷰는 배율을 따로 들어 100%로 떴다). 카드 폭에 맞는 단계까지 */
+export async function applyCardZoom(): Promise<void> {
+  minWidth = 420;
+  minHeight = 520;
+  if (!isTauri || savedZoom() === 1) return;
+  watchResize();
+  await setWebviewZoom(currentZoom());
 }
 
 export const zoomLabel = (z: number) => `${Math.round(z * 100)}%`;

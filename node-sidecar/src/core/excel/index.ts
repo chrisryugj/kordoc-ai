@@ -9,17 +9,12 @@ import { parseBytes } from '../converter/index.js';
 import type { TablesResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
 import { outputFile, stemOf } from '../output/index.js';
-import { assertPageSpec, parsePageSpec } from '../render/index.js';
+import { assertPageSpec, kordocPages, parsePageSpec } from '../render/index.js';
 import { toCsv } from './csv.js';
 import { buildXlsx, type Sheet } from './xlsx.js';
 
 type Kind = TablesResult['tables'][number]['kind'];
 
-/** 앱 쪽 표기("3~5", "7-" 끝까지, 전각 쉼표·、)를 kordoc 이 읽는 꼴("3-5", "7-99999", ",")로. kordoc 은 끝 쪽을 실제 쪽 수로 줄인다 */
-export function kordocPages(spec: string): string {
-  return spec.replace(/[，、]/g, ',').replace(/~/g, '-').split(',').map((s) => s.trim()).filter(Boolean)
-    .map((s) => (/^\d+\s*-$/.test(s) ? `${s.replace(/\s*-$/, '')}-99999` : s.replace(/\s+/g, ''))).join(',');
-}
 const KIND: Record<string, Kind> = { 'semantic-table': 'data', 'non-tabular-layout': 'layout', uncertain: 'uncertain' };
 const KIND_LABEL: Record<Kind, string> = { data: '자료표', layout: '배치용 표', uncertain: '판단 보류' };
 
@@ -35,6 +30,27 @@ export function plainLinks(text: string): string {
 /** 표 → 칸 글 격자 (병합으로 덮인 칸은 빈 글, 링크는 글로) */
 export function tableGrid(t: IRTable): string[][] {
   return Array.from({ length: t.rows }, (_, r) => Array.from({ length: t.cols }, (_, c) => plainLinks(t.cells[r]?.[c]?.text ?? '')));
+}
+
+/** hi 번째 줄부터의 머리: 머리 줄에 합친 칸이 있으면 두 줄 (성명 | 연락처 > 전화·이메일, 부서 | 희망인원 > 남·여).
+ *  아랫줄 이름을 열 이름으로, 같은 아랫줄 이름이 여럿이면 윗줄을 앞에 (1학기 점수·2학기 점수). 세 줄 이상이면 null */
+export function headerNames(grid: string[][], merges: NonNullable<Sheet['merges']>, hi: number): { names: string[]; depth: 1 | 2 } | null {
+  const clean = (s: string | undefined) => (s ?? '').replace(/\s*\n\s*/g, ' ').trim();
+  const headMerges = merges.filter((m) => m.r === hi && (m.rs > 1 || m.cs > 1));
+  const cover = (c: number, m: { c: number; cs: number }) => c >= m.c && c < m.c + m.cs;
+  // 두 줄 머리면 가로로 합친 칸 밖의 열은 위아래로 합쳤거나 아랫줄이 비었다. 아랫줄에 값이 있으면 그 줄은 자료다
+  // (가로로 합친 칸 하나만 있는 한 줄 머리를 두 줄로 보면 첫 자료 줄이 열 이름이 됐다)
+  const twoRow = headMerges.length > 0 && grid[hi].every((_, c) => headMerges.some((x) => (x.cs > 1 || x.rs > 1) && cover(c, x)) || !clean(grid[hi + 1]?.[c]));
+  if (!twoRow) return { names: grid[hi].map((c) => clean(c)), depth: 1 };
+  if (headMerges.some((m) => m.rs > 2) || merges.some((m) => m.r === hi + 1 && m.cs > 1)) return null;
+  const pairs = grid[hi].map((_, c) => {
+    const m = headMerges.find((x) => cover(c, x));
+    const top = clean(m ? grid[hi][m.c] : grid[hi][c]);
+    // 위아래로 합친 머리 칸은 아랫줄이 없다
+    const under = headMerges.some((x) => x.rs > 1 && cover(c, x)) ? '' : clean(grid[hi + 1]?.[c]);
+    return [top, under] as const;
+  });
+  return { names: pairs.map(([top, under]) => (!under ? top : top && top !== under && pairs.filter(([, u]) => u === under).length > 1 ? `${top} ${under}` : under)), depth: 2 };
 }
 
 export function tableMerges(t: IRTable): Sheet['merges'] {

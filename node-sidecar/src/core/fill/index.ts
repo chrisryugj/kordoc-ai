@@ -15,6 +15,7 @@ import {
   type FormFieldSchema, type BlockEdit, type DiffResult,
 } from 'kordoc';
 import { outputFile, sameFile, stemOf } from '../output/index.js';
+import { kordocPages } from '../render/index.js';
 import { atomicWriteFile } from '../files/io.js';
 import { withVersionXml } from '../merge/hwpx-merge.js';
 import { sendProgress } from '../../infra/progress.js';
@@ -81,7 +82,7 @@ export async function formSchema(params: FormSchemaParams, signal?: AbortSignal)
   signal?.throwIfAborted();
 
   // 양식 칸은 원본 표 구조로 읽는다 (다른 양식 경로의 keepLayout 과 같다). 보이지 않는 틀 표를 풀면 "성명·작성일자" 칸을 못 찾았다(kordoc 4.25.35)
-  const result = await parse(toArrayBuffer(buffer), { pages, layoutTables: 'keep' });
+  const result = await parse(toArrayBuffer(buffer), { pages: pages?.trim() ? kordocPages(pages) : undefined, layoutTables: 'keep' });
   if (!result.success) {
     return { success: false, fields: [], confidence: 0, fillable: false, error: result.error };
   }

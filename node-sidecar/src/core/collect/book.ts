@@ -30,7 +30,8 @@ const NUMERIC = new RegExp(`^([-+]?(?:\\d{1,3}(?:,\\d{3})+|0|[1-9]\\d*)(?:\\.\\d
 // "행사일"·"마감일"처럼 "일"로 끝나는 이름은 날짜다("11.10" 을 더하면 뜻 없는 합계가 나온다). 세는 날 수(소요일·근무일)는 더한다
 // 이름이 그 말로 "끝날" 때만 뺀다. 어디든 들어 있으면 빼던 때는 금액·수량 열이 이름 때문에 합계에서 빠졌다
 // ("1분기 집행액"·"전년도 집행액"·"전화 상담 건수"·"연령별 인원"·"1학년 학생수"). 끝의 괄호 설명("(명)"·"(내선)")은 떼고 본다
-const NOT_SUMMED = /(?:번호|전화|연락처|내선|휴대폰|우편|연도|년도|일자|날짜|기간|시기|일시|생년|주민|코드|순번|연번|차수|회차|순위|등급|학년|학번|사번|나이|연령)$|^분기$|^no\.?$|^월$|(?<!소요|근무|작업|출장|사용|휴가|연가)일$/i;
+// 비율·단가·평균은 더하면 뜻이 없다(집행률 85.5 + 90 = 175.5): 률·율·비중·단가로 끝나거나, 이름에 평균·%가 든 열
+const NOT_SUMMED = /(?:번호|전화|연락처|내선|휴대폰|우편|연도|년도|일자|날짜|기간|시기|일시|생년|주민|코드|순번|연번|차수|회차|순위|등급|학년|학번|사번|나이|연령|률|율|비중|단가)$|^분기$|^no\.?$|^월$|(?<!소요|근무|작업|출장|사용|휴가|연가)일$|평균/i;
 const labelCore = (label: string) => label.replace(/\s/g, '').replace(/[(（[][^)）\]]*[)）\]]$/, '');
 
 export function numberOf(v: string): number | null {
@@ -42,7 +43,7 @@ export function numberOf(v: string): number | null {
 export function columnTotals(columns: Column[], rows: GatherRow[]): Map<string, number> {
   const out = new Map<string, number>();
   for (const col of columns) {
-    if (NOT_SUMMED.test(labelCore(col.label))) continue;
+    if (NOT_SUMMED.test(labelCore(col.label)) || /[%％]/.test(col.label)) continue;
     const vals = rows.filter((r) => !r.skip).map((r) => (r.cells.get(col.key) ?? '').trim()).filter(Boolean);
     if (!vals.length) continue;
     const nums = vals.map(numberOf);

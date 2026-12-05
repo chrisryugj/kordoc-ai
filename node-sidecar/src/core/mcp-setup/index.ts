@@ -8,7 +8,7 @@
  */
 
 import { existsSync, readdirSync } from 'node:fs';
-import { chmod, copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,9 +51,11 @@ function clientDefs(): ClientDef[] {
   const appData = process.env.APPDATA ?? join(home, 'AppData', 'Roaming');
   const local = process.env.LOCALAPPDATA ?? join(home, 'AppData', 'Local');
   const userCfg = win ? appData : mac ? join(home, 'Library', 'Application Support') : join(home, '.config');
+  // Codex 는 CODEX_HOME 이 있으면 그 폴더의 config.toml 을 읽는다 (구독 실행도 이 변수를 따른다)
+  const codexHome = process.env.CODEX_HOME?.trim() || join(home, '.codex');
   return [
     { id: 'claude-code', name: 'Claude Code', key: 'mcpServers', configPath: join(home, '.claude.json'), probes: [join(home, '.claude')], probeOnly: true },
-    { id: 'codex', name: 'Codex', key: 'toml', configPath: join(home, '.codex', 'config.toml'), probes: [join(home, '.codex')] },
+    { id: 'codex', name: 'Codex', key: 'toml', configPath: join(codexHome, 'config.toml'), probes: [codexHome] },
     { id: 'claude-desktop', name: 'Claude Desktop', key: 'mcpServers', configPath: win ? claudeDesktopConfig(appData, local) : join(userCfg, 'Claude', 'claude_desktop_config.json'),
       probes: win ? [join(local, 'AnthropicClaude'), join(local, 'Programs', 'claude-desktop'), join(local, 'Claude-Data')] : mac ? ['/Applications/Claude.app'] : [] },
     { id: 'cursor', name: 'Cursor', key: 'mcpServers', configPath: join(home, '.cursor', 'mcp.json'),
@@ -196,7 +198,9 @@ async function backupBefore(path: string): Promise<void> {
 
 /** 설정 파일을 통째로 바꿔 쓴다 (옆에 다 쓴 뒤 바꿔치기). 다른 프로그램(Claude·Codex 등)의 설정이라,
  *  쓰는 도중에 꺼지거나 디스크가 차면 반쯤 쓴 파일이 남아 그 프로그램의 설정이 통째로 날아간다 */
-async function writeWhole(path: string, text: string): Promise<void> {
+async function writeWhole(link: string, text: string): Promise<void> {
+  // 설정 파일이 심볼릭 링크(dotfiles 저장소)면 링크 대상에 쓴다: 링크 자리에 바꿔 넣으면 링크가 일반 파일로 바뀌어 저장소 쪽과 갈라졌다
+  const path = await realpath(link).catch(() => link);
   const tmp = `${path}.kordoc-tmp`;
   // 원래 권한을 그대로 — 다른 MCP 서버의 토큰을 흔히 담은 0600 파일(~/.claude.json 등)이 기본 0644 임시 파일로 바꿔치기돼 다른 계정이 읽게 됐다
   const mode = await stat(path).then((st) => st.mode & 0o777, () => 0o600);
@@ -210,18 +214,43 @@ async function writeWhole(path: string, text: string): Promise<void> {
   }
 }
 
+/** Codex 표 [mcp_servers.kordoc-ai] 의 command·args. 우리가 쓰는 꼴(JSON 과 같은 기본 문자열)만 읽고, 다른 꼴이면 null (판정하지 않음) */
+function tomlCommand(text: string): { command: unknown; args: unknown } | null {
+  let ours = false;
+  const got: Record<string, unknown> = {};
+  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
+    const head = TOML_HEADER.exec(line);
+    if (head) { const t = tomlParts(head[1]); ours = isOurs(t) && t.length === 2; continue; }
+    const m = ours ? /^\s*(command|args)\s*=\s*(.+?)\s*$/.exec(line) : null;
+    if (!m) continue;
+    try { got[m[1]] = JSON.parse(m[2]); } catch { return null; }
+  }
+  return 'command' in got && 'args' in got ? { command: got.command, args: got.args } : null;
+}
+
+/** 등록이 지금 앱(동봉 Node + 엔진 입구)을 가리키는가 */
+function pointsHere(command: unknown, args: unknown): boolean {
+  const same = (a: unknown, b: string) => typeof a === 'string' && (process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b));
+  return same(command, process.execPath) && Array.isArray(args) && same(args[0], engineEntryPath());
+}
+
 /** 등록 상태: 없음 · 지금 앱을 가리킴 · 다른 자리(지운 옛 설치·개발 빌드)를 가리킴 */
 async function registration(c: ClientDef): Promise<'none' | 'ok' | 'stale'> {
   if (!existsSync(c.configPath)) return 'none';
-  if (c.key === 'toml') return stripTomlServer(await readFile(c.configPath, 'utf-8')).found ? 'ok' : 'none';
+  if (c.key === 'toml') {
+    // Codex 도 옛 설치를 가리키면 "다시 연결 필요" (표만 있으면 연결됨으로 보여 설치 자리가 바뀐 뒤 엔진을 못 띄웠다)
+    const text = await readFile(c.configPath, 'utf-8');
+    if (!stripTomlServer(text).found) return 'none';
+    const cmd = tomlCommand(text);
+    return !cmd || pointsHere(cmd.command, cmd.args) ? 'ok' : 'stale';
+  }
   const servers = (await readConfig(c.configPath)).data[c.key] as Record<string, unknown> | undefined;
   const e = servers && typeof servers === 'object' ? servers[SERVER_NAME] as { command?: unknown; args?: unknown } | undefined : undefined;
   if (!e) return 'none';
   const flat = typeof e.command === 'object' && e.command ? e.command as { path?: unknown; args?: unknown } : undefined;
   const command = flat ? flat.path : e.command;
   const args = flat ? flat.args : e.args;
-  const same = (a: unknown, b: string) => typeof a === 'string' && (process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b));
-  return same(command, process.execPath) && Array.isArray(args) && same(args[0], engineEntryPath()) ? 'ok' : 'stale';
+  return pointsHere(command, args) ? 'ok' : 'stale';
 }
 
 export async function detectMcpEnv(): Promise<McpEnv> {

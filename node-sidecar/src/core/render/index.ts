@@ -15,7 +15,14 @@ const DEFAULT_PAGES = 5;
 const MAX_PAGES = 20;
 
 /** 쪽 범위 한 조각: "3" · "3-5" · "3~5" · "3–5" · "7-"(끝까지) */
-const PAGE_PART = /^\s*(\d+)\s*([-~–—〜]\s*(\d*))?\s*$/;
+const PAGE_PART = /^\s*(\d+)\s*([-~–—〜～]\s*(\d*))?\s*$/;
+
+/** 앱 쪽 표기("3~5"·"3–5" 줄표 갈래, "7-" 끝까지, 전각 쉼표·、)를 kordoc 이 읽는 꼴("3-5", "7-99999", ",")로. kordoc 은 끝 쪽을 실제 쪽 수로 줄인다.
+ *  그대로 넘기면 kordoc 이 못 읽는 조각을 버려 첫 쪽 하나만 읽고도 문서 전체처럼 답했다 */
+export function kordocPages(spec: string): string {
+  return spec.replace(/[，、]/g, ',').replace(/[~–—〜～]/g, '-').split(',').map((s) => s.trim()).filter(Boolean)
+    .map((s) => (/^\d+\s*-$/.test(s) ? `${s.replace(/\s*-$/, '')}-99999` : s.replace(/\s+/g, ''))).join(',');
+}
 
 /** 쪽 범위 글에 읽지 못한 조각이 있으면 사람이 고칠 수 있는 오류 (조각을 말없이 버리면 "전체 쪽"으로 돌았다) */
 export function assertPageSpec(spec: string | undefined): void {

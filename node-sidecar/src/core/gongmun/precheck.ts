@@ -8,7 +8,7 @@
 import { readFile } from 'node:fs/promises';
 import { extractClickHereFields } from 'kordoc';
 // 가리기 도구와 같은 규칙으로 본다 (보충 주소 규칙 포함. 점검은 0건인데 가리기에서는 걸리면 안 된다)
-import { redactMarkdown } from '../redact/rules.js';
+import { redactMarkdownCells } from '../redact/rules.js';
 import type { LintFinding, PrecheckResult, RedactRule } from '../../types/rpc-contract.js';
 import { parseDoc } from '../converter/index.js';
 import { formatOf, TEXT_FORMATS } from '../files/format.js';
@@ -88,7 +88,8 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
   // ── 남은 개인정보 (정보공개 기준: 이름·주소까지) ──
   checked.push('개인정보');
   // 법인등록번호는 개인정보가 아니고, IP 는 "1.2.3.4" 절 번호와 겹쳐 뺀다
-  const masked = redactMarkdown(markdown, { rules: ALL_RULES.filter((r) => r !== 'crn' && r !== 'ip') });
+  // 표 칸에 나눠 적은 번호(| 900101 | - | 1234567 |)까지: 가리기는 잡는데 점검이 0건이면 안 된다
+  const masked = redactMarkdownCells(markdown, { rules: ALL_RULES.filter((r) => r !== 'crn' && r !== 'ip') });
   const keep = keepMatcher(p.keep);
   const hits = masked.hits.filter((h) => !keep(markdown.slice(h.index, h.index + h.length)));
   const privacy: Array<LintFinding & { needle: string }> = [];
@@ -107,7 +108,7 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
       rule: `PRIVACY_${h.rule.toUpperCase()}`,
       severity: SEVERE.includes(h.rule) ? 'error' : NUMBERS.includes(h.rule) ? 'warning' : 'info',
       category: '개인정보',
-      message: `${withRo(RULE_LABELS[h.rule])} 보이는 글이 있습니다: ${h.masked}. 밖으로 보내거나 공개할 문서라면 가리세요.`,
+      message: `${withRo(RULE_LABELS[h.rule])} 보이는 글이 있습니다: ${h.masked.replace(/\s*\|\s*/g, '')}. 밖으로 보내거나 공개할 문서라면 가리세요.`,
       line: r + 1,
       context: contextOf(maskedLines[r] ?? '', at, at + h.length),
       needle: contextOf(lines[r] ?? '', at, at + h.length),

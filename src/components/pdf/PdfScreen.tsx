@@ -143,7 +143,7 @@ export function PdfScreen({ active }: { active: boolean }) {
         const r = await rpc("scan_paths", { paths });
         list = r.files.filter((f) => f.format !== "unknown");
         if (r.skipped) toast(`PDF 작업에 넣을 수 없는 파일 ${num(r.skipped)}개는 뺐습니다.`, "info");
-        if (r.truncated) toast("문서가 2,000개를 넘어 앞의 2,000개만 넣습니다. 나머지는 폴더를 나눠 다시 넣으세요.", "error");
+        if (r.truncated) toast("문서가 2,000개를 넘거나 폴더가 12단계보다 깊어 일부만 넣었습니다. 나머지는 폴더를 나눠 다시 넣으세요.", "error");
       } catch (e) {
         toast(`파일 목록을 만들지 못했습니다: ${errorText(e)}`, "error");
         return;

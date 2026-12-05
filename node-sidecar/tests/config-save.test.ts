@@ -106,3 +106,18 @@ describe('설정 파일 앞머리의 BOM', () => {
     expect(readdirSync(dir).filter((f) => f.includes('.broken-'))).toEqual([]);
   });
 });
+
+describe('AI 서버 주소를 바꿀 때 저장된 키', () => {
+  it('키를 새로 넣지 않고(가린 키가 돌아옴) 주소만 바꾸면 옛 키를 지운다. 주소가 같거나 새 키를 넣으면 그대로', async () => {
+    await updateSettings({ ai: { openai: { base_url: 'https://gw.example.go.kr/v1', api_key: 'sk-old-secret' } } });
+    expect(getSettings().ai.openai.api_key).toBe('sk-old-secret');
+    // 주소 끝 빗금만 다르면 같은 주소
+    await updateSettings({ ai: { openai: { base_url: 'https://gw.example.go.kr/v1/', api_key: 'sk-o****' } } });
+    expect(getSettings().ai.openai.api_key).toBe('sk-old-secret');
+    await updateSettings({ ai: { openai: { base_url: 'https://other.example.com/v1', api_key: 'sk-o****' } } });
+    expect(getSettings().ai.openai.base_url).toBe('https://other.example.com/v1');
+    expect(getSettings().ai.openai.api_key).toBe('');
+    await updateSettings({ ai: { openai: { base_url: 'https://third.example.com/v1', api_key: 'sk-new' } } });
+    expect(getSettings().ai.openai.api_key).toBe('sk-new');
+  });
+});

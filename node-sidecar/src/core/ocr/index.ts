@@ -11,6 +11,7 @@ import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import { outputFile, stemOf } from '../output/index.js';
 import { cleanMessage } from '../errors.js';
+import { assertPageSpec, kordocPages } from '../render/index.js';
 
 export interface OcrParams {
   input_path: string;
@@ -55,6 +56,7 @@ function aiOcrProvider(signal: AbortSignal): OcrProvider {
 
 export async function ocr(params: OcrParams, signal: AbortSignal): Promise<OcrResult> {
   const { input_path, pages } = params;
+  assertPageSpec(pages);
   const engine = params.engine ?? 'local';
   logger.info(`[ocr] ${input_path} engine=${engine}`);
 
@@ -62,7 +64,7 @@ export async function ocr(params: OcrParams, signal: AbortSignal): Promise<OcrRe
   signal.throwIfAborted();
 
   const result = await parse(new Uint8Array(buffer).buffer, {
-    pages,
+    pages: pages?.trim() ? kordocPages(pages) : undefined,
     ocr: engine === 'ai' ? aiOcrProvider(signal) : params.force ? 'force' : true,
     onProgress: (current, total) => { signal.throwIfAborted(); sendProgress({ current, total, message: `${current}/${total}쪽 읽는 중` }); },
   });

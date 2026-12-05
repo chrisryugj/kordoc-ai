@@ -41,6 +41,13 @@ describe('편집기 AI 가린 값', () => {
     expect((await step('전화번호는 가려 줘')).calls[0].input).toEqual({ text: `문의 ${masked}` });
     // "가리키는" 처럼 가리기가 아닌 말이나 개인정보와 상관없는 말은 종전대로 되돌린다
     expect((await step('이 표가 가리키는 내용을 정리해 줘')).calls[0].input).toEqual({ text: `문의 ${original}` });
+    // 쪽 번호 숨기기·"가려져 안 보인다"(입음꼴)도 개인정보를 가리라는 말이 아니다: 다듬은 문단의 연락처를 되돌린다
+    expect((await step('쪽 번호 숨겨 줘')).calls[0].input).toEqual({ text: `문의 ${original}` });
+    expect((await step('주소 칸 글자가 가려져 안 보이니 칸을 넓혀 줘')).calls[0].input).toEqual({ text: `문의 ${original}` });
+    // 번호 갈래·시키는 꼴(가려지게·가려진 채로)은 가리라는 말이다
+    for (const ask of ['핸드폰 번호 가려 줘', '사업자등록번호 가려 줘', '주민번호가 가려지게 해 줘', '연락처가 가려진 채로 보내 줘']) {
+      expect((await step(ask)).calls[0].input, ask).toEqual({ text: `문의 ${masked}` });
+    }
   });
 
   it('가리라는 요청 뒤에 루프가 넣은 되묻는 글·이어 시키는 말이 와도 가리는 차례다 (마지막 사용자 글만 보면 원래 번호로 되돌아갔다)', async () => {

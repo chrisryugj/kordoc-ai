@@ -85,10 +85,10 @@ export async function runQuick(action: QuickAction, paths: string[], env: { sign
   const scan = await rpc("scan_paths", { paths });
   // 폴더 문서가 2,000개를 넘으면 목록이 잘린다: 합치기는 하지 않고, 파일마다 하는 일은 한 만큼 하고 꼭 보게 알린다
   // (그대로 두면 "개인정보 모두 가리기"가 앞 2,000개만 가리고 끝 알림을 띄웠다)
-  if (scan.truncated && MERGES.has(action)) throw new Error("문서가 2,000개를 넘어 하나로 합치지 않았습니다. 폴더를 나눠 다시 하세요.");
+  if (scan.truncated && MERGES.has(action)) throw new Error("문서가 2,000개를 넘거나 폴더가 12단계보다 깊어 하나로 합치지 않았습니다. 폴더를 나눠 다시 하세요.");
   const r = await quickWith(scan, action, paths, env);
   if (!scan.truncated) return r;
-  const cut = "문서가 2,000개를 넘어 앞의 2,000개만 했습니다. 나머지는 폴더를 나눠 다시 하세요.";
+  const cut = "문서가 2,000개를 넘거나 폴더가 12단계보다 깊어 일부만 했습니다. 나머지는 폴더를 나눠 다시 하세요.";
   // 확인 알림만 뜨면 결과 글(몇 개 했는지·어디에 저장했는지)이 빠지므로 앞에 붙인다
   return { ...r, review: [r.message, r.review, cut].filter(Boolean).join(" ") };
 }

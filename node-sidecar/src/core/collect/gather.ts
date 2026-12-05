@@ -17,7 +17,7 @@ import { extractTable } from '../ai/extract.js';
 import { parseDoc, readTextFile } from '../converter/index.js';
 import { errorText } from '../errors.js';
 import { parseCsv } from '../excel/csv.js';
-import { tableGrid } from '../excel/index.js';
+import { headerNames, tableGrid, tableMerges } from '../excel/index.js';
 import { buildXlsx } from '../excel/xlsx.js';
 import { readFormDoc } from '../extract/index.js';
 import { writeWithBackup } from '../files/backup.js';
@@ -76,18 +76,23 @@ function docTitle(md: string): string {
 
 async function readExcel(path: string, signal: AbortSignal): Promise<{ header: string[]; rows: string[][] }> {
   let grid: string[][];
+  let merges: NonNullable<ReturnType<typeof tableMerges>> = [];
   if (formatOf(path) === 'csv') grid = parseCsv(await readTextFile(path));
   else {
     const r = await parseDoc(path, { images: false, ocr: 'off', signal });
     const t = r.blocks.find((b) => b.type === 'table' && b.table && b.table.rows >= 2)?.table;
     if (!t) throw new Error('엑셀 첫 시트에서 표를 찾지 못했습니다. 첫 줄에 열 이름이 있는지 확인하세요.');
     grid = tableGrid(t);
+    merges = tableMerges(t) ?? [];
   }
   const filled = (r: string[]) => r.filter((c) => c.trim()).length;
   const hi = grid.findIndex((r) => filled(r) >= 2);
   if (hi < 0) throw new Error('엑셀에 열 이름 줄이 없습니다. 첫 줄에 열 이름을 적어 주세요.');
-  const header = grid[hi].map((c, i) => c.replace(/\s*\n\s*/g, ' ').trim() || `열${i + 1}`);
-  const rows = grid.slice(hi + 1).filter((r) => filled(r) > 0 && !r.some((c) => TOTAL_CELL.test(norm(c))));
+  // 머리가 두 줄이면(희망인원 > 남·여) 아랫줄을 열 이름으로: 한 줄로만 보면 "남 | 여" 줄이 부서마다 자료 줄로 들어갔다
+  const head = headerNames(grid, merges, hi);
+  if (!head) throw new Error('엑셀 머리 줄이 세 줄 이상으로 합쳐져 있어 어느 열이 무엇인지 정하지 못했습니다. 머리 칸 합치기를 풀고 첫 줄에 열 이름을 한 줄로 적어 주세요.');
+  const header = head.names.map((c, i) => c || `열${i + 1}`);
+  const rows = grid.slice(hi + head.depth).filter((r) => filled(r) > 0 && !r.some((c) => TOTAL_CELL.test(norm(c))));
   return { header, rows };
 }
 
@@ -199,8 +204,11 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
     }
     pushDoc(d, cells);
   }
+  /** 한 부서만 든 엑셀 제출본 → 그 행들 (같은 부서가 다시 낸 판 가리기) */
+  const excelFiles: Array<{ path: string; dept: string; rows: GatherRow[] }> = [];
   for (const x of excels) {
     const file = basename(x.path);
+    const mine: GatherRow[] = [];
     const fileM = matchDept(roster, { path: x.path, values: [], text: [x.header, ...x.rows].map((r) => r.join(' ')).join('\n') });
     const keys = excelKeys.get(x)!;
     const deptCol = keys.findIndex((k) => k.key === DEPT_KEY);
@@ -210,9 +218,12 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
       keys.forEach((k, i) => { if ((r[i] ?? '').trim()) cells.set(k.key, r[i].trim()); });
       const own = deptCol >= 0 && r[deptCol]?.trim() ? matchDept(roster, { path: '', values: [r[deptCol]], text: '' }) : null;
       const m = own?.in_roster ? own : fileM.dept ? fileM : own ?? fileM;
-      rows.push({ file, dept: m.dept, cells });
+      const row: GatherRow = { file, dept: m.dept, cells };
+      rows.push(row);
+      mine.push(row);
       depts.set(m.dept, m.in_roster);
     }
+    if (depts.size === 1 && mine[0].dept) excelFiles.push({ path: x.path, dept: mine[0].dept, rows: mine });
     if (!depts.size) depts.set(fileM.dept, fileM.in_roster);
     for (const [dept, in_roster] of depts) filed.push({ file, path: x.path, dept, in_roster });
   }
@@ -258,20 +269,23 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   }
   // 같은 부서가 고쳐 다시 낸 문서(…_수정.hwpx)는 가장 늦게 고친 판만 합계에 넣는다. 둘 다 넣으면 그 부서가 합계에 두 번 들어갔다.
   // 같은 부서의 같은 문서인지는 판 표시(수정·최종·(2)·날짜)를 뗀 이름으로 본다: 사람마다 따로 낸 문서(…_홍길동)는 모두 센다.
-  // 엑셀 제출본은 한 파일에 여러 줄이 정상이라 문서(한 건 한 줄)만 본다
-  const byDept = new Map<string, Array<{ row: GatherRow; at: number }>>();
-  for (const [row, path] of docRows) {
-    if (row.skip || !row.dept) continue;
+  // 엑셀 제출본은 한 파일에 여러 줄이 정상이라 파일 단위로, 한 부서만 든 파일만 본다 (여러 부서를 모은 표는 판이 아니다)
+  const byDept = new Map<string, Array<{ rows: GatherRow[]; file: string; at: number }>>();
+  const addVersion = async (dept: string, path: string, list: GatherRow[]) => {
     const at = (await stat(path).catch(() => null))?.mtimeMs ?? 0;
-    const key = `${row.dept}|${splitName(path).core}`;
-    byDept.set(key, [...(byDept.get(key) ?? []), { row, at }]);
-  }
+    const key = `${dept}|${splitName(path).core}`;
+    byDept.set(key, [...(byDept.get(key) ?? []), { rows: list, file: basename(path), at }]);
+  };
+  for (const [row, path] of docRows) if (!row.skip && row.dept) await addVersion(row.dept, path, [row]);
+  for (const x of excelFiles) await addVersion(x.dept, x.path, x.rows);
   for (const list of byDept.values()) {
     if (list.length < 2) continue;
     list.sort((a, b) => b.at - a.at);
-    for (const { row } of list.slice(1)) {
-      row.skip = true;
-      row.note = `같은 부서가 나중에 낸 ${list[0].row.file}을(를) 합계에 넣고 이 판은 뺐습니다`;
+    for (const v of list.slice(1)) {
+      for (const row of v.rows) {
+        row.skip = true;
+        row.note = `같은 부서가 나중에 낸 ${list[0].file}을(를) 합계에 넣고 이 판은 뺐습니다`;
+      }
     }
   }
   // 명단 순서 → 파일 이름 순 (부서를 모르면 뒤로)

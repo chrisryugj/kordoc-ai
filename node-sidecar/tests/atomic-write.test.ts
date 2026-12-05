@@ -65,3 +65,15 @@ describe('atomicWriteFile', () => {
     expect(String(err!.path ?? '')).not.toMatch(/\.tmp$/);
   });
 });
+
+describe('결과 이름 잡기', () => {
+  it.skipIf(!posix)('같은 이름의 끊긴 심볼릭 링크가 있으면 다음 번호로 잡는다 (같은 이름을 끝없이 다시 고르지 않는다)', async () => {
+    const { outputFile } = await import('../src/core/output/index.js');
+    const dir = tempDir('kordoc-dangle-');
+    symlinkSync(join(dir, '지운 대상.hwpx'), join(dir, '보고서.hwpx'));
+    const p = outputFile({ output_dir: dir, name: '보고서.hwpx', claim: true });
+    expect(p).toBe(join(dir, '보고서 (2).hwpx'));
+    expect(lstatSync(join(dir, '보고서.hwpx')).isSymbolicLink()).toBe(true);
+    expect(uniquePath(join(dir, '보고서.hwpx'))).toBe(join(dir, '보고서 (3).hwpx'));
+  });
+});

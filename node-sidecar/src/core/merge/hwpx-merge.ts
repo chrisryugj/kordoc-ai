@@ -308,7 +308,8 @@ export async function mergeHwpx(inputs: Uint8Array[], signal?: AbortSignal): Pro
   let sectionNo = sectionHrefs(manifest).length;
   /** 앞 문서들에 나온 머리말·꼬리말·쪽 번호 (뒤 문서가 자기 것이 없으면 끊어 준다) */
   const seen = new Set<string>();
-  for (const href of sectionHrefs(manifest)) for (const key of pageCtrls((await zip.file(href)?.async('string')) ?? '')) seen.add(key);
+  // 첫 문서의 구역도 크기 상한을 세며 푼다 (풀린 크기를 속인 파일이 메모리를 1GB 넘게 먹었다)
+  for (const href of sectionHrefs(manifest)) for (const key of pageCtrls((await entryText(zip, href)) ?? '')) seen.add(key);
 
   for (let k = 1; k < inputs.length; k++) {
     signal?.throwIfAborted();

@@ -136,23 +136,43 @@ describe('detect_mcp_env·install_mcp_config (가짜 HOME)', () => {
     writeFileSync(join(zedDir, 'settings.json'), '// 주석\n{\n  "default_prompt": "short, }",\n  "vim_mode": true,\n}\n');
     mkdirSync(join(home, '.cursor'), { recursive: true });
     writeFileSync(join(home, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { 'kordoc-ai': { command: join(home, 'gone', 'node.exe'), args: ['x'] } } }));
+    mkdirSync(join(home, '.codex'), { recursive: true });
+    writeFileSync(join(home, '.codex', 'config.toml'), `model = "o4"\n\n[mcp_servers.kordoc-ai]\ncommand = ${JSON.stringify(join(home, 'gone', 'node.exe'))}\nargs = ["x"]\n`);
     const local = join(home, 'AppData', 'Local');
     mkdirSync(join(local, 'Claude-Data', 'claude_abc123'), { recursive: true });
-    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA };
+    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA, CODEX_HOME: process.env.CODEX_HOME };
+    delete process.env.CODEX_HOME;
     Object.assign(process.env, { HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: local });
     try {
       const before = await call('detect_mcp_env');
       expect(before.clients.find((c: { id: string }) => c.id === 'cursor')).toMatchObject({ configured: false, stale: true });
+      expect(before.clients.find((c: { id: string }) => c.id === 'codex')).toMatchObject({ configured: false, stale: true });
       if (process.platform === 'win32') {
         expect(before.clients.find((c: { id: string }) => c.id === 'claude-desktop').config_path).toBe(join(local, 'Claude-Data', 'claude_abc123', 'claude_desktop_config.json'));
       }
-      await call('install_mcp_config', { clients: ['zed', 'cursor'] });
+      await call('install_mcp_config', { clients: ['zed', 'cursor', 'codex'] });
       expect(JSON.parse(readFileSync(join(zedDir, 'settings.json'), 'utf-8')).default_prompt).toBe('short, }');
       await call('install_mcp_config', { clients: ['zed'] });
       expect(existsSync(join(zedDir, 'settings.json.kordoc-backup'))).toBe(true);
       expect(existsSync(join(zedDir, 'settings.json.kordoc-backup-last'))).toBe(true);
       expect(existsSync(join(home, '.cursor', 'mcp.json.kordoc-backup'))).toBe(true);
-      expect((await call('detect_mcp_env')).clients.find((c: { id: string }) => c.id === 'cursor')).toMatchObject({ configured: true });
+      const after = (await call('detect_mcp_env')).clients;
+      expect(after.find((c: { id: string }) => c.id === 'cursor')).toMatchObject({ configured: true });
+      expect(after.find((c: { id: string }) => c.id === 'codex')).toMatchObject({ configured: true });
+      expect(readFileSync(join(home, '.codex', 'config.toml'), 'utf-8')).toContain('model = "o4"');
+      // 설정 파일이 심볼릭 링크(dotfiles 저장소)면 링크는 그대로 두고 대상 파일에 쓴다
+      if (process.platform !== 'win32') {
+        const { lstatSync, renameSync, symlinkSync } = await import('node:fs');
+        const real = join(home, 'dotfiles-cursor.json');
+        renameSync(join(home, '.cursor', 'mcp.json'), real);
+        symlinkSync(real, join(home, '.cursor', 'mcp.json'));
+        await call('install_mcp_config', { clients: ['cursor'] });
+        expect(lstatSync(join(home, '.cursor', 'mcp.json')).isSymbolicLink()).toBe(true);
+        expect(JSON.parse(readFileSync(real, 'utf-8')).mcpServers['kordoc-ai']).toBeTruthy();
+      }
+      // CODEX_HOME 이 있으면 Codex 가 읽는 그 폴더의 config.toml 에 쓴다
+      process.env.CODEX_HOME = join(home, 'codex-home');
+      expect((await call('detect_mcp_env')).clients.find((c: { id: string }) => c.id === 'codex').config_path).toBe(join(home, 'codex-home', 'config.toml'));
     } finally {
       for (const [k, v] of Object.entries(saved)) {
         if (v === undefined) delete process.env[k];

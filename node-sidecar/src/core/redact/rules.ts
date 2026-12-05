@@ -99,6 +99,50 @@ export function countRead(markdown: string, rules: readonly RedactRule[], keep: 
   return joined === markdown ? count(markdown) : Math.max(count(markdown), count(joined));
 }
 
+/** 표 줄의 칸을 이어 본 글에서만 걸리는 곳: 칸에 나눠 적은 주민번호·전화번호(| 900101 | - | 1234567 |). kordoc 은 칸마다 보아 못 잡는다.
+ *  index·length 는 마크다운 자리, masked 는 칸 사이 | 와 빈칸은 그대로 두고 번호 글자만 가린 모양(같은 길이) */
+export function splitCellHits(markdown: string, opts: Opts = {}): RedactHit[] {
+  const maskChar = opts.maskChar || '●';
+  const out: RedactHit[] = [];
+  let start = 0;
+  for (const line of markdown.split('\n')) {
+    const at0 = start;
+    start += line.length + 1;
+    if (!/^\s*\|.*\|\s*$/.test(line) || /^\s*\|[\s:|-]+\|\s*$/.test(line)) continue;
+    // 칸 경계 | 와 둘레 빈칸을 빈칸 하나로 접은 글 ("010 1234 5678"). pos 는 접은 글 → 줄 안 자리
+    let flat = '';
+    const pos: number[] = [];
+    for (let i = 0; i < line.length; i++) {
+      const gap = line[i] === '|' || line[i] === ' ' || line[i] === '\t';
+      if (gap && flat.endsWith(' ')) continue;
+      flat += gap ? ' ' : line[i];
+      pos.push(i);
+    }
+    const tight = tighten(flat);
+    const at = (k: number) => pos[tight.at[k]];
+    // 주민번호·전화번호만: 통계 표의 "-"(빈 값) 칸을 이어 보면 숫자 칸이 계좌번호 꼴(110-3456-7890)이 되어 가려졌다
+    for (const h of redactText(tight.text, { ...opts, maskChar }).hits.filter((x) => x.rule === 'rrn' || x.rule === 'phone')) {
+      const from = at(h.index);
+      const to = at(h.index + h.length - 1) + 1;
+      if (!line.slice(from, to).includes('|')) continue; // 한 칸 안이면 보통 가리기가 이미 본다
+      const chars = line.slice(from, to).split('');
+      for (let k = 0; k < h.length; k++) if (h.masked[k] !== tight.text[h.index + k]) chars[at(h.index + k) - from] = maskChar;
+      out.push({ rule: h.rule, index: at0 + from, length: to - from, masked: chars.join('') });
+    }
+  }
+  return out;
+}
+
+/** redactMarkdown + 칸에 나눠 적은 번호 (워드·엑셀 가린 사본, 결재 전 점검) */
+export function redactMarkdownCells(markdown: string, opts: Opts = {}): ReturnType<typeof kordocMarkdown> {
+  const base = redactMarkdown(markdown, opts);
+  const more = splitCellHits(markdown, opts).filter((h) => !base.hits.some((b) => overlaps(b, h)));
+  if (!more.length) return base;
+  let text = base.text;
+  for (const h of more) text = text.slice(0, h.index) + h.masked + text.slice(h.index + h.length);
+  return { ...base, text, hits: [...base.hits, ...more].sort((a, b) => a.index - b.index) };
+}
+
 /** kordoc 주소 규칙이 못 잡는 주소만 (같은 글에서 kordoc 이 잡은 곳과 겹치면 뺀다) */
 export function missedAddressHits(text: string, maskChar = '●'): RedactHit[] {
   const base = kordocMarkdown(text, { rules: ['address'], maskChar }).hits;

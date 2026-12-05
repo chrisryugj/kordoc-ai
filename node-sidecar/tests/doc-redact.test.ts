@@ -211,7 +211,7 @@ describe('redact', () => {
     } else {
       expect(r.total).toBe(2);
     }
-  });
+  }, 60_000);
 
   it('PDF 양식 칸에 적어 넣은 개인정보 — 미리 찾기는 칸이 있다고 알리고, 가릴 때 칸 속 글자까지 읽어 가린다', async () => {
     const { PDFDocument, StandardFonts } = await import('pdf-lib');

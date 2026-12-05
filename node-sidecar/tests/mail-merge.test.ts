@@ -194,6 +194,20 @@ describe('비슷한 칸 이름·명부 값 모양', () => {
     expect(md).toContain('2026. 10. 1. 09:00');
   }, 30_000);
 
+  it('엑셀 시각만 든 칸은 시각만(1899. 12. 31. 이 아니라 09:00), 날짜 칸은 열 이름이 "일"로 안 끝나도 날짜 꼴로', async () => {
+    const form = await labelForm(['성명', '교육시간', '교육 일시']);
+    const xlsx = join(env.work, 'time-only.xlsx');
+    writeFileSync(xlsx, await rawXlsx([
+      { cells: ['성명', '교육시간', '교육 일시'] },
+      { cells: ['김하나', '1899-12-31T09:00:00', '2026-10-01'] },
+    ]));
+    const r = await call('mail_merge', { template_path: form, data_path: xlsx, output_dir: join(env.out, 'time-only') });
+    const md = await tableOf(r.outputs[0]);
+    expect(md).toContain('| 교육시간 | 09:00 |');
+    expect(md).toContain('| 교육 일시 | 2026. 10. 1. |');
+    expect(md).not.toContain('1899');
+  }, 30_000);
+
   it('양식 채우기도 주소만 주면 주소 칸에 들어간다', async () => {
     const form = await labelForm(['주소', '주소지']);
     const r = await call('form_fill', { input_path: form, values: { 주소: '가온시 중앙로 1' }, output_path: join(env.out, 'addr.hwpx') });

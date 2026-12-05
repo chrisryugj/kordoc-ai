@@ -229,6 +229,16 @@ async function plantedDoc(): Promise<string> {
 }
 
 describe('precheck·find_pages', () => {
+  it('표 칸에 나눠 적은 주민등록번호도 개인정보로 짚는다 (가리기와 같게), 발췌에 원문 번호는 없다', async () => {
+    const path = join(env.work, '신청서.hwpx');
+    writeFileSync(path, Buffer.from(await markdownToHwpx('# 신청서\n\n| 성명 | 홍길동 | | |\n| --- | --- | --- | --- |\n| 주민등록번호 | 900101 | - | 1234567 |\n')));
+    const r = await call('precheck', { path });
+    const rrn = r.items.filter((f: { rule: string }) => f.rule === 'PRIVACY_RRN');
+    expect(rrn).toHaveLength(1);
+    expect(rrn[0].message).toContain('900101-●●●●●●●');
+    expect(JSON.stringify(r)).not.toContain('1234567');
+  });
+
   it('한 목록 — 요일 둘·표 합계·개인정보·빈칸 안내 글자·끝. 표시, 심각한 것부터, 쪽, 남길 것 제외', async () => {
     const path = await plantedDoc();
     const r = await call('precheck', { path, keep: ['031-123-4567', '홍길동'] });

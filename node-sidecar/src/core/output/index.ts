@@ -5,7 +5,7 @@
  * (예외: 폴더 감시는 같은 원본의 변환 결과를 갱신하므로 덮어쓴다 — core/watch)
  */
 
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmdirSync, statSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rmdirSync, statSync } from 'node:fs';
 import { rm, rmdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -41,15 +41,19 @@ export function safeFileName(name: string, fallback = '문서'): string {
   return s;
 }
 
+/** 그 이름이 쓰였나: 끊긴 심볼릭 링크도 자리를 차지한다. existsSync 는 링크 대상을 보아 "없음"이라 하는데 wx 열기는 EEXIST 라
+ *  이름 잡기(claim)가 같은 이름을 끝없이 다시 골라 엔진이 멈췄다 */
+const taken = (p: string) => { try { lstatSync(p); return true; } catch { return false; } };
+
 /** 같은 이름이 있으면 `이름 (2).확장자`, `이름 (3).확장자` … (폴더도 같은 방식) */
 export function uniquePath(p: string): string {
-  if (!existsSync(p)) return p;
+  if (!taken(p)) return p;
   const dir = dirname(p);
   const ext = extname(p);
   const stem = basename(p, ext);
   for (let n = 2; ; n++) {
     const cand = join(dir, `${stem} (${n})${ext}`);
-    if (!existsSync(cand)) return cand;
+    if (!taken(cand)) return cand;
   }
 }
 

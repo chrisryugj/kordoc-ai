@@ -348,6 +348,13 @@ async function applyUpdate(patch: Record<string, unknown>): Promise<Settings> {
   // 화면·RPC 가 보낸 값도 같은 모양 검사 ({ ai: { openai: null } } 을 저장하면 다음 읽기부터 설정 화면이 안 열렸다)
   const clean = dropBadShapes(sanitized, DEFAULT_SETTINGS as unknown as Obj);
   for (const k of Object.keys(sanitized)) if (k in clean) sanitized[k] = clean[k]; else delete sanitized[k];
+  // AI 서버 주소를 바꾸면서 키는 새로 넣지 않았으면(가린 키가 돌아와 버려짐) 옛 키를 지운다: 남기면 옛 키가 새 주소로 나갔다
+  const norm = (u: unknown) => String(u ?? '').trim().replace(/\/+$/, '');
+  for (const slot of ['openai', 'local'] as const) {
+    const p = isObj(sanitized.ai) && isObj(sanitized.ai[slot]) ? sanitized.ai[slot] as Obj : undefined;
+    const old = (shown.ai as Obj)[slot] as Obj;
+    if (p && typeof p.base_url === 'string' && !Object.hasOwn(p, 'api_key') && old.api_key && norm(p.base_url) !== norm(old.base_url)) p.api_key = '';
+  }
 
   const next = structuredClone(user);
   applyPatch(next, sanitized, shown, new Set(policy?.lockedPaths), '');

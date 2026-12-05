@@ -43,6 +43,8 @@ export interface DocSession {
   token?: string;
   /** 앱이 마지막으로 본 디스크 파일의 수정 시각 (열 때·저장할 때). 엔진이 다시 켜져 표를 다시 받을 때 견준다 */
   diskMtime?: number;
+  /** 엔진이 다시 켜진 사이 바깥(한/글)에서 고친 파일: 표를 새로 받지 못해 엔진은 그 판을 모른다 → 다음 저장 전에 묻는다 */
+  outsideChanged?: boolean;
 }
 
 /** 새로 쓰기 초안을 둘 작업 사본 경로 (앱 데이터 폴더, 문서 폴더에 쌓이지 않게) */
@@ -265,10 +267,12 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       // HWP 저장 보정 표는 엔진 메모리에 있어 다시 켜지면 없어진다: 그대로 두면 이 세션 내내 제자리 저장이 거절됐다.
       // 지금 디스크 파일(원본이거나 앱이 마지막으로 저장한 판)로 새 표를 받는다
       const s = sessionRef.current;
-      if (s?.token && extOf(s.path) === "hwp") {
-        // 그사이 바깥에서 고쳤으면 엔진이 거절한다: 새 표를 받지 않아 저장이 거절된 채로 남는다 (바깥 고침을 말없이 덮지 않게)
-        const r = await rpc("editor_open", { path: s.path, ...(s.diskMtime !== undefined ? { expect_mtime_ms: s.diskMtime } : {}) }).catch(() => null);
-        if (r?.token) setSession((x) => (x && x.path === s.path ? { ...x, token: r.token } : x));
+      // HWPX 도 다시 받는다: 표가 없으면 엔진이 "연 뒤 바깥에서 고친 파일" 을 가리지 못해 묻지 않고 덮었다
+      if (s?.token && (extOf(s.path) === "hwp" || extOf(s.path) === "hwpx")) {
+        // 그사이 바깥에서 고쳤으면 엔진이 거절한다: HWP 는 저장이 거절된 채로 남고, HWPX 는 다음 저장 전에 묻는다 (바깥 고침을 말없이 덮지 않게)
+        const r = await rpc("editor_open", { path: s.path, ...(s.diskMtime !== undefined ? { expect_mtime_ms: s.diskMtime } : {}) }).catch((e) => ({ error: errorText(e) }));
+        if ("token" in r && r.token) setSession((x) => (x && x.path === s.path ? { ...x, token: r.token } : x));
+        else if (extOf(s.path) === "hwpx" && "error" in r && /다른 프로그램에서 고쳐 저장한 파일/.test(r.error)) setSession((x) => (x && x.path === s.path ? { ...x, outsideChanged: true } : x));
       }
       if (!client.current || !hostOrigin.current) return;
       const r = await rpc("editor_server", {}).catch(() => null);
@@ -310,6 +314,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       const write = (force = false) => rpc("editor_write", { path, data_b64, overwrite, backup, ...(session.token ? { token: session.token } : {}), ...(force ? { force: true } : {}) });
       let r: Awaited<ReturnType<typeof write>>;
       try {
+        if (session.outsideChanged && path === session.path) throw new Error("다른 프로그램에서 고쳐 저장한 파일입니다.");
         r = await write();
       } catch (e) {
         // 편집기로 연 뒤 한/글 같은 다른 프로그램이 고쳐 저장한 파일: 묻고 덮는다 (말없이 덮으면 그쪽 고침이 백업에만 남았다)
@@ -336,7 +341,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       if (session.working && r.path === session.path) void keepRecovery(rec, recGen, session.path, data_b64, session.title, before?.changeSeq);
       else dropRecovery(session.path);
       // 작업 사본에 쓴 것은 사용자가 저장한 게 아니다 (작업 사본 표시·저장 창 위치를 그대로 둔다)
-      setSession((s) => (s ? { ...s, path: r.path, name: baseName(r.path), format: fmt, dirty: editedMeanwhile, ...(r.mtime_ms !== undefined ? { diskMtime: r.mtime_ms } : {}), ...(s.working && r.path === s.path ? { parked: true } : { working: false, parked: false, savedAt: Date.now() }) } : s));
+      setSession((s) => (s ? { ...s, path: r.path, name: baseName(r.path), format: fmt, dirty: editedMeanwhile, outsideChanged: false, ...(r.mtime_ms !== undefined ? { diskMtime: r.mtime_ms } : {}), ...(s.working && r.path === s.path ? { parked: true } : { working: false, parked: false, savedAt: Date.now() }) } : s));
       return r.path;
     }
     // 편집기가 없거나 못 열렸으면 고칠 수도 없었으니 디스크의 지금 파일이 곧 문서다: 그대로 복사해 쓴다

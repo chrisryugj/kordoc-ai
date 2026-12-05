@@ -35,8 +35,23 @@ export async function scanPaths(paths: string[]): Promise<{ files: FileEntry[]; 
     files.push({ path, name: basename(path), size: st?.size ?? 0, format, ...(st ? { modified: Math.round(st.mtimeMs) } : {}) });
   };
 
+  /** 너무 깊어 담지 않는 폴더에 다룰 문서가 있나 (빈 폴더·다루지 않는 파일만이면 빠진 것이 없다). 항목 500개까지 보고, 넘으면 있다고 본다 */
+  const hasDocs = async (dir: string, budget = { n: 500 }): Promise<boolean> => {
+    for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      if (--budget.n < 0) return true;
+      if (isJunkName(e.name) || e.name === 'node_modules' || e.isSymbolicLink()) continue;
+      if (e.isFile() && formatOf(join(dir, e.name)) !== 'unknown') return true;
+      if (e.isDirectory() && (await hasDocs(join(dir, e.name), budget))) return true;
+    }
+    return false;
+  };
+
   const walk = async (dir: string, depth: number): Promise<void> => {
-    if (depth > MAX_DEPTH) return;
+    // 너무 깊은 폴더도 "더 있다"로 알린다: 말없이 빼면 찾기·수합·폴더 합치기가 일부 문서만으로 끝났다
+    if (depth > MAX_DEPTH) {
+      if (await hasDocs(dir)) truncated = true;
+      return;
+    }
     // 상한에 닿았으면 더 훑지 않는다. 남은 폴더에 무엇이 있는지는 모르므로 "더 있다"로 알린다
     if (files.length >= MAX_FILES) { truncated = true; return; }
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
@@ -59,7 +74,7 @@ export async function scanPaths(paths: string[]): Promise<{ files: FileEntry[]; 
 }
 
 /** 상한에 걸렸을 때 화면·도구 결과에 싣는 말 */
-export const TOO_MANY_FILES = `문서가 ${MAX_FILES.toLocaleString('ko-KR')}개를 넘어 앞의 ${MAX_FILES.toLocaleString('ko-KR')}개만 다뤘습니다. 나머지는 폴더를 나눠 다시 하세요.`;
+export const TOO_MANY_FILES = `문서가 ${MAX_FILES.toLocaleString('ko-KR')}개를 넘거나 폴더가 ${MAX_DEPTH}단계보다 깊어 일부만 다뤘습니다. 나머지는 폴더를 나눠 다시 하세요.`;
 
 /** PDF 는 다 읽으면 느려서(300쪽 12초) 고르게 흩은 6쪽만 읽어 OCR 필요 여부를 본다 */
 function samplePages(count: number): string {

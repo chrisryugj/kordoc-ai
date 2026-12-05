@@ -188,9 +188,11 @@ const ops = {
       d.free?.();
     }
     const target = { kind: 'body_paragraph', section, paragraph, charOffset: 0, length };
-    if (ev.error) {
+    // 여러 줄 글(개조식 다듬기)을 문단 하나로 바꿔 넣으면 줄이 빈칸으로 붙어 한 문단이 된다 → 그 문단을 선택해 두고 붙여 넣기로 (줄마다 문단)
+    const multiline = /\n/.test(String(text).trim());
+    if (ev.error || multiline) {
       await studio.focusTarget(target);
-      return { ok: false, fallback: 'paste', reason: ev.error };
+      return { ok: false, fallback: 'paste', reason: ev.error ?? '여러 줄 글은 붙여 넣기로 넣습니다' };
     }
     await studio.applyTextCommand({
       schemaVersion: 1,

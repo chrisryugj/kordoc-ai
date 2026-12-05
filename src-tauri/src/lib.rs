@@ -396,7 +396,8 @@ pub fn run() {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
                         let app = tray.app_handle();
                         if let Some(w) = app.get_webview_window("main") {
-                            if w.is_visible().unwrap_or(false) {
+                            // 최소화한 창도 Windows 에서는 보이는 창으로 친다: 그때 숨기면 작업 표시줄 단추까지 사라졌다 → 띄운다
+                            if w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) {
                                 let _ = w.hide();
                             } else {
                                 show_main(app);

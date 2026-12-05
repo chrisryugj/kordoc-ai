@@ -89,6 +89,33 @@ export async function leftInHwpx(path: string, find: (text: string) => string[])
   return left.size;
 }
 
+/** 이름을 가릴 때 HWP 요약 정보(\005HwpSummaryInformation, OLE 속성 묶음)의 지은이(4)·마지막 저장한 사람(8) 글자를 0 으로 채운다.
+ *  길이는 그대로 두어 속성 자리표가 바뀌지 않는다. 첫 묶음(요약 정보)의 글 속성(VT_LPSTR 0x1E·VT_LPWSTR 0x1F)만 */
+export async function clearHwpAuthors(path: string): Promise<void> {
+  const cfb = CFB.read(await readFile(path), { type: 'buffer' });
+  const entry = CFB.find(cfb, '/\u0005HwpSummaryInformation');
+  if (!entry?.content) return;
+  const b = Buffer.from(entry.content as Uint8Array);
+  if (b.length < 48 || b.readUInt16LE(0) !== 0xfffe || b.readUInt32LE(24) < 1) return;
+  const sec = b.readUInt32LE(44);
+  if (sec + 8 > b.length) return;
+  let changed = false;
+  for (let i = 0, n = b.readUInt32LE(sec + 4); i < n && sec + 16 + i * 8 <= b.length; i++) {
+    const id = b.readUInt32LE(sec + 8 + i * 8);
+    if (id !== 4 && id !== 8) continue;
+    const off = sec + b.readUInt32LE(sec + 12 + i * 8);
+    if (off + 8 > b.length) continue;
+    const type = b.readUInt16LE(off);
+    const bytes = type === 0x1f ? b.readUInt32LE(off + 4) * 2 : type === 0x1e ? b.readUInt32LE(off + 4) : 0;
+    const end = Math.min(off + 8 + bytes, b.length);
+    if (b.subarray(off + 8, end).some((x) => x !== 0)) { b.fill(0, off + 8, end); changed = true; }
+  }
+  if (!changed) return;
+  entry.content = b;
+  entry.size = b.length;
+  await writeFile(path, freeUnusedSectors(Buffer.from(CFB.write(cfb, { type: 'buffer' }) as Buffer)));
+}
+
 /** 이름을 가릴 때 HWPX 작성자 칸도 비운다: 문서 정보의 지은이·마지막 저장한 사람(content.hpf creator·lastsaveby)과 메모 작성자(Author).
  *  사람 이름만 홀로 적힌 칸이라 이름 규칙(앞에 "신청인" 같은 말이 있어야 잡는다)이 보지 못해 가린 사본에 그대로 남았다 */
 export async function clearAuthors(path: string): Promise<void> {

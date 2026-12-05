@@ -69,3 +69,15 @@ describe('글자 읽기로 얻은 글', () => {
     expect(countRead('접수 3건 - 처리 2건', ['email', 'phone'], keep)).toBe(0);
   });
 });
+
+describe('표 칸에 나눠 적은 번호', () => {
+  it('주민번호·전화번호만 칸을 이어 보고, 통계 표의 "-"(빈 값) 칸이 낀 숫자는 계좌번호로 보지 않는다', async () => {
+    const { redactMarkdownCells } = await import('../src/core/redact/rules.js');
+    const run = (row: string) => redactMarkdownCells(row, { rules: ['rrn', 'phone', 'account', 'card'] });
+    expect(run('| 주민등록번호 | 900101 | - | 1234567 |').text).toBe('| 주민등록번호 | 900101 | - | ●●●●●●● |');
+    expect(run('| 전화 | 010 | 1234 | 5678 |').text).toBe('| 전화 | 010 | ●●●● | 5678 |');
+    for (const row of ['| 사업비 | 110 | - | 3456 | - | 7890 |', '| 12 | - | 345 | - | 678901 |', '| 2024 | 1234 | - | 5678 | - | 9012 | - | 3456 |']) {
+      expect(run(row).hits, row).toEqual([]);
+    }
+  });
+});
