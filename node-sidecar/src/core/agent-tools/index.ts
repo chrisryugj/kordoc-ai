@@ -281,6 +281,17 @@ export const WORK_TOOLS: WorkTool[] = [
     },
   },
   {
+    name: 'fit_pages',
+    description: '쪽 맞춤을 다듬은 사본을 만듭니다(한글 문서만): 다음 쪽으로 넘친 한두 줄은 줄 간격을 조금 줄여 앞 쪽으로 당기고, 쪽 끝에 남은 제목은 다음 쪽 내용과 함께 두고, 쪽을 넘는 표는 제목 줄이 쪽마다 다시 나오게 합니다. 여백·글자는 그대로.',
+    inputSchema: obj({ path }, ['path']),
+    async run(a, d) {
+      const r = await d('page_fit', { path: s(a.path) });
+      const lines = [...r.changes.map((c) => `- ${c.message}${c.text && c.kind !== 'spill' ? ` 「${c.text}」` : ''}`), ...r.notes.map((x) => `참고: ${x}`)].join('\n');
+      if (!r.output_path) return { output: `바꾼 곳이 없어 사본을 만들지 않았습니다 (${r.pages_before}쪽).${lines ? `\n${lines}` : ''}`, summary: '쪽 다듬기 · 바꾼 곳 없음' };
+      return saved(r.output_path, `쪽 다듬기 ${r.pages_before}→${r.pages_after}쪽`, `${r.pages_before}쪽 → ${r.pages_after}쪽\n${lines}`);
+    },
+  },
+  {
     name: 'check_law_citations',
     description: '문서 속 「법령」 제N조 인용을 법제처 현행 법령과 대조합니다(인터넷 필요, 폐쇄망이면 인용 찾기만).',
     inputSchema: obj({ path }, ['path']),

@@ -348,11 +348,17 @@ const handlers: Handlers = {
       { rule: "SUM_MISMATCH", severity: "error", category: "표 합계", message: "표 1의 합계 행(금액(원))이 1,500,000인데, 위 칸을 더하면 1,450,000입니다.", page: 1, context: "합계 1,500,000", excerpt: "1,500,000", fix: { from: "1,500,000", to: "1,450,000" } },
       { rule: "PRIVACY_PHONE", severity: "warning", category: "개인정보", message: "전화번호로 보이는 글이 있습니다: 010-●●●●-6789. 밖으로 보내거나 공개할 문서라면 가리세요.", page: 1, context: "주무관(010-●●●●-6789)" },
       { rule: "EMPTY_FIELD", severity: "warning", category: "빈칸 안내 글자", message: "'시행일' 칸을 채우지 않았습니다. 그대로 PDF로 저장하거나 인쇄하면 안내 글자 '시행일'이 찍힐 수 있습니다." },
+      { rule: "PAGE_SPILL", severity: "warning", category: "쪽 나눔", message: "2쪽에는 앞 쪽에서 넘어간 내용이 조금만 있습니다.", page: 2, context: "붙임 참가 신청서 1부.  끝." },
     ];
     const fixed = p.path.includes("_수정");
-    const list = fixed ? items.filter((f) => !f.fix) : items;
+    const fitted = p.path.includes("_쪽맞춤");
+    const list = (fixed ? items.filter((f) => !f.fix) : items).filter((f) => !(fitted && f.rule.startsWith("PAGE_")));
     const c = (s: string) => list.filter((f) => f.severity === s).length;
-    return { items: list, counts: { error: c("error"), warning: c("warning"), info: c("info") }, fixable: list.filter((f) => f.fix).length, checked: ["표기법", "날짜와 요일", "표 합계", "끝. 표시", "빈칸 안내 글자", "개인정보"], skipped: [], page_count: 2 };
+    return { items: list, counts: { error: c("error"), warning: c("warning"), info: c("info") }, fixable: list.filter((f) => f.fix).length, checked: ["표기법", "날짜와 요일", "표 합계", "끝. 표시", "빈칸 안내 글자", "개인정보", "쪽 나눔"], skipped: [], page_count: fitted ? 1 : 2, page_fit: list.filter((f) => f.rule.startsWith("PAGE_")).length };
+  },
+  page_fit: async (p) => {
+    await wait(500);
+    return { output_path: p.output_path ?? out(p.path, "hwpx", "_쪽맞춤"), pages_before: 2, pages_after: 1, changes: [{ kind: "spill", page: 2, text: "붙임 참가 신청서 1부.  끝.", message: "2쪽에 넘친 줄을 앞 쪽으로 당겼습니다(줄 간격 160% → 155%)." }], notes: [] };
   },
   find_pages: async (p) => ({ pages: p.texts.map(() => 1) }),
   redact: async (p) => {

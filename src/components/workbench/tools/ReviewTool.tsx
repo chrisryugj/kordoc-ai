@@ -1,7 +1,7 @@
-/** 검토 — 결재 전 한 번에 점검: 엔진의 빠른 검사(표기법·날짜와 요일·표 합계·끝. 표시·빈칸·개인정보)를 먼저 보이고,
- *  K팀장(AI)·법령 근거는 뒤에서 이어 붙인다. 고칠 수 있는 것은 서식 그대로 사본으로 고치고 그 사본을 다시 점검한다. */
+/** 검토: 결재 전 한 번에 점검. 엔진의 빠른 검사(표기법·날짜와 요일·표 합계·끝. 표시·빈칸·개인정보·쪽 나눔)를 먼저 보이고,
+ *  K팀장(AI)·법령 근거는 뒤에서 이어 붙인다. 고칠 수 있는 것(표기·쪽 나눔)은 서식 그대로 사본으로 고치고 그 사본을 다시 점검한다. */
 
-import { ChevronRight, ClipboardCheck, Eye, Sparkles, Wand2 } from "lucide-react";
+import { ChevronRight, ClipboardCheck, Eye, Ruler, Sparkles, Wand2 } from "lucide-react";
 import type { ToolProps } from "../ToolPanel";
 import type { LintFinding, ReviewIssue, RpcResult } from "../../../lib/contract";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -40,7 +40,7 @@ export function FindingBody({ f }: { f: Shown }) {
       {f.fix ? (
         <span className="kd-small block mt-1 text-balance"><span className="kd-strike">{f.fix.from}</span> → 바르게: <b>{f.fix.to}</b></span>
       ) : f.suggestion && (
-        <span className="kd-small block mt-1 text-pretty">{/^예:/.test(f.suggestion) ? f.suggestion : <>바르게: <b>{f.suggestion}</b></>}</span>
+        <span className="kd-small block mt-1 text-balance">{/^예:/.test(f.suggestion) ? f.suggestion : <>바르게: <b>{f.suggestion}</b></>}</span>
       )}
     </>
   );
@@ -145,6 +145,7 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
   const review = useTask<RpcResult<"ai_review">>({ stopOnUnmount: true });
   const law = useTask<RpcResult<"law_check">>({ stopOnUnmount: true });
   const fix = useTask<RpcResult<"lint_fix">>();
+  const fit = useTask<RpcResult<"page_fit">>();
   const [found, setFound] = useState<Record<string, number>>({});
   const run = useRef(0);
   const keep = keepFromSettings(settings?.org);
@@ -169,6 +170,7 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
     if (!autoRun || autoRun === autoDone.current) return;
     autoDone.current = autoRun;
     fix.reset();
+    fit.reset();
     runAll(doc.path);
     // runAll 은 매번 새로 만들어지는 함수라 요청 번호(autoRun)에만 반응한다
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -220,10 +222,25 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
   };
   const runFix = () => {
     const n = run.current;
+    fit.reset();
     void fix.run(() => rpc("lint_fix", { path: target, fixes })).then((r) => {
       if (!r) return;
       // 고치는 사이 점검을 다시 시작했으면 그 점검을 사본 것으로 바꾸지 않는다 (원본을 다시 본 줄 아는데 사본 결과가 뜬다). 사본이 생긴 것은 알린다
       if (n !== run.current) { toast(`고친 사본을 저장했습니다: ${baseName(r.output_path)}. 그 사이 다시 시작한 점검은 원본을 봅니다.`, "info"); return; }
+      runAll(r.output_path);
+    });
+  };
+
+  // 쪽 다듬기: 넘친 한두 줄·쪽 끝 제목·쪽을 넘는 표의 제목 줄. 한 번 다듬은 뒤(사본이 생겼든 바꾼 곳이 없었든) 남은 지적은
+  // 결과 안내로 알리고 단추는 다시 내지 않는다 (눌러도 같은 결과만 되풀이된다). 점검을 새로 시작하면 다시 낸다
+  const pageFits = pre.result?.page_fit ?? 0;
+  const canPageFit = hangul && pageFits > 0 && !fit.result;
+  const runPageFit = () => {
+    const n = run.current;
+    fix.reset();
+    void fit.run(({ signal }) => rpc("page_fit", { path: target }, { signal })).then((r) => {
+      if (!r?.output_path) return;
+      if (n !== run.current) { toast(`쪽을 다듬은 사본을 저장했습니다: ${baseName(r.output_path)}. 그 사이 다시 시작한 점검은 원본을 봅니다.`, "info"); return; }
       runAll(r.output_path);
     });
   };
@@ -237,8 +254,8 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
     <div className="flex flex-col gap-4">
       {/* 탭 맨 위의 주 행동. 무엇을 보는지는 말풍선으로 */}
       {pre.busy ? <Working label="빠른 검사를 하는 중" onCancel={pre.cancel} /> : (
-        <Button className="w-full" onClick={() => { fix.reset(); runAll(doc.path); }}
-          data-tip={`표기법·날짜와 요일·표 합계·끝. 표시·빈칸 안내 글자·남은 개인정보를 봅니다.${ai?.configured ? " K팀장(AI) 검토와 법령 근거 확인도 이어서 합니다." : ""} 원본은 바꾸지 않습니다.`}>
+        <Button className="w-full" onClick={() => { fix.reset(); fit.reset(); runAll(doc.path); }}
+          data-tip={`표기법·날짜와 요일·표 합계·끝. 표시·빈칸 안내 글자·남은 개인정보·쪽 나눔을 봅니다.${ai?.configured ? " K팀장(AI) 검토와 법령 근거 확인도 이어서 합니다." : ""} 원본은 바꾸지 않습니다.`}>
           <ClipboardCheck size={14} /> 결재 전 한 번에 점검
         </Button>
       )}
@@ -257,6 +274,20 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
           {fix.result.skipped.length > 0 && (
             <p className="kd-small kd-muted kd-num">서식을 지키려고 {fix.result.skipped.length}곳은 고치지 않았습니다. 그 부분은 한글 편집기에서 고치세요.</p>
           )}
+        </div>
+      )}
+      {fit.result && !pre.busy && (
+        <div className="flex flex-col gap-2" aria-live="polite" data-testid="page-fit-result">
+          {fit.result.output_path ? (
+            <>
+              <SavedFile path={fit.result.output_path} label={`쪽을 다듬은 사본을 저장${done ? "하고 다시 점검했습니다" : "했습니다"} (${fit.result.pages_before}쪽 → ${fit.result.pages_after}쪽)`} />
+              <div><Button variant="secondary" size="sm" onClick={() => openDocs([fit.result!.output_path!])}><Eye size={13} /> 다듬은 사본을 문서 화면에서 보기</Button></div>
+              <ul className="kd-small flex flex-col gap-1 text-balance">
+                {fit.result.changes.map((c, i) => <li key={i}>{c.message}{c.text && c.kind !== "spill" && <span className="kd-muted"> {c.text}</span>}</li>)}
+              </ul>
+            </>
+          ) : <Note>바꾼 곳이 없어 사본을 만들지 않았습니다.</Note>}
+          {fit.result.notes.map((x) => <p key={x} className="kd-small kd-muted text-balance">{x}</p>)}
         </div>
       )}
       {done && (
@@ -279,6 +310,16 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
                 <div><Button variant="secondary" onClick={runFix} data-tip="서식 그대로 고친 사본을 만들고 그 사본을 다시 점검합니다. 원본은 그대로 둡니다."><Wand2 size={14} /> 고칠 수 있는 것 모두 고치기</Button></div>
               )}
               <ErrorLine message={fix.error} />
+            </div>
+          )}
+
+          {canPageFit && (
+            <div className="kd-inset flex flex-col gap-2 p-3">
+              <p className="kd-small text-pretty kd-num">쪽 나눔에서 손볼 곳 {pageFits}곳</p>
+              {fit.busy ? <Working label="쪽을 다듬는 중" onCancel={fit.cancel} /> : (
+                <div><Button variant="secondary" onClick={runPageFit} data-tip="넘친 한두 줄은 줄 간격을 조금 줄여 앞 쪽으로 당기고, 쪽 끝에 남은 제목은 다음 쪽 내용과 함께 두고, 쪽을 넘는 표는 제목 줄이 쪽마다 다시 나오게 합니다. 고친 사본을 만들고 원본은 그대로 둡니다."><Ruler size={14} /> 쪽 다듬기</Button></div>
+              )}
+              <ErrorLine message={fit.error} />
             </div>
           )}
 

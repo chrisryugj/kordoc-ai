@@ -85,6 +85,7 @@ pub const ALLOWED_METHODS: &[&str] = &[
     "org_corpus_reference",
     "org_corpus_remove",
     "org_corpus_set",
+    "page_fit",
     "patch_blocks",
     "patch_document",
     "pdf_compose",

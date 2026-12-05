@@ -1,7 +1,8 @@
 /** 결재 전 한 번에 점검 (precheck) — AI 없이 빠른 검사를 한 목록으로
  *
  * 표기법(kordoc lint + 본문·표 숫자 + 단계 서식) · 날짜와 요일 · 표 합계 · "끝."·붙임 · 채우지 않은 자리 ·
- * 빈칸 안내 글자(HWPX 누름틀) · 남은 개인정보(정보공개 기준 룰, 남길 것 제외). 지적마다 쪽(알 때)과 낱말 단위 발췌.
+ * 빈칸 안내 글자(HWPX 누름틀) · 남은 개인정보(정보공개 기준 룰, 남길 것 제외) · 쪽 나눔(한글: 넘친 몇 줄·쪽 끝 제목·제목 줄 없이 쪽을 넘는 표,
+ * page_fit 으로 고친다). 지적마다 쪽(알 때)과 낱말 단위 발췌.
  * K팀장(ai_review)·법령 근거(law_check)는 화면이 이 결과를 보인 뒤 뒤에서 따로 부른다.
  */
 
@@ -16,6 +17,7 @@ import { ALL_RULES, RULE_LABELS, keepMatcher } from '../redact/index.js';
 import { contextOf, countFindings, lintWithText, replaceWords, sortFindings } from './lint.js';
 import { endMarkFindings, placeholderFindings, sumFindings, weekdayFindings } from './consistency.js';
 import { findPage, pageTexts } from './pages.js';
+import { pageFitScan } from '../page-fit/index.js';
 
 /** 남은 개인정보 지적 상한 (명단 문서는 이름이 수백 개라 앞의 것만 하나씩, 나머지는 한 줄로) */
 const PRIVACY_MAX = 15;
@@ -41,6 +43,7 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
 
   // 쪽 글은 rhwp·PDFium 으로 따로 — 표기 검사와 같이 돌린다
   const pagesP = pageTexts(p.path, signal);
+  const fitP = hangul ? pageFitScan(p.path, signal).catch(() => null) : Promise.resolve(null);
   const lint = await lintWithText({ path: p.path, markdown, numbers: true, styles: fmt === 'hwpx', munche: p.munche }, signal);
   const lines = markdown.split('\n');
 
@@ -118,6 +121,16 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
     privacy.push({ rule: 'PRIVACY_MORE', severity: 'info', category: '개인정보', message: `그 밖에 개인정보로 보이는 곳이 ${hits.length - PRIVACY_MAX}곳 더 있습니다. 개인정보 가리기에서 한꺼번에 가릴 수 있습니다.`, needle: '' });
   }
 
+  // ── 쪽 나눔 (kordoc 조판: 쪽 다듬기와 같은 기준) ──
+  const pageItems: LintFinding[] = [];
+  if (hangul) {
+    const fit = await fitP;
+    if (fit && !fit.unsure) {
+      checked.push('쪽 나눔');
+      for (const f of fit.findings) pageItems.push({ rule: `PAGE_${f.kind.toUpperCase()}`, severity: 'warning', category: '쪽 나눔', message: f.message, page: f.page, ...(f.text ? { context: f.text } : {}) });
+    } else skipped.push(`쪽 나눔(${fit?.unsure ?? '문서를 조판하지 못했습니다'})`);
+  }
+
   // ── 쪽 붙이기 ──
   const pages = await pagesP;
   if (!pages && (hangul || fmt === 'pdf')) skipped.push('쪽 번호(문서가 커서 쪽을 나누지 못했습니다)');
@@ -130,11 +143,13 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
     ...extra.map((f) => withPage(f)),
     ...fieldItems.map((f) => withPage(f)),
     ...privacy.map(({ needle, ...f }) => withPage(f, needle || undefined)),
+    ...pageItems,
   ]);
   return {
     items,
     counts: countFindings(items),
     fixable: hangul ? items.filter((f) => f.fix).length : 0,
+    page_fit: pageItems.length,
     checked,
     skipped,
     ...(pages ? { page_count: pages.length } : {}),

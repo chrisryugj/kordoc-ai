@@ -214,6 +214,9 @@ export interface RpcMethods {
   precheck: [{ path: string; munche?: boolean; keep?: string[] }, PrecheckResult];
   /** 글이 처음 나오는 쪽 (한글은 rhwp 조판, PDF 는 쪽 글. 못 찾거나 쪽이 없는 형식은 null) */
   find_pages: [{ path: string; texts: string[] }, { pages: Array<number | null> }];
+  /** 쪽 맞춤 다듬기: 넘친 한두 줄(줄 간격 5·10%p)·쪽 끝 제목(다음 문단과 함께)·쪽을 넘는 표의 제목 줄 반복을 고친 사본 "이름_쪽맞춤.hwpx".
+   *  쪽은 kordoc 조판으로 잰다. 고칠 곳이 없으면 사본 없이(output_path 없음) 결과만. HWP 는 HWPX 로 */
+  page_fit: [{ path: string; output_path?: string }, PageFitResult];
 
   // ── AI (methods/ai.ts) ──
   ai_status: [Record<string, never>, AiStatus];
@@ -799,6 +802,45 @@ export interface PrecheckResult {
   /** 보지 못한 것과 까닭 */
   skipped: string[];
   page_count?: number;
+  /** 쪽 나눔에서 page_fit 으로 고칠 수 있는 지적 수 (한글 문서만, 지적은 items 의 PAGE_* 규칙) */
+  page_fit?: number;
+}
+
+export type PageFitKind = 'spill' | 'blank' | 'heading' | 'table';
+
+/** 쪽 나눔 지적. spill: 덩어리 끝 쪽에 넘친 몇 줄, heading: 쪽 끝에 남은 제목, table: 쪽을 넘는데 제목 줄이 다시 안 나오는 표 */
+export interface PageFitFinding {
+  kind: Exclude<PageFitKind, 'blank'>;
+  /** 1부터 (kordoc 조판 기준) */
+  page: number;
+  /** 걸린 글 (제목·넘친 첫 줄·표 머리 칸) */
+  text: string;
+  message: string;
+}
+
+export interface PageFitScan {
+  pages: number;
+  findings: PageFitFinding[];
+  /** 쪽을 믿을 수 없어(앱 조판이 한글과 다름·너무 긴 문서) 보지 못한 까닭 */
+  unsure?: string;
+}
+
+/** 쪽 다듬기로 바꾼 곳. blank: 넘친 쪽의 빈 줄을 지움 */
+export interface PageFitChange {
+  kind: PageFitKind;
+  page: number;
+  text: string;
+  message: string;
+}
+
+export interface PageFitResult {
+  /** 고친 사본 (고칠 곳이 없으면 없음) */
+  output_path?: string;
+  pages_before: number;
+  pages_after: number;
+  changes: PageFitChange[];
+  /** 고치지 못한 곳과 까닭 */
+  notes: string[];
 }
 
 export interface AiStatus {

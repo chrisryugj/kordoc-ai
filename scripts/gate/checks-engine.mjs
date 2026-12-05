@@ -62,6 +62,7 @@ function cases(s, notation) {
     ['extract_tables', { path: P(s, REPORT) }, 'ok'],
     ['precheck', { path: notation.path }, 'ok'],
     ['fix_notation', notation, 'ok'],
+    ['fit_pages', { path: notation.path }, 'ok'],
     ['check_law_citations', { path: P(s, REPORT) }, 'ok'],
     ['redact_personal_info', { path: P(s, CLAIM) }, 'ok'],
     ['make_pdf', { path: P(s, REPORT) }, 'ok'],
@@ -77,7 +78,7 @@ async function toolSweep() {
   try {
     const path = P(s, '표기 점검.hwpx');
     await e.call('generate_hwpx', {
-      markdown: '# 사업 계획\n\n1. 사업비는 1,000만원입니다.\n  가. 일시: 2026년 11월 2일(수) 14:00  끝.',
+      markdown: '# 사업 계획\n\n1. 사업비는 1,000만원입니다.\n  가. 일시: 2026.11.2.(월) 14:00  끝.',
       preset: 'official', output_path: path,
     });
     const before = hashTree(s.docs);

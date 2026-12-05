@@ -1,9 +1,10 @@
 /**
- * C 영역 화면 검증 — 결재 전 한 번에 점검(목록·쪽으로 가기·모두 고치기 → 고친 사본 다시 점검 → 고칠 것 0)·개인정보 가리기(정보공개 기본·남길 것·PDF 결과).
+ * C 영역 화면 검증: 결재 전 한 번에 점검(목록·쪽으로 가기·모두 고치기 → 고친 사본 다시 점검 → 남은 고칠 것은 날짜와 요일뿐)·개인정보 가리기(정보공개 기본·남길 것·PDF 결과)
+ *   ·쪽 다듬기(넘친 한두 줄 지적 → 쪽 다듬기 → "2쪽 → 1쪽" 사본을 다시 점검하면 쪽 나눔 지적 없음).
  *   node scripts/e2e-ui/c-precheck.mjs --relay http://127.0.0.1:7723 --out <스크린샷 폴더>
  * 틀린 곳을 심은 예시 문서는 make-precheck-sample.mjs 로 --out/docs 에 만든다. 저장은 --out/out 으로 (samples 에 쓰지 않는다).
  */
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -72,13 +73,14 @@ async function run(width, height) {
     check(`[${tag}] 지적을 누르면 그 쪽으로`, /^2 \//.test(after), `${before} → ${after}`);
     await ui.shot(join(OUT, `c-${tag}-02-jump.png`));
 
-    // 고칠 수 있는 것 모두 고치기 → 고친 사본을 다시 점검 → 고칠 것 0
+    // 고칠 수 있는 것 모두 고치기 → 고친 사본을 다시 점검 → 남은 고칠 것은 날짜와 요일뿐 (날짜·요일 중 어느 쪽이 맞는지는 사람이 본다: 자동으로 안 고침)
     await ui.click('고칠 수 있는 것 모두 고치기', { within: `${ws} [data-tool="review"]` });
     await ui.waitText('고친 사본을 저장하고 다시 점검했습니다', 30000);
-    await ui.waitText('점검 결과: 고칠 것 0', 10000);
+    await ui.waitText('점검 결과', 10000);
     await sleep(1000);
     const panel2 = await page.evaluate((s) => document.querySelector(`${s} [data-tool="review"]`).innerText, ws);
-    check(`[${tag}] 모두 고친 뒤 고친 사본 기준 고칠 것 0`, panel2.includes('점검 결과: 고칠 것 0') && panel2.includes('_수정'), panel2.slice(0, 200).replace(/\n/g, '⏎'));
+    const left = await page.evaluate((s) => [...document.querySelectorAll(`${s} [data-tool="review"] .kd-finding`)].map((e) => e.innerText).filter((x) => x.startsWith('고칠 것')), ws);
+    check(`[${tag}] 모두 고친 뒤 고친 사본 기준 남은 고칠 것은 날짜와 요일뿐`, panel2.includes('_수정') && left.every((x) => x.includes('날짜와 요일')) && !panel2.includes('고칠 수 있는 것 모두 고치기'), `${left.length}곳 · ${panel2.slice(0, 160).replace(/\n/g, '⏎')}`);
     await page.evaluate((s) => document.querySelector(`${s} [data-tool="review"]`).scrollIntoView(), ws);
     await ui.shot(join(OUT, `c-${tag}-03-fixed.png`));
     const orph2 = await ui.orphans(`${ws} [data-tool="review"] p, ${ws} [data-tool="review"] .kd-small, ${ws} [data-tool="review"] .kd-note`);
@@ -150,8 +152,63 @@ async function run(width, height) {
   }
 }
 
+/** 쪽 다듬기: 마지막 쪽에 한두 줄만 넘친 문서를 만들어 점검 → 쪽 다듬기 */
+async function pageFit() {
+  const req = createRequire(join(ROOT, 'node-sidecar', 'package.json'));
+  const { markdownToHwpx } = await import(pathToFileURL(req.resolve('kordoc')).href);
+  const line = '가온시는 문서 업무 시간을 줄이려고 표준 서식과 자동 취합을 함께 도입하며 담당자 교육을 병행한다.';
+  const doc = join(DOCS, '쪽맞춤_예시.hwpx');
+  const sidecar = async (method, params) => (await (await fetch(`${RELAY}/invoke`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cmd: 'sidecar_call', args: { method, params } }) })).json());
+  let found = false;
+  for (let n = 34; n < 46 && !found; n++) {
+    writeFileSync(doc, Buffer.from(await markdownToHwpx(['# 쪽맞춤 예시', '', ...Array.from({ length: n }, (_, i) => `${i + 1}) ${line}`)].join('\n\n'))));
+    const r = await sidecar('precheck', { path: doc });
+    found = (r?.page_fit ?? r?.result?.page_fit ?? 0) > 0;
+  }
+  check('[쪽] 넘친 한두 줄 시험 문서', found);
+  if (!found) return;
+  const ui = await openUi({ relay: RELAY, width: 1280, height: 800, prefs: { 'kordoc-first-run-done': true, 'kordoc-theme': 'light' } });
+  const { page } = ui;
+  const ws = '.kd-docws:not([hidden])';
+  try {
+    await ui.dialog([[doc]]);
+    await page.click('.kd-nav-item[data-screen="workbench"]');
+    await sleep(200);
+    await ui.click('문서 열기', { within: '.kd-screen:not([hidden])' });
+    await page.waitForFunction((s) => document.querySelector(`${s} .kd-tools`), { timeout: 30000 }, ws);
+    await sleep(2000);
+    await page.evaluate((s) => [...document.querySelectorAll(`${s} [role=tab]`)].find((t) => t.textContent === '검토')?.click(), ws);
+    await sleep(500);
+    await ui.click('결재 전 한 번에 점검', { within: `${ws} [data-tool="review"]` });
+    await ui.waitText('쪽 나눔에서 손볼 곳', 30000);
+    const panel = await page.evaluate((s) => document.querySelector(`${s} [data-tool="review"]`).innerText, ws);
+    check('[쪽] 목록에 쪽 나눔 지적(2쪽)', /쪽 나눔[\s\S]{0,20}2쪽/.test(panel) && panel.includes('앞 쪽에서 넘어간 내용이 조금만'), panel.slice(0, 160).replace(/\n/g, '⏎'));
+    check('[쪽] 본 것에 쪽 나눔', panel.includes('쪽 나눔'));
+    check('[쪽] 규칙 코드가 보이지 않음', !CODE.test(panel), panel.match(CODE)?.[0] ?? '');
+    await ui.shot(join(OUT, 'c-page-fit-01-found.png'));
+    await ui.click('쪽 다듬기', { within: `${ws} [data-tool="review"]` });
+    await ui.waitText('쪽을 다듬은 사본을 저장하고 다시 점검했습니다', 60000);
+    await sleep(800);
+    const result = await page.evaluate((s) => document.querySelector(`${s} [data-testid="page-fit-result"]`)?.innerText ?? '', ws);
+    check('[쪽] 결과: 2쪽 → 1쪽, 줄 간격 160% → 155%', result.includes('(2쪽 → 1쪽)') && result.includes('줄 간격 160% → 155%'), result.replace(/\n/g, '⏎').slice(0, 200));
+    const after = await page.evaluate((s) => document.querySelector(`${s} [data-tool="review"]`).innerText, ws);
+    check('[쪽] 다듬은 사본을 다시 점검하면 쪽 나눔 지적·단추 없음', !after.includes('쪽 나눔에서 손볼 곳') && !after.includes('앞 쪽에서 넘어간 내용'), after.slice(0, 200).replace(/\n/g, '⏎'));
+    const files = (await ui.call('list_files', { path: SAVE })).map((x) => x.name);
+    check('[쪽] 사본 이름 쪽맞춤_예시_쪽맞춤.hwpx (원본 그대로)', files.includes('쪽맞춤_예시_쪽맞춤.hwpx'), files.join(', '));
+    await page.evaluate((s) => document.querySelector(`${s} [data-testid="page-fit-result"]`)?.scrollIntoView({ block: 'center' }), ws);
+    await ui.shot(join(OUT, 'c-page-fit-02-done.png'));
+    const orph = await ui.orphans(`${ws} [data-testid="page-fit-result"] li, ${ws} [data-testid="page-fit-result"] p, ${ws} [data-testid="page-fit-result"] .kd-note`);
+    check('[쪽] 결과 화면 외톨이 줄 없음', orph.length === 0, JSON.stringify(orph));
+    if (ui.errors.length) console.log('page errors:', ui.errors.slice(0, 5));
+  } finally {
+    await ui.clearDialog();
+    await ui.close();
+  }
+}
+
 await run(1280, 800);
 await run(1024, 768);
+await pageFit();
 const fail = checks.filter((c) => !c.ok);
 console.log(`\n${checks.length - fail.length}/${checks.length} 통과`);
 process.exit(fail.length ? 1 : 0);

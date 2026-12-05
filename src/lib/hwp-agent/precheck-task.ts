@@ -5,6 +5,7 @@
  * 편집기 AI 에는 글만 보고 고칠 수 있는 표기 지적만 넘긴다. 사실을 확인해야 하는 지적은 넘기지 않는다:
  * 날짜와 요일(요일이 틀렸는지 날짜가 틀렸는지 모름), 표 합계·본문과 표 숫자(칸 값이 틀렸을 수도), 괄호 안 한글 금액,
  * 빈칸 안내 글자·채우지 않은 자리 ○○○(채울 값), 개인정보(원문이 이미 가려져 찾지 못하고 결재 문서의 연락처일 수 있음), 항목 서식,
+ * 쪽 나눔(글을 고칠 일이 아니라 쪽 다듬기 몫: 넘친 줄의 본문이 원문으로 실리면 AI 가 본문을 고쳐 썼다),
  * 그리고 K팀장·법령 지적(규칙 코드 없음: 판단이 필요).
  */
 
@@ -24,7 +25,7 @@ export interface PrecheckPoint {
 /** 한 번에 넘기는 지적 수 (로컬 모델의 짧은 맥락을 넘지 않게) */
 export const MAX_POINTS = 30;
 
-const FACT_RULES = /^(WEEKDAY_|SUM_MISMATCH|NUMBER_CHECK|MONEY_HANGUL_MISMATCH|EMPTY_FIELD|PLACEHOLDER|PRIVACY_|STYLE_DEVIATION)/;
+const FACT_RULES = /^(WEEKDAY_|SUM_MISMATCH|NUMBER_CHECK|MONEY_HANGUL_MISMATCH|EMPTY_FIELD|PLACEHOLDER|PRIVACY_|STYLE_DEVIATION|PAGE_)/;
 const LABEL = { error: "고칠 것", warning: "살필 것" } as const;
 
 /** 편집기 AI 가 글만 보고 고칠 수 있는 고칠 것·살필 것, 같은 지적은 한 번 */

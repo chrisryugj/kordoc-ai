@@ -21,7 +21,7 @@ const ICON: Array<[RegExp, ReactNode]> = [
   [/^(collect_|extract_tables)/, <Table2 size={15} key="t" />],
   [/^compare_/, <GitCompareArrows size={15} key="c" />],
   [/^find_versions/, <History size={15} key="v" />],
-  [/^(precheck|fix_notation|check_law)/, <ClipboardCheck size={15} key="p" />],
+  [/^(precheck|fix_notation|fit_pages|check_law)/, <ClipboardCheck size={15} key="p" />],
   [/^redact_/, <EyeOff size={15} key="x" />],
   [/pdf/, <FileStack size={15} key="f" />],
 ];

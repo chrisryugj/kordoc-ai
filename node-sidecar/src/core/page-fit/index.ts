@@ -1,0 +1,533 @@
+/** 쪽 맞춤 다듬기 (page_fit): 결재 전에 손으로 하던 쪽 맞춤을 사본으로 고친다. 원본은 그대로
+ *
+ * 1. 넘친 한두 줄: 구역 끝(또는 쪽 나누기 앞) 쪽에 몇 줄만 넘어갔으면 그 덩어리 문단의 줄 간격을 5%p·10%p 차례로 줄여
+ *    쪽이 줄어드는 첫 단계만 쓴다. 넘친 쪽에 빈 줄만 있으면 그 빈 문단을 지운다. 여백·자간은 바꾸지 않는다.
+ * 2. 쪽 끝 제목: 쪽 마지막에 제목만 남고 내용은 다음 쪽이면 그 제목(과 뒤 빈 줄)에 「다음 문단과 함께」.
+ * 3. 표 제목 줄: 쪽을 넘는 표의 머리 줄을 제목 칸으로 표시하고 「제목 줄 자동 반복」.
+ *
+ * 쪽은 kordoc 조판으로 잰다. 문단 모양을 바꾸면 줄 배치 정보(linesegarray)를 지워야 하는데, 한컴 PDF 짝 197문서 실측에서
+ * 지운 뒤 다시 잰 쪽 수가 한컴과 같은 문서는 kordoc 187·rhwp 159 였다(지우기 전 kordoc 187·rhwp 185). 계획: .claude/plans/page-fit.md
+ */
+
+import { readFile } from 'node:fs/promises';
+import JSZip from 'jszip';
+import { hwpToHwpx, renderDocumentToScene } from 'kordoc';
+import type { PageFitChange, PageFitFinding, PageFitResult, PageFitScan } from '../../types/rpc-contract.js';
+import { registerJob, runJob } from '../../infra/worker.js';
+import { formatOf } from '../files/format.js';
+import { atomicWriteFile } from '../files/io.js';
+import { entryBytes, entryText } from '../files/zip-read.js';
+import { withVersionXml } from '../merge/hwpx-merge.js';
+import { outputFile, stemOf } from '../output/index.js';
+import { openRhwp } from '../render/rhwp.js';
+import { ParaShapes, cutRanges, editTags, pageMargins, stripLinesegs, topParas, topTables, type ShapeChange, type TopPara } from './hwpx.js';
+
+/** 이보다 긴 문서는 다듬지 않는다 (해 볼 때마다 문서 전체를 다시 조판한다) */
+const MAX_PAGES = 200;
+/** 넘친 쪽: 본문 높이의 이만큼까지만 찬 쪽 (몇 줄) */
+const SPILL_RATIO = 0.15;
+/** 줄 간격을 줄여 보는 단계 (글 문단·빈 줄). 쪽이 줄어드는 첫 단계만 쓴다.
+ *  표 칸은 건드리지 않는다: 한글은 칸 높이를 저장한 높이 아래로 줄이지 않아 칸 줄 간격을 줄여도 쪽이 줄지 않는다 */
+interface Step { body: ShapeChange; blank: ShapeChange }
+const STEPS: Step[] = [
+  { body: { lineDown: 5 }, blank: { lineDown: 5 } },
+  { body: { lineDown: 10 }, blank: { lineDown: 10 } },
+  { body: { lineDown: 10 }, blank: { lineTo: 100 } },
+  { body: { lineDown: 10, halveSpacing: true }, blank: { lineTo: 100, halveSpacing: true } },
+];
+/** 잴 때 최상위 문단·표에 붙이는 차례 번호 (조판 결과의 sourceId 로 XML 자리를 찾는다) */
+const PID = 3_000_000_000;
+const TID = 3_500_000_000;
+
+/** 줄 간격 몇 %p·빈 줄로 줄 수 있는 쪽 수의 상한. 이보다 많이 줄었다고 나오면 조판이 틀린 것으로 보고 쓰지 않는다 */
+const plausible = (before: number, after: number) => after < before && after >= before - Math.max(1, Math.ceil(before * 0.15));
+
+const UNSURE = '이 문서는 앱의 쪽 계산이 한글과 달라 쪽 다듬기를 하지 않았습니다. 한글에서 줄 간격이나 문단 모양으로 맞추세요.';
+
+interface Work {
+  zip: JSZip;
+  names: string[];
+  orig: string[];
+  xml: string[];
+  shapes: ParaShapes;
+  touched: Set<number>;
+}
+
+interface Frag { page: number; top: number; bottom: number }
+interface Item { s: number; para: TopPara; frags: Frag[]; first: number; last: number }
+interface Layout {
+  pages: number;
+  heights: number[];
+  /** 자리를 아는 최상위 문단 (문서 차례) */
+  items: Item[];
+  /** 구역마다 최상위 문단 */
+  paras: TopPara[][];
+  /** `${구역}:${표 여는 태그 위치}` → 조각 */
+  tables: Map<string, Frag[]>;
+  /** 쪽마다 그려진 것(문단에 딸리지 않은 그림·도형까지)의 맨 아래 (pt, 아무것도 없으면 0) */
+  fill: number[];
+}
+
+const isOle = (b: Uint8Array) => b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0;
+const sectionNo = (n: string) => Number(/section(\d+)\.xml$/i.exec(n)?.[1] ?? 0);
+
+async function open(bytes: Uint8Array): Promise<{ w: Work; hwpx: Uint8Array }> {
+  let hwpx = bytes;
+  if (isOle(bytes)) {
+    try { hwpx = await hwpToHwpx(bytes); } catch { throw new Error('HWP 문서를 HWPX로 바꾸지 못해 쪽 다듬기를 하지 못했습니다. 한글에서 HWPX로 저장한 뒤 다시 하세요.'); }
+  }
+  const zip = await JSZip.loadAsync(hwpx);
+  const names = Object.keys(zip.files).filter((n) => /^Contents\/section\d+\.xml$/i.test(n)).sort((a, b) => sectionNo(a) - sectionNo(b));
+  const header = await entryText(zip, 'Contents/header.xml');
+  const orig = await Promise.all(names.map(async (n) => (await entryText(zip, n)) ?? ''));
+  if (!header || !orig.length || !orig.some((x) => x.includes('<hp:p'))) throw new Error('한글 문서의 본문을 읽지 못했습니다. 한글에서 다시 저장한 뒤 해 보세요.');
+  return { w: { zip, names, orig, xml: [...orig], shapes: new ParaShapes(header), touched: new Set() }, hwpx };
+}
+
+async function pack(zip: JSZip, level: number): Promise<Uint8Array> {
+  // HWPX 규칙: mimetype 은 압축 없이
+  const mime = await entryBytes(zip, 'mimetype');
+  if (mime) zip.file('mimetype', mime, { compression: 'STORE' });
+  return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level } });
+}
+
+/** 지금 상태를 줄 배치 정보 없이 다시 조판해 문단·표마다 쪽 자리를 잰다 */
+async function measure(w: Work): Promise<Layout> {
+  const where = new Map<string, [number, number]>();
+  const tableKey = new Map<string, string>();
+  const paras: TopPara[][] = [];
+  let pn = 0;
+  let tn = 0;
+  w.xml.forEach((xml, s) => {
+    const list = topParas(xml);
+    paras.push(list);
+    const edits: Array<{ at: number; set: Record<string, string> }> = [];
+    for (const p of list) {
+      const id = String(PID + pn++);
+      where.set(id, [s, p.index]);
+      edits.push({ at: p.start, set: { id } });
+      for (const t of p.tables) {
+        const tid = String(TID + tn++);
+        tableKey.set(tid, `${s}:${t}`);
+        edits.push({ at: t, set: { id: tid } });
+      }
+    }
+    w.zip.file(w.names[s], stripLinesegs(editTags(xml, edits)));
+  });
+  w.zip.file('Contents/header.xml', w.shapes.output());
+  const { scene } = await renderDocumentToScene(Buffer.from(await pack(w.zip, 1)), {});
+
+  const byPara = new Map<string, Frag[]>();
+  const tables = new Map<string, Frag[]>();
+  // 쪽 채움은 그 쪽의 모든 개체로 (문단에 딸리지 않은 쪽 크기 그림이 든 쪽을 "거의 빈 쪽"으로 잘못 봤다). 머리말·꼬리말 자리는 빼고
+  const fill = scene.pages.map(() => 0);
+  const margins = w.xml.map((x) => pageMargins(x));
+  const m = margins.find(Boolean);
+  for (const g of scene.regions) {
+    for (const b of g.regions) {
+      const h = scene.pages[b.page - 1]?.height ?? 0;
+      if (m && (b.y >= h - m.bottom || b.y + b.height <= m.top)) continue;
+      fill[b.page - 1] = Math.max(fill[b.page - 1] ?? 0, b.y + b.height);
+    }
+  }
+  for (const g of scene.regions) {
+    if (g.parentId || !g.sourceId) continue;
+    const frags = g.regions.map((b) => ({ page: b.page, top: b.y, bottom: b.y + b.height }));
+    if (g.type === 'paragraph' && where.has(g.sourceId)) byPara.set(g.sourceId, [...(byPara.get(g.sourceId) ?? []), ...frags]);
+    else if (g.type === 'table' && tableKey.has(g.sourceId)) tables.set(tableKey.get(g.sourceId)!, frags);
+  }
+  const items: Item[] = [];
+  pn = 0;
+  paras.forEach((list, s) => {
+    for (const p of list) {
+      const frags = [...(byPara.get(String(PID + pn++)) ?? []), ...p.tables.flatMap((t) => tables.get(`${s}:${t}`) ?? [])];
+      if (!frags.length) continue;
+      const pages = frags.map((f) => f.page);
+      items.push({ s, para: p, frags, first: Math.min(...pages), last: Math.max(...pages) });
+    }
+  });
+
+  // 쪽을 넘는 표는 조판 결과에 첫 쪽 조각만 온다(본문 바닥을 넘어 쪽 끝에서 잘린 조각). 다음 내용이 시작하는 쪽(없으면 끝 쪽)까지
+  // 이어진 것으로 보고, 표만 든 사이 쪽과 표로 끝나는 끝 쪽은 꽉 찬 것으로 둔다 (얼마나 찼는지 모르니 넘친 쪽으로 보지 않는다)
+  const heights = scene.pages.map((p) => p.height);
+  items.forEach((it, k) => {
+    const mm = margins[it.s] ?? m;
+    if (!mm) return;
+    const over = (f: Frag) => f.page === it.last && f.bottom > heights[it.last - 1] - mm.bottom + 10;
+    if (!it.frags.some(over)) return;
+    const next = items.slice(k + 1).find((x) => x.first >= it.last);
+    // 다음 내용이 다른 구역이거나 그 사이에 쪽 나누기가 있으면(자리 없는 빈 쪽 나누기 문단까지) 표는 그 앞 쪽에서 끝난다
+    const cut = !!next && (next.s !== it.s || paras[it.s].slice(it.para.index + 1, next.para.index + 1).some((p) => forcedBreak(w, p)));
+    const end = Math.max(it.last, next ? next.first - (cut ? 1 : 0) : heights.length);
+    const more = (list: Frag[]) => { for (let page = it.last + 1; page <= end; page++) list.push({ page, top: mm.top, bottom: mm.top }); };
+    for (const t of it.para.tables) {
+      const tf = tables.get(`${it.s}:${t}`);
+      if (tf?.some(over)) more(tf);
+    }
+    more(it.frags);
+    for (let page = it.last + 1; page <= end; page++) if (page < end || next?.first !== page) fill[page - 1] = Math.max(fill[page - 1], heights[page - 1] - mm.bottom);
+    it.last = end;
+  });
+  return { pages: scene.pages.length, heights, items, paras, tables, fill };
+}
+
+// ── 찾기 ──
+
+/** 제목 꼴: 개요 문단, 또는 □·Ⅰ.·1.·가.·제N장·<…> 로 시작하는 짧은 줄. ○·❍·1)·(1) 은 본문 항목이라 뺀다
+ *  (공공 보도자료 502건 실측: 1)·2) 는 표 아래 주석, ❍ 은 ○ 대신 쓰는 둘째 단계) */
+const HEAD = /^(?:[□■◆◇▣▶◈◎]|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]|[IVX]{1,4}\s*[.．]|\d{1,2}\s*[.．](?!\d)|[가-하]\s*[.．]|제\s*\d+\s*[장절관편부]|[<〈《【])/;
+/** 표 바로 앞 짧은 줄 가운데 그 표에 딸린 것: 표 제목(<…>·[…]·표 1)·단위·붙임 이름 */
+const CAPTION = /^(?:[<〈《【[(（]|표\s*\d|붙임)/;
+/** 앞 내용에 딸린 주석 (※·*·☞ 줄, 주)·자료:·출처:). 다음 내용과 묶지 않는다 */
+const NOTE = /^(?:[*※☞]|주\s*\)|자료\s*[:：]|출처\s*[:：])/;
+/** 문장·끝 표시·첨부 부수로 끝나는 줄은 제목이 아니다 (기안문 "1. … 바랍니다." 는 본문 항목, "붙임 … 1부. 끝." 은 첨부 목록) */
+const SENTENCE = /(?:다|요|함|임|음|됨|것|바람|바랍니다|끝|\d\s*부)\s*[.．]?\s*$/;
+
+function headingLike(w: Work, it: Item, next: Item): boolean {
+  const t = it.para.text;
+  if (!t || t.length > 60 || it.para.tables.length || SENTENCE.test(t) || NOTE.test(t)) return false;
+  if (w.shapes.info(it.para.paraPr)?.outline) return true;
+  if (t.length > 40) return false;
+  // "1. 관련: …" 처럼 쌍점 뒤에 내용이 붙은 번호 줄은 본문 항목
+  return (HEAD.test(t) && !/[:：]\s*\S/.test(t)) || (next.para.tables.length > 0 && CAPTION.test(t));
+}
+
+const forcedBreak = (w: Work, p: TopPara) => p.pageBreak || !!w.shapes.info(p.paraPr)?.pageBreakBefore;
+
+interface Stranded { s: number; idx: number[]; page: number; text: string }
+
+/** 쪽 끝에 제목(과 빈 줄)만 남고 내용은 다음 쪽에서 시작하는 곳 */
+function stranded(L: Layout, w: Work): Stranded[] {
+  const out: Stranded[] = [];
+  const items = L.items;
+  for (let k = 1; k < items.length; k++) {
+    const h = items[k];
+    const page = h.last;
+    if (h.para.blank || h.first !== page || page >= L.pages) continue;
+    let j = k + 1;
+    while (j < items.length && items[j].s === h.s && items[j].para.blank) j++;
+    const next = items[j];
+    if (!next || next.s !== h.s || next.first <= page || forcedBreak(w, next.para)) continue;
+    // 그 쪽 맨 위가 제목이면 옮겨도 소용없다
+    if (items[k - 1].s !== h.s || items[k - 1].last < page) continue;
+    if (w.shapes.info(h.para.paraPr)?.keepWithNext || !headingLike(w, h, next)) continue;
+    // 사이 빈 문단은 조판 결과에 자리가 없어 items 에 없다: 그 문단까지 다음 문단과 함께여야 제목이 옮겨 간다
+    out.push({ s: h.s, idx: L.paras[h.s].slice(h.para.index, next.para.index).map((p) => p.index), page, text: h.para.text });
+  }
+  return out;
+}
+
+interface Spill { s: number; from: number; to: number; page: number; blanks: number[]; text: string }
+
+/** 덩어리(구역, 쪽 나누기로 갈린 부분)의 마지막 쪽에 몇 줄만 넘어간 곳, 또는 덩어리 끝 빈 줄만 든 쪽 */
+function spills(L: Layout, w: Work): Spill[] {
+  const blocks: Array<{ s: number; from: number; to: number; items: Item[] }> = [];
+  L.paras.forEach((list, s) => {
+    let from = 0;
+    for (let k = 1; k <= list.length; k++) {
+      if (k < list.length && !forcedBreak(w, list[k])) continue;
+      blocks.push({ s, from, to: k - 1, items: L.items.filter((it) => it.s === s && it.para.index >= from && it.para.index < k) });
+      from = k;
+    }
+  });
+  const out: Spill[] = [];
+  blocks.forEach((b, i) => {
+    const m = pageMargins(w.xml[b.s]);
+    if (!m || !b.items.length) return;
+    const first = Math.min(...b.items.map((it) => it.first));
+    const last = Math.max(...b.items.map((it) => it.last));
+    const list = L.paras[b.s];
+    // 덩어리 끝 빈 문단들 (글·개체가 있는 마지막 문단 뒤)
+    const trailing: number[] = [];
+    for (let k = b.to; k >= b.from && list[k].blank; k--) trailing.unshift(k);
+    // 빈 문단은 조판 결과에 자리가 없어 쪽만 생긴다: 다음 덩어리 전까지 그려진 것이 없는 쪽이 있으면 끝 빈 줄이 밀린 것
+    // 바로 다음 덩어리가 빈 문단뿐이면(일부러 둔 빈 쪽일 수 있다) 보지 않는다
+    const nb = blocks[i + 1];
+    const nextFirst = !nb ? L.pages + 1 : nb.items.length ? Math.min(...nb.items.map((it) => it.first)) : undefined;
+    if (trailing.length && nextFirst && nextFirst - last > 1 && L.fill.slice(last, nextFirst - 1).every((v) => v <= m.top + 1)) {
+      out.push({ s: b.s, from: b.from, to: b.to, page: last + 1, blanks: trailing, text: '' });
+      return;
+    }
+    if (last <= first) return;
+    const body = L.heights[last - 1] - m.top - m.bottom;
+    if (L.fill[last - 1] - m.top > body * SPILL_RATIO) return;
+    // 넘친 쪽에 든 것이 끝 빈 줄뿐이면 그 빈 줄을 지운다
+    const on = b.items.filter((it) => it.frags.some((f) => f.page === last));
+    const blankTail = on.every((it) => it.para.blank && trailing.includes(it.para.index));
+    out.push({ s: b.s, from: b.from, to: b.to, page: last, blanks: blankTail ? trailing : [], text: on.find((it) => it.para.text)?.para.text ?? '' });
+  });
+  return out;
+}
+
+interface TableIssue { s: number; start: number; headCells: number[]; first: number; last: number; head: string[] }
+
+/** 쪽을 넘는데 다음 쪽에 제목 줄이 다시 나오지 않는 표 */
+function tableIssues(L: Layout, w: Work): TableIssue[] {
+  const out: TableIssue[] = [];
+  w.xml.forEach((xml, s) => {
+    for (const t of topTables(xml)) {
+      if (!t.headRows || t.repeats || t.noSplit) continue;
+      const pages = [...new Set((L.tables.get(`${s}:${t.start}`) ?? []).map((f) => f.page))];
+      if (pages.length < 2) continue;
+      out.push({ s, start: t.start, headCells: t.headCells, first: Math.min(...pages), last: Math.max(...pages), head: t.head.filter(Boolean) });
+    }
+  });
+  return out;
+}
+
+// ── 고치기 ──
+
+interface ShapeEdit { blank: boolean; from: string; to: string }
+
+/** 문단들의 문단 모양을 고친 복제본으로 바꿔 단다. 바꾼 문단마다 원래·새 모양 id */
+function setShapes(w: Work, s: number, idx: number[], change: ShapeChange | ((p: TopPara) => ShapeChange)): ShapeEdit[] {
+  const list = topParas(w.xml[s]);
+  const tags: Array<{ at: number; set: Record<string, string> }> = [];
+  const done: ShapeEdit[] = [];
+  for (const i of idx) {
+    const p = list[i];
+    const nid = p && w.shapes.derive(p.paraPr, typeof change === 'function' ? change(p) : change);
+    if (!nid) continue;
+    tags.push({ at: p.start, set: { paraPrIDRef: nid } });
+    done.push({ blank: p.blank, from: p.paraPr, to: nid });
+  }
+  if (tags.length) {
+    w.xml[s] = editTags(w.xml[s], tags);
+    w.touched.add(s);
+  }
+  return done;
+}
+
+const snapshot = (w: Work) => ({ xml: [...w.xml], touched: new Set(w.touched), mark: w.shapes.mark() });
+/** 같은 저장점으로 여러 번 되돌릴 수 있게 늘 새 사본으로 (저장점 배열을 그대로 쓰면 다음 시도가 저장점을 덮는다) */
+function restore(w: Work, snap: ReturnType<typeof snapshot>): void {
+  w.xml = [...snap.xml];
+  w.touched = new Set(snap.touched);
+  w.shapes.reset(snap.mark);
+}
+
+const clip = (s: string, n = 30) => (s.length > n ? `${s.slice(0, n)}…` : s);
+const pageRange = (a: number, b: number) => (a === b ? `${a}쪽` : `${a}~${b}쪽`);
+
+/** 쪽 끝 제목을 다음 문단과 함께 둔다 (옮긴 뒤 또 생기면 다시, passes 번까지) */
+async function settleHeadings(w: Work, L: Layout, changes: PageFitChange[], passes = 3): Promise<Layout> {
+  for (let pass = 0; pass < passes; pass++) {
+    const found = stranded(L, w);
+    if (!found.length) break;
+    const snap = snapshot(w);
+    const done = found.filter((f) => setShapes(w, f.s, f.idx, { keepWithNext: true }).length);
+    if (!done.length) break;
+    let next = await measure(w);
+    // 실제로 다음 쪽으로 간 제목만 알린다 (안 갔으면 고쳤다고 하지 않는다)
+    const movedIn = (lay: Layout) => done.filter((f) => (lay.items.find((x) => x.s === f.s && x.para.index === f.idx[0])?.first ?? 0) > f.page);
+    let moved = movedIn(next);
+    // 다음 문단과 함께가 여럿 이어지면(제목 뒤 빈 문단) 조판이 앞 문단을 안 옮긴다: 그 제목은 손으로 하듯 문단 앞에서 쪽을 나눈다
+    const broke = done.filter((f) => !moved.includes(f) && setShapes(w, f.s, [f.idx[0]], { pageBreakBefore: true }).length);
+    if (broke.length) {
+      next = await measure(w);
+      moved = movedIn(next);
+    }
+    if (!moved.length) {
+      restore(w, snap);
+      break;
+    }
+    for (const f of moved) {
+      const how = broke.includes(f) ? '다음 쪽으로 넘겼습니다(문단 앞에서 쪽 나눔)' : '다음 쪽 내용과 함께 두었습니다';
+      changes.push({ kind: 'heading', page: f.page, text: f.text, message: `${f.page}쪽 끝에 남은 제목을 ${how}.` });
+    }
+    L = next;
+  }
+  return L;
+}
+
+/** 실제로 바뀐 것만 적는다: 글 문단 줄 간격(가장 많이 바뀐 값), 빈 줄 줄 간격, 문단 위아래 간격 */
+function describe(w: Work, edits: ShapeEdit[]): string {
+  const count = new Map<string, number>();
+  let blank = false;
+  let gap = false;
+  for (const e of edits) {
+    const a = w.shapes.info(e.from);
+    const b = w.shapes.info(e.to);
+    if (!a || !b) continue;
+    if (a.gap !== b.gap) gap = true;
+    if (a.percent === b.percent) continue;
+    if (e.blank) blank = true;
+    else count.set(`${a.percent}% → ${b.percent}%`, (count.get(`${a.percent}% → ${b.percent}%`) ?? 0) + 1);
+  }
+  const line = [...count].sort((x, y) => y[1] - x[1])[0]?.[0];
+  return [line && `줄 간격 ${line}`, blank && '빈 줄 간격 줄임', gap && '문단 위아래 간격 반으로'].filter(Boolean).join(', ');
+}
+
+/** 우리 말이 아닌 오류(압축·조판 라이브러리 원문)는 할 일을 담은 말로 바꾼다 */
+const readable = (err: unknown) => (err instanceof Error && /[가-힣]/.test(err.message) ? err : new Error('문서를 읽거나 쪽을 재지 못해 쪽 다듬기를 하지 않았습니다. 한글에서 다시 저장한 뒤 해 보세요.'));
+
+async function start(bytes: Uint8Array): Promise<{ w: Work; L: Layout }> {
+  try {
+    const { w, hwpx } = await open(bytes);
+    // 줄 배치 정보가 있으면 한글이 저장한 쪽 그대로 잰 수. 지운 뒤 다시 조판한 수와 다르면 이 문서는 쪽 계산을 믿을 수 없다
+    const saved = (await renderDocumentToScene(Buffer.from(hwpx), {})).scene.pages.length;
+    if (saved > MAX_PAGES) throw new Error(`문서가 ${MAX_PAGES}쪽보다 길어 쪽 다듬기를 하지 않았습니다. 한글에서 줄 간격이나 문단 모양으로 맞추세요.`);
+    const L = await measure(w);
+    if (L.pages !== saved) throw new Error(UNSURE);
+    return { w, L };
+  } catch (err) {
+    throw readable(err);
+  }
+}
+
+/** 고칠 곳만 찾는다 (결재 전 점검) */
+export async function scanBytes(bytes: Uint8Array): Promise<PageFitScan> {
+  let w: Work;
+  let L: Layout;
+  try {
+    ({ w, L } = await start(bytes));
+  } catch (err) {
+    // 결재 전 점검의 "못 본 것" 줄에 쓰는 짧은 까닭
+    const msg = err instanceof Error ? err.message : String(err);
+    return { pages: 0, findings: [], unsure: msg === UNSURE ? '앱의 쪽 계산이 한글과 달라 보지 못했습니다' : msg.includes('쪽보다 길어') ? '문서가 길어 보지 않았습니다' : '문서를 조판하지 못했습니다' };
+  }
+  const findings: PageFitFinding[] = [
+    ...stranded(L, w).map((f) => ({ kind: 'heading' as const, page: f.page, text: f.text, message: `${f.page}쪽 끝에 제목만 남고 내용은 다음 쪽에서 시작합니다.` })),
+    ...spills(L, w).map((f) => ({
+      kind: 'spill' as const, page: f.page, text: f.text,
+      message: f.blanks.length ? `${f.page}쪽에 앞 쪽에서 밀린 빈 줄만 있습니다.` : `${f.page}쪽에는 앞 쪽에서 넘어간 내용이 조금만 있습니다.`,
+    })),
+    ...tableIssues(L, w).map((t) => ({
+      kind: 'table' as const, page: t.first, text: t.head.join(' · '),
+      message: `표가 ${pageRange(t.first, t.last)}에 걸치는데 다음 쪽에 제목 줄이 다시 나오지 않습니다.`,
+    })),
+  ].sort((a, b) => a.page - b.page);
+  return { pages: L.pages, findings };
+}
+
+/** 고친 HWPX 바이트(고친 것이 없으면 없음)와 결과 */
+export async function fitBytes(bytes: Uint8Array): Promise<{ bytes?: Uint8Array; result: PageFitResult }> {
+  const begun = await start(bytes);
+  const w = begun.w;
+  let L = begun.L;
+  const before = L.pages;
+  const changes: PageFitChange[] = [];
+  const notes: string[] = [];
+
+  // 표 제목 줄 (머리 줄이 쪽마다 더 서니 쪽은 같거나 는다. 줄었다고 나오면 조판을 믿을 수 없어 되돌린다)
+  const tabs = tableIssues(L, w);
+  if (tabs.length) {
+    const snap = snapshot(w);
+    for (let s = 0; s < w.xml.length; s++) {
+      const mine = tabs.filter((t) => t.s === s);
+      if (!mine.length) continue;
+      w.xml[s] = editTags(w.xml[s], mine.flatMap((t) => [{ at: t.start, set: { repeatHeader: '1' } }, ...t.headCells.map((at) => ({ at, set: { header: '1' } }))]));
+      w.touched.add(s);
+    }
+    const next = await measure(w);
+    if (next.pages < L.pages) {
+      restore(w, snap);
+      notes.push('쪽을 넘는 표의 제목 줄은 앱의 쪽 계산이 맞지 않아 그대로 두었습니다. 한글에서 표 속성의 「제목 줄 자동 반복」을 켜세요.');
+    } else {
+      const more = next.pages > L.pages ? ` 쪽마다 제목 줄이 더 서서 문서가 ${next.pages - L.pages}쪽 늘었습니다.` : '';
+      L = next;
+      tabs.forEach((t, i) => changes.push({ kind: 'table', page: t.first, text: t.head.join(' · '), message: `${pageRange(t.first, t.last)}에 걸친 표의 제목 줄이 쪽마다 다시 나오게 했습니다.${i === tabs.length - 1 ? more : ''}` }));
+    }
+  }
+
+  // 넘친 줄을 먼저 당긴다 (당기면 쪽 끝 제목도 같이 풀리는 일이 많다), 그다음 쪽 끝 제목, 제목을 옮겨 새로 넘친 줄이 생기면 한 번 더
+  const failed = new Set<string>();
+  L = await pullSpills(w, L, changes, notes, failed);
+  // 제목을 옮겨 쪽이 늘고 그 넘친 줄도 못 당기면 제목은 그대로 둔다 (쪽 다듬기로 쪽이 늘지 않게)
+  const snap = snapshot(w);
+  const kept = { changes: changes.length, notes: notes.length };
+  let moved = await settleHeadings(w, L, changes);
+  if (changes.length > kept.changes) moved = await pullSpills(w, moved, changes, notes, failed);
+  if (moved.pages > L.pages) {
+    const undone = changes.splice(kept.changes).filter((c) => c.kind === 'heading');
+    notes.splice(kept.notes);
+    restore(w, snap);
+    for (const c of undone) notes.push(`${c.page}쪽 끝 제목(${clip(c.text)})은 다음 쪽으로 옮기면 쪽이 하나 늘어 그대로 두었습니다.`);
+  } else L = moved;
+
+  const result: PageFitResult = { pages_before: before, pages_after: L.pages, changes: changes.sort((a, b) => a.page - b.page), notes };
+  if (!changes.length) return { result };
+  // 고친 구역은 줄 배치 정보를 지운다 (한글이 열 때 다시 조판). 손대지 않은 구역은 원본 그대로
+  w.xml.forEach((xml, s) => w.zip.file(w.names[s], w.touched.has(s) ? stripLinesegs(xml) : w.orig[s]));
+  w.zip.file('Contents/header.xml', w.shapes.output());
+  return { bytes: await withVersionXml(await pack(w.zip, 6)), result };
+}
+
+/** 넘친 줄 당기기 (덩어리마다 한 번, 줄 간격을 줄여도 안 되던 덩어리는 다시 해 보지 않는다) */
+async function pullSpills(w: Work, L: Layout, changes: PageFitChange[], notes: string[], failed: Set<string>): Promise<Layout> {
+  const tried = new Set<string>();
+  for (let pass = 0; pass < 5; pass++) {
+    const sp = spills(L, w).find((x) => !tried.has(`${x.s}:${x.from}`) && !failed.has(`${x.s}:${x.from}`));
+    if (!sp) break;
+    tried.add(`${sp.s}:${sp.from}`);
+    const snap = snapshot(w);
+    let done = false;
+    if (sp.blanks.length) {
+      const list = topParas(w.xml[sp.s]);
+      w.xml[sp.s] = cutRanges(w.xml[sp.s], sp.blanks.map((i) => list[i]));
+      w.touched.add(sp.s);
+      const next = await measure(w);
+      if (plausible(L.pages, next.pages)) {
+        changes.push({ kind: 'blank', page: sp.page, text: '', message: `끝에 있던 빈 줄 ${sp.blanks.length}개를 지워 ${sp.page}쪽을 없앴습니다.` });
+        L = next;
+        done = true;
+      } else restore(w, snap);
+    }
+    for (const step of done ? [] : STEPS) {
+      const edits = setShapes(w, sp.s, Array.from({ length: sp.to - sp.from + 1 }, (_, i) => sp.from + i), (p) => (p.blank ? step.blank : step.body));
+      if (!edits.length) continue;
+      const extra: PageFitChange[] = [];
+      const next = await settleHeadings(w, await measure(w), extra, 1);
+      if (plausible(L.pages, next.pages)) {
+        const how = describe(w, edits);
+        changes.push({ kind: 'spill', page: sp.page, text: sp.text, message: `${sp.page}쪽에 넘친 줄을 앞 쪽으로 당겼습니다(${how}).` }, ...extra);
+        L = next;
+        done = true;
+        break;
+      }
+      restore(w, snap);
+    }
+    if (!done) {
+      failed.add(`${sp.s}:${sp.from}`);
+      notes.push(`${sp.page}쪽에 넘어간 내용은 줄 간격과 빈 줄 간격을 줄여도 앞 쪽에 들어가지 않아 그대로 두었습니다. 내용이나 빈 줄을 조금 줄이면 한 쪽이 줄어듭니다.`);
+    }
+  }
+  return L;
+}
+
+registerJob('page-fit', ({ bytes, scan }: { bytes: Uint8Array; scan?: boolean }) => (scan ? scanBytes(bytes) : fitBytes(bytes)));
+
+function assertHangul(path: string): void {
+  const fmt = formatOf(path);
+  if (fmt !== 'hwp' && fmt !== 'hwpx') throw new Error('쪽 다듬기는 한글 문서(HWP·HWPX)만 됩니다. 한글 문서를 골라 다시 하세요.');
+}
+
+/** 결재 전 점검: 쪽 나눔에서 손볼 곳 */
+export async function pageFitScan(path: string, signal?: AbortSignal): Promise<PageFitScan> {
+  assertHangul(path);
+  return runJob<PageFitScan>('page-fit', { bytes: new Uint8Array(await readFile(path)), scan: true }, { signal }).result;
+}
+
+/** 쪽 다듬기: 고친 사본을 "이름_쪽맞춤.hwpx" 로 (고칠 곳이 없으면 사본을 만들지 않는다) */
+export async function pageFit(p: { path: string; output_path?: string }, signal?: AbortSignal): Promise<PageFitResult> {
+  assertHangul(p.path);
+  const r = await runJob<{ bytes?: Uint8Array; result: PageFitResult }>('page-fit', { bytes: new Uint8Array(await readFile(p.path)) }, { signal }).result;
+  if (!r.bytes) return r.result;
+  const out = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_쪽맞춤.hwpx` });
+  await atomicWriteFile(out, r.bytes);
+  // 앱 미리보기(rhwp)는 줄 배치 정보를 지운 문서를 따로 조판해 쪽이 다를 수 있다 (한컴 저장본 25건 실측: 다듬은 사본 5건이 한두 쪽 더 보임)
+  const shown = await previewPages(r.bytes);
+  const notes = shown && shown !== r.result.pages_after ? [...r.result.notes, `이 사본은 한글이 열 때 쪽을 다시 짭니다. 앱 미리보기는 짜는 방식이 달라 ${shown}쪽으로 보일 수 있습니다.`] : r.result.notes;
+  return { ...r.result, notes, output_path: out };
+}
+
+/** 앱 미리보기와 같은 rhwp 쪽 수 (큰 문서는 재지 않는다: 주 스레드에서 연다) */
+async function previewPages(bytes: Uint8Array): Promise<number | null> {
+  if (bytes.length > 2 * 1024 * 1024) return null;
+  try {
+    const doc = await openRhwp(bytes);
+    try { return doc.pageCount(); } finally { doc.free?.(); }
+  } catch {
+    return null;
+  }
+}
