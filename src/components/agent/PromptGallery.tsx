@@ -33,7 +33,7 @@ function MyRow({ p, onPick, onChange }: { p: MyPrompt; onPick: (text: string) =>
       {p.uses > 0 && <span className="kd-pq-uses" data-tip="쓴 횟수">{p.uses}</span>}
       <button type="button" className="kd-pq-act" onClick={() => { setDraft(p.title); setEdit(true); }} aria-label={`${p.title} 이름 바꾸기`}><Pencil size={13} /></button>
       <ConfirmRemove ask="이 문장을 지울까요?" onConfirm={() => { removeMyPrompt(p.id); onChange(); }}>
-        {(open) => <button type="button" className="kd-pq-act" onClick={open} aria-label={`${p.title} 지우기`} data-tip="저장해 둔 이 문장을 내 프롬프트에서 지웁니다"><Trash2 size={13} /></button>}
+        {(open) => <button type="button" className="kd-pq-act" onClick={open} aria-label={`${p.title} 지우기`} data-tip="저장해 둔 이 문장을 저장한 문장 목록에서 지웁니다"><Trash2 size={13} /></button>}
       </ConfirmRemove>
     </li>
   );

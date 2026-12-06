@@ -376,7 +376,7 @@ export interface RpcMethods {
   /** 보안 상태: 폐쇄망 모드·AI 공급자·자동 마스킹·이번 실행에서 인터넷으로 나간 횟수·최근 통신 기록 */
   security_status: [Record<string, never>, SecurityStatus];
   /** 예제로 해 보기 — 합성 예제 문서(가상의 가온시)를 앱 데이터 폴더로 복사하고 시연 흐름별 경로를 돌려준다 */
-  samples_list: [Record<string, never>, { dir: string; note: string; scenarios: Array<{ id: 'reply' | 'collect' | 'redact' | 'summary' | 'versions'; title: string; description: string; files: string[] }> }];
+  samples_list: [Record<string, never>, { dir: string; note: string; scenarios: Array<{ id: 'precheck' | 'reply' | 'collect' | 'redact' | 'summary' | 'versions'; title: string; description: string; files: string[] }> }];
 
   // ── 한글 편집기(rhwp) (methods/editor.ts — 리드) ──
   /** 내장 rhwp-studio 를 127.0.0.1 임시 포트로 띄움. 프론트는 host_url 을 iframe 으로 (프로토콜: types/editor-bridge.ts) */

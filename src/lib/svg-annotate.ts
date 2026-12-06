@@ -26,6 +26,9 @@ interface CharEl {
   ch: string;
   x: number;
   y: number;
+  /** 글자 폭(조각은 textLength 를 글자 수로 나눈 값)·글자 크기 */
+  w: number;
+  fs: number;
 }
 
 const ENTITY: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
@@ -48,7 +51,7 @@ function collectChars(svg: string): CharEl[] {
     const fs = parseFloat(FS_RE.exec(m[1])?.[1] ?? "10");
     const tl = TL_RE.exec(m[1]);
     const each = tl ? parseFloat(tl[1]) / text.length : fs * 0.9;
-    text.forEach((ch, k) => { if (ch.trim()) chars.push({ el, ch, x: parseFloat(x[1]) + k * each, y: parseFloat(y[1]) }); });
+    text.forEach((ch, k) => { if (ch.trim()) chars.push({ el, ch, x: parseFloat(x[1]) + k * each, y: parseFloat(y[1]), w: each, fs }); });
   }
   lastEls = els;
   return chars;
@@ -178,6 +181,53 @@ export function annotateBlocks(svg: string, items: BlockAnnotation[]): string {
   }
 
   return injectAttrs(svg, chars, tagged);
+}
+
+/** 글을 찾아 그 글 뒤에 밝은 상자를 깐 SVG (점검 지적을 미리보기에서 보일 때). 못 찾으면 앞부분(20·10·6자)으로 다시 찾고, 그래도 없으면 그대로.
+ *  줄이 바뀌어도 이어 찾는다(같은 줄은 x 가 늘고 다음 줄은 y 가 는다). 상자는 글자가 든 <text> 바로 앞에 넣어 같은 묶음(<g transform>)의 좌표를 쓴다 */
+export function markText(svg: string, text: string): string {
+  const whole = [...text.replace(/[\s…"“”]/g, "")];
+  if (!whole.length) return svg;
+  const chars = collectChars(svg);
+  const els = lastEls;
+  for (const n of [whole.length, 20, 10, 6]) {
+    if (n > whole.length) continue;
+    const hit = findRun(chars, whole.slice(0, n));
+    if (!hit) continue;
+    // 글자가 든 <text> 마다 상자 하나 (그 안의 첫 글자부터 끝 글자까지)
+    const boxes = new Map<number, { x0: number; x1: number; y: number; fs: number }>();
+    for (const c of hit.map((i) => chars[i])) {
+      const b = boxes.get(c.el);
+      if (b) { b.x0 = Math.min(b.x0, c.x); b.x1 = Math.max(b.x1, c.x + c.w); }
+      else boxes.set(c.el, { x0: c.x, x1: c.x + c.w, y: c.y, fs: c.fs });
+    }
+    let out = svg;
+    for (const el of [...boxes.keys()].sort((a, b) => b - a)) {
+      const b = boxes.get(el)!;
+      const r = (v: number) => Math.round(v * 100) / 100;
+      const rect = `<rect data-kd-mark="1" x="${r(b.x0 - 1)}" y="${r(b.y - b.fs * 0.9)}" width="${r(b.x1 - b.x0 + 2)}" height="${r(b.fs * 1.2)}" rx="1.5" fill="#fde047" fill-opacity="0.65" stroke="#ca8a04" stroke-width="0.6"/>`;
+      out = out.slice(0, els[el].start) + rect + out.slice(els[el].start);
+    }
+    return out;
+  }
+  return svg;
+}
+
+/** 글자 차례로 seq 를 찾는다 — 같은 줄(y±1, x 증가) 또는 다음 줄(y 증가)로 이어질 때. 첫 자리의 글자 번호들 */
+function findRun(chars: CharEl[], seq: string[]): number[] | null {
+  for (let i = 0; i + seq.length <= chars.length; i++) {
+    if (chars[i].ch !== seq[0]) continue;
+    const hit = [i];
+    for (let k = 1; k < seq.length; k++) {
+      const prev = chars[i + k - 1];
+      const next = chars[i + k];
+      const sameLine = Math.abs(next.y - prev.y) <= 1 && next.x > prev.x;
+      if (next.ch !== seq[k] || (!sameLine && !(next.y > prev.y + 1))) break;
+      hit.push(i + k);
+    }
+    if (hit.length === seq.length) return hit;
+  }
+  return null;
 }
 
 function escapeAttr(s: string): string {

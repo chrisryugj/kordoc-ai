@@ -101,6 +101,10 @@ await invoke('update_settings', { settings: { ai: { provider: 'openai', openai: 
 const samples = (await invoke('samples_list', {})).result;
 const letter = samples.scenarios.find((s) => s.id === 'reply').files.find((f) => f.endsWith('.hwpx'));
 const versions = samples.scenarios.find((s) => s.id === 'versions').files;
+// 1분 연습(결재 전 점검) 예제: 맨 위, 파일이 있고 점검하면 고칠 거리가 나온다
+const practice = samples.scenarios[0];
+const practiceRun = practice?.id === 'precheck' && practice.files[0] ? (await invoke('precheck', { path: practice.files[0] })).result : null;
+check('1분 연습 예제: 맨 위에 결재 전 점검, 점검하면 고칠 거리가 나옴', practice?.id === 'precheck' && (practiceRun?.items?.length ?? 0) >= 5 && practiceRun.items.some((x) => x.fix), `${practice?.id} ${practiceRun?.items?.length ?? 0}건`);
 const letterHash = sha(letter);
 const revisionSource = join(DATA, 'result.hwpx');
 const source = await invoke('generate_hwpx', { preset: 'report', markdown: '# 도서 교환 행사\n\n' + sourceText, output_path: revisionSource });

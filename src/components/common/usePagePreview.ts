@@ -5,6 +5,7 @@
  * - 새 문서를 열어도 이미 그린 쪽은 새 쪽이 올 때까지 그대로 둔다 (실시간 미리보기가 깜박이지 않게)
  * - 들고 있는 SVG 가 BUDGET 을 넘으면 지금 보는 곳에서 먼 쪽부터 버린다 (다시 보이면 또 그린다)
  * - 쪽 그리기가 실패하면 error 가 차고, 호출부가 엔진 렌더로 넘어간다
+ * - mark(쪽, 글): 그 쪽을 다시 그리며 글 뒤에 밝은 상자를 깐다 (점검 지적으로 가기). 다른 쪽을 고르면 앞 쪽은 상자 없이 다시
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -12,8 +13,9 @@ import type { PagePreview } from "../../lib/contract";
 import type { RhwpMeta } from "../../lib/rhwp-preview";
 import { KordocPreview, type PageEngine, type PreviewSource } from "../../lib/kordoc-preview";
 import { PAGE_BUDGET as BUDGET } from "./page-budget";
+import { markText } from "../../lib/svg-annotate";
 
-interface Held { url: string; size: number; gen: number; width: number; height: number }
+interface Held { url: string; size: number; gen: number; width: number; height: number; mark?: string }
 
 export function usePagePreview(make: () => PageEngine = () => new KordocPreview()) {
   const engine = useRef<PageEngine | null>(null);
@@ -22,6 +24,8 @@ export function usePagePreview(make: () => PageEngine = () => new KordocPreview(
   const meta = useRef<(RhwpMeta & { gen: number }) | null>(null);
   const wanted = useRef<number[]>([]);
   const pumping = useRef(false);
+  const marked = useRef<{ page: number; text: string } | null>(null);
+  const markOf = (n: number) => (marked.current?.page === n ? marked.current.text : undefined);
   const [doc, setDoc] = useState<RhwpMeta | null>(null);
   const [pages, setPages] = useState<Record<number, PagePreview>>({});
   const [error, setError] = useState("");
@@ -38,9 +42,9 @@ export function usePagePreview(make: () => PageEngine = () => new KordocPreview(
     held.current.delete(n);
   };
 
-  const put = (n: number, blob: Blob, m: RhwpMeta & { gen: number }) => {
+  const put = (n: number, blob: Blob, m: RhwpMeta & { gen: number }, mark?: string) => {
     drop(n);
-    held.current.set(n, { url: URL.createObjectURL(blob), size: blob.size, gen: m.gen, width: m.sizes[(n - 1) * 2], height: m.sizes[(n - 1) * 2 + 1] });
+    held.current.set(n, { url: URL.createObjectURL(blob), size: blob.size, gen: m.gen, width: m.sizes[(n - 1) * 2], height: m.sizes[(n - 1) * 2 + 1], ...(mark ? { mark } : {}) });
     let total = 0;
     held.current.forEach((h) => { total += h.size; });
     if (total > BUDGET) {
@@ -64,16 +68,18 @@ export function usePagePreview(make: () => PageEngine = () => new KordocPreview(
       for (;;) {
         const m = meta.current;
         if (!m || !engine.current) break;
-        const n = wanted.current.find((p) => p <= m.pageCount && held.current.get(p)?.gen !== m.gen);
+        const n = wanted.current.find((p) => p <= m.pageCount && (held.current.get(p)?.gen !== m.gen || held.current.get(p)?.mark !== markOf(p)));
         if (n == null) break;
+        const mark = markOf(n);
         let blob: Blob;
         try {
           blob = await engine.current.render(n - 1);
+          if (mark) blob = new Blob([markText(await blob.text(), mark)], { type: "image/svg+xml" });
         } catch (e) {
           if (meta.current === m) setError(e instanceof Error ? e.message : String(e));
           break;
         }
-        if (meta.current === m) put(n, blob, m);
+        if (meta.current === m) put(n, blob, m, mark);
       }
     } finally {
       pumping.current = false;
@@ -103,6 +109,12 @@ export function usePagePreview(make: () => PageEngine = () => new KordocPreview(
     void pump();
   }, [pump]);
 
+  /** 그 쪽의 글을 밝게 칠해 다시 그린다 (null 이면 칠한 쪽을 원래대로) */
+  const mark = useCallback((page: number, text: string | null) => {
+    marked.current = text ? { page, text } : null;
+    void pump();
+  }, [pump]);
+
   /** 일꾼(WASM)을 끝내고 그린 쪽을 버린다 — 숨겨 둔 문서용. 쪽 수·크기는 남겨 자리는 그대로, 다시 보려면 open */
   const close = useCallback(() => {
     gen.current++;
@@ -124,5 +136,5 @@ export function usePagePreview(make: () => PageEngine = () => new KordocPreview(
     held.current.clear();
   }, []);
 
-  return { pageCount: doc?.pageCount ?? 0, sizes: doc?.sizes ?? null, pages, need, open, close, error };
+  return { pageCount: doc?.pageCount ?? 0, sizes: doc?.sizes ?? null, pages, need, open, close, mark, error };
 }

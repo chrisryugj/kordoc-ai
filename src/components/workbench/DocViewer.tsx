@@ -5,11 +5,11 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Minus, Plus, ScanText } from "lucide-react";
+import { Copy, Minus, Plus, ScanText } from "lucide-react";
 import type { DocInfo, PagePreview } from "../../lib/contract";
-import type { OpenDoc } from "../../state/app";
+import { useApp, type CopyOf, type OpenDoc } from "../../state/app";
 import { rpc, errorText } from "../../lib/rpc";
-import { toRanges } from "../../lib/format";
+import { stem, toRanges } from "../../lib/format";
 import { useTask } from "../../hooks/useTask";
 import { Button } from "../ui/Button";
 import { MarkdownViewer } from "../ui/MarkdownViewer";
@@ -22,9 +22,21 @@ import { Empty, ErrorLine, Note, Working } from "../common/Status";
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
+/** 도구가 만든 사본을 볼 때 맨 위 띠: 무엇을 한 사본인지, 원본은 그대로라는 것, 원본으로 가기 */
+function CopyBanner({ copyOf }: { copyOf: CopyOf }) {
+  const { openDocs } = useApp();
+  return (
+    <div className="kd-copy-banner" role="note">
+      <Copy size={14} aria-hidden="true" className="flex-none" />
+      <span className="kd-small min-w-0 text-pretty"><b>{copyOf.what}</b>입니다. 원본({stem(copyOf.path)})은 그대로 있습니다.</span>
+      <button type="button" className="kd-link kd-small flex-none" onClick={() => openDocs([copyOf.path])}>원본 보기</button>
+    </div>
+  );
+}
+
 /** live: 지금 문서·바로 전 문서만 쪽 그림 일꾼과 쪽 그림을 들고 있는다. 아니면 놓았다가 다시 보일 때 처음처럼 연다 */
 export function DocViewer({ doc, info, scrollTo, live, onPageCount }: {
-  doc: OpenDoc; info: DocInfo; scrollTo: { page: number; nonce: number } | null; live: boolean; onPageCount: (n: number) => void;
+  doc: OpenDoc; info: DocInfo; scrollTo: { page: number; nonce: number; mark?: string } | null; live: boolean; onPageCount: (n: number) => void;
 }) {
   const [mode, setMode] = useState<"pages" | "text">(info.has_layout ? "pages" : "text");
   const [pages, setPages] = useState<Record<number, PagePreview>>({});
@@ -120,6 +132,14 @@ export function DocViewer({ doc, info, scrollTo, live, onPageCount }: {
   useEffect(() => { if (kp.error && engine === "kordoc") toRhwp.current(); }, [kp.error, engine]);
   useEffect(() => { if (rh.error && engine === "rhwp") { setEngine(null); setMode("text"); } }, [rh.error, engine]);
 
+  // 점검 지적으로 갈 때 그 쪽의 글을 밝게 칠한다 (한글 쪽 그림만. PDF·그림은 쪽으로만 간다)
+  useEffect(() => {
+    const pv = engine === "kordoc" ? kp : engine === "rhwp" ? rh : null;
+    if (pv && scrollTo) pv.mark(scrollTo.page, scrollTo.mark ?? null);
+    // 이동 요청(nonce)마다, 그릴 엔진이 정해진 뒤에
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scrollTo?.nonce, engine]);
+
   // 미리보기가 센 쪽수(그린 조판)를 문서 정보에 맞춘다 (쪽수 정본 하나)
   const shownPages = engine === "kordoc" ? kp.pageCount : engine === "rhwp" ? rh.pageCount : engine === "png" && Object.keys(pages).length ? pageCount : 0;
   useEffect(() => {
@@ -156,6 +176,7 @@ export function DocViewer({ doc, info, scrollTo, live, onPageCount }: {
 
   return (
     <section className="kd-viewer" aria-label="문서 미리보기">
+      {doc.copyOf && <CopyBanner copyOf={doc.copyOf} />}
       <div className="kd-toolbar">
         <Seg label="보기 방식" value={mode} onChange={setMode}
           options={[{ value: "pages", label: "쪽 보기", disabled: !info.has_layout || pagesOff }, { value: "text", label: "글 보기" }]} />

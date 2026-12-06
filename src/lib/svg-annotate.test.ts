@@ -1,0 +1,41 @@
+/** 쪽 SVG 글 표시 (svg-annotate.ts markText·annotateValues) — kordoc 글 조각(textLength)·rhwp 글자 하나·<g transform> 안 글 */
+import { describe, expect, it } from "vitest";
+import { annotateValues, markText } from "./svg-annotate";
+
+const KORDOC = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 595 842"><g transform="translate(10,20)">`
+  + `<text x="50" y="100" font-size="10" textLength="60">금번 행사를 엽니다</text>`
+  + `<text x="50" y="114" font-size="10" textLength="40">둘째 줄 글</text></g></svg>`;
+
+describe("markText", () => {
+  it("글 조각 안의 낱말만큼 상자를 그 <text> 바로 앞(같은 묶음)에 깐다", () => {
+    const out = markText(KORDOC, "금번");
+    const rect = /<rect data-kd-mark="1" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/.exec(out);
+    expect(rect).not.toBeNull();
+    // 10글자(띄어쓰기 포함) 60pt → 글자당 6pt, 두 글자 + 앞뒤 1pt
+    expect(Number(rect![1])).toBeCloseTo(49, 0);
+    expect(Number(rect![3])).toBeCloseTo(14, 1);
+    expect(out.indexOf("<rect")).toBeLessThan(out.indexOf("금번"));
+    expect(out.indexOf("<rect")).toBeGreaterThan(out.indexOf("<g transform"));
+  });
+
+  it("줄이 바뀌어도 이어 찾고 줄마다 상자 하나", () => {
+    const out = markText(KORDOC, "엽니다 둘째");
+    expect(out.match(/data-kd-mark/g)).toHaveLength(2);
+  });
+
+  it("발췌가 길어 다 못 찾으면 앞부분으로, 그래도 없으면 그대로", () => {
+    expect(markText(KORDOC, "금번 행사를 엽니다 둘째 줄 글 그리고 문서에 없는 뒷말")).toContain("data-kd-mark");
+    expect(markText(KORDOC, "없는 글")).toBe(KORDOC);
+  });
+
+  it("rhwp 꼴(글자마다 <text>)도 찾는다", () => {
+    const svg = `<svg>${[..."이번에"].map((c, i) => `<text x="${10 + i * 10}" y="50" font-size="10">${c}</text>`).join("")}</svg>`;
+    expect(markText(svg, "이번").match(/data-kd-mark/g)).toHaveLength(2);
+  });
+});
+
+describe("annotateValues", () => {
+  it("값이 든 글 조각에 data-kd-value 를 붙인다", () => {
+    expect(annotateValues(KORDOC, [{ label: "행사", value: "행사를" }])).toContain('data-kd-value="행사"');
+  });
+});

@@ -22,12 +22,16 @@ export type ThemePref = "light" | "dark" | "system";
 /** 화면 방식: 쉬운 화면(처음 쓰는 사람: 메뉴를 줄이고 세부 설정을 접음) · 모든 기능 화면(모든 기능과 설정) */
 export type UiMode = "easy" | "full";
 
+/** 도구가 만든 사본이면 어느 원본에서 무엇을 했는지 (미리보기 위 "사본입니다" 띠) */
+export interface CopyOf { path: string; what: string }
+
 export interface OpenDoc {
   path: string;
   name: string;
   format: DocFormat;
   info?: DocInfo;
   password?: string;
+  copyOf?: CopyOf;
 }
 
 export interface Intent<T> {
@@ -37,7 +41,8 @@ export interface Intent<T> {
 
 /** 다른 화면에서 도구를 열며 바로 돌릴 일 */
 export type AutoRunKind = "summarize" | "redact" | "precheck";
-export interface WorkbenchFocus { path: string; page?: number; tool?: ToolId; run?: AutoRunKind }
+/** mark: 그 쪽에서 밝게 칠해 보일 글 (점검 지적). copyOf: 도구가 만든 사본이면 원본 */
+export interface WorkbenchFocus { path: string; page?: number; mark?: string; tool?: ToolId; run?: AutoRunKind; copyOf?: CopyOf }
 /** fallback: 우클릭 빠른 동작이 실패해 연 것 (사용자가 이 화면을 부른 게 아니다: 고친 표가 있으면 바꾸지 않고 알리기만) */
 export interface BatchStart { paths: string[]; task?: BatchTaskId; autoRun?: boolean; fallback?: boolean }
 export type DraftKind = "reply" | "complaint" | "minutes" | "onepage" | "press" | "memo";
@@ -325,7 +330,9 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
     move("workbench", () => {
       setDocs((prev) => {
         const have = new Set(prev.map((d) => d.path));
-        return [...prev, ...clean.filter((p) => !have.has(p)).map((p) => ({ path: p, name: baseName(p), format: formatOf(p) }))];
+        const copyOf = f?.copyOf && pathKey(f.copyOf.path) !== pathKey(clean[0]) ? f.copyOf : undefined;
+        const kept = copyOf ? prev.map((d) => (d.path === clean[0] ? { ...d, copyOf } : d)) : prev;
+        return [...kept, ...clean.filter((p) => !have.has(p)).map((p) => ({ path: p, name: baseName(p), format: formatOf(p), ...(p === clean[0] && copyOf ? { copyOf } : {}) }))];
       });
       setActivePath(clean[0]);
       setRecent((prev) => {

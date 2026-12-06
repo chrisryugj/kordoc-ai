@@ -11,7 +11,7 @@ import { VersionsDialog } from "../agent/VersionsDialog";
 type Samples = RpcResult<"samples_list">;
 type Scenario = Samples["scenarios"][number];
 
-const MARK: Record<Scenario["id"], string> = { reply: "①", collect: "②", redact: "③", summary: "④", versions: "⑤" };
+const MARK: Record<Scenario["id"], string> = { precheck: "①", reply: "②", collect: "③", redact: "④", summary: "⑤", versions: "⑥" };
 /** AI 가 있어야 하는 예제 (꺼져 있으면 "AI 필요" 표시, AI 없이 되는 예제를 위로) */
 const NEEDS_AI = new Set<Scenario["id"]>(["reply", "summary"]);
 
@@ -24,6 +24,7 @@ export function useStartSample() {
     if (s.id === "reply" && !ai?.configured) { toast("AI가 꺼져 있어 서식함의 기안문으로 회신을 씁니다. AI를 켜면 초안까지 씁니다.", "info"); startCreate({ route: "library" }); }
     else if (s.id === "reply") startCreate({ route: "ai", kind: "reply", references: [s.files[0]] });
     else if (s.id === "collect") startBatch({ paths: s.files, task: "collect" });
+    else if (s.id === "precheck") openDocs([s.files[0]], { tool: "review", run: "precheck" });
     else if (s.id === "redact") openDocs([s.files[0]], { tool: "redact", run: "redact" });
     else openDocs([s.files[0]], { tool: "ai", run: "summarize" });
   };

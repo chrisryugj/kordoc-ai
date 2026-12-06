@@ -24,7 +24,7 @@ export function DocWorkspace({ doc, active, hidden, live }: { doc: OpenDoc; acti
   const [pwError, setPwError] = useState("");
   const [password, setPassword] = useState("");
   const [tool, setTool] = useState<ToolId>("info");
-  const [scrollTo, setScrollTo] = useState<{ page: number; nonce: number } | null>(null);
+  const [scrollTo, setScrollTo] = useState<{ page: number; nonce: number; mark?: string } | null>(null);
   const [autoRun, setAutoRun] = useState<{ kind: AutoRunKind; nonce: number } | null>(null);
 
   // 처음 보일 때 문서 정보 읽기
@@ -62,7 +62,7 @@ export function DocWorkspace({ doc, active, hidden, live }: { doc: OpenDoc; acti
   useEffect(() => {
     if (!focus || focus.value.path !== doc.path) return;
     if (focus.value.tool) setTool(focus.value.tool);
-    if (focus.value.page) setScrollTo({ page: focus.value.page, nonce: focus.nonce });
+    if (focus.value.page) setScrollTo({ page: focus.value.page, nonce: focus.nonce, ...(focus.value.mark ? { mark: focus.value.mark } : {}) });
     if (focus.value.run) { setTool(RUN_TOOL[focus.value.run]); setAutoRun({ kind: focus.value.run, nonce: focus.nonce }); }
   }, [focus, doc.path]);
 
@@ -114,7 +114,7 @@ export function DocWorkspace({ doc, active, hidden, live }: { doc: OpenDoc; acti
           <DocViewer doc={doc} info={doc.info!} scrollTo={scrollTo} live={live}
             onPageCount={(n) => { if (doc.info && doc.info.page_count !== n) updateDoc(doc.path, { info: { ...doc.info, page_count: n } }); }} />
           <ToolPanel doc={doc} info={doc.info!} tool={tool} onTool={setTool} autoRun={autoRun}
-            onGoPage={(page) => setScrollTo({ page, nonce: Date.now() })} />
+            onGoPage={(page, mark) => setScrollTo({ page, nonce: Date.now(), ...(mark ? { mark } : {}) })} />
         </>
       )}
     </div>

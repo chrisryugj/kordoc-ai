@@ -1,7 +1,7 @@
 /** 상태 부품 — 글로도 알리는 상태 줄, 알림 상자, 비어 있음, 작업 진행, 저장한 파일 */
 
 import type { ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, CircleAlert, ExternalLink, FolderOpen, Info, Loader2, Square, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CircleAlert, ExternalLink, Eye, FolderOpen, Info, Loader2, Square, XCircle } from "lucide-react";
 import { Button } from "../ui/Button";
 import type { Progress } from "../../lib/rpc";
 import { rpc, errorText } from "../../lib/rpc";
@@ -63,7 +63,13 @@ export function ErrorLine({ message }: { message: string }) {
 }
 
 /** 저장한 파일 한 줄 — 파일 열기·폴더에서 보기 */
-export function SavedFile({ path, label = "저장했습니다", folder }: { path: string; label?: string; folder?: boolean }) {
+/** 저장한 파일 카드. 사본을 만든 도구는 모두 이 모양으로: 무엇을 했는지 · 파일 이름 · 앱 안에서 보기(view) · 열기 · 폴더 · 바뀐 내용(children) */
+export function SavedFile({ path, label = "저장했습니다", folder, view, children }: {
+  path: string; label?: string; folder?: boolean;
+  /** 앱 안에서 사본을 보는 단추 (문서 화면에 열고 점검 결과까지) */
+  view?: { label: string; onClick: () => void; tip?: string };
+  children?: ReactNode;
+}) {
   const { toast } = useApp();
   const menu = useFileMenu();
   // 파일을 옮겼거나 지웠으면 열리지 않는다 → 아무 일도 안 일어나는 것처럼 보이지 않게 알린다
@@ -75,8 +81,9 @@ export function SavedFile({ path, label = "저장했습니다", folder }: { path
         <div className="font-semibold">{label}</div>
         <div className="kd-path mt-0.5" title={path}>{folder ? path : baseName(path)}</div>
         <div className="mt-2 flex flex-wrap gap-1.5">
+          {view && <Button size="sm" onClick={view.onClick} data-tip={view.tip}><Eye size={13} /> {view.label}</Button>}
           {!folder && (
-            <Button variant="secondary" size="sm" onClick={() => void rpc("open_file", { path }).catch(fail)}>
+            <Button variant="secondary" size="sm" onClick={() => void rpc("open_file", { path }).catch(fail)} data-tip="이 PC의 기본 프로그램(한글 등)으로 엽니다">
               <ExternalLink size={13} /> 열기
             </Button>
           )}
@@ -84,6 +91,7 @@ export function SavedFile({ path, label = "저장했습니다", folder }: { path
             <FolderOpen size={13} /> 폴더에서 보기
           </Button>
         </div>
+        {children && <div className="mt-2">{children}</div>}
       </div>
     </div>
   );

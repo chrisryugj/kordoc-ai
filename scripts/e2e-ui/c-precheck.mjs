@@ -71,7 +71,30 @@ async function run(width, height) {
     await sleep(1500);
     const after = await viewerPage();
     check(`[${tag}] 지적을 누르면 그 쪽으로`, /^2 \//.test(after), `${before} → ${after}`);
+    // 그 쪽 그림에서 지적한 글 뒤에 밝은 상자 (쪽 SVG 안 data-kd-mark)
+    let marked = false;
+    for (let i = 0; i < 20 && !marked; i++) {
+      await sleep(300);
+      marked = await page.evaluate(async (s) => {
+        for (const img of document.querySelectorAll(`${s} .kd-viewer img`)) {
+          if (!img.src.startsWith('blob:')) continue;
+          if ((await (await fetch(img.src)).text()).includes('data-kd-mark')) return true;
+        }
+        return false;
+      }, ws);
+    }
+    check(`[${tag}] 그 쪽 미리보기에 지적한 글을 밝게 표시`, marked);
     await ui.shot(join(OUT, `c-${tag}-02-jump.png`));
+
+    // 할 일 목록: 확인함을 누르면 남은 수가 준다
+    const todoLeft = () => page.evaluate((s) => /확인할 것 (\d+)건 남음/.exec(document.querySelector(`${s} [data-tool="review"]`)?.innerText ?? '')?.[1] ?? '', ws);
+    const left0 = Number(await todoLeft());
+    await page.evaluate((s) => document.querySelector(`${s} [data-tool="review"] .kd-todo-check`)?.click(), ws);
+    await sleep(300);
+    const left1 = Number(await todoLeft());
+    check(`[${tag}] 확인함을 누르면 남은 수가 하나 준다`, left0 > 0 && left1 === left0 - 1, `${left0} → ${left1}`);
+    await page.evaluate((s) => document.querySelector(`${s} [data-tool="review"] .kd-todo-check[aria-pressed="true"]`)?.click(), ws);
+    await sleep(200);
 
     // 고칠 수 있는 것 모두 고치기 → 고친 사본을 다시 점검 → 남은 고칠 것은 날짜와 요일뿐 (날짜·요일 중 어느 쪽이 맞는지는 사람이 본다: 자동으로 안 고침)
     await ui.click('자동으로 고치기 (사본으로)', { within: `${ws} [data-tool="review"]` });
@@ -106,6 +129,8 @@ async function run(width, height) {
     await sleep(2500);
     const opened = await page.evaluate(() => document.querySelector('.kd-screen:not([hidden]) .kd-head')?.innerText ?? '');
     check(`[${tag}] 저장하면 가린 사본을 작업대에 연다`, opened.includes('_가림'), opened.slice(0, 120).replace(/\n/g, '⏎'));
+    const banner = await page.evaluate((s) => document.querySelector(`${s} .kd-copy-banner`)?.innerText ?? '', ws);
+    check(`[${tag}] 가린 사본 미리보기 위에 사본 띠 (원본 그대로 · 원본 보기)`, banner.includes('개인정보를 가린 사본') && banner.includes('원본 보기'), banner.replace(/\n/g, ' '));
     await ui.shot(join(OUT, `c-${tag}-05-redacted-open.png`));
     // 원본 탭으로 돌아가 저장 결과(남은 곳 없음 + 안 본 항목)
     // 좁은 창은 연 문서 목록을 접고 시작한다: 펼친 뒤 고른다

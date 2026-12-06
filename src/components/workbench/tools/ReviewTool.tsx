@@ -1,7 +1,7 @@
 /** 검토: 결재 전 한 번에 점검. 엔진의 빠른 검사(표기법·날짜와 요일·표 합계·끝. 표시·빈칸·개인정보·쪽 나눔)를 먼저 보이고,
  *  K팀장(AI)·법령 근거는 뒤에서 이어 붙인다. 고칠 수 있는 것(표기·쪽 나눔)은 서식 그대로 사본으로 고치고 그 사본을 다시 점검한다. */
 
-import { ChevronRight, ClipboardCheck, Eye, Ruler, Sparkles, Wand2 } from "lucide-react";
+import { Check as CheckIcon, ChevronRight, ClipboardCheck, Ruler, Sparkles, Wand2 } from "lucide-react";
 import type { ToolProps } from "../ToolPanel";
 import type { LintFinding, ReviewIssue, RpcResult } from "../../../lib/contract";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -129,12 +129,15 @@ function lawItems(c: LawCitation, i: number): Item[] {
   return out;
 }
 
+/** 미리보기에서 밝게 칠할 글: 고칠 글 → 쪽을 찾은 글 → 걸린 곳 발췌 */
+const markOf = (x: Item) => x.fix?.from ?? x.find ?? x.context ?? x.excerpt;
+
 /** 설정의 기관 대표번호·팩스·내 이름 — 개인정보로 짚지 않고 가리지도 않는다 */
 export function keepFromSettings(org?: { phone?: string; fax?: string; person?: string } | null): string[] {
   return [org?.phone, org?.fax, org?.person].map((v) => v?.trim() ?? "").filter((v) => v.length >= 2);
 }
 
-export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { onGoPage?: (page: number) => void; autoRun?: number }) {
+export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { onGoPage?: (page: number, mark?: string) => void; autoRun?: number }) {
   const { ai, openSettings, settings, openDocs, startCreate, toast } = useApp();
   const hangul = isHangul(info.format);
   const [munche, setMunche] = useState(false);
@@ -147,6 +150,9 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
   const fix = useTask<RpcResult<"lint_fix">>();
   const fit = useTask<RpcResult<"page_fit">>();
   const [found, setFound] = useState<Record<string, number>>({});
+  /** 사용자가 확인했다고 표시한 지적 (할 일 목록처럼 남은 수를 센다). 점검을 새로 하면 비운다 */
+  const [seen, setSeen] = useState<Set<string>>(() => new Set());
+  const toggleSeen = (key: string) => setSeen((prev) => { const next = new Set(prev); if (!next.delete(key)) next.add(key); return next; });
   const run = useRef(0);
   const keep = keepFromSettings(settings?.org);
 
@@ -154,6 +160,7 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
     const n = ++run.current;
     setTarget(path);
     setFound({});
+    setSeen(new Set());
     review.reset();
     law.reset();
     // 빠른 검사 먼저, 다 보인 뒤 AI·법령을 뒤에서
@@ -202,6 +209,7 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [askKey, target]);
 
+  const seenCount = items.filter((x) => seen.has(x.key)).length;
   const counts = { error: 0, warning: 0, info: 0 };
   for (const x of items) counts[x.severity]++;
   // 같은 고치기는 한 번만 보내고 지적한 곳 수를 같이 보낸다: 엔진이 문서에서 찾은 수가 더 많으면 맞게 쓴 다른 곳까지 바뀌므로 건너뛴다
@@ -214,11 +222,13 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
   // 표기 지적을 한글 편집기에서 편집기 AI 가 찾아 고친다 (점검한 그 파일: 고친 사본이면 사본)
   const toAgent = sentPoints(items);
   const fixedCopy = target !== doc.path;
+  /** 점검한 사본이 무엇인지 (사본 미리보기 위 띠) */
+  const copyOf = (path: string) => ({ path: doc.path, what: fit.result?.output_path === path ? "쪽을 다듬은 사본" : "표기를 고친 사본" });
 
   const jump = (x: Item) => {
     if (x.page == null) return;
-    if (!fixedCopy && onGoPage) onGoPage(x.page);
-    else openDocs([target], { page: x.page });
+    if (!fixedCopy && onGoPage) onGoPage(x.page, markOf(x));
+    else openDocs([target], { page: x.page, mark: markOf(x), ...(fixedCopy ? { copyOf: copyOf(target) } : {}) });
   };
   const runFix = () => {
     const n = run.current;
@@ -270,22 +280,24 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
       {/* 고친 사본은 다시 점검이 끝나지 않았어도(멈춤·실패) 알린다: 안 보이면 사본이 생긴 줄 모른다 */}
       {fixedCopy && fix.result && !pre.busy && (
         <div className="flex flex-col gap-3" aria-live="polite">
-          <SavedFile path={fix.result.output_path} label={`${fix.result.replaced}곳을 고친 사본을 저장${done ? "하고 다시 점검했습니다" : "했습니다"}`} />
-          <div><Button variant="secondary" size="sm" onClick={() => openDocs([fix.result!.output_path], { tool: "review", run: "precheck" })} data-tip="사본을 열고 그 사본의 점검 결과를 검토 탭에 보입니다"><Eye size={13} /> 고친 사본 열어 보기</Button></div>
-          {fix.result.skipped.length > 0 && (
-            <p className="kd-small kd-muted kd-num">서식을 지키려고 {fix.result.skipped.length}곳은 고치지 않았습니다. 그 부분은 한글 편집기에서 고치세요.</p>
-          )}
+          <SavedFile path={fix.result.output_path} label={`${fix.result.replaced}곳을 고친 사본을 저장${done ? "하고 다시 점검했습니다" : "했습니다"}`}
+            view={{ label: "고친 사본 열어 보기", tip: "사본을 열고 그 사본의 점검 결과를 검토 탭에 보입니다", onClick: () => openDocs([fix.result!.output_path], { tool: "review", run: "precheck", copyOf: copyOf(fix.result!.output_path) }) }}>
+            {fix.result.skipped.length > 0 && (
+              <p className="kd-small kd-muted kd-num">서식을 지키려고 {fix.result.skipped.length}곳은 고치지 않았습니다. 그 부분은 한글 편집기에서 고치세요.</p>
+            )}
+          </SavedFile>
         </div>
       )}
       {fit.result && !pre.busy && (
         <div className="flex flex-col gap-2" aria-live="polite" data-testid="page-fit-result">
           {fit.result.output_path ? (
             <>
-              <SavedFile path={fit.result.output_path} label={`쪽을 다듬은 사본을 저장${done ? "하고 다시 점검했습니다" : "했습니다"} (${fit.result.pages_before}쪽 → ${fit.result.pages_after}쪽)`} />
-              <div><Button variant="secondary" size="sm" onClick={() => openDocs([fit.result!.output_path!], { tool: "review", run: "precheck" })} data-tip="사본을 열고 그 사본의 점검 결과를 검토 탭에 보입니다"><Eye size={13} /> 다듬은 사본 열어 보기</Button></div>
-              <ul className="kd-small flex flex-col gap-1 text-balance">
-                {fit.result.changes.map((c, i) => <li key={i}>{c.message}{c.text && c.kind !== "spill" && <span className="kd-muted"> {c.text}</span>}</li>)}
-              </ul>
+              <SavedFile path={fit.result.output_path} label={`쪽을 다듬은 사본을 저장${done ? "하고 다시 점검했습니다" : "했습니다"} (${fit.result.pages_before}쪽 → ${fit.result.pages_after}쪽)`}
+                view={{ label: "다듬은 사본 열어 보기", tip: "사본을 열고 그 사본의 점검 결과를 검토 탭에 보입니다", onClick: () => openDocs([fit.result!.output_path!], { tool: "review", run: "precheck", copyOf: copyOf(fit.result!.output_path!) }) }}>
+                <ul className="kd-small flex flex-col gap-1 text-balance">
+                  {fit.result.changes.map((c, i) => <li key={i}>{c.message}{c.text && c.kind !== "spill" && <span className="kd-muted"> {c.text}</span>}</li>)}
+                </ul>
+              </SavedFile>
             </>
           ) : <Note>바꾼 곳이 없어 사본을 만들지 않았습니다.</Note>}
           {fit.result.notes.map((x) => <p key={x} className="kd-small kd-muted text-balance">{x}</p>)}
@@ -352,15 +364,29 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
           </div>
 
           {items.length > 0 && (
-            <ul className="kd-findings" aria-label="점검 결과 목록">
-              {items.map((x) => (
-                <li key={x.key}>
-                  {x.page != null
-                    ? <button type="button" className="kd-finding" onClick={() => jump(x)}><FindingBody f={x} /><span className="kd-finding-go kd-num">{x.page}쪽에서 보기 ›</span></button>
-                    : <div className="kd-finding"><FindingBody f={x} /></div>}
-                </li>
-              ))}
-            </ul>
+            <>
+              {/* 할 일 목록: 하나씩 보고 확인함을 누르면 남은 수가 준다 */}
+              <p className="kd-small kd-muted kd-num" aria-live="polite">
+                {seenCount === items.length ? "모두 확인했습니다" : `확인할 것 ${items.length - seenCount}건 남음`}
+                {seenCount > 0 && seenCount < items.length && ` · 확인함 ${seenCount}건`}
+              </p>
+              <ul className="kd-findings" aria-label="점검 결과 목록">
+                {items.map((x) => {
+                  const done = seen.has(x.key);
+                  return (
+                    <li key={x.key} className="kd-todo" data-done={done || undefined}>
+                      <button type="button" className="kd-todo-check" aria-pressed={done} onClick={() => toggleSeen(x.key)}
+                        aria-label={done ? "확인함 표시 지우기" : "확인함으로 표시"} data-tip={done ? "확인함 표시 지우기" : "확인했으면 누르세요"}>
+                        <CheckIcon size={13} aria-hidden="true" />
+                      </button>
+                      {x.page != null
+                        ? <button type="button" className="kd-finding" onClick={() => jump(x)}><FindingBody f={x} /><span className="kd-finding-go kd-num">{x.page}쪽에서 보기 ›</span></button>
+                        : <div className="kd-finding"><FindingBody f={x} /></div>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
           )}
           {law.result && law.result.citations.length > 0 && (
             <details className="kd-advanced" data-testid="law-detail">

@@ -16,3 +16,15 @@
 .kd-review-checked { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
 .kd-review-checked ul { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; margin: 0; padding: 0; }
 .kd-review-checked li { padding: 1px 8px; border-radius: 999px; background: var(--color-bg-tertiary); color: var(--color-text-muted); font-size: var(--fs-caption); line-height: 1.6; white-space: nowrap; }
+
+/* 도구가 만든 사본을 볼 때 미리보기 맨 위 띠 */
+.kd-copy-banner { display: flex; align-items: center; gap: 8px; padding: 7px 12px; background: var(--color-accent-subtle); color: var(--color-text-primary); border-bottom: 1px solid var(--color-border); }
+.kd-copy-banner .kd-link { margin-left: auto; }
+
+/* 점검 결과 할 일 목록: 확인함 단추 + 지적. 확인한 것은 흐리게 */
+.kd-todo { display: flex; align-items: flex-start; gap: 6px; }
+.kd-todo > .kd-finding { flex: 1; min-width: 0; }
+.kd-todo-check { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; margin-top: 10px; border-radius: 6px; border: 1.5px solid var(--color-border-strong, var(--color-border)); background: var(--color-bg-primary); color: transparent; cursor: pointer; }
+.kd-todo-check:hover { border-color: var(--color-accent); color: var(--color-text-muted); }
+.kd-todo-check[aria-pressed="true"] { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-accent-ink); }
+.kd-todo[data-done] > .kd-finding { opacity: 0.55; }

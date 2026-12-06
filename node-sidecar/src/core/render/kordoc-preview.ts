@@ -9,7 +9,6 @@
 import { readFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { registerJob, runJob, type JobHandle } from '../../infra/worker.js';
-import type { RenderScene } from 'kordoc';
 import { formatOf } from '../files/format.js';
 import { logger } from '../../infra/logger.js';
 
@@ -20,11 +19,6 @@ const MAX_DOCS = 4;
 const LINGER_MS = 60_000;
 /** 한 번에 꺼낼 쪽 수 상한 */
 const MAX_PAGES_PER_CALL = 12;
-/** layoutDocument 가 없는 kordoc: 한 번 다시 짤 때 함께 그려 둘 쪽 수 (쪽을 넘길 때마다 다시 짜지 않게) */
-const AHEAD = 8;
-/** layoutDocument 가 없는 kordoc: 그려 둔 쪽 SVG 를 들고 있을 글자 수 상한 (문서마다).
- *  그림이 든 쪽 SVG 는 그림을 base64 로 품는다: 31쪽 11MB 문서는 전 쪽 SVG 가 31MB, 장면만이면 6MB */
-const HOLD_CHARS = 8_000_000;
 
 interface Meta { page_count: number; sizes: number[] }
 type Req =
@@ -33,70 +27,13 @@ type Req =
   | { op: 'drop'; key: string };
 type Reply = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string };
 
-/** 한 번 짠 문서: 장면(쪽 크기·영역)과 쪽 SVG 그리기 */
-interface Laid { scene: RenderScene; draw(pages: number[]): Promise<Map<number, string>> }
+/** 한 번 짠 문서: 들고 있는 것은 장면(쪽 크기·영역)뿐이고 쪽 SVG 는 꺼낼 때 만든다 (293쪽 문서 약 12MB) */
+type Laid = Awaited<ReturnType<typeof import('kordoc')['layoutDocument']>>;
 
-/**
- * kordoc 조판 한 번. HWP 는 HWPX 로 바꿔 짠다(한컴 PDF 짝 HWP 1,172개: HWPX 로 1,158 · 바로 1,145. 2단 시험지는 바로 짜면 오른쪽 단을
- * 새 쪽으로 못 세 절반 쪽이 됐다 — kordoc 4.25.43 부터는 kordoc 이 스스로 한다). 바꾸지 못하면 HWP 그대로.
- * layoutDocument(4.25.43~)는 장면에서 쪽 SVG 를 그때그때 만든다. 없는 kordoc 은 고른 쪽만 그리는 조판(renderDocumentToScene pages)을
- * 그때마다 다시 하고, 그린 쪽은 HOLD_CHARS 까지만 들고 있는다(전 쪽 SVG 를 들면 그림 든 문서 넷에 수백 MB). first: 첫 조판에서 함께 그릴 쪽
- */
-async function layout(bytes: Uint8Array, password: string | undefined, first: number[]): Promise<Laid> {
-  const k = await import('kordoc');
-  let src = bytes;
-  if (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) {
-    try { src = await k.hwpToHwpx(bytes, password ? { password } : undefined); } catch { src = bytes; }
-  }
-  // HWPX 로 바꾼 사본은 암호가 풀려 있다
-  const opts = password && src === bytes ? { password } : {};
-  const buf = Buffer.from(src);
-  const lay = (k as unknown as { layoutDocument?: (b: Buffer, o: object) => Promise<{ scene: RenderScene; pageSvg(n: number): string | undefined }> }).layoutDocument;
-  if (lay) {
-    const d = await lay(buf, opts);
-    return { scene: d.scene, draw: async (ns) => new Map(ns.map((n) => [n, d.pageSvg(n) ?? ''])) };
-  }
-  const r = await k.renderDocumentToScene(buf, { ...opts, pages: first });
-  const count = r.scene.pages.length;
-  // 그린 쪽 (넣은 차례 = 오래된 차례, 다시 쓰면 뒤로)
-  const kept = new Map<number, string>();
-  let chars = 0;
-  const keep = (n: number, svg: string) => {
-    const old = kept.get(n);
-    if (old !== undefined) { kept.delete(n); chars -= old.length; }
-    kept.set(n, svg);
-    chars += svg.length;
-    for (const [m, s] of kept) {
-      if (chars <= HOLD_CHARS || kept.size <= 1) break;
-      kept.delete(m);
-      chars -= s.length;
-    }
-  };
-  r.pageSvgs.forEach((svg, n) => keep(n, svg));
-  // 첫 조판에서 그린 쪽은 첫 draw 까지 그대로 둔다: 상한에 밀려 kept 에서 빠졌어도 다시 짜지 않게 (그림 든 문서의 쪽 묶음)
-  let early: Map<number, string> | null = r.pageSvgs;
-  return {
-    scene: r.scene,
-    async draw(ns) {
-      const out = new Map<number, string>();
-      const miss: number[] = [];
-      for (const n of ns) {
-        const svg = early?.get(n) ?? kept.get(n);
-        if (svg === undefined) miss.push(n);
-        else { out.set(n, svg); keep(n, svg); }
-      }
-      early = null;
-      if (miss.length) {
-        // 한 쪽씩 달라고 하는 미리보기는 뒤 몇 쪽도 함께 그려 둔다
-        const last = Math.max(...miss);
-        const extra = miss.length < AHEAD ? Array.from({ length: AHEAD - miss.length }, (_, i) => last + 1 + i).filter((n) => n <= count && !kept.has(n)) : [];
-        const got = await k.renderDocumentToScene(buf, { ...opts, pages: [...miss, ...extra] });
-        for (const n of miss) out.set(n, got.pageSvgs.get(n) ?? '');
-        got.pageSvgs.forEach((svg, n) => keep(n, svg));
-      }
-      return out;
-    },
-  };
+/** kordoc 조판 한 번. HWP 는 kordoc 이 HWPX 로 바꿔 짠다(한컴 PDF 짝 HWP 1,172개: HWPX 로 1,158 · 레코드 그대로 1,145) */
+async function layout(bytes: Uint8Array, password?: string): Promise<Laid> {
+  const { layoutDocument } = await import('kordoc');
+  return layoutDocument(Buffer.from(bytes), password ? { password } : {});
 }
 
 registerJob(PREVIEW_JOB, async (_data: unknown, port) => {
@@ -107,15 +44,14 @@ registerJob(PREVIEW_JOB, async (_data: unknown, port) => {
     if (req.op === 'drop') { docs.delete(req.key); continue; }
     try {
       if (req.op === 'open') {
-        const doc = await layout(req.bytes, req.password, Array.from({ length: AHEAD }, (_, i) => i + 1));
+        const doc = await layout(req.bytes, req.password);
         docs.set(req.key, doc);
         const meta: Meta = { page_count: doc.scene.pages.length, sizes: doc.scene.pages.flatMap((p) => [p.width, p.height]) };
         port.send({ id: req.id, ok: true, value: meta } satisfies Reply);
       } else {
         const doc = docs.get(req.key);
         if (!doc) throw new Error('PREVIEW_GONE');
-        const svgs = await doc.draw(req.pages);
-        port.send({ id: req.id, ok: true, value: req.pages.map((page) => ({ page, svg: svgs.get(page) ?? '' })) } satisfies Reply);
+        port.send({ id: req.id, ok: true, value: req.pages.map((page) => ({ page, svg: doc.pageSvg(page) ?? '' })) } satisfies Reply);
       }
     } catch (err) {
       port.send({ id: req.id, ok: false, error: err instanceof Error ? err.message : String(err) } satisfies Reply);
@@ -275,17 +211,10 @@ type Page = { svg: string; width: number; height: number };
 const WORKER_BYTES = 256 * 1024;
 /** kordoc 쪽 크기는 pt, 쪽 SVG 를 PDF 로 찍는 쪽(pagesHtml)은 96dpi px 을 받는다 */
 const PX = 96 / 72;
-/** 쪽 SVG 를 한 번에 그릴 쪽 수 (layoutDocument 가 없는 kordoc 은 묶음마다 다시 짠다: 1,952쪽 20번 · 묶음 메모리는 이만큼만) */
-const CHUNK = 100;
 
 async function* pagesHere(bytes: Uint8Array, password?: string): AsyncGenerator<Page> {
-  const doc = await layout(bytes, password, Array.from({ length: CHUNK }, (_, i) => i + 1));
-  const all = doc.scene.pages;
-  for (let i = 0; i < all.length; i += CHUNK) {
-    const part = all.slice(i, i + CHUNK);
-    const svgs = await doc.draw(part.map((sp) => sp.page));
-    for (const sp of part) yield { svg: svgs.get(sp.page) ?? '', width: sp.width * PX, height: sp.height * PX };
-  }
+  const doc = await layout(bytes, password);
+  for (const sp of doc.scene.pages) yield { svg: doc.pageSvg(sp.page) ?? '', width: sp.width * PX, height: sp.height * PX };
 }
 
 registerJob('kordoc-pages', async ({ bytes, password }: { bytes: Uint8Array; password?: string }, port) => {

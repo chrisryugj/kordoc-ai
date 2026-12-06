@@ -622,6 +622,7 @@ const handlers: Handlers = {
     return {
       dir, note: "예제 문서는 가상의 가온시와 지어낸 개인정보로 만든 합성 문서입니다.",
       scenarios: [
+        { id: "precheck" as const, title: "1분 연습: 결재 전 점검", description: "틀린 표기·요일·표 합계·개인정보를 넣은 기안문을 점검하고 표기는 사본으로 고칩니다", files: [`${dir}/결재 전 점검 연습.hwpx`] },
         { id: "reply" as const, title: "받은 공문에 회신하기", description: "받은 공문 PDF 로 회신 공문을 작성, 편집, 출력까지", files: [`${dir}/가온시 협조 요청 공문.pdf`] },
         { id: "collect" as const, title: "부서 제출 양식 취합", description: "부서에서 낸 양식 5개를 엑셀 한 장으로", files: [1, 2, 3, 4, 5].map((n) => `${dir}/취합/행사 참가 신청서_${n}.hwpx`) },
         { id: "redact" as const, title: "민원 서류 공개용 사본", description: "개인정보를 가린 사본을 만들고 남은 곳 다시 검사", files: [`${dir}/민원 접수 서류.hwpx`] },

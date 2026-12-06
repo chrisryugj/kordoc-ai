@@ -150,9 +150,9 @@ export function FirstRunWizard() {
     // 켜 달라고 한 메뉴를 못 넣었으면 알린다 (조용히 넘어가면 우클릭 메뉴가 왜 없는지 알 길이 없다)
     if (offerMenu && addMenu) await invokeCmd("shell_menu_install").catch((e) => toast(`${menu?.kind === "quick-action" ? "Finder 빠른 동작" : "탐색기 우클릭 메뉴"}를 넣지 못했습니다: ${errorText(e)} 설정 › 저장과 연결에서 다시 켤 수 있습니다.`, "error"));
     if (practice) {
-      // AI 없이도 되는 예제(개인정보 가리기)로, AI 가 준비됐으면 받은 공문 회신 예제로
+      // AI 없이도 되는 1분 연습(결재 전 점검)으로, AI 가 준비됐으면 받은 공문 회신 예제로
       const r = await rpc("samples_list", {}).catch(() => null);
-      const sc = r?.scenarios.find((x) => x.id === (aiReady ? "reply" : "redact"));
+      const sc = r?.scenarios.find((x) => x.id === (aiReady ? "reply" : "precheck"));
       if (sc) { startSample(sc); return; }
     }
     // AI 를 골랐는데 아직 덜 됐으면(모델·주소·키 없음) 설정의 AI 연결 구획으로 바로. AI 없이 시작이면 홈 그대로

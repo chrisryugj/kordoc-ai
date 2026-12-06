@@ -88,7 +88,7 @@ function PdfFixHint({ path }: { path: string }) {
 }
 
 export function ToolPanel({ doc, info, tool, onTool, autoRun, onGoPage }: ToolProps & {
-  tool: ToolId; onTool: (t: ToolId) => void; autoRun: { kind: AutoRunKind; nonce: number } | null; onGoPage: (page: number) => void;
+  tool: ToolId; onTool: (t: ToolId) => void; autoRun: { kind: AutoRunKind; nonce: number } | null; onGoPage: (page: number, mark?: string) => void;
 }) {
   const aiOn = !!useApp().ai?.configured;
   const asked = GROUPS.find((g) => g.id === groupOf(tool))!;
