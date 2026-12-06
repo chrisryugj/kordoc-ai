@@ -42,7 +42,8 @@ export function AiQuickSetup({ onSettings }: { onSettings?: () => void } = {}) {
 
   useEffect(() => {
     if (!ready) return;
-    void rpc("ai_local_servers", {}).then((r) => setServer(r.servers.find((s) => s.models.length) ?? null), () => undefined);
+    // 이 PC 에서 도는 글 모델이 있는 서버만 (클라우드 모델뿐이면 "문서가 PC 밖으로 나가지 않습니다"가 틀린 말이 된다)
+    void rpc("ai_local_servers", {}).then((r) => setServer(r.servers.find((s) => firstChatModel(s.models)) ?? null), () => undefined);
     void Promise.all([rpc("llm_catalog", {}), rpc("llm_list", {})]).then(([c, l]) => {
       const pick = c.find((x) => x.recommended) ?? c[0] ?? null;
       setModel(pick);
@@ -77,7 +78,8 @@ export function AiQuickSetup({ onSettings }: { onSettings?: () => void } = {}) {
   const pct = down?.p && down.p.total ? Math.round((down.p.current / down.p.total) * 100) : 0;
   // 세부는 작은 글 한 줄: 찾은 프로그램의 모델, 없으면 내장 AI 크기
   const detail = server && allowServer ? `이 PC에서 · ${firstChatModel(server.models)}`
-    : model ? `이 PC에서 · ${model.name}${have ? "" : ` (${model.size_gb}GB, 메모리 ${model.ram_gb}GB 이상)`}` : "";
+    // 모델 이름(영문·크기 표기)은 처음 쓰는 사람에게 뜻이 없다 → 내장 AI 와 받을 크기·필요한 메모리만
+    : model ? `이 PC에서 · 내장 AI${have ? "" : ` (${model.size_gb}GB 받기, 메모리 ${model.ram_gb}GB 이상)`}` : "";
 
   if (pinned && !allowServer && !allowEmbedded) {
     return (

@@ -39,7 +39,8 @@ export function FirstRunWizard() {
   const [addMenu, setAddMenu] = useState(true);
   useEffect(() => { invokeCmd<{ supported: boolean; installed: boolean; kind: string } | null>("shell_menu_status").then(setMenu).catch(() => setMenu(null)); }, []);
   const offerMenu = !!menu?.supported && !menu.installed;
-  const [baseUrl, setBaseUrl] = useState(settings!.ai.openai.base_url);
+  // 기관 AI 서버 칸에 기본값(이 PC 주소 127.0.0.1)이 미리 들어 있으면 기관 주소로 잘못 읽혔다 → 이 PC 주소면 비워 둔다
+  const [baseUrl, setBaseUrl] = useState(/^https?:\/\/(?:127\.0\.0\.1|localhost)[:/]/i.test(settings!.ai.openai.base_url) ? "" : settings!.ai.openai.base_url);
   const [model, setModel] = useState(settings!.ai.openai.model);
   const [localUrl, setLocalUrl] = useState(settings!.ai.local.base_url);
   const [localModel, setLocalModel] = useState(settings!.ai.local.model);
@@ -181,11 +182,11 @@ export function FirstRunWizard() {
     : route === "local" ? `이 PC에서 · 켜 둔 AI 프로그램 (${localModel})`
     : route === "subscription" ? (saved === "codex" ? "외부 AI · OpenAI 구독 계정 (Codex)" : saved === "gemini-cli" ? "외부 AI · Google 구독 계정 (Antigravity CLI)" : "외부 AI · Anthropic 구독 계정 (Claude Code)")
     : cloud === "gemini" ? "외부 AI · Google Gemini" : "외부 AI · Anthropic Claude";
-  const aiTodo = route === "embedded" ? "저장하면 설정 › AI 연결로 가서 내장 AI를 받습니다."
-    : route === "openai" ? "저장하면 설정 › AI 연결로 가서 서버 주소와 모델 이름을 넣습니다."
-    : route === "local" ? "AI 프로그램(Ollama 등)을 켜 두면, 저장한 뒤 설정 › AI 연결에서 찾습니다."
-    : route === "subscription" ? "저장하면 설정 › AI 연결로 가서 구독 계정 로그인과 문서 보내기 허용을 확인합니다."
-    : route === "cloud" ? "저장하면 설정 › AI 연결로 가서 API 키를 넣습니다."
+  const aiTodo = route === "embedded" ? "저장하면 설정 › AI 연결로 가서 내장 AI를 받습니다."
+    : route === "openai" ? "저장하면 설정 › AI 연결로 가서 서버 주소와 모델 이름을 넣습니다."
+    : route === "local" ? "AI 프로그램(Ollama 등)을 켜 두면, 저장한 뒤 설정 › AI 연결에서 찾습니다."
+    : route === "subscription" ? "저장하면 설정 › AI 연결로 가서 구독 계정 로그인과 문서 보내기 허용을 확인합니다."
+    : route === "cloud" ? "저장하면 설정 › AI 연결로 가서 API 키를 넣습니다."
     : "나중에 왼쪽 아래 'AI 꺼짐 · 켜기'로 켤 수 있습니다.";
 
   const steps = ["기관 정보", "AI 연결", "화면 고르기"];
@@ -257,19 +258,22 @@ export function FirstRunWizard() {
                 </div>
               ) : <p className="kd-small kd-muted mt-3">켜 둔 AI 프로그램이 없어 내장 AI를 씁니다.</p>)}
               {route === "openai" && (
+                <>
                 <div className="kd-fieldgrid mt-4">
-                  <TextField {...lp("주소", "ai.openai.base_url")} value={baseUrl} onChange={setBaseUrl} />
-                  <TextField {...lp("모델", "ai.openai.model")} value={model} onChange={setModel} />
+                  <TextField {...lp("주소", "ai.openai.base_url")} value={baseUrl} onChange={setBaseUrl} placeholder="예: https://ai.기관.go.kr/v1" />
+                  <TextField {...lp("모델", "ai.openai.model")} value={model} onChange={setModel} placeholder="예: 기관이 알려 준 모델 이름" />
                 </div>
+                <p className="kd-small kd-muted mt-2">전산 담당자에게 받은 주소와 모델 이름을 그대로 넣으세요.</p>
+                </>
               )}
-              {route === "subscription" && <Note tone="info">기관에서 구독 계정으로 정해 두었습니다. 로그인 상태와 문서 보내기 허용은 설정 › AI 연결에서 확인하세요.</Note>}
+              {route === "subscription" && <Note tone="info">기관에서 구독 계정으로 정해 두었습니다. 로그인 상태와 문서 보내기 허용은 설정 › AI 연결에서 확인하세요.</Note>}
               {route === "cloud" && (
                 <>
                   <div className="kd-fieldgrid mt-4">
                     <SelectField label="회사" disabled={pinned} value={cloud} onChange={setCloud} options={[{ value: "anthropic", label: "Anthropic (Claude)" }, { value: "gemini", label: "Google (Gemini)" }]} />
-                    <TextField {...lp("API 키", `ai.${cloud}.api_key`)} type="password" value={key} onChange={setKey} hint="키가 없으면 비워 두고, 설정 › AI 연결에서 만드는 곳을 안내받으세요." />
+                    <TextField {...lp("API 키", `ai.${cloud}.api_key`)} type="password" value={key} onChange={setKey} hint="키가 없으면 비워 두고, 설정 › AI 연결에서 만드는 곳을 안내받으세요." />
                   </div>
-                  <p className="kd-small kd-muted mt-2">유료 구독 계정은 설정 › AI 연결 › 외부 AI에서 연결합니다.</p>
+                  <p className="kd-small kd-muted mt-2">유료 구독 계정은 설정 › AI 연결 › 외부 AI에서 연결합니다.</p>
                 </>
               )}
               <div className="mt-4">
@@ -285,7 +289,7 @@ export function FirstRunWizard() {
                   <b>쉬운 화면</b><span>자주 하는 일을 큰 단추로 보이고 세부 설정은 접어 둡니다. 처음 쓰면 이쪽을 고르세요.</span>
                 </button>
                 <button type="button" role="radio" aria-checked={uiMode === "full"} onClick={() => setUiMode("full")}>
-                  <b>전체 화면</b><span>모든 기능과 세부 설정을 메뉴에 묶어 보입니다. 나중에 왼쪽 메뉴 아래에서 바꿀 수 있습니다.</span>
+                  <b>모든 기능 화면</b><span>모든 기능과 세부 설정을 메뉴에 묶어 보입니다. 나중에 왼쪽 메뉴 아래에서 바꿀 수 있습니다.</span>
                 </button>
               </div>
               <dl className="kd-dl kd-dl-wide mt-2">

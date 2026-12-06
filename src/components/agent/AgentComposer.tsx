@@ -1,5 +1,5 @@
 /**
- * AI에게 맡길 일 입력창 — 첨부 파일 칩, 파일·폴더 첨부, 예시·내 프롬프트 고르기, 지금 문장 저장, 보내기·멈추기.
+ * AI에게 맡길 일 입력창 — 첨부 파일 칩, 파일·폴더 첨부, 예시·저장한 문장 고르기, 지금 문장 저장, 보내기·멈추기.
  * 끌어 놓기는 dropName 으로 앱 공용 끌어 놓기에 등록한다. AI 가 꺼져 있으면 한 줄 안내와 AI 켜기.
  * 예시를 고르면 입력창에 넣고 채울 자리(○)를 골라 둔다.
  */
@@ -38,7 +38,7 @@ interface Props {
   locked?: boolean;
   /** 잠겨 있을 때 "그 대화 보기" (일하는 대화가 이 화면에 안 보이는 곳에서만 준다) */
   onLockedOpen?: () => void;
-  /** 예시·내 프롬프트 목록을 처음부터 펼침 */
+  /** 예시·저장한 문장 목록을 처음부터 펼침 */
   gallery?: boolean;
 }
 
@@ -98,7 +98,7 @@ export function AgentComposer({ paths, onPaths, onSend, onStop, busy, suggestion
   };
   const saveText = () => {
     const r = addMyPrompt(text);
-    if (r === "saved") { toast("내 프롬프트에 저장했습니다", "success"); setSaved((n) => n + 1); setGalleryOpen(true); }
+    if (r === "saved") { toast("이 문장을 저장해 두었습니다", "success"); setSaved((n) => n + 1); setGalleryOpen(true); }
     else if (r === "full") toast("저장 공간이 가득 차 저장하지 못했습니다. AI 대화 화면에서 오래된 대화를 지운 뒤 다시 저장하세요.", "error");
     else toast("이미 저장한 문장입니다", "info");
   };
@@ -125,10 +125,10 @@ export function AgentComposer({ paths, onPaths, onSend, onStop, busy, suggestion
         <div className="kd-ask-bar">
           <Button size="sm" variant="ghost" onClick={() => void pickFiles().then((p) => p.length && add(p))} data-tip="한글·PDF·워드·엑셀·그림 파일을 고릅니다. 끌어다 놓아도 됩니다"><FileUp size={14} /> 파일 첨부</Button>
           <Button size="sm" variant="ghost" onClick={() => void pickFolder().then((d) => d && add([d]))} data-tip="폴더 안 문서를 모두 넘깁니다 (제출물 취합 등)"><FolderUp size={14} /> 폴더 첨부</Button>
-          <Button size="sm" variant="ghost" aria-pressed={galleryOpen} onClick={() => setGalleryOpen((o) => !o)} data-tip="AI에게 맡길 수 있는 일과 저장해 둔 내 프롬프트"><LayoutList size={14} /> 예시·내 프롬프트</Button>
+          <Button size="sm" variant="ghost" aria-pressed={galleryOpen} onClick={() => setGalleryOpen((o) => !o)} data-tip="AI에게 맡길 수 있는 일과 저장해 둔 문장"><LayoutList size={14} /> 예시·저장한 문장</Button>
           {paths.length > 0 && extra}
           <span className="kd-ask-where"><AiWhere /></span>
-          {text.trim() && !busy && <button type="button" className="kd-icon-btn" onClick={saveText} aria-label="이 문장을 내 프롬프트에 저장"><BookmarkPlus size={16} /></button>}
+          {text.trim() && !busy && <button type="button" className="kd-icon-btn" onClick={saveText} aria-label="이 문장을 저장해 두기"><BookmarkPlus size={16} /></button>}
           {busy
             ? <Button onClick={onStop} variant="secondary"><Square size={14} /> 멈추기</Button>
             : <Button onClick={() => send()} disabled={!text.trim() || !aiOn || locked} data-tip={!aiOn ? "AI를 켜면 보낼 수 있습니다" : locked ? "하던 일이 끝나면 보낼 수 있습니다" : "Enter로도 보냅니다 (줄바꿈은 Shift+Enter)"}><Send size={14} /> 보내기</Button>}

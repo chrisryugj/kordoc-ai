@@ -33,8 +33,8 @@ function compact<T extends Record<string, unknown>>(o: T): T | undefined {
 const clampPt = (pt: number) => Math.min(60, Math.max(6, Math.round(pt * 2) / 2));
 
 /** 생성기가 갈래마다 쓰는 머리말·꼬리말 여백(mm, kordoc 4.21.30 실측) — 본문 시작 자리를 맞추려고 위·아래 여백에서 뺀다 */
-const PRESET_HF: Record<string, number> = { official: 0, minutes: 0, report: 12.7, plan: 12.7, bangchim: 12.7, notice: 10, press: 10, ministry: 10, gaejosik: 15 };
-const REPORT_FAMILY = new Set(['report', 'plan', 'press', 'bangchim', 'ministry', 'gaejosik']);
+const PRESET_HF: Record<string, number> = { official: 0, minutes: 0, report: 12.7, plan: 12.7, bangchim: 12.7, gwangjin: 3, notice: 10, press: 10, ministry: 10, gaejosik: 15 };
+const REPORT_FAMILY = new Set(['report', 'plan', 'press', 'bangchim', 'ministry', 'gaejosik', 'gwangjin']);
 
 /** 만들 때 쓸 갈래 — 보고서 계열은 제목을 늘 제목 상자로 그린다. 견본 제목이 상자가 아니면 제목을 가운데 줄로 그리는 통지 틀로 */
 export function renderPreset(f: StyleFormat): GongmunPreset {

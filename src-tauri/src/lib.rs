@@ -342,7 +342,9 @@ pub fn run() {
                 let h = handle.clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(450)).await;
-                    if !shell::cold_quick() {
+                    // Finder 의 맡기기·최종본 찾기(카드)도 주소가 켜진 뒤에 온다: 카드가 떴거나 아직 묶는 중이면 본창을 띄우지 않는다
+                    // (묶음을 넘길 때 본창이 필요하면 그쪽이 연다. 띄우면 본창이 카드 위로 올라오고 카드를 닫아도 앱이 남았다)
+                    if !shell::cold_quick() && !shell::cold_card() && !h.state::<ShellCollector>().gathering() {
                         show_main(&h);
                     }
                 });

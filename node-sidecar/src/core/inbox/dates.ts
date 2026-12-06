@@ -119,6 +119,9 @@ export function stripUntil(text: string): string {
   return text.replace(new RegExp(`${UNTIL_SRC}\\s*`, 'g'), '').replace(new RegExp(`${TILDE_SRC}\\s*`, 'g'), '');
 }
 
+/** 상대 쪽 일정을 뜻하는 기한 앞말. 이행·검수·사용은 넣지 않는다: 감사 처분요구·시정의 "이행기한"은 받은 기관이 할 일이다 */
+const THEIR_SCHEDULE = /^(?:납품|납기|준공|착공|완공|계약|공사|하자|보증|유효|만료)/;
+
 /** 기한 칸 한 줄 — "제출기한: 날짜" · "신청기간: 날짜~날짜" · "설문조사: ~날짜". label 은 앞말(제출·납부…, 없으면 빈 문자열) */
 export function labeledDue(line: string, ref: string): { label: string; due: string } | undefined {
   const p = new RegExp(PERIOD_SRC).exec(line);
@@ -127,6 +130,8 @@ export function labeledDue(line: string, ref: string): { label: string; due: str
     if (due) return { label: p[1], due };
   }
   const m = new RegExp(LABEL_SRC).exec(line);
+  // 납품·준공·계약 기한처럼 상대(업체·사업자) 일정은 우리가 할 일의 기한이 아니다 (조달청 공문의 "납품기한: 2028.09.30" 이 받은 공문 기한으로 붙었다)
+  if (m && THEIR_SCHEDULE.test(m[1])) return undefined;
   if (m) {
     const due = isoOf(m[2], m[3], m[4], m[5], ref, m[6] ?? m[7]);
     return due ? { label: m[1], due } : undefined;

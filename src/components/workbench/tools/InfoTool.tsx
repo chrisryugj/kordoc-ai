@@ -1,5 +1,5 @@
 /** 정보 — 형식·쪽수·만든 사람 + 글자 수 통계(공백 포함·제외, 원고지 200자 매수). 받은 공문이면 접수함에 넣기.
- *  아래에 최종본 찾기, 전체 화면에서는 받은 공문으로 안 보이는 문서의 회신 쓰기 (머리에는 주 행동 하나만 둔다).
+ *  아래에 최종본 찾기, 모든 기능 화면에서는 받은 공문으로 안 보이는 문서의 회신 쓰기 (머리에는 주 행동 하나만 둔다).
  *  쪽수는 미리보기가 센 값(rhwp, DocWorkspace 가 info 에 맞춰 둔다) 하나만 쓴다 */
 
 import { useEffect, useState } from "react";
@@ -55,7 +55,8 @@ export function InfoTool({ doc, info }: ToolProps) {
     ["형식", `${FORMAT_KIND[info.format]} (${FORMAT_LABEL[info.format]})`],
     ["쪽수", info.page_count ? `${num(info.page_count)}쪽` : "쪽 구분 없음"],
     ["크기", fileSize(info.size)],
-    ["제목", info.title ?? ""],
+    // 브라우저로 만든 PDF 의 "about:blank"·"Untitled"·파일 이름 그대로인 제목은 정보가 아니다
+    ["제목", info.title && !/^(?:about:blank|untitled|제목 없음|무제)$/i.test(info.title.trim()) && info.title.trim() !== doc.name.replace(/\.[^.]+$/, "") ? info.title : ""],
     // 한글 편집기(rhwp)로 저장한 문서는 작성자 자리에 편집기 이름이 들어간다
     ["작성자", info.author && !/^rhwp/i.test(info.author.trim()) ? info.author.trim() : ""],
     ["만든 날", when(info.created)],
@@ -103,7 +104,7 @@ export function InfoTool({ doc, info }: ToolProps) {
             <History size={13} /> 최종본 찾기
           </Button>
         )}
-        {/* 받은 공문으로 안 보여도 회신을 쓸 수 있게 (전체 화면에서만. 받은 공문이면 머리의 주 행동) */}
+        {/* 받은 공문으로 안 보여도 회신을 쓸 수 있게 (모든 기능 화면에서만. 받은 공문이면 머리의 주 행동) */}
         {!received && !info.encrypted && (
           <Button variant="secondary" size="sm" className="kd-adv" onClick={() => reply.start(doc.path)} data-tip={reply.tip}>
             <Reply size={13} /> {reply.aiOn ? "회신 쓰기" : "서식으로 회신 쓰기"}

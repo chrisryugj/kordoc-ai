@@ -110,7 +110,7 @@ export function SettingsScreen({ active }: { active: boolean }) {
   }, [settingsIntent, active, !!settings]);
 
   const goTo = (id: string, wait = 0) => {
-    // 쉬운 화면에서 숨긴 구획을 찾아오면 전체 화면으로 바꾸고 간다 (다음 차례의 goTo 는 옛 uiMode 를 들고 있어 다시 묻지 않는다)
+    // 쉬운 화면에서 숨긴 구획을 찾아오면 모든 기능 화면으로 바꾸고 간다 (다음 차례의 goTo 는 옛 uiMode 를 들고 있어 다시 묻지 않는다)
     if (!wait && uiMode === "easy" && INDEX.find((x) => x.id === id)?.adv) { setUiMode("full"); requestAnimationFrame(() => goTo(id, 1)); return; }
     const el = document.getElementById(id);
     const root = scrollRef.current;
@@ -188,8 +188,8 @@ export function SettingsScreen({ active }: { active: boolean }) {
                 <AboutSection />
                 <LawSection />
                 <div className="kd-easy kd-note mt-8" data-tone="info">
-                  <span className="flex-1">우리 기관 문서 모음, 엔진과 모델, 저장과 연결, 법령 확인 같은 세부 설정은 전체 화면에서 보입니다.</span>
-                  <Button size="sm" variant="secondary" onClick={() => setUiMode("full")}>전체 화면으로</Button>
+                  <span className="flex-1">우리 기관 문서 모음, 엔진과 모델, 저장과 연결, 법령 확인 같은 세부 설정은 모든 기능 화면에서 보입니다.</span>
+                  <Button size="sm" variant="secondary" onClick={() => setUiMode("full")}>모든 기능 화면으로</Button>
                 </div>
               </DirtyContext.Provider>
             )}

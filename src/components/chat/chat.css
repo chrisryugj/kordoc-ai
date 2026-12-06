@@ -59,3 +59,6 @@
 .kd-convo-modes svg { grid-row: span 2; color: var(--color-accent); }
 .kd-convo-modes b { font-size: var(--fs-body); font-weight: 600; }
 .kd-convo-modes span { font-size: var(--fs-caption); color: var(--color-text-muted); }
+
+/* AI 꺼짐: 빈 대화 자리의 안내 */
+.kd-empty-state { max-width: 460px; margin: 0 auto; text-align: center; display: flex; flex-direction: column; gap: 6px; }

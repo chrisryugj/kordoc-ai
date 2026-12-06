@@ -111,7 +111,8 @@ export async function chatWithDocs(params: ChatParams, signal: AbortSignal): Pro
     signal,
   });
 
-  const extracted = extractCitations(r.text.trim(), selected);
+  // 보여 주는 답의 가린 값(●)은 원래 값으로 (근거 조각은 원문이라 맞춰 찾을 수 있게)
+  const extracted = extractCitations(r.restore(r.text.trim()), selected);
   const answer = extracted.answer;
   let citations = extracted.citations;
   const fallback = !citations.length && Boolean(answer) && !/찾지 못했/.test(answer);

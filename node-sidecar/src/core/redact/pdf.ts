@@ -325,6 +325,8 @@ export async function redactPdf(
     /** 글이 찍히는 주석(양식 칸·글상자·도장)이 있는 쪽 — 그 글은 쪽 그림을 만든 뒤 다시 읽을 때에야 보인다 */
     const annotated: number[] = [];
     for (let i = 0; i < count; i++) {
+      // 몇 쪽마다 숨을 돌린다: 쪽당 40줄 명단 300쪽 PDF 가 52초 동안 엔진을 멈춰 그사이 멈춤·미리보기·감시 확인을 못 받았다
+      if (i % 4 === 3) await new Promise((r) => setImmediate(r));
       signal?.throwIfAborted();
       const page = doc.getPage(i);
       const { text, charAt, tp } = pageChars(page);

@@ -1,4 +1,4 @@
-/** 내보내기 — PDF·한글(HWPX)·글만(표시 없는 글, 표는 탭). 글(마크다운)·HTML 은 그 밖의 형식이라 전체 화면에서만 */
+/** 내보내기 — PDF·한글(HWPX)·글만(표시 없는 글, 표는 탭). 글(마크다운)·HTML 은 그 밖의 형식이라 모든 기능 화면에서만 */
 
 import { useState } from "react";
 import { Download, FolderOpen, FilePen } from "lucide-react";
@@ -14,7 +14,7 @@ import { ErrorLine, Note, SavedFile, Working } from "../../common/Status";
 
 type Target = "md" | "html" | "txt" | "pdf" | "hwpx";
 
-/** 자주 쓰는 차례. other 는 그 밖의 형식 (전체 화면에서만 보인다) */
+/** 자주 쓰는 차례. other 는 그 밖의 형식 (모든 기능 화면에서만 보인다) */
 const TARGETS: Array<{ value: Target; label: string; desc: string; other?: true }> = [
   { value: "pdf", label: "PDF", desc: "인쇄 모양 그대로 보낼 때" },
   { value: "hwpx", label: "한글(HWPX)", desc: "글과 표를 한글 문서로 다시 짭니다. 서식은 문서 모양을 보고 맞춥니다." },
@@ -51,7 +51,7 @@ export function ExportTool({ doc, info }: ToolProps) {
   const run = () => void task.run(async ({ signal, onProgress }) => {
     setWarns([]);
     const pw = doc.password ? { password: doc.password } : {};
-    // 쉬운 화면은 쪽 범위·그림 칸을 숨기므로 전체 화면에서 넣어 둔 값을 쓰지 않는다 (전체 쪽·그림 함께)
+    // 쉬운 화면은 쪽 범위·그림 칸을 숨기므로 모든 기능 화면에서 넣어 둔 값을 쓰지 않는다 (전체 쪽·그림 함께)
     const easy = uiMode === "easy";
     if (target === "pdf") {
       const r = await rpc("export_pdf", { path: doc.path, output_path: joinPath(outDir, `${stem(doc.name)}.pdf`) }, { signal, onProgress });
@@ -96,7 +96,7 @@ export function ExportTool({ doc, info }: ToolProps) {
         </Note>
       )}
 
-      {/* 쪽 범위·그림·글자 읽기는 세부 설정이라 전체 화면에서만 (쉬운 화면은 전체 쪽·그림 함께·필요한 쪽만) */}
+      {/* 쪽 범위·그림·글자 읽기는 세부 설정이라 모든 기능 화면에서만 (쉬운 화면은 전체 쪽·그림 함께·필요한 쪽만) */}
       {(target === "md" || target === "html" || target === "txt") && (
         <div className="kd-adv flex flex-col gap-4">
           {!!info.page_count && info.page_count > 1 && (

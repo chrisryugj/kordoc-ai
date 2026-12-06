@@ -18,7 +18,7 @@ function MyRow({ p, onPick, onChange }: { p: MyPrompt; onPick: (text: string) =>
     const done = () => { renameMyPrompt(p.id, draft); setEdit(false); onChange(); };
     return (
       <li className="kd-pq-row" data-mode="edit">
-        <input ref={input} className="kd-pq-input" value={draft} maxLength={40} aria-label="프롬프트 이름" onChange={(e) => setDraft(e.target.value)}
+        <input ref={input} className="kd-pq-input" value={draft} maxLength={40} aria-label="문장 이름" onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === "Enter") done(); if (e.key === "Escape") setEdit(false); }} />
         <button type="button" className="kd-pq-act" onClick={done} aria-label="이름 저장"><Check size={14} /></button>
         <button type="button" className="kd-pq-act" onClick={() => setEdit(false)} aria-label="취소"><X size={14} /></button>
@@ -32,7 +32,7 @@ function MyRow({ p, onPick, onChange }: { p: MyPrompt; onPick: (text: string) =>
       </button>
       {p.uses > 0 && <span className="kd-pq-uses" data-tip="쓴 횟수">{p.uses}</span>}
       <button type="button" className="kd-pq-act" onClick={() => { setDraft(p.title); setEdit(true); }} aria-label={`${p.title} 이름 바꾸기`}><Pencil size={13} /></button>
-      <ConfirmRemove ask="이 프롬프트를 지울까요?" onConfirm={() => { removeMyPrompt(p.id); onChange(); }}>
+      <ConfirmRemove ask="이 문장을 지울까요?" onConfirm={() => { removeMyPrompt(p.id); onChange(); }}>
         {(open) => <button type="button" className="kd-pq-act" onClick={open} aria-label={`${p.title} 지우기`} data-tip="저장해 둔 이 문장을 내 프롬프트에서 지웁니다"><Trash2 size={13} /></button>}
       </ConfirmRemove>
     </li>
@@ -55,7 +55,7 @@ export function PromptGallery({ onPick, version }: { onPick: (text: string) => v
   return (
     <div className="kd-pq" aria-label="맡길 일 고르기">
       <div className="kd-pq-tabs" role="tablist">
-        <button type="button" role="tab" aria-selected={tab === "mine"} onClick={() => setTab("mine")}>내 프롬프트{mine.length > 0 && <span className="kd-pq-count">{mine.length}</span>}</button>
+        <button type="button" role="tab" aria-selected={tab === "mine"} onClick={() => setTab("mine")}>저장한 문장{mine.length > 0 && <span className="kd-pq-count">{mine.length}</span>}</button>
         {PROMPTS.map((g) => <button key={g.id} type="button" role="tab" aria-selected={tab === g.id} onClick={() => setTab(g.id)}>{g.label}</button>)}
       </div>
       {tab === "mine" ? (

@@ -1,4 +1,6 @@
-/** 나란히 비교의 한 칸 — 문서 쪽을 실제 모양으로 그리고(HWP·HWPX 는 rhwp, PDF 는 엔진 렌더) 바뀐 곳 상자를 겹친다
+/** 나란히 비교의 한 칸 — 문서 쪽을 실제 모양으로 그리고(HWP·HWPX 는 kordoc 조판, PDF 는 엔진 렌더) 바뀐 곳 상자를 겹친다
+ *
+ * 상자 자리(엔진 compare_visual)도 같은 kordoc 조판의 쪽 SVG 에서 잰다 — 쪽 나눔·글자 자리가 그림과 맞는다.
  *
  * 상자 좌표는 쪽 비율(엔진 compare_visual)이라 배율과 상관없다. 칸 자체가 끌어다 놓는 자리라 그 칸 문서만 바꿀 수 있다.
  */
@@ -7,10 +9,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PagePreview, VisualMark, VisualSide } from "../../lib/contract";
 import { rpc, errorText } from "../../lib/rpc";
 import { baseName, formatOf, toRanges } from "../../lib/format";
-import { readBytes, rhwpWorth } from "../../lib/rhwp-preview";
 import { useApp } from "../../state/app";
 import { PageStack } from "../common/PageStack";
-import { useRhwpPages } from "../common/useRhwpPages";
+import { usePagePreview } from "../common/usePagePreview";
 import { pagesToDrop } from "../common/page-budget";
 import { FormatBadge } from "../common/FormatBadge";
 import { Note } from "../common/Status";
@@ -31,36 +32,30 @@ export function ComparePane({ id, label, path, side, active, onPick, scrollTo, f
   zoom: number | "fit";
 }) {
   const { dragTarget } = useApp();
-  const rh = useRhwpPages();
-  const [engine, setEngine] = useState<"rhwp" | "kordoc" | null>(null);
+  const kp = usePagePreview();
+  /** kordoc: 엔진이 짜 둔 쪽 SVG · png: 엔진 렌더(PDF, 또는 미리보기를 못 연 한글 문서 — 같은 kordoc 조판이라 상자가 맞는다) */
+  const [engine, setEngine] = useState<"kordoc" | "png" | null>(null);
   const [pages, setPages] = useState<Record<number, PagePreview>>({});
   const [error, setError] = useState("");
-  /** 엔진 그림으로 바꿔 그릴 때 엔진이 센 쪽 수 (rhwp 조판과 다를 수 있다) */
-  const [drawn, setDrawn] = useState<number | null>(null);
-  /** 쪽 번호로만 옮기는 요청 — 요청이 바뀔 때만 새 객체로 (그릴 때마다 새로 만들면 쪽 그림이 올 때마다 처음 누른 쪽으로 끌려간다) */
-  const pageOnly = useMemo(() => scrollTo && { page: scrollTo.page, nonce: scrollTo.nonce }, [scrollTo]);
   const inflight = useRef(new Set<number>());
   const fmt = formatOf(path);
   const pageCount = side.pages.length;
-  /** 한글 문서를 rhwp 로 못 열어 엔진 렌더로 바꿨다: 상자는 rhwp 조판 기준이라 겹치지 않는다 */
-  const fallback = fmt !== "pdf" && engine === "kordoc";
 
   // 쪽 수는 엔진이 같은 조판으로 센 값 (상자 쪽 번호와 같다)
   useEffect(() => {
     inflight.current.clear();
     setPages({});
     setError("");
-    if (!rhwpWorth(fmt, pageCount)) { setEngine("kordoc"); return; }
+    if (fmt !== "hwp" && fmt !== "hwpx") { setEngine("png"); return; }
     let cancelled = false;
-    readBytes(path)
-      .then((bytes) => (cancelled ? false : rh.open(bytes)))
-      .then((ok) => { if (!cancelled && ok) setEngine("rhwp"); })
-      .catch(() => { if (!cancelled) setEngine("kordoc"); });
-    return () => { cancelled = true; rh.close(); setEngine(null); };
+    kp.open({ path })
+      .then((ok) => { if (!cancelled && ok) setEngine("kordoc"); })
+      .catch(() => { if (!cancelled) setEngine("png"); });
+    return () => { cancelled = true; kp.close(); setEngine(null); };
     // 문서마다
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
-  useEffect(() => { if (rh.error) setEngine("kordoc"); }, [rh.error]);
+  useEffect(() => { if (kp.error) setEngine("png"); }, [kp.error]);
 
   /** 지금 보이는 쪽 (가까운 순) — 들고 있는 쪽 그림이 상한을 넘으면 여기서 먼 쪽부터 버린다 */
   const wanted = useRef<number[]>([]);
@@ -74,7 +69,6 @@ export function ComparePane({ id, label, path, side, active, onPick, scrollTo, f
       const chunk = todo.slice(i, i + 4);
       try {
         const r = await rpc("render_pages", { path, pages: toRanges(chunk), max_width: maxWidth });
-        setDrawn(r.page_count);
         setPages((prev) => {
           const next = { ...prev };
           for (const p of r.pages) next[p.page] = p;
@@ -110,7 +104,7 @@ export function ComparePane({ id, label, path, side, active, onPick, scrollTo, f
     />
   )), [byPage, active, onPick]);
 
-  // 쪽 크기를 PageStack 의 pt 로 (엔진 단위: rhwp 는 96dpi px, PDF 는 pt)
+  // 쪽 크기를 PageStack 의 pt 로 (엔진 단위: 한글 문서는 96dpi px, PDF 는 pt)
   const sizes = useMemo(() => {
     const k = fmt === "pdf" ? 1 : 72 / 96;
     const a = new Float32Array(pageCount * 2);
@@ -125,14 +119,10 @@ export function ComparePane({ id, label, path, side, active, onPick, scrollTo, f
         <FormatBadge format={fmt} />
         <span className="kd-cmp-pane-name" title={path}>{baseName(path)}</span>
       </header>
-      {fallback && !error && <div className="px-3 pt-2"><Note tone="info">이 문서는 미리보기를 열지 못해 바뀐 곳 표시 없이 보여 줍니다. 대조표로 보세요.</Note></div>}
       {error ? <div className="p-4"><Note tone="err">쪽 그림을 그리지 못했습니다: {error}</Note></div> : (
-        engine === "rhwp"
-          ? <PageStack label={`${label} 쪽 미리보기`} pageCount={rh.pageCount} sizes={rh.sizes} pages={rh.pages} onNeed={rh.need} zoom={zoom} scrollTo={scrollTo} follow={follow} onView={onView} overlay={overlay} maxFit={1200} />
-          : fallback
-            // 상자·쪽 안 자리는 rhwp 조판 기준이라 쓰지 않고 쪽 번호로만 옮긴다
-            ? <PageStack label={`${label} 쪽 미리보기`} pageCount={drawn ?? pageCount} pages={pages} onNeed={need} zoom={zoom} scrollTo={pageOnly} maxFit={1200} />
-            : <PageStack label={`${label} 쪽 미리보기`} pageCount={pageCount} sizes={sizes} pages={pages} onNeed={engine === "kordoc" ? need : undefined} zoom={zoom} scrollTo={scrollTo} follow={follow} onView={onView} overlay={overlay} maxFit={1200} />
+        engine === "kordoc"
+          ? <PageStack label={`${label} 쪽 미리보기`} pageCount={kp.pageCount} sizes={kp.sizes} pages={kp.pages} onNeed={kp.need} zoom={zoom} scrollTo={scrollTo} follow={follow} onView={onView} overlay={overlay} maxFit={1200} />
+          : <PageStack label={`${label} 쪽 미리보기`} pageCount={pageCount} sizes={sizes} pages={pages} onNeed={engine === "png" ? need : undefined} zoom={zoom} scrollTo={scrollTo} follow={follow} onView={onView} overlay={overlay} maxFit={1200} />
       )}
     </section>
   );

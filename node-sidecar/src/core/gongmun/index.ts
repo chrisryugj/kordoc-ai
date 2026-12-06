@@ -39,6 +39,7 @@ export const PRESETS: Array<{ id: GongmunPreset; label: string; description: str
   { id: 'press', label: '보도자료', description: '보도시점·담당 표·부제가 있는 보도자료' },
   { id: 'ministry', label: '업무보고', description: '중앙부처 업무보고. 장 띠·절 숫자칸·소제목 상자' },
   { id: 'bangchim', label: '서울 방침서', description: '서울시 방침서. 제목표·파랑 부제·요약 상자' },
+  { id: 'gwangjin', label: '광진구 보고서', description: '광진구 보고서. 머리 표(제목·날짜·담당)·요지 상자·장 제목·⇒ 결론 상자' },
 ];
 
 /** 영문 키·한글 별칭 → 프리셋 (모르는 이름은 오류) */

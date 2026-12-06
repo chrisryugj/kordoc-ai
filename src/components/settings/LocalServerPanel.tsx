@@ -14,8 +14,10 @@ import { Advanced } from "./dirty";
 
 type Local = Settings["ai"]["local"];
 
-/** 저절로 고를 때는 글 모델을 — 임베딩 모델(nomic-embed 등)은 대화에 못 쓴다 */
-export const firstChatModel = (models: string[]) => models.find((m) => !/embed/i.test(m)) ?? models[0] ?? "";
+/** 저절로 고를 때는 이 PC 에서 도는 글 모델을 — 임베딩 모델(nomic-embed 등)은 대화에 못 쓰고,
+ *  Ollama 클라우드 모델(이름 끝 ":cloud"·"-cloud")은 127.0.0.1 로 불러도 문서가 ollama.com 으로 간다 */
+export const isCloudModelName = (m: string) => /(?:^|[:-])cloud$/i.test(m.trim());
+export const firstChatModel = (models: string[]) => models.find((m) => !/embed/i.test(m) && !isCloudModelName(m)) ?? "";
 
 export function LocalServerPanel({ value, onChange, keyInput, onKey, masked, keyAction }: {
   value: Local; onChange: (p: Partial<Local>) => void; keyInput: string; onKey: (v: string) => void; masked: string;

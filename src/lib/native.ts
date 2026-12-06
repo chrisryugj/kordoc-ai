@@ -30,11 +30,12 @@ export const FILTERS: Record<string, FileFilter[]> = {
   receipt: [{ name: "영수증 (그림·PDF)", extensions: ["png", "jpg", "jpeg", "webp", "tif", "tiff", "pdf"] }],
 };
 
-export async function pickFiles(opts: { multiple?: boolean; filters?: FileFilter[] } = {}): Promise<string[]> {
+/** title: 파일 창 제목 — 무엇을 고르는지 (없으면 운영체제 기본 "열기"라 무엇을 골라야 하는지 몰랐다) */
+export async function pickFiles(opts: { multiple?: boolean; filters?: FileFilter[]; title?: string } = {}): Promise<string[]> {
   const multiple = opts.multiple ?? true;
   const filters = opts.filters ?? FILTERS.docs;
   if (!isTauri) return (await loadMock()).mockPickFiles(multiple, filters);
-  const picked = await open({ multiple, filters });
+  const picked = await open({ multiple, filters, ...(opts.title ? { title: opts.title } : {}) });
   if (!picked) return [];
   return Array.isArray(picked) ? picked : [picked];
 }

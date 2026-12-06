@@ -295,7 +295,9 @@ function ReviewTab() {
 }
 
 export function EditorAssist() {
-  const [tab, setTab] = useState<Tab>("agent");
+  // AI 가 꺼져 있으면 칸 채우기 탭으로 연다 ("말로 고치기는 AI가 필요합니다"만 보이고 빈칸 채우는 곳은 숨어 있었다)
+  const { ai } = useApp();
+  const [tab, setTab] = useState<Tab>(ai?.configured ? "agent" : "fields");
   // 편집기 AI 에 보낼 요청이 오면 AI 대화 탭으로 (다른 탭이면 고치는 과정과 되돌리기가 안 보인다)
   const { agentTask } = useCreate();
   useEffect(() => { if (agentTask) setTab("agent"); }, [agentTask]);

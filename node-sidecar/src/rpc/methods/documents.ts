@@ -10,6 +10,7 @@ import type { ConvertParams, PdfComposePage, RedactRule } from '../../types/rpc-
 import { convert, convertBatch } from '../../core/converter/index.js';
 import { docInfo } from '../../core/files/index.js';
 import { renderPages } from '../../core/render/index.js';
+import { previewClose, previewOpen, previewPages } from '../../core/render/kordoc-preview.js';
 import { exportPdf } from '../../core/export/index.js';
 import { ocr } from '../../core/ocr/index.js';
 import { compareDocs } from '../../core/comparator/index.js';
@@ -56,6 +57,9 @@ export function registerDocuments(router: RpcRouter): void {
   reg('convert', (p, signal) => convert({ ...convertParams(p), path: reqPath(p.path), save: bool(p.save) }, signal), { heavy: true });
   reg('convert_batch', (p, signal) => convertBatch({ ...convertParams(p), paths: reqPaths(p.paths) }, signal), { heavy: true });
   reg('render_pages', (p, signal) => renderPages({ path: reqPath(p.path), pages: str(p.pages), max_width: num(p.max_width), password: str(p.password) }, signal));
+  reg('preview_open', (p, signal) => previewOpen({ path: optPath(p.path), data_b64: str(p.data_b64), password: str(p.password) }, signal));
+  reg('preview_pages', (p, signal) => previewPages({ id: str(p.id) ?? '', pages: Array.isArray(p.pages) ? p.pages.filter((n): n is number => typeof n === 'number') : [] }, signal));
+  reg('preview_close', (p) => previewClose({ id: str(p.id) ?? '' }));
   reg('export_pdf', (p, signal) => exportPdf({ path: reqPath(p.path), output_path: optPath(p.output_path), overwrite: bool(p.overwrite) }, signal), { heavy: true });
   reg('ocr', (p, signal) => ocr({
     input_path: reqPath(p.input_path),

@@ -46,7 +46,7 @@ export function EditTool({ doc, info }: ToolProps) {
       </button>
 
       {hwpx && (
-        // 개발·문제 확인용이라 전체 화면에서만
+        // 개발·문제 확인용이라 모든 기능 화면에서만
         <div className="kd-adv mt-2 flex flex-col gap-2">
           {check.busy ? <Working label="문서 구조를 검사하는 중" /> : (
             <Button variant="ghost" onClick={() => void check.run(() => rpc("validate_hwpx", { path: doc.path }))} data-tip="한글에서 열리지 않을 구조 문제가 있는지 봅니다. 파일은 바꾸지 않습니다."><ShieldCheck size={14} /> HWPX 구조 검사</Button>

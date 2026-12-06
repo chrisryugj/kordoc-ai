@@ -226,15 +226,15 @@ export function AboutSection() {
   };
   return (
     <Section id="set-about" mark={mark} title="화면과 정보">
-      <Field label="화면 방식" hint="쉬운 화면은 자주 하는 일을 큰 단추로 보이고 세부 설정을 접어 둡니다. 전체 화면은 모든 기능과 설정을 보입니다.">
-        <Seg<UiMode> label="화면 방식" value={uiMode} onChange={setUiMode} options={[{ value: "easy", label: "쉬운 화면" }, { value: "full", label: "전체 화면" }]} />
+      <Field label="화면 방식" hint="쉬운 화면은 자주 하는 일을 큰 단추로 보이고 세부 설정을 접어 둡니다. 모든 기능 화면은 모든 기능과 설정을 보입니다.">
+        <Seg<UiMode> label="화면 방식" value={uiMode} onChange={setUiMode} options={[{ value: "easy", label: "쉬운 화면" }, { value: "full", label: "모든 기능 화면" }]} />
       </Field>
       <div className="mt-4" />
       <Field label="화면 밝기">
         <Seg<ThemePref> label="화면 밝기" value={theme} onChange={setTheme} options={[{ value: "light", label: "밝게" }, { value: "dark", label: "어둡게" }, { value: "system", label: "컴퓨터 설정대로" }]} />
       </Field>
       <div className="mt-4">
-        <Field label="화면 크기" hint={`글씨와 단추를 함께 키웁니다. ${mod} + 더하기·빼기로도 바꾸고, ${mod} + 0은 100%로 돌아갑니다.${maxZ < ZOOM_STEPS[ZOOM_STEPS.length - 1] ? ` 지금 창 폭에서는 ${zoomLabel(maxZ)}까지 됩니다. 창을 넓히면 더 키울 수 있습니다.` : ""}`}>
+        <Field label="화면 크기" hint={`글씨와 단추를 함께 키웁니다. ${mod} + 더하기·빼기로도 바꾸고, ${mod} + 0은 100%⁠로 돌아갑니다.${maxZ < ZOOM_STEPS[ZOOM_STEPS.length - 1] ? ` 지금 창 폭에서는 ${zoomLabel(maxZ)}까지 됩니다. 창을 넓히면 더 키울 수 있습니다.` : ""}`}>
           <Seg label="화면 크기" value={String(zoom)} onChange={pickZoom} options={ZOOM_STEPS.map((z) => ({ value: String(z), label: zoomLabel(z), disabled: z > maxZ }))} />
         </Field>
       </div>

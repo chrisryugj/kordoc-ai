@@ -69,7 +69,8 @@ function ChatItem({ c, active, running, onOpen, onRename, onRemove }: {
 }
 
 export function ChatScreen({ active }: { active: boolean }) {
-  const { ready, workIntent, askAbout } = useApp();
+  const { ready, workIntent, askAbout, ai, go, openSettings } = useApp();
+  const aiOff = !ai?.configured;
   const chat = useChats();
   const [samples, setSamples] = useState<Samples | null>(null);
   const handled = useRef(0);
@@ -139,7 +140,19 @@ export function ChatScreen({ active }: { active: boolean }) {
           </header>
           <div className="kd-convo-scroll" ref={scroll}>
             <div className="kd-convo-inner" data-empty={empty}>
-              {empty ? (
+              {empty && aiOff ? (
+                // AI 가 꺼져 있으면 쓸 수 있는 것처럼 보이는 예시·입력 대신 무엇을 하면 되는지
+                <div className="kd-convo-hello">
+                  <div className="kd-empty-state">
+                    <h2 className="kd-h2">AI 대화는 AI를 켜야 씁니다</h2>
+                    <p className="kd-text kd-muted text-pretty">AI 없이 되는 일: 결재 전 점검, 개인정보 가리기, PDF·한글 바꾸기, 문서 수합</p>
+                    <div className="flex flex-wrap justify-center gap-2 mt-3">
+                      <Button onClick={() => openSettings("set-ai")}>AI 켜기</Button>
+                      <Button variant="secondary" onClick={() => go("home")}>홈으로</Button>
+                    </div>
+                  </div>
+                </div>
+              ) : empty ? (
                 <div className="kd-convo-hello">
                   <div className="kd-convo-modes">
                     <button type="button" onClick={() => askAbout({ paths: chat.paths, tab: "ask" })} data-tip="여러 문서를 붙여 놓고 물으면 답마다 근거가 있는 쪽 번호를 답니다">

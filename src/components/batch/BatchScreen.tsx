@@ -39,7 +39,7 @@ function RowStatus({ s }: { s?: RowState }) {
 }
 
 export function BatchScreen({ active }: { active: boolean }) {
-  const { batchIntent, registerDrop, dragTarget, setBadge, ai, toast, settings, startCompare, startPdf, uiMode, setUiMode, openSettings } = useApp();
+  const { batchIntent, registerDrop, dragTarget, setBadge, ai, toast, settings, startCompare, startPdf, uiMode, openSettings } = useApp();
   const mainRef = useRef<HTMLDivElement>(null);
   const menu = useFileMenu();
   const [files, setFiles] = useState<FileEntry[]>([]);
@@ -82,7 +82,9 @@ export function BatchScreen({ active }: { active: boolean }) {
   }, [ask]);
   const def = TASKS.find((t) => t.id === task)!;
   // 쉬운 화면은 자주 쓰는 일만 (지금 고른 일은 늘 보임)
-  const shown = TASKS.filter((t) => uiMode === "full" || !t.adv || t.id === task);
+  // 쉬운 화면에서 "더 보기"는 이 목록만 펼친다 (앱 전체를 모든 기능 화면으로 말없이 바꾸면 메뉴·홈까지 바뀌었다)
+  const [moreTasks, setMoreTasks] = useState(false);
+  const shown = TASKS.filter((t) => uiMode === "full" || moreTasks || !t.adv || t.id === task);
   const usable = useMemo(() => files.filter((f) => accepts(def, f.format)), [files, def]);
 
   const add = useCallback(async (paths: string[], replace = false) => {
@@ -244,8 +246,8 @@ export function BatchScreen({ active }: { active: boolean }) {
             </div>
           ))}
           {shown.length < TASKS.length && (
-            <button type="button" className="kd-link kd-small px-2" onClick={() => setUiMode("full")}>
-              다른 일 {TASKS.length - shown.length}가지 더 보기 (전체 화면으로)
+            <button type="button" className="kd-link kd-small px-2" onClick={() => setMoreTasks(true)}>
+              다른 일 {TASKS.length - shown.length}가지 더 보기
             </button>
           )}
         </nav>
@@ -368,7 +370,17 @@ export function BatchScreen({ active }: { active: boolean }) {
                       <p className="kd-small kd-muted">{def.title}{usable.length ? ` · 파일 ${num(usable.length)}개` : ""}</p>
                     )}
                   </div>
-                  {run.result ? (
+                  {run.result?.kind === "gather" && run.result.result.output_path ? (
+                    // 수합이 끝나면 다음 할 일은 엑셀 보기 — 한 번 더 하기는 보조로
+                    <>
+                      <Button size="lg" variant="secondary" disabled={blocked} data-tip="같은 파일과 지금 설정으로 한 번 더 합니다" onClick={() => void start()}>
+                        <RotateCcw size={15} /> 한 번 더 하기
+                      </Button>
+                      <Button size="lg" onClick={() => { const out = (run.result as { result: { output_path: string } }).result.output_path; void rpc("open_file", { path: out }).catch((err) => toast(errorText(err), "error")); }}>
+                        <ExternalLink size={15} /> 엑셀 열기
+                      </Button>
+                    </>
+                  ) : run.result ? (
                     <Button size="lg" disabled={blocked} data-tip="같은 파일과 지금 설정으로 한 번 더 합니다" onClick={() => void start()}>
                       <RotateCcw size={15} /> 한 번 더 하기
                     </Button>

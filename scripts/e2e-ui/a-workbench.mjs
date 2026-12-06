@@ -141,10 +141,12 @@ async function run(width, height, dark) {
     const revSecs = await page.evaluate(() => [...document.querySelectorAll('.kd-docws:not([hidden]) .kd-tool-body > div:not([hidden]) .kd-tool-sec-h')].map((h) => h.textContent));
     check(`[${tag}] 검토 탭: 결재 전 점검·개인정보 가리기`, revSecs.join('/') === '결재 전 점검/개인정보 가리기', revSecs.join('/'));
 
-    // ── PDF: 고치기 탭은 꺼지고 이유, 인쇄 됨
+    // ── PDF: 고치기 탭은 켜져 있고 한글로 바꿔 고치는 길과 쪽 정리 길을 안내, 인쇄 됨
     await openDoc(LETTER_PDF);
     const pdfTabs = await page.evaluate(() => [...document.querySelectorAll('.kd-docws:not([hidden]) [role=tab]')].map((t) => `${t.textContent}:${t.getAttribute('aria-disabled') === 'true' ? `off(${t.dataset.tip})` : 'on'}`));
-    check(`[${tag}] PDF: 고치기 탭 꺼짐 + 이유`, pdfTabs.some((t) => t.startsWith('고치기:off(한글 문서')), pdfTabs.join(' / '));
+    await tab('고치기');
+    const pdfFix = await page.evaluate(() => document.querySelector('.kd-docws:not([hidden]) [aria-label="PDF 고치기"]')?.innerText ?? '');
+    check(`[${tag}] PDF: 고치기 탭에 한글로 바꿔 고치기 · 쪽 정리 안내`, pdfTabs.includes('고치기:on') && pdfFix.includes('한글로 바꿔 고치기') && pdfFix.includes('쪽 정리'), `${pdfTabs.join(' / ')} | ${pdfFix.replace(/\n/g, ' ')}`);
     await tab('내보내기');
     printed = null;
     await ui.click('인쇄', { exact: true, within: '.kd-docws:not([hidden]) [data-tool="print"]' });

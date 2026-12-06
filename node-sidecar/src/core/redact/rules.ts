@@ -143,6 +143,45 @@ export function redactMarkdownCells(markdown: string, opts: Opts = {}): ReturnTy
   return { ...base, text, hits: [...base.hits, ...more].sort((a, b) => a.index - b.index) };
 }
 
+/** JSON 글자 배열(편집기 AI 의 표 읽기 결과 ["800101","-","1234560"])을 한 표 줄처럼 이어 보아 칸에 나눠 적은 번호.
+ *  splitCellHits 와 같은 모양(index·length 는 text 자리, masked 는 번호 글자만 가림). 이스케이프가 든 칸은 자리를 맞출 수 없어 건너뛴다 */
+export function jsonRowHits(text: string, opts: Opts = {}): RedactHit[] {
+  const out: RedactHit[] = [];
+  for (const arr of text.matchAll(/\[\s*"[^"\\\n]*"(?:\s*,\s*"[^"\\\n]*")+\s*\]/g)) {
+    // 가짜 표 줄 "| a | b |" 와 그 글자마다의 text 자리 (칸 경계는 -1)
+    let line = '|';
+    const map: number[] = [-1];
+    for (const cell of arr[0].matchAll(/"([^"]*)"/g)) {
+      const at = arr.index! + cell.index! + 1;
+      line += ' '; map.push(-1);
+      for (let k = 0; k < cell[1].length; k++) { line += cell[1][k]; map.push(at + k); }
+      line += ' |'; map.push(-1, -1);
+    }
+    for (const h of splitCellHits(line, opts)) {
+      const idx: number[] = [];
+      for (let k = h.index; k < h.index + h.length; k++) if (map[k] >= 0 && h.masked[k - h.index] !== line[k]) idx.push(map[k]);
+      if (!idx.length) continue;
+      const from = idx[0], to = idx[idx.length - 1] + 1;
+      const chars = text.slice(from, to).split('');
+      for (const i of idx) chars[i - from] = opts.maskChar || '●';
+      out.push({ rule: h.rule, index: from, length: to - from, masked: chars.join('') });
+    }
+  }
+  return out;
+}
+
+/** 외부 AI 로 보낼 글 가리기 — 문서 가리기·결재 전 점검과 같은 범위: 칸에 나눠 적은 번호(마크다운 표·JSON 칸 배열)와
+ *  칸 안 줄바꿈(<br>, JSON 의 \n)으로 끊긴 번호까지. 끊긴 곳은 붙인 글로 보낸다(되돌리기 대응표도 같은 글로 만든다) */
+export function redactForCloud(text: string, opts: Opts = {}): ReturnType<typeof kordocMarkdown> & { source: string } {
+  const source = text.replace(/(?<=[\d@-])\s*<br\s*\/?>\s*(?=[\d@-])/gi, '').replace(/(?<=[\d@-])\\n(?=[\d@-])/g, '');
+  const base = redactMarkdownCells(source, opts);
+  const more = jsonRowHits(source, opts).filter((h) => !base.hits.some((b) => overlaps(b, h)));
+  if (!more.length) return { ...base, source };
+  let out = base.text;
+  for (const h of more) out = out.slice(0, h.index) + h.masked + out.slice(h.index + h.length);
+  return { ...base, text: out, hits: [...base.hits, ...more].sort((a, b) => a.index - b.index), source };
+}
+
 /** kordoc 주소 규칙이 못 잡는 주소만 (같은 글에서 kordoc 이 잡은 곳과 겹치면 뺀다) */
 export function missedAddressHits(text: string, maskChar = '●'): RedactHit[] {
   const base = kordocMarkdown(text, { rules: ['address'], maskChar }).hits;

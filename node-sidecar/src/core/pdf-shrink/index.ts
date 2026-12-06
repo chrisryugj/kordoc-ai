@@ -303,6 +303,8 @@ async function shrinkBody(p: ShrinkParams, source: Uint8Array, signal?: AbortSig
             : '그림이 이미 작게 저장돼 있어 더 줄일 수 없습니다.',
     };
   }
+  // 마지막 줄이기가 끝난 뒤 온 멈춤도 본다 (멈췄는데 파일을 쓰고 성공으로 끝났다)
+  signal?.throwIfAborted();
   const outPath = outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: p.path, name: `${stemOf(p.path)}_용량줄임.pdf` });
   await atomicWriteFile(outPath, best.bytes);
   const notes: string[] = [`${mb(before)} → ${mb(after)}`];

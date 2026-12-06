@@ -75,7 +75,12 @@ const has = (list, ...want) => want.every((w) => list.some((x) => x.includes(w))
 try {
   // ── 기본 메뉴 ──
   check('빈 바탕: 웹뷰 기본 메뉴(새로 고침)를 막는다', !(await nativeAt('.kd-nav')) && !(await menuOpen()));
+  // AI 가 꺼진 홈에는 글 쓰는 칸이 없다 (할 일 안내로 바뀜): AI 대화 화면의 입력 칸으로 본다
+  await page.click('.kd-nav-item[data-screen="chat"]');
+  await page.waitForSelector(`${scr} textarea.kd-ask-input`, { timeout: 10000 });
   check('글 쓰는 칸: 기본 메뉴(붙여넣기)를 그대로 둔다', await nativeAt(`${scr} textarea.kd-ask-input`));
+  await page.click('.kd-nav-item[data-screen="home"]');
+  await sleep(300);
   await page.evaluate(() => {
     const el = document.querySelector('.kd-screen:not([hidden]) h1, .kd-screen:not([hidden]) h2');
     const r = document.createRange();

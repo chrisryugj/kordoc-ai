@@ -13,14 +13,14 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 export interface JobPort {
   /** 주 스레드로 보낸다 (진행률·쪽) */
   send(value: unknown): void;
-  /** 주 스레드가 다음을 달라고 할 때까지 기다린다 (쪽을 앞질러 쌓아 두지 않게) */
-  next(): Promise<void>;
+  /** 주 스레드가 다음을 달라고 할 때까지 기다린다 (쪽을 앞질러 쌓아 두지 않게). 주 스레드가 함께 보낸 값을 돌려준다 */
+  next(): Promise<unknown>;
 }
 
 export interface JobHandle<R> {
   result: Promise<R>;
-  /** 받는 쪽이 다음을 달라고 알린다 */
-  next(): void;
+  /** 받는 쪽이 다음을 달라고 알린다 (value 는 작업자의 port.next() 가 받는다) */
+  next(value?: unknown): void;
   /** 받는 쪽이 그만 받는다 (작업자를 끝낸다) */
   stop(): void;
 }
@@ -43,9 +43,9 @@ export function setWorkerEntry(url: URL): void {
 export function runJob<R>(kind: string, data: unknown, opts: { signal?: AbortSignal; onMessage?: (value: never) => void } = {}): JobHandle<R> {
   const handler = jobs.get(kind)!;
   if (!entry) {
-    let wake: (() => void) | undefined;
-    const port: JobPort = { send: (v) => opts.onMessage?.(v as never), next: () => new Promise((r) => { wake = r; }) };
-    return { result: handler(data, port) as Promise<R>, next: () => { const w = wake; wake = undefined; w?.(); }, stop: () => {} };
+    const box = inbox();
+    const port: JobPort = { send: (v) => opts.onMessage?.(v as never), next: box.take };
+    return { result: handler(data, port) as Promise<R>, next: (v) => box.put(v ?? 'next'), stop: () => {} };
   }
 
   // stdout 은 JSON-RPC 통로라 작업자의 출력(라이브러리 경고 등)은 모두 stderr 로
@@ -74,18 +74,28 @@ export function runJob<R>(kind: string, data: unknown, opts: { signal?: AbortSig
     if (opts.signal?.aborted) onAbort();
     else opts.signal?.addEventListener('abort', onAbort, { once: true });
   });
-  return { result, next: () => worker.postMessage('next'), stop: () => settle!(() => {}) };
+  return { result, next: (v) => worker.postMessage(v ?? 'next'), stop: () => settle!(() => {}) };
+}
+
+/** 주 스레드가 보낸 값 — 작업자가 바쁠 때 온 것도 버리지 않고 차례로 */
+function inbox() {
+  const queue: unknown[] = [];
+  let wake: ((v: unknown) => void) | undefined;
+  return {
+    put(v: unknown) { if (wake) { const w = wake; wake = undefined; w(v); } else queue.push(v); },
+    take(): Promise<unknown> { return queue.length ? Promise.resolve(queue.shift()) : new Promise((r) => { wake = r; }); },
+  };
 }
 
 // 작업자 쪽: 시작 파일의 모든 모듈이 등록을 마친 뒤 시작한다
 if (!isMainThread && workerData?.job) {
   setImmediate(() => {
     const { job, data } = workerData as { job: string; data: unknown };
-    let wake: (() => void) | undefined;
-    parentPort!.on('message', () => { const w = wake; wake = undefined; w?.(); });
+    const box = inbox();
+    parentPort!.on('message', (m: unknown) => box.put(m));
     const port: JobPort = {
       send: (value) => parentPort!.postMessage({ type: 'msg', value }),
-      next: () => new Promise((r) => { wake = r; }),
+      next: box.take,
     };
     jobs.get(job)!(data, port).then(
       (value) => parentPort!.postMessage({ type: 'done', value }),

@@ -42,6 +42,10 @@
   background: var(--color-accent); color: var(--color-accent-ink);
 }
 .kd-nav[data-collapsed="true"] .kd-nav-item { grid-template-columns: 1fr; justify-items: center; row-gap: 4px; padding: 8px 0 7px; min-height: 56px; }
+/* 낮은 창(760px 아래, 1024×700 등): 접힌 메뉴 칸을 줄여 아래 설정·도움말이 밀려나지 않게 */
+@media (max-height: 760px) {
+  .kd-nav[data-collapsed="true"] .kd-nav-item { min-height: 46px; padding: 5px 0 4px; row-gap: 2px; }
+}
 .kd-nav[data-collapsed="true"] .kd-nav-text { display: none; }
 .kd-nav-short { font-size: var(--fs-caption); font-weight: 600; line-height: 1.2; letter-spacing: -0.02em; white-space: nowrap; }
 .kd-nav[data-collapsed="true"] .kd-nav-badge { position: absolute; top: 3px; right: 5px; height: 18px; min-width: 18px; padding: 0 5px; font-size: var(--fs-caption); }
@@ -298,7 +302,7 @@ button.kd-row:hover { background: var(--color-bg-primary); }
 .kd-mode-dot[data-on="true"] { background: var(--color-accent); }
 .kd-nav[data-collapsed="true"] .kd-mode-switch { flex-direction: column; gap: 3px; padding: 4px; font-size: var(--fs-caption); }
 
-/* 쉬운 화면에서 숨기는 고급 부분 (전체 화면에서만) */
+/* 쉬운 화면에서 숨기는 고급 부분 (모든 기능 화면에서만) */
 :root[data-mode="easy"] .kd-adv { display: none !important; }
 :root[data-mode="full"] .kd-easy { display: none !important; }
 :root[data-mode="easy"] #set-orgdocs, :root[data-mode="easy"] #set-engine, :root[data-mode="easy"] #set-store, :root[data-mode="easy"] #set-law { display: none; }

@@ -47,7 +47,14 @@ function ConvertStart({ file, setFile }: { file: string; setFile: (p: string) =>
       <FileDrop drop="create-convert" files={file ? [file] : []} onAdd={(p) => setFile(p[0])} onRemove={() => setFile("")}
         title="파일을 끌어다 놓기" hint="PDF · 워드 · 엑셀 · 스캔본 그림" pickTip="글과 표를 한글 문서로 다시 짭니다. 스캔본은 글자를 읽어서 옮깁니다" />
       {formatOf(file) === "hwp" && <Note tone="info">HWP는 바꿀 필요가 없습니다. <button type="button" className="kd-link" onClick={() => void openInEditor(file, { existing: true })}>편집기로 바로 열기</button></Note>}
-      {formatOf(file) === "pdf" && <Note tone="info">쪽 모양을 그대로 살리려면 <button type="button" className="kd-link" onClick={() => void openInEditor(file, { existing: true, title: stem(file) })}>PDF를 편집기로 바로 열기</button>. 편집기가 가져오기 창을 띄우고, 저장하면 원본은 두고 새 한글 문서가 됩니다.</Note>}
+      {/* PDF 는 두 길을 나란히 (안내문 속 링크로 두면 차이를 몰랐다) */}
+      {formatOf(file) === "pdf" && (
+        <Note tone="info">
+          <span className="block font-semibold">PDF는 두 가지로 옮길 수 있습니다</span>
+          <span className="block mt-1"><b>글과 표를 고쳐 쓰기 좋게 (추천)</b>: 아래 <b>한글로 바꿔 편집하기</b>. 내용을 한글 문서로 다시 짭니다.</span>
+          <span className="block mt-1"><b>쪽 모양 그대로 옮기기</b>: <button type="button" className="kd-link" onClick={() => void openInEditor(file, { existing: true, title: stem(file) })}>PDF를 편집기로 바로 열기</button>. 편집기가 가져오기 창을 띄우고, 저장하면 원본은 두고 새 한글 문서가 됩니다.</span>
+        </Note>
+      )}
       {/* 세부 옵션: 쉬운 화면에선 자동 그대로 */}
       <div className="kd-form-row kd-adv">
         <SelectField label="문서 갈래" hint="자동은 문서 모양을 보고 고릅니다" value={preset} onChange={setPreset}
@@ -56,7 +63,7 @@ function ConvertStart({ file, setFile }: { file: string; setFile: (p: string) =>
           <Seg label="글자 읽기" value={ocr} onChange={setOcr} options={[{ value: "auto", label: "필요한 쪽만" }, { value: "force", label: "모든 쪽" }, { value: "off", label: "안 함" }]} />
         </Field>
       </div>
-      <ActionBar status={file ? baseName(file) : "파일을 고르면 시작합니다"} error={task.error}
+      <ActionBar status={file ? baseName(file) : "파일을 고른 뒤 아래 단추를 누르세요"} error={task.error}
         busy={task.busy && <Working label="한글 문서로 다시 짜는 중" progress={task.progress} onCancel={task.cancel} />}>
         <Button size="lg" disabled={!file} data-tip="원본은 그대로 두고 새 한글 문서를 만들어 편집기에서 엽니다" onClick={() => void task.run(async ({ signal, onProgress }) => {
           const r = await rpc("to_hwpx", { path: file, preset, ocr, output_path: await workingFile(`${stem(file)}.hwpx`) }, { signal, onProgress });
@@ -96,6 +103,8 @@ export function ComposeStep({ active }: { active: boolean }) {
     handled.current = createIntent.nonce;
     const { route: r, kind, references, markdown } = createIntent.value;
     if (r) go(r);
+    // 한글로 바꾸기에 바꿀 파일을 들고 왔다 (문서 보기의 PDF "고치기" 탭에서)
+    if (r === "convert" && references?.[0]) setConvertFile(references[0]);
     if (r === "ai") setSeed({ kind: kind as DraftKind | undefined, references, markdown, nonce: createIntent.nonce });
   }, [createIntent]);
 

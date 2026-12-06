@@ -52,7 +52,8 @@
       <!-- Before the files-in-use check, every time (install, repair, upgrade, uninstall). -->
       <Custom Action="KordocStopEngines" Before="InstallValidate" />
       <!-- Real uninstall only: an upgrade removes the old product with UPGRADINGPRODUCTCODE set and keeps the menu. -->
-      <Custom Action="KordocRemoveMenus" After="KordocStopEngines">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <!-- Menus and MCP entries go after the files-in-use check: removed before it, a cancelled uninstall kept the app but lost them. -->
+      <Custom Action="KordocRemoveMenus" After="InstallValidate">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
       <Custom Action="KordocRemoveMcp" After="KordocRemoveMenus">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
     </InstallExecuteSequence>
   </Fragment>

@@ -16,7 +16,7 @@ export interface TaskDef {
   accepts?: DocFormat[];
   /** 이미 그 형식이라 할 일이 없는 형식 (목록에서 "이 일에는 쓰지 않는 형식"으로) */
   skips?: DocFormat[];
-  /** 쉬운 화면에서는 목록에 안 보임 (전체 화면에서만) */
+  /** 쉬운 화면에서는 목록에 안 보임 (모든 기능 화면에서만) */
   adv?: boolean;
   /** AI 연결이 있어야 하는 일 (꺼져 있으면 "AI 필요" 표시) */
   ai?: boolean;
@@ -45,7 +45,7 @@ export const TASKS: TaskDef[] = [
   { id: "pdf", group: "바꾸기", title: "PDF로", desc: "인쇄 모양 그대로 PDF로", min: 1, skips: ["pdf"] },
   { id: "hwpx", group: "바꾸기", title: "한글로", desc: "PDF·워드·엑셀을 고칠 수 있는 한글 문서로", min: 1, skips: ["hwpx"] },
   { id: "stylecopy", group: "바꾸기", title: "우리 서식으로 맞추기", desc: "내용은 두고 저장한 우리 기관 서식으로", min: 1, accepts: ["hwp", "hwpx", "pdf", "docx", "md", "txt"], adv: true },
-  { id: "convert", group: "바꾸기", title: "AI에 넘길 글로", desc: "ChatGPT 같은 AI에 붙여 넣거나 올릴 글 파일로, 폴더째 한꺼번에", min: 1 },
+  { id: "convert", group: "바꾸기", title: "AI에 넘길 글로", desc: "다른 AI에 붙여 넣거나 올릴 글 파일로, 폴더째 한꺼번에", min: 1 },
   { id: "ocr", group: "바꾸기", title: "스캔 읽기", desc: "그림·스캔 PDF 속 글자를 글로", min: 1, accepts: ["pdf", "image"], adv: true },
   { id: "watch", group: "지켜보기", title: "폴더 지켜보기", desc: "새 문서가 들어오면 글로 바꿈", min: 0, adv: true },
 ];

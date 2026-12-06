@@ -19,7 +19,6 @@ import { atomicWriteFile } from '../files/io.js';
 import { entryBytes, entryText } from '../files/zip-read.js';
 import { withVersionXml } from '../merge/hwpx-merge.js';
 import { outputFile, stemOf } from '../output/index.js';
-import { openRhwp } from '../render/rhwp.js';
 import { ParaShapes, cutRanges, editTags, pageMargins, stripLinesegs, topParas, topTables, type ShapeChange, type TopPara } from './hwpx.js';
 
 /** 이보다 긴 문서는 다듬지 않는다 (해 볼 때마다 문서 전체를 다시 조판한다) */
@@ -34,6 +33,8 @@ const STEPS: Step[] = [
   { body: { lineDown: 10 }, blank: { lineDown: 10 } },
   { body: { lineDown: 10 }, blank: { lineTo: 100 } },
   { body: { lineDown: 10, halveSpacing: true }, blank: { lineTo: 100, halveSpacing: true } },
+  // 마지막: 빈 줄을 60% 까지 (끝에 넘어간 작은 표처럼 글 줄 간격으로는 못 당기던 경우. 빈 줄은 글이 없어 보기에는 거의 같다)
+  { body: { lineDown: 10, halveSpacing: true }, blank: { lineTo: 60, tight: true, halveSpacing: true } },
 ];
 /** 잴 때 최상위 문단·표에 붙이는 차례 번호 (조판 결과의 sourceId 로 XML 자리를 찾는다) */
 const PID = 3_000_000_000;
@@ -515,19 +516,5 @@ export async function pageFit(p: { path: string; output_path?: string }, signal?
   if (!r.bytes) return r.result;
   const out = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_쪽맞춤.hwpx` });
   await atomicWriteFile(out, r.bytes);
-  // 앱 미리보기(rhwp)는 줄 배치 정보를 지운 문서를 따로 조판해 쪽이 다를 수 있다 (한컴 저장본 25건 실측: 다듬은 사본 5건이 한두 쪽 더 보임)
-  const shown = await previewPages(r.bytes);
-  const notes = shown && shown !== r.result.pages_after ? [...r.result.notes, `이 사본은 한글이 열 때 쪽을 다시 짭니다. 앱 미리보기는 짜는 방식이 달라 ${shown}쪽으로 보일 수 있습니다.`] : r.result.notes;
-  return { ...r.result, notes, output_path: out };
-}
-
-/** 앱 미리보기와 같은 rhwp 쪽 수 (큰 문서는 재지 않는다: 주 스레드에서 연다) */
-async function previewPages(bytes: Uint8Array): Promise<number | null> {
-  if (bytes.length > 2 * 1024 * 1024) return null;
-  try {
-    const doc = await openRhwp(bytes);
-    try { return doc.pageCount(); } finally { doc.free?.(); }
-  } catch {
-    return null;
-  }
+  return { ...r.result, output_path: out };
 }

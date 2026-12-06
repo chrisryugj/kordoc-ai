@@ -1,7 +1,6 @@
 /** 나란히 비교 (compare_visual) — 두 문서를 쪽 모양 그대로 놓고 바뀐 글자 자리에 칠할 상자를 낸다
  *
- * 1) 쪽 위 글자 자리: HWP·HWPX 는 rhwp 쪽 SVG(글자마다 <text> 하나), PDF 는 PDFium 글자 상자.
- *    HWPX 는 화면 미리보기와 같은 사본(빈 누름틀 안내문을 넣은 것)으로 그려 화면 쪽과 자리가 맞는다.
+ * 1) 쪽 위 글자 자리: HWP·HWPX 는 kordoc 쪽 SVG(화면 미리보기와 같은 조판, 글 조각마다 <text>), PDF 는 PDFium 글자 상자.
  * 2) kordoc compare 의 블록 차이(바뀐 어절)를 그 글자들에 맞춘다: 블록 글을 문서 차례대로 쪽 글자 줄에서 찾고
  *    (그대로 있으면 바로, 아니면 근처 창에서 LCS), 바뀐 글자만 상자로 묶는다.
  * 좌표는 쪽 폭·높이에 대한 비율(0~1)이라 화면 배율과 상관없다.
@@ -12,8 +11,8 @@ import { blocksToMarkdown, type BlockDiff, type IRBlock } from 'kordoc';
 import type { CompareVisualResult, VisualChange, VisualMark, VisualSide } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
 import { formatOf } from '../files/format.js';
-import { showFieldGuides } from '../render/guides.js';
-import { rhwpPages, tooBigForRhwp } from '../render/rhwp.js';
+import { tooBigForRhwp } from '../render/rhwp.js';
+import { kordocPages } from '../render/kordoc-preview.js';
 import { openPdf } from '../render/pdfium.js';
 import { compareRows, diffFiles, wordDiff } from './index.js';
 
@@ -32,12 +31,37 @@ const num = (attrs: string, name: string) => {
 /** 한글·한자·전각은 글자 크기만큼, 나머지는 절반쯤 */
 const wide = (c: string) => (c.codePointAt(0) ?? 0) >= 0x1100;
 
-/** rhwp 쪽 SVG → 글자 자리. <text> 는 x·y 또는 transform="translate(x,y) scale(sx,…)" 로 놓이고 그룹에는 좌표 변환이 없다 (0.8.7 실측) */
+type Mat = [number, number, number, number, number, number];
+const mul = (a: Mat, b: Mat): Mat => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
+/** transform 속성 → 행렬 (matrix·translate·scale 만: 쪽 SVG 에 쓰이는 것) */
+function parseTransform(t: string): Mat {
+  let m: Mat = [1, 0, 0, 1, 0, 0];
+  for (const f of t.matchAll(/(matrix|translate|scale)\(([^)]*)\)/g)) {
+    const v = f[2].split(/[\s,]+/).filter(Boolean).map(Number);
+    const g: Mat = f[1] === 'matrix' && v.length >= 6 ? [v[0], v[1], v[2], v[3], v[4], v[5]]
+      : f[1] === 'translate' ? [1, 0, 0, 1, v[0] ?? 0, v[1] ?? 0]
+      : f[1] === 'scale' ? [v[0] ?? 1, 0, 0, v[1] ?? v[0] ?? 1, 0, 0] : [1, 0, 0, 1, 0, 0];
+    m = mul(m, g);
+  }
+  return m;
+}
+
+/** 쪽 SVG → 글자 자리. <text> 는 x·y 또는 transform="translate(x,y) scale(sx,…)" 로 놓인다(rhwp 0.8.7).
+ *  kordoc 쪽 SVG 는 글 조각마다 <text>(textLength 로 폭 고정)이고 표·도형 안 글은 <g transform> 안에 있어 묶음 변환을 곱한다 */
 export function svgGlyphs(svg: string, page: number): Glyph[] {
   const out: Array<Glyph & { fs: number; sx: number; tl?: number }> = [];
-  for (const m of svg.matchAll(/<text\b([^>]*)>([^<]*)<\/text>/g)) {
-    const attrs = m[1];
-    const content = unescapeXml(m[2]);
+  const stack: Mat[] = [[1, 0, 0, 1, 0, 0]];
+  for (const m of svg.matchAll(/<g\b([^>]*)>|<\/g>|<text\b([^>]*)>([^<]*)<\/text>/g)) {
+    if (m[0] === '</g>') { if (stack.length > 1) stack.pop(); continue; }
+    if (m[1] !== undefined) {
+      if (m[1].trimEnd().endsWith('/')) continue;
+      const t = /\btransform="([^"]*)"/.exec(m[1]);
+      stack.push(t ? mul(stack[stack.length - 1], parseTransform(t[1])) : stack[stack.length - 1]);
+      continue;
+    }
+    const M = stack[stack.length - 1];
+    const attrs = m[2];
+    const content = unescapeXml(m[3]);
     if (!content.trim()) continue;
     const fs = num(attrs, 'font-size') ?? 12;
     const tr = /translate\((-?[\d.]+)[ ,]+(-?[\d.]+)\)(?:\s*scale\((-?[\d.]+))?/.exec(attrs);
@@ -48,9 +72,11 @@ export function svgGlyphs(svg: string, page: number): Glyph[] {
     const tl = num(attrs, 'textLength');
     const each = tl != null ? (tl * sx) / chars.length : undefined;
     let x = x0;
+    const kx = Math.hypot(M[0], M[1]), ky = Math.hypot(M[2], M[3]);
     for (const c of chars) {
       const w = each ?? fs * sx * (wide(c) ? 1 : 0.55);
-      if (!SPACE.test(c)) out.push({ c, p: page, x, y: y - fs * 0.88, w, h: fs * 1.12, fs, sx, tl: each });
+      const top = y - fs * 0.88;
+      if (!SPACE.test(c)) out.push({ c, p: page, x: M[0] * x + M[2] * top + M[4], y: M[1] * x + M[3] * top + M[5], w: w * kx, h: fs * 1.12 * ky, fs: fs * ky, sx: sx * kx, tl: each == null ? undefined : each * kx });
       x += w;
     }
   }
@@ -64,13 +90,15 @@ export function svgGlyphs(svg: string, page: number): Glyph[] {
   return out.map(({ c, p, x, y, w, h }) => ({ c, p, x, y, w, h }));
 }
 
-async function hangulLayout(bytes: Uint8Array, hwpx: boolean, signal?: AbortSignal): Promise<Layout | string> {
-  const shown = hwpx ? await showFieldGuides(bytes) : bytes;
+async function hangulLayout(bytes: Uint8Array, signal?: AbortSignal): Promise<Layout | string> {
   const pages: Layout['pages'] = [];
   const glyphs: Glyph[] = [];
-  for await (const pg of rhwpPages(shown, undefined, signal)) {
+  for await (const pg of kordocPages(bytes, undefined, signal)) {
     signal?.throwIfAborted();
-    const g = svgGlyphs(pg.svg, pages.length);
+    // 쪽 SVG 좌표(viewBox: kordoc 은 pt)를 쪽 크기 단위(px)로
+    const vb = /viewBox="[\d.\s-]*?\s([\d.]+)\s+[\d.]+"/.exec(pg.svg);
+    const k = vb && Number(vb[1]) > 0 ? pg.width / Number(vb[1]) : 1;
+    const g = svgGlyphs(pg.svg, pages.length).map((x) => (k === 1 ? x : { ...x, x: x.x * k, y: x.y * k, w: x.w * k, h: x.h * k }));
     if (glyphs.length + g.length > MAX_GLYPHS) return TOO_MANY_GLYPHS;
     // 펼쳐 넣으면(push(...g)) 글자가 수십만 개인 쪽에서 RangeError
     for (const x of g) glyphs.push(x);
@@ -163,7 +191,7 @@ export async function layoutOf(path: string, signal?: AbortSignal): Promise<Layo
   try {
     if (fmt === 'pdf') return await pdfLayout(bytes, signal);
     if (await tooBigForRhwp(bytes)) return '쪽이 아주 많은 문서라 나란히 보기를 만들지 않았습니다. 대조표로 보세요.';
-    return await hangulLayout(bytes, fmt === 'hwpx', signal);
+    return await hangulLayout(bytes, signal);
   } catch (err) {
     if (signal?.aborted) throw err;
     return '이 문서는 쪽 모양을 그리지 못했습니다. 대조표로 보세요.';

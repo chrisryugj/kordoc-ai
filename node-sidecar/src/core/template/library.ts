@@ -157,6 +157,7 @@ const SKELETON: Record<GongmunPreset, string> = {
   press: '# (보도자료 제목을 적으세요)\n\n(첫 문단: 누가·언제·어디서·무엇을 했는지)\n\n(둘째 문단: 자세한 내용)\n',
   ministry: '# (업무보고 제목을 적으세요)\n\n## 추진 실적\n\n- (내용)\n\n## 중점 추진 과제\n\n- (내용)\n',
   bangchim: '# (방침 제목을 적으세요)\n\n> (요약을 적으세요)\n\n## 추진 배경\n\n- (내용)\n\n## 추진 계획\n\n- (내용)\n',
+  gwangjin: '# (보고서 제목을 적으세요)\n\n2026\\. 1. 1.(목)\n\n(직위): (이름)☎(번호) 담당: (이름)☎(번호)\n\n> (요지를 한 문장으로 적으세요)\n\n## 추진 개요\n\n□ (내용)\n\n○ (내용)\n',
 };
 
 export async function templateStarter(p: { preset: string; agency?: string; output_path?: string }): Promise<{ output_path: string }> {

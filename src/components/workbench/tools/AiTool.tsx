@@ -31,7 +31,7 @@ export function AiTool({ doc, autoSummary, onGoPage }: ToolProps & { autoSummary
 
   const summarize = () => {
     setStream("");
-    // 쉬운 화면은 갈래·길이 칸을 숨기므로 핵심·보통으로 (전체 화면에서 골라 둔 값을 몰래 쓰지 않게)
+    // 쉬운 화면은 갈래·길이 칸을 숨기므로 핵심·보통으로 (모든 기능 화면에서 골라 둔 값을 몰래 쓰지 않게)
     const easy = uiMode === "easy";
     void summary.run(({ signal }) => rpc("ai_summarize", { path: doc.path, style: easy ? "standard" : style, length: easy ? "medium" : length }, { signal, onToken: (t) => setStream((s) => s + t) }));
   };
@@ -68,7 +68,7 @@ export function AiTool({ doc, autoSummary, onGoPage }: ToolProps & { autoSummary
         <AiWhere />
         <section className="flex flex-col gap-3" aria-labelledby="sum-t">
           <h3 id="sum-t" className="kd-h2">요약</h3>
-          {/* 쉬운 화면은 단추 하나 (핵심·보통). 갈래·길이는 전체 화면에서 */}
+          {/* 쉬운 화면은 단추 하나 (핵심·보통). 갈래·길이는 모든 기능 화면에서 */}
           <div className="kd-adv flex flex-col gap-3">
             <Field label="어떤 요약">
               <Seg label="요약 갈래" value={style} onChange={setStyle} options={[{ value: "standard", label: "핵심" }, { value: "briefing", label: "보고용" }, { value: "review", label: "검토용" }, { value: "action", label: "할 일" }]} />

@@ -12,7 +12,8 @@ import { useCreate, visibleField } from "./session";
 import { rpc } from "../../lib/rpc";
 import { pickFiles, pickSavePath } from "../../lib/native";
 import { baseName, formatOf, joinPath, stem } from "../../lib/format";
-import { firstPage, previewOf, RhwpPreview } from "../../lib/rhwp-preview";
+import { firstPage } from "../../lib/rhwp-preview";
+import { KordocPreview } from "../../lib/kordoc-preview";
 import { useTask } from "../../hooks/useTask";
 import type { PagePreview, RedactResult } from "../../lib/contract";
 import { Button } from "../ui/Button";
@@ -100,16 +101,16 @@ export function OutputStep({ active }: { active: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
 
-  // 저장된 그대로일 때 첫 쪽 그림 — 한글 문서는 rhwp(편집기·PDF 와 같은 조판), 안 되면 엔진 렌더.
+  // 저장된 그대로일 때 첫 쪽 그림 — 한글 문서는 kordoc 조판(PDF·인쇄와 같은 조판), 안 되면 엔진 렌더.
   // 편집기가 열려 있으면 편집기 내용을 그대로 그린다(방금 지운 안내 글자까지 맞게)
   useEffect(() => {
     if (!active || !session || session.dirty) return;
     let cancelled = false;
     const fromEditor = async (): Promise<PagePreview | null> => {
       const { bytes } = await call("export", { format: "hwpx" });
-      const p = new RhwpPreview();
+      const p = new KordocPreview();
       try {
-        const meta = await p.open(await previewOf(new Uint8Array(bytes)));
+        const meta = await p.open(new Uint8Array(bytes));
         return { page: 1, width: meta.sizes[0], height: meta.sizes[1], data_url: URL.createObjectURL(await p.render(0)) };
       } finally {
         p.dispose();

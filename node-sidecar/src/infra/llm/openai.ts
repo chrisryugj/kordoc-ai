@@ -131,12 +131,16 @@ async function otherContext(base: string, origin: string, model: string, headers
   return undefined;
 }
 
+/** Ollama 클라우드 모델(이름 끝 ":cloud"·"-cloud") — 127.0.0.1 로 불러도 ollama.com 에서 돈다(Ollama 공식 문서 "Cloud models") */
+export const isOllamaCloudModel = (model?: string): boolean => !!model && /(?:^|[:-])cloud$/i.test(model.trim());
+
 export function createOpenAiProvider(cfg: OpenAiConfig, timeoutMs: number): LlmProvider {
   const base = trimBase(cfg.base_url);
   const parsed = (() => { try { return new URL(base); } catch { return null; } })();
   const origin = parsed?.origin ?? base;
   // 모르는 이름은 클라우드로 (마스킹 켜짐·폐쇄망 차단) — resolveOpenAiHost 가 먼저 풀어 두면 정확해진다
-  const isCloud = !(knownPrivate(hostOf(base)) ?? false);
+  // 이 PC·기관 주소라도 Ollama 클라우드 모델이면 문서가 밖으로 나간다 → 클라우드로 (가리기·폐쇄망 차단)
+  const isCloud = !(knownPrivate(hostOf(base)) ?? false) || isOllamaCloudModel(cfg.model) || isOllamaCloudModel(cfg.vision_model);
   const headers = (): Record<string, string> => ({
     'content-type': 'application/json',
     ...(cfg.api_key ? { authorization: `Bearer ${cfg.api_key}` } : {}),

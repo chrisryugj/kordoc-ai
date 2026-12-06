@@ -139,8 +139,8 @@ if ($p.ExitCode -ne 0) { Write-Error "우클릭 메뉴를 넣지 못했습니다
 Test-Path 'HKCU:\Software\Classes\SystemFileAssociations\.hwpx\shell\KorDoc'   # True 면 들어 있음
 ```
 
-- 지울 때: 사용자 단위 설치(NSIS)의 제거 프로그램은 제거하는 사용자의 메뉴를 함께 지움. MSI 제거는 우클릭 메뉴를 지우지 않음(제거하는 사용자의 것도 남음). 남은 메뉴를 누르면 "프로그램을 찾을 수 없음"이 뜨므로, MSI 로 깔았으면 제거 전에 사용자마다 `--shell-menu uninstall` 을 실행함. 이미 제거했으면 저장소의 `docs/remove-explorer-menu.reg` 를 그 사용자로 실행함(`reg import remove-explorer-menu.reg`, 관리자 권한 필요 없음. 메뉴 키만 지움).
-- MSI 제거에 메뉴 지우기를 넣지 않은 까닭: 메뉴는 사용자마다(HKCU) 들어가는데 MSI 일괄 제거는 시스템 계정으로 돌아 사용자 메뉴에 닿지 않고, 제거 단계에 넣으면 MSI 로 판을 올릴 때마다(옛 판 제거 → 새 판 설치) 켜 둔 메뉴가 사라짐.
+- 지울 때: 사용자 단위 설치(NSIS)의 제거 프로그램은 제거가 끝난 뒤 제거하는 사용자의 메뉴를 지움(켜 둔 앱을 닫을지 묻는 창에서 취소하면 메뉴도 그대로 둠). MSI 제거는 지금 사용자와 불러온 모든 사용자 하이브에서 이 설치가 건 메뉴(KorDocExe 표지가 이 설치이거나 표지 없는 옛 키)와 kordoc:// 키를 지움(파일 사용 검사 뒤). MSI 로 판을 올릴 때(옛 판 제거 → 새 판 설치)는 지우지 않음.
+- 불러오지 않은 사용자(제거 때 로그온하지 않은 사용자)의 메뉴는 남을 수 있음. 남은 메뉴를 누르면 "프로그램을 찾을 수 없음"이 뜨므로 그 사용자로 저장소의 `docs/remove-explorer-menu.reg` 를 실행함(`reg import remove-explorer-menu.reg`, 관리자 권한 필요 없음. 메뉴 키만 지움).
 - macOS 는 Finder 빠른 동작(`~/Library/Services/KorDoc - … .workflow`)으로 들어가고, 같은 명령을 `"/Applications/KorDoc AI.app/Contents/MacOS/kordoc-ai" --shell-menu install` 로 실행함.
 
 ## 공유 폴더 (네트워크 경로)

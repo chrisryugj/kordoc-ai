@@ -182,6 +182,18 @@ export async function selftest(opts: { ocr?: boolean; llama?: boolean } = {}): P
     return `${n}쪽`;
   });
 
+  // 쪽 미리보기: 작업자 스레드의 kordoc 조판 세션 (설치본에서만 작업자로 돈다)
+  await step(steps, 'preview_session', async () => {
+    if (!hwpx) throw new Error('앞 단계 실패');
+    const { previewClose, previewOpen, previewPages } = await import('../render/kordoc-preview.js');
+    const meta = await previewOpen({ data_b64: Buffer.from(hwpx).toString('base64') });
+    try {
+      const r = await previewPages({ id: meta.id, pages: [1] });
+      if (!r.pages[0]?.svg.startsWith('<svg')) throw new Error('쪽 SVG 가 없음');
+      return `${meta.page_count}쪽`;
+    } finally { previewClose({ id: meta.id }); }
+  });
+
   // PDF 작업 화면: 쪽 그림(PDFium + sharp, 스테이징된 네이티브·WASM)과 쪽 조립(pdf-lib)
   await step(steps, 'pdf_pages', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'kordoc-selftest-pdf-'));

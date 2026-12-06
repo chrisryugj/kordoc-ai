@@ -41,7 +41,7 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
   const checked: string[] = ['표기법'];
   const skipped: string[] = [];
 
-  // 쪽 글은 rhwp·PDFium 으로 따로 — 표기 검사와 같이 돌린다
+  // 쪽 글은 kordoc 조판·PDFium 으로 따로 — 표기 검사와 같이 돌린다
   const pagesP = pageTexts(p.path, signal);
   const fitP = hangul ? pageFitScan(p.path, signal).catch(() => null) : Promise.resolve(null);
   const lint = await lintWithText({ path: p.path, markdown, numbers: true, styles: fmt === 'hwpx', munche: p.munche }, signal);
@@ -133,7 +133,7 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
 
   // ── 쪽 붙이기 ──
   const pages = await pagesP;
-  if (!pages && (hangul || fmt === 'pdf')) skipped.push('쪽 번호(문서가 커서 쪽을 나누지 못했습니다)');
+  if (!pages && (hangul || fmt === 'pdf')) skipped.push('쪽 번호(쪽을 나누지 못해 지적에 쪽 번호를 달지 못했습니다)');
   const withPage = <T extends LintFinding>(f: T, needle?: string): T => {
     const page = findPage(pages, needle ?? f.context ?? f.excerpt);
     return page ? { ...f, page } : f;

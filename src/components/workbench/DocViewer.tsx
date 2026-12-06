@@ -1,11 +1,11 @@
 /** 가운데 미리보기 — 쪽 그림(보이는 쪽만) 또는 글 보기(convert)
  *
- * HWP·HWPX 쪽 그림은 rhwp(편집기·PDF 와 같은 조판, 화면 안 일꾼에서 SVG)로 그린다.
- * rhwp 가 못 열거나 쪽이 아주 많으면 엔진 렌더(render_pages, PNG)로. PDF·이미지는 엔진 렌더.
+ * HWP·HWPX 쪽 그림은 kordoc 조판(엔진이 한 번 짜 둔 쪽 SVG — 쪽 다듬기·PDF 와 같은 조판, 한컴 PDF 쪽 수에 가장 가깝다)으로 그린다.
+ * kordoc 이 못 그리면 rhwp(화면 안 일꾼), 그것도 안 되면 글 보기. PDF·이미지는 엔진 렌더(render_pages, PNG).
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Minus, Plus, ScanText, Maximize2 } from "lucide-react";
+import { Minus, Plus, ScanText } from "lucide-react";
 import type { DocInfo, PagePreview } from "../../lib/contract";
 import type { OpenDoc } from "../../state/app";
 import { rpc, errorText } from "../../lib/rpc";
@@ -14,9 +14,9 @@ import { useTask } from "../../hooks/useTask";
 import { Button } from "../ui/Button";
 import { MarkdownViewer } from "../ui/MarkdownViewer";
 import { PageStack } from "../common/PageStack";
-import { useRhwpPages } from "../common/useRhwpPages";
+import { usePagePreview } from "../common/usePagePreview";
 import { pagesToDrop } from "../common/page-budget";
-import { readBytes, rhwpWorth } from "../../lib/rhwp-preview";
+import { RhwpPreview, rhwpWorth } from "../../lib/rhwp-preview";
 import { Seg } from "../common/Field";
 import { Empty, ErrorLine, Note, Working } from "../common/Status";
 
@@ -34,9 +34,10 @@ export function DocViewer({ doc, info, scrollTo, live, onPageCount }: {
   const [renderError, setRenderError] = useState("");
   /** 암호 문서인데 쪽 모양을 못 그렸다 (rhwp·엔진 렌더가 아직 암호를 못 푼다) → 글 보기만 */
   const [pagesOff, setPagesOff] = useState(false);
-  /** 쪽 그림을 누가 그리나 — null 은 아직 정하는 중 */
-  const [engine, setEngine] = useState<"rhwp" | "kordoc" | null>(null);
-  const rh = useRhwpPages();
+  /** 쪽 그림을 누가 그리나 — kordoc(한글 문서) · rhwp(kordoc 이 못 그린 한글 문서) · png(PDF·그림, 엔진 렌더). null 은 아직 정하는 중 */
+  const [engine, setEngine] = useState<"kordoc" | "rhwp" | "png" | null>(null);
+  const kp = usePagePreview();
+  const rh = usePagePreview(() => new RhwpPreview());
   const inflight = useRef(new Set<number>());
   /** 쪽 그림을 놓을 때마다 올린다 — 그 전에 보낸 엔진 렌더 결과는 버린다 */
   const gen = useRef(0);
@@ -81,32 +82,46 @@ export function DocViewer({ doc, info, scrollTo, live, onPageCount }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc.path]);
 
-  // rhwp 로 열어 보고, 안 되면 엔진 렌더로. 살려 둘 문서에서 빠지면 일꾼(WASM)과 쪽 그림을 놓는다
+  /** kordoc 이 못 그린 한글 문서는 rhwp 로, 그것도 안 되면 글 보기 */
+  const toRhwp = useRef<() => void>(() => {});
+  // 한글 문서는 kordoc 조판으로 열어 보고, 안 되면 rhwp 로. PDF·그림은 엔진 렌더. 살려 둘 문서에서 빠지면 쪽 그림과 엔진 미리보기를 놓는다
   useEffect(() => {
     if (!info.has_layout || !live) return;
     const release = () => {
       gen.current++;
+      kp.close();
       rh.close();
       inflight.current.clear();
       setPages({});
       setEngine(null);
     };
-    if (!rhwpWorth(info.format, info.page_count)) { setEngine("kordoc"); return release; }
+    if (info.format !== "hwp" && info.format !== "hwpx") { setEngine("png"); return release; }
     let cancelled = false;
-    readBytes(doc.path)
-      .then((bytes) => (cancelled ? false : rh.open(bytes, doc.password ? { password: doc.password } : undefined)))
-      .then((ok) => { if (!cancelled && ok) setEngine("rhwp"); })
-      .catch(() => { if (!cancelled) setEngine("kordoc"); });
+    const pw = doc.password ? { password: doc.password } : undefined;
+    // 이 효과의 것만 부른다: 앞 효과(문서를 바꿨거나 StrictMode 두 번 돌기)의 늦은 실패가 지금 미리보기를 닫지 않게
+    const fallback = () => {
+      if (cancelled) return;
+      kp.close();
+      if (!rhwpWorth(info.format, info.page_count)) { setEngine(null); setMode("text"); return; }
+      rh.open({ path: doc.path }, pw)
+        .then((ok) => { if (!cancelled && ok) setEngine("rhwp"); })
+        .catch(() => { if (!cancelled) { setEngine(null); if (info.encrypted) setPagesOff(true); setMode("text"); } });
+    };
+    toRhwp.current = fallback;
+    kp.open({ path: doc.path }, pw)
+      .then((ok) => { if (!cancelled && ok) setEngine("kordoc"); })
+      .catch(() => fallback());
     return () => { cancelled = true; release(); };
     // 문서마다, 살려 둘 때마다 (암호는 문서마다 고정)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc.path, live]);
 
-  // 쪽 그리기가 도중에 실패하면 엔진 렌더로
-  useEffect(() => { if (rh.error) setEngine("kordoc"); }, [rh.error]);
+  // 쪽 그리기가 도중에 실패하면 다음 길로 (kordoc → rhwp → 글 보기)
+  useEffect(() => { if (kp.error && engine === "kordoc") toRhwp.current(); }, [kp.error, engine]);
+  useEffect(() => { if (rh.error && engine === "rhwp") { setEngine(null); setMode("text"); } }, [rh.error, engine]);
 
-  // 미리보기가 센 쪽수(rhwp 가 그리면 그 조판, 아니면 엔진 렌더)를 문서 정보에 맞춘다 (쪽수 정본 하나)
-  const shownPages = engine === "rhwp" ? rh.pageCount : engine === "kordoc" && Object.keys(pages).length ? pageCount : 0;
+  // 미리보기가 센 쪽수(그린 조판)를 문서 정보에 맞춘다 (쪽수 정본 하나)
+  const shownPages = engine === "kordoc" ? kp.pageCount : engine === "rhwp" ? rh.pageCount : engine === "png" && Object.keys(pages).length ? pageCount : 0;
   useEffect(() => {
     if (shownPages > 0) onPageCount(shownPages);
     // 센 값이 바뀔 때만
@@ -146,12 +161,12 @@ export function DocViewer({ doc, info, scrollTo, live, onPageCount }: {
           options={[{ value: "pages", label: "쪽 보기", disabled: !info.has_layout || pagesOff }, { value: "text", label: "글 보기" }]} />
         {mode === "pages" && (
           <>
-            <span className="kd-small kd-muted kd-num" aria-live="polite">{current} / {engine === "rhwp" ? rh.pageCount : pageCount}쪽</span>
+            <span className="kd-small kd-muted kd-num" aria-live="polite">{current} / {engine === "kordoc" ? kp.pageCount : engine === "rhwp" ? rh.pageCount : pageCount}쪽</span>
             <span className="kd-toolbar-gap" />
-            <button type="button" className="kd-icon-btn" onClick={() => zoomStep(-1)} aria-label="작게 보기"><Minus size={15} /></button>
-            <span className="kd-small kd-num kd-zoom">{zoom === "fit" ? "폭 맞춤" : `${Math.round(zoom * 100)}%`}</span>
-            <button type="button" className="kd-icon-btn" onClick={() => zoomStep(1)} aria-label="크게 보기"><Plus size={15} /></button>
-            <button type="button" className="kd-icon-btn" aria-pressed={zoom === "fit"} onClick={() => setZoom("fit")} aria-label="폭 맞춤"><Maximize2 size={14} /></button>
+            <button type="button" className="kd-icon-btn" onClick={() => zoomStep(-1)} aria-label="작게 보기" data-tip="작게 보기"><Minus size={15} /></button>
+            {/* 배율 글자를 누르면 쪽 폭에 맞춘다 (창 키우기 그림 단추는 무엇을 하는지 알기 어려웠다) */}
+            <button type="button" className="kd-small kd-num kd-zoom kd-zoom-btn" aria-pressed={zoom === "fit"} onClick={() => setZoom("fit")} data-tip="쪽 폭에 맞추기">{zoom === "fit" ? "폭 맞춤" : `${Math.round(zoom * 100)}%`}</button>
+            <button type="button" className="kd-icon-btn" onClick={() => zoomStep(1)} aria-label="크게 보기" data-tip="크게 보기"><Plus size={15} /></button>
           </>
         )}
         {mode === "text" && <span className="kd-toolbar-gap" />}
@@ -173,10 +188,12 @@ export function DocViewer({ doc, info, scrollTo, live, onPageCount }: {
 
       {mode === "pages" ? (
         renderError ? <div className="p-6"><Note tone="err">쪽 그림을 그리지 못했습니다: {renderError}</Note></div> : (
-          engine === "rhwp"
+          engine === "kordoc"
+            ? <PageStack pageCount={kp.pageCount} sizes={kp.sizes} pages={kp.pages} onNeed={kp.need} zoom={zoom} scrollTo={scrollTo} onCurrent={setCurrent} />
+            : engine === "rhwp"
             ? <PageStack pageCount={rh.pageCount} sizes={rh.sizes} pages={rh.pages} onNeed={rh.need} zoom={zoom} scrollTo={scrollTo} onCurrent={setCurrent} />
             // 쪽 이동 요청은 그릴 엔진이 정해진 뒤에 넘긴다 (정해지기 전의 임시 쪽 배치에서 써 버리면 목표 쪽에 못 간다)
-            : <PageStack pageCount={pageCount} pages={pages} onNeed={engine === "kordoc" ? need : undefined} zoom={zoom} scrollTo={engine === "kordoc" ? scrollTo : null} onCurrent={setCurrent} />
+            : <PageStack pageCount={pageCount} pages={pages} onNeed={engine === "png" ? need : undefined} zoom={zoom} scrollTo={engine === "png" ? scrollTo : null} onCurrent={setCurrent} />
         )
       ) : (
         <div className="kd-textview">

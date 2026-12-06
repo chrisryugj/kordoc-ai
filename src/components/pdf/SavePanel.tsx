@@ -41,7 +41,7 @@ interface Props {
   defaultDir: string;
   /** 기본 폴더가 설정의 저장 폴더인가 (아니면 첫 파일이 있는 폴더) */
   configuredDir: boolean;
-  /** 전체 화면: 다른 저장 방법·함께 넣기를 펴 둔다 */
+  /** 모든 기능 화면: 다른 저장 방법·함께 넣기를 펴 둔다 */
   full: boolean;
   busy: boolean;
   progress: Progress | null;

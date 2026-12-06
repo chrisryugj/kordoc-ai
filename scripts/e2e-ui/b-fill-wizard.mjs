@@ -44,12 +44,15 @@ try {
   check('미리보기 반영 단추 없음 (저절로 반영)', noButton);
 
   // 값 고치기 → 0.7초 뒤 저절로 미리보기
-  await page.click('[data-kd-field="담당자"]', { clickCount: 3 });
+  // 세 번 누르기는 Chrome 판에 따라 칸 글을 다 고르지 않았다(이가람홍길순) → 칸에서 글을 다 고른 뒤 친다
+  await page.click('[data-kd-field="담당자"]');
+  await page.$eval('[data-kd-field="담당자"]', (e) => e.select());
   await page.type('[data-kd-field="담당자"]', '홍길순');
   await page.waitForFunction((d) => document.querySelector(d)?.innerText.includes('넣은 곳'), { timeout: 20000 }, DLG);
   const place = await page.evaluate((d) => [...document.querySelectorAll(`${d} button`)].find((b) => b.textContent.includes('넣은 곳'))?.textContent ?? '', DLG);
   check('넣은 곳 표시 (표 칸 좌표)', place.includes('1번 표 3행 2열 칸'), place);
-  await page.waitForFunction(() => [...document.querySelectorAll('.kd-preview text')].some((t) => t.textContent === '순'), { timeout: 20000 });
+  // kordoc 쪽 SVG 는 글자 덩어리(text)마다 그린다 (rhwp 는 글자마다였다)
+  await page.waitForFunction(() => [...document.querySelectorAll('.kd-preview text')].map((t) => t.textContent).join('').replace(/\s/g, '').includes('홍길순'), { timeout: 20000 });
   check('미리보기에 고친 값이 저절로 보임', true);
 
   await ui.click('넣은 곳', { within: DLG });

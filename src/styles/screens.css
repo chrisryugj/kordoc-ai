@@ -128,6 +128,9 @@
 .kd-finding { display: block; width: 100%; text-align: left; padding: 9px 11px; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-md); background: var(--color-bg-secondary); color: var(--color-text-primary); }
 button.kd-finding { cursor: pointer; }
 button.kd-finding:hover { border-color: var(--color-border-hover); }
+/* 누르면 그 쪽으로 간다는 것을 글로 보인다 (말풍선만으로는 카드를 누를 수 있는지 몰랐다) */
+.kd-finding-go { display: block; margin-top: 4px; font-size: var(--fs-small); font-weight: 600; color: var(--color-accent-ink, var(--color-accent)); }
+button.kd-finding:hover .kd-finding-go { text-decoration: underline; }
 .kd-strike { text-decoration: line-through; color: var(--color-text-muted); }
 /* 법령 근거: 공문 문장과 법제처 원문 나란히 (좁으면 위아래) */
 .kd-law-src { margin-top: 6px; }
@@ -173,16 +176,21 @@ button.kd-finding:hover { border-color: var(--color-border-hover); }
 .kd-docitem:hover { background: var(--color-bg-tertiary); }
 .kd-docitem[aria-current="true"] { background: var(--color-bg-secondary); box-shadow: var(--shadow-card); }
 .kd-docitem-main { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: flex-start; padding: 8px 4px 8px 8px; text-align: left; background: none; border: 0; cursor: pointer; color: var(--color-text-primary); }
-.kd-docitem-name { display: block; font-size: var(--fs-body); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+/* 긴 이름은 두 줄에서 자른다 (전체 이름은 말풍선) */
+.kd-docitem-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: var(--fs-body); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .kd-docitem-x { width: 32px; height: 32px; margin: 2px 0 0 0; }
 .kd-doclist-foot { padding: 8px; border-top: 1px solid var(--color-border-subtle); }
 .kd-wb-main { position: relative; min-width: 0; min-height: 0; display: flex; }
 .kd-list-reopen { position: absolute; top: 8px; left: 10px; z-index: 2; background: var(--color-bg-secondary); border-color: var(--color-border); }
+.kd-list-reopen-n { position: absolute; top: -6px; right: -6px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--color-accent); color: var(--color-accent-ink); font-size: 11px; font-weight: 700; line-height: 17px; text-align: center; }
 .kd-docws { flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; }
 .kd-viewer { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .kd-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 8px 12px; border-bottom: 1px solid var(--color-border); }
 .kd-toolbar-gap { flex: 1; }
 .kd-zoom { min-width: 50px; text-align: center; }
+.kd-zoom-btn { min-height: 28px; padding: 0 6px; border-radius: var(--radius-sm); color: var(--color-text-secondary); }
+.kd-zoom-btn:hover { background: var(--color-bg-tertiary); color: var(--color-text-primary); }
+.kd-zoom-btn[aria-pressed="true"] { color: var(--color-accent-ink, var(--color-accent)); font-weight: 600; }
 .kd-textview { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 16px; background: var(--color-desk); }
 .kd-tools { min-height: 0; min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--color-border); }
 /* 탭 넷은 한 줄로 고르게 (1024·1280 에서도 접히지 않게) */
@@ -336,7 +344,7 @@ button.kd-finding:hover { border-color: var(--color-border-hover); }
 .kd-modepick b { font-size: var(--fs-h3); }
 .kd-modepick span { font-size: var(--fs-small); line-height: 1.5; color: var(--color-text-secondary); }
 
-/* 전체 화면의 자주 하는 일: 아이콘 왼쪽 + 이름·결과 한 줄 (촘촘하게) */
+/* 모든 기능 화면의 자주 하는 일: 아이콘 왼쪽 + 이름·결과 한 줄 (촘촘하게) */
 .kd-tasks[data-size="md"] .kd-tasks-row { gap: 8px; }
 .kd-tasks[data-size="md"] .kd-task { display: grid; grid-template-columns: 36px 1fr; column-gap: 12px; row-gap: 0; align-items: center; padding: 12px 14px; }
 .kd-tasks[data-size="md"] .kd-task-icon { grid-row: span 2; width: 36px; height: 36px; margin: 0; border-radius: 9px; }

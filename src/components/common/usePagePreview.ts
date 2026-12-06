@@ -1,5 +1,6 @@
 /**
- * rhwp 쪽 그림을 쪽 더미(PageStack)에 대 주는 훅 — 문서를 일꾼에서 열고, 화면에 보이는 쪽만 그려 Blob 주소로 들고 있는다.
+ * 한글 문서 쪽 그림을 쪽 더미(PageStack)에 대 주는 훅 — 문서를 열고, 화면에 보이는 쪽만 그려 Blob 주소로 들고 있는다.
+ * 그리는 엔진은 kordoc 조판(엔진이 짜 둔 쪽 SVG)이 기본, rhwp(화면 안 일꾼)를 넘길 수도 있다.
  *
  * - 새 문서를 열어도 이미 그린 쪽은 새 쪽이 올 때까지 그대로 둔다 (실시간 미리보기가 깜박이지 않게)
  * - 들고 있는 SVG 가 BUDGET 을 넘으면 지금 보는 곳에서 먼 쪽부터 버린다 (다시 보이면 또 그린다)
@@ -8,13 +9,14 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PagePreview } from "../../lib/contract";
-import { RhwpPreview, type RhwpMeta } from "../../lib/rhwp-preview";
+import type { RhwpMeta } from "../../lib/rhwp-preview";
+import { KordocPreview, type PageEngine, type PreviewSource } from "../../lib/kordoc-preview";
 import { PAGE_BUDGET as BUDGET } from "./page-budget";
 
 interface Held { url: string; size: number; gen: number; width: number; height: number }
 
-export function useRhwpPages() {
-  const engine = useRef<RhwpPreview | null>(null);
+export function usePagePreview(make: () => PageEngine = () => new KordocPreview()) {
+  const engine = useRef<PageEngine | null>(null);
   const held = useRef(new Map<number, Held>());
   const gen = useRef(0);
   const meta = useRef<(RhwpMeta & { gen: number }) | null>(null);
@@ -79,10 +81,10 @@ export function useRhwpPages() {
   }, []);
 
   /** 문서 열기 — 더 나중에 연 문서가 있으면 이 결과는 버린다(false) */
-  const open = useCallback(async (bytes: Uint8Array, opts?: { password?: string; timeoutMs?: number }): Promise<boolean> => {
+  const open = useCallback(async (src: PreviewSource, opts?: { password?: string }): Promise<boolean> => {
     const my = ++gen.current;
-    engine.current ??= new RhwpPreview();
-    const m = await engine.current.open(bytes, opts);
+    engine.current ??= make();
+    const m = await engine.current.open(src, opts);
     if (my !== gen.current) return false;
     meta.current = { ...m, gen: my };
     for (const n of [...held.current.keys()]) if (n > m.pageCount) drop(n);
@@ -91,6 +93,8 @@ export function useRhwpPages() {
     setDoc(m);
     void pump();
     return true;
+    // 엔진 고르기(make)는 처음 한 번 — 바꿔 쓰려면 다른 훅을 쓴다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pump]);
 
   /** 쪽 더미가 알려 주는 보이는 쪽 (가까운 순) */

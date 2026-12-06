@@ -25,7 +25,7 @@ const MAIN: NavDef[] = [
 // 물어보기(문서에 묻기·글 다듬기)는 AI 대화에서 들어간다: 메뉴에는 없고 AI 대화 자리에 불을 켠다
 const LIT: Partial<Record<Screen, Screen>> = { impact: "home", compare: "batch", assistant: "chat" };
 const BY_ID = Object.fromEntries(MAIN.map((m) => [m.id, m])) as Record<Screen, NavDef>;
-/** 전체 화면: 묶음 이름 + 항목 */
+/** 모든 기능 화면: 묶음 이름 + 항목 */
 const FULL: Array<{ label?: string; ids: Screen[] }> = [
   { ids: ["home", "chat", "inbox"] },
   { label: "문서 작업", ids: ["workbench", "create", "pdf", "batch"] },
@@ -135,9 +135,9 @@ export function NavRail({ collapsed, onToggle }: { collapsed: boolean; onToggle:
           </>
         )}
         <button type="button" className="kd-mode-switch" onClick={() => setUiMode(uiMode === "easy" ? "full" : "easy")}
-          aria-label={collapsed ? (uiMode === "easy" ? "쉬운 화면 사용 중, 전체 화면으로 바꾸기" : "전체 화면 사용 중, 쉬운 화면으로 바꾸기") : undefined}
+          aria-label={collapsed ? (uiMode === "easy" ? "쉬운 화면 사용 중, 모든 기능 화면으로 바꾸기" : "모든 기능 화면 사용 중, 쉬운 화면으로 바꾸기") : undefined}
           data-tip={uiMode === "easy" ? "모든 기능과 세부 설정을 메뉴에 펼쳐 보입니다" : "자주 하는 일만 크게 보이고 세부 설정은 접어 둡니다"}>
-          <span className="kd-mode-dot" data-on={uiMode === "easy"} />{collapsed ? (uiMode === "easy" ? "쉬운" : "전체") : uiMode === "easy" ? "쉬운 화면 사용 중 · 전체 화면으로" : "전체 화면 사용 중 · 쉬운 화면으로"}
+          <span className="kd-mode-dot" data-on={uiMode === "easy"} />{collapsed ? (uiMode === "easy" ? "쉬운 메뉴" : "모든 메뉴") : uiMode === "easy" ? "쉬운 화면 사용 중 · 모든 기능 화면으로" : "모든 기능 화면 사용 중 · 쉬운 화면으로"}
         </button>
         <Tooltip content={collapsed ? "메뉴 펼치기" : "메뉴 접기"} position="right">
           <button type="button" className="kd-icon-btn mt-1" onClick={onToggle} aria-label={collapsed ? "메뉴 펼치기" : "메뉴 접기"}>

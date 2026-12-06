@@ -171,7 +171,7 @@ export function HomeScreen({ active }: { active: boolean }) {
           {!easy && <ImpactLine active={active} />}
           <HomeTasks />
           {/* 문서를 놓는 자리는 맨 위 말로 시키기 입력창 (홈 어디에 놓아도 거기 붙는다) */}
-          {recent.length > 0 ? <RecentDocs /> : <HomeSamples />}
+          {recent.length > 0 ? <><RecentDocs /><HomeSamples collapsed /></> : <HomeSamples />}
           {/* 기능 전체 목차는 접어 둔다 (처음 쓰는 사람에게 할 일 25개는 많다). 연 상태는 기억 */}
           <details className="kd-allfeatures kd-adv" open={allOpen} onToggle={(e) => { const o = (e.currentTarget as HTMLDetailsElement).open; setAllOpen(o); writePref("kordoc-home-all", o); }}>
             <summary><LayoutGrid size={15} /> 모든 기능 보기</summary>

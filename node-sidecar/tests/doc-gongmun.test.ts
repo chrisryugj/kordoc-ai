@@ -23,9 +23,9 @@ beforeAll(() => {
 });
 
 describe('gongmun_meta', () => {
-  it('프리셋 9종·기관(공통 포함)·내장 서식 누름틀', async () => {
+  it('프리셋 10종·기관(공통 포함)·내장 서식 누름틀', async () => {
     const m = await call('gongmun_meta');
-    expect(m.presets.map((p: { id: string }) => p.id)).toEqual(['official', 'report', 'plan', 'notice', 'minutes', 'gaejosik', 'press', 'ministry', 'bangchim']);
+    expect(m.presets.map((p: { id: string }) => p.id)).toEqual(['official', 'report', 'plan', 'notice', 'minutes', 'gaejosik', 'press', 'ministry', 'bangchim', 'gwangjin']);
     expect(m.agencies[0]).toBe('공통');
     expect(m.agencies).toContain('국세청');
     const gian = m.templates.find((t: { id: string }) => t.id === 'gian');
@@ -357,10 +357,10 @@ describe('발신명의', () => {
 });
 
 describe('서식함', () => {
-  it('목록 — 내장 2 + 시작 서식 9', async () => {
+  it('목록 — 내장 2 + 시작 서식 10', async () => {
     const r = await call('template_library');
     expect(r.templates.filter((t: { source: string }) => t.source === 'builtin')).toHaveLength(2);
-    expect(r.templates.filter((t: { source: string }) => t.source === 'starter')).toHaveLength(9);
+    expect(r.templates.filter((t: { source: string }) => t.source === 'starter')).toHaveLength(10);
   });
 
   it('분석 → 등록 → 목록 → 지우기', async () => {

@@ -105,7 +105,7 @@ function issueItem(it: ReviewIssue, i: number): Item {
   const where = loc.replace(/"[^"]*"/, "").replace(/[〔〕]/g, "").trim();
   const page = /(\d+)\s*쪽/.exec(where)?.[1];
   return {
-    key: `ai-${i}`, severity: it.severity, category: `K팀장 · ${it.category}`,
+    key: `ai-${i}`, severity: it.severity, category: `AI 검토 · ${it.category}`,
     message: where && !/^\d+\s*쪽$/.test(where) ? `${it.message} (${where.replace(/^\d+\s*쪽\s*/, "")})` : it.message,
     ...(quoted ? { context: quoted, find: quoted } : {}),
     ...(page ? { page: Number(page) } : {}),
@@ -254,9 +254,10 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
     <div className="flex flex-col gap-4">
       {/* 탭 맨 위의 주 행동. 무엇을 보는지는 말풍선으로 */}
       {pre.busy ? <Working label="빠른 검사를 하는 중" onCancel={pre.cancel} /> : (
-        <Button className="w-full" onClick={() => { fix.reset(); fit.reset(); runAll(doc.path); }}
-          data-tip={`표기법·날짜와 요일·표 합계·끝. 표시·빈칸 안내 글자·남은 개인정보·쪽 나눔을 봅니다.${ai?.configured ? " K팀장(AI) 검토와 법령 근거 확인도 이어서 합니다." : ""} 원본은 바꾸지 않습니다.`}>
-          <ClipboardCheck size={14} /> 결재 전 한 번에 점검
+        // 결과가 나오면 다음 할 일(자동으로 고치기·쪽 다듬기)이 주 단추다 — 다시 점검은 보조로
+        <Button className="w-full" variant={done ? "secondary" : "primary"} onClick={() => { fix.reset(); fit.reset(); runAll(doc.path); }}
+          data-tip={`표기법·날짜와 요일·표 합계·끝. 표시·빈칸 안내 글자·남은 개인정보·쪽 나눔을 봅니다.${ai?.configured ? " AI 검토(팀장 눈으로 읽기)와 법령 근거 확인도 이어서 합니다." : ""} 원본은 바꾸지 않습니다.`}>
+          <ClipboardCheck size={14} /> {done ? "다시 점검" : "결재 전 한 번에 점검"}
         </Button>
       )}
       {/* 점검은 K팀장(AI) 검토까지 이어서 하니, 문서가 어디로 가는지 단추 곁에 밝힌다 */}
@@ -270,7 +271,7 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
       {fixedCopy && fix.result && !pre.busy && (
         <div className="flex flex-col gap-3" aria-live="polite">
           <SavedFile path={fix.result.output_path} label={`${fix.result.replaced}곳을 고친 사본을 저장${done ? "하고 다시 점검했습니다" : "했습니다"}`} />
-          <div><Button variant="secondary" size="sm" onClick={() => openDocs([fix.result!.output_path])}><Eye size={13} /> 고친 사본을 문서 화면에서 보기</Button></div>
+          <div><Button variant="secondary" size="sm" onClick={() => openDocs([fix.result!.output_path], { tool: "review", run: "precheck" })} data-tip="사본을 열고 그 사본의 점검 결과를 검토 탭에 보입니다"><Eye size={13} /> 고친 사본 열어 보기</Button></div>
           {fix.result.skipped.length > 0 && (
             <p className="kd-small kd-muted kd-num">서식을 지키려고 {fix.result.skipped.length}곳은 고치지 않았습니다. 그 부분은 한글 편집기에서 고치세요.</p>
           )}
@@ -281,7 +282,7 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
           {fit.result.output_path ? (
             <>
               <SavedFile path={fit.result.output_path} label={`쪽을 다듬은 사본을 저장${done ? "하고 다시 점검했습니다" : "했습니다"} (${fit.result.pages_before}쪽 → ${fit.result.pages_after}쪽)`} />
-              <div><Button variant="secondary" size="sm" onClick={() => openDocs([fit.result!.output_path!])}><Eye size={13} /> 다듬은 사본을 문서 화면에서 보기</Button></div>
+              <div><Button variant="secondary" size="sm" onClick={() => openDocs([fit.result!.output_path!], { tool: "review", run: "precheck" })} data-tip="사본을 열고 그 사본의 점검 결과를 검토 탭에 보입니다"><Eye size={13} /> 다듬은 사본 열어 보기</Button></div>
               <ul className="kd-small flex flex-col gap-1 text-balance">
                 {fit.result.changes.map((c, i) => <li key={i}>{c.message}{c.text && c.kind !== "spill" && <span className="kd-muted"> {c.text}</span>}</li>)}
               </ul>
@@ -305,9 +306,9 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
 
           {canFix && (
             <div className="kd-inset flex flex-col gap-2 p-3">
-              <p className="kd-small text-pretty kd-num">바르게 고칠 값이 정해진 곳 {fixes.reduce((n, f) => n + f.count, 0)}곳</p>
+              <p className="kd-small text-pretty kd-num">자동으로 고칠 수 있는 곳 {fixes.reduce((n, f) => n + f.count, 0)}곳</p>
               {fix.busy ? <Working label="고치는 중" /> : (
-                <div><Button variant="secondary" onClick={runFix} data-tip="서식 그대로 고친 사본을 만들고 그 사본을 다시 점검합니다. 원본은 그대로 둡니다."><Wand2 size={14} /> 고칠 수 있는 것 모두 고치기</Button></div>
+                <div><Button onClick={runFix} data-tip="서식 그대로 고친 사본을 만들고 그 사본을 다시 점검합니다. 원본은 그대로 둡니다."><Wand2 size={14} /> {fixes.reduce((n, f) => n + f.count, 0)}곳 자동으로 고치기 (사본으로)</Button></div>
               )}
               <ErrorLine message={fix.error} />
             </div>
@@ -317,7 +318,7 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
             <div className="kd-inset flex flex-col gap-2 p-3">
               <p className="kd-small text-pretty kd-num">쪽 나눔에서 손볼 곳 {pageFits}곳</p>
               {fit.busy ? <Working label="쪽을 다듬는 중" onCancel={fit.cancel} /> : (
-                <div><Button variant="secondary" onClick={runPageFit} data-tip="넘친 한두 줄은 줄 간격을 조금 줄여 앞 쪽으로 당기고, 쪽 끝에 남은 제목은 다음 쪽 내용과 함께 두고, 쪽을 넘는 표는 제목 줄이 쪽마다 다시 나오게 합니다. 고친 사본을 만들고 원본은 그대로 둡니다."><Ruler size={14} /> 쪽 다듬기</Button></div>
+                <div><Button variant={canFix ? "secondary" : "primary"} onClick={runPageFit} data-tip="넘친 한두 줄은 줄 간격을 조금 줄여 앞 쪽으로 당기고, 쪽 끝에 남은 제목은 다음 쪽 내용과 함께 두고, 쪽을 넘는 표는 제목 줄이 쪽마다 다시 나오게 합니다. 고친 사본을 만들고 원본은 그대로 둡니다."><Ruler size={14} /> 쪽 다듬기</Button></div>
               )}
               <ErrorLine message={fit.error} />
             </div>
@@ -334,10 +335,10 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
           <div className="flex flex-col gap-1">
             {!ai?.configured ? (
               <StatusLine tone="muted">
-                K팀장 검토(AI)는 AI를 켜면 함께 봅니다. <button type="button" className="kd-link" onClick={() => openSettings("set-ai")}>AI 켜기</button>
+                AI 검토(팀장 눈으로 읽기)는 AI를 켜면 함께 합니다. <button type="button" className="kd-link" onClick={() => openSettings("set-ai")}>AI 켜기</button>
               </StatusLine>
-            ) : review.busy ? <Working label="K팀장이 논리·숫자·날짜를 읽는 중" onCancel={review.cancel} />
-              : review.result ? <StatusLine tone="ok">K팀장 검토: {review.result.issues.length ? `${review.result.issues.length}건을 목록에 더했습니다` : "더 짚을 곳이 없습니다"}</StatusLine>
+            ) : review.busy ? <Working label="AI가 팀장 눈으로 논리·숫자·날짜를 읽는 중" onCancel={review.cancel} />
+              : review.result ? <StatusLine tone="ok">AI 검토: {review.result.issues.length ? `${review.result.issues.length}건을 목록에 더했습니다` : "더 짚을 곳이 없습니다"}</StatusLine>
               : null}
             <ErrorLine message={review.error} />
             {law.busy ? <Working label="법령 인용을 찾는 중" progress={law.progress} onCancel={law.cancel} />
@@ -355,7 +356,7 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
               {items.map((x) => (
                 <li key={x.key}>
                   {x.page != null
-                    ? <button type="button" className="kd-finding" onClick={() => jump(x)} title={`${x.page}쪽으로 가기`}><FindingBody f={x} /></button>
+                    ? <button type="button" className="kd-finding" onClick={() => jump(x)}><FindingBody f={x} /><span className="kd-finding-go kd-num">{x.page}쪽에서 보기 ›</span></button>
                     : <div className="kd-finding"><FindingBody f={x} /></div>}
                 </li>
               ))}
@@ -371,7 +372,7 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
           <div className="kd-review-checked">
             <span className="kd-small kd-muted">본 것</span>
             <ul aria-label="본 것">
-              {[...pre.result!.checked, ...(review.result ? ["K팀장"] : []), ...(law.result?.checked ? ["법령 근거"] : [])].map((x) => <li key={x}>{x}</li>)}
+              {[...pre.result!.checked, ...(review.result ? ["AI 검토"] : []), ...(law.result?.checked ? ["법령 근거"] : [])].map((x) => <li key={x}>{x}</li>)}
             </ul>
           </div>
           {pre.result!.skipped.map((s) => <p key={s} className="kd-small kd-muted text-pretty">못 본 것: {s}</p>)}

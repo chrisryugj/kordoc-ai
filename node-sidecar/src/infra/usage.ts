@@ -41,7 +41,7 @@ export const TASKS: Record<string, { key: string; label: string; unit: string; b
   compare_hwpx: { key: 'compare_hwpx', label: '신구대조표 만들기', unit: '건', baseline: 60, count: () => 1 },
   bundle_pdf: { key: 'bundle', label: '결재·공개용 합본 PDF', unit: '파일', baseline: 2, count: (p) => len(p.paths) },
   ai_summarize: { key: 'summary', label: 'AI 요약', unit: '건', baseline: 15, count: () => 1 },
-  ai_review: { key: 'review', label: 'K팀장 검토', unit: '건', baseline: 15, count: () => 1 },
+  ai_review: { key: 'review', label: 'AI 검토', unit: '건', baseline: 15, count: () => 1 },
   lint: { key: 'lint', label: '표기법 검사', unit: '건', baseline: 10, count: (p) => (p.path ? 1 : 0) },
   ai_extract: { key: 'ai_extract', label: '여러 문서에서 항목 뽑기', unit: '문서', baseline: 5, count: (_p, r) => len((r as { rows?: unknown[] })?.rows) },
   seal: { key: 'seal', label: '도장 찍기', unit: '건', baseline: 3, count: (_p, r) => ((r as { placed?: number })?.placed ? 1 : 0) },

@@ -100,3 +100,40 @@ describe('고른 서식 채우기', () => {
     await expect(call('receipt_report', { rows, save: false, form_path: txt })).rejects.toThrow(/한글 문서\(HWP·HWPX\)만/);
   });
 });
+
+describe('고른 서식: 위쪽 라벨 표·사람이 고친 날짜 (25차 리뷰)', () => {
+  const two = [
+    { date: '2026-11-01', vendor: '가온25', brn: '', purpose: '사무용품', amount: '51,700', payment: '카드' },
+    { date: '2026-11-02', vendor: '가온문구', brn: '', purpose: '복사지', amount: '45,100', payment: '카드' },
+  ];
+
+  it('라벨·빈칸이 번갈아 있는 위쪽 정보 표가 아니라 영수증 표에 넣는다 (합계 줄 포함)', async () => {
+    const md = [
+      '# 지급조서', '',
+      '| 지급일 |  | 지급처 |  |', '| --- | --- | --- | --- |', '| 작성일 |  | 부서 |  |', '',
+      '| 연번 | 일자 | 금액 | 비고 |', '| --- | --- | --- | --- |', '|  |  |  |  |', '|  |  |  |  |', '| 합계 |  |  |  |', '',
+    ].join('\n');
+    const p = join(env.work, '라벨표_지급조서.hwpx');
+    writeFileSync(p, Buffer.from(await markdownToHwpx(md)));
+    const pre = await call('receipt_report', { rows: two, save: false, form_path: p });
+    expect(pre.tsv).toContain('합계');
+    const r = await call('receipt_report', { rows: two, form_path: p, output_dir: env.out });
+    const out = (await parse(readFileSync(r.output_path))).markdown;
+    expect(out).toContain('| 1 | 2026. 11. 1. | 51,700 |');
+    expect(out).toContain('| 합계 |  | 96,800 |');
+    expect(out).not.toMatch(/\| 지급일 \| 1 /);
+  });
+
+  it('기간 칸은 날짜 차례로 (사람이 고친 2026-11-4 도)', async () => {
+    const md = ['# 지출조서', '', '| 기간 |  |', '| --- | --- |', '', '| 연번 | 지급일 | 지급처 | 지급액 |', '| --- | --- | --- | --- |', '|  |  |  |  |', '| 합계 |  |  |  |', ''].join('\n');
+    const p = join(env.work, '기간_지출조서.hwpx');
+    writeFileSync(p, Buffer.from(await markdownToHwpx(md)));
+    const rows3 = [
+      { date: '2026-11-4', vendor: '가온문구', brn: '', purpose: '복사지', amount: '45,100', payment: '카드' },
+      { date: '2026-11-10', vendor: '한결인쇄', brn: '', purpose: '현수막', amount: '36000', payment: '카드' },
+      { date: '2026-11-20', vendor: '가온25', brn: '', purpose: '사무용품', amount: '51700', payment: '카드' },
+    ];
+    const r = await call('receipt_report', { rows: rows3, form_path: p, output_dir: env.out });
+    expect((await parse(readFileSync(r.output_path))).markdown.replace(/\\~/g, '~')).toContain('2026. 11. 4. ~ 2026. 11. 20.');
+  });
+});

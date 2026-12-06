@@ -111,7 +111,7 @@ export function RedactTool({ doc, info, autoPreview }: ToolProps & { autoPreview
       ? `가린 사본에 아직 확인할 곳이 ${num(r.residual)}곳 있습니다. 내보내기 전에 사본을 직접 읽어 확인하세요.`
       : r.notes?.[0] ?? "";
     if (here) {
-      openDocs([r.output_path]);
+      openDocs([r.output_path], { tool: "redact", run: "redact" });
       if (left) toast(left, "error");
     } else if (left) toast(`가린 사본을 저장했습니다(${baseName(r.output_path)}). ${left}`, "error");
     else toast(`가린 사본을 저장했습니다: ${baseName(r.output_path)}`, "success");

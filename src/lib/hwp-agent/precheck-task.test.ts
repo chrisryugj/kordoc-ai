@@ -19,7 +19,7 @@ describe("결재 전 점검 → 편집기 AI 요청", () => {
     // 쪽 나눔은 쪽 다듬기 몫 (넘친 줄의 본문을 AI 가 고쳐 쓰면 안 된다)
     { severity: "warning", rule: "PAGE_SPILL", category: "쪽 나눔", message: "2쪽에는 앞 쪽에서 넘어간 내용이 조금만 있습니다.", context: "39) 가온시는 문서 업무 시간을 줄이려고" },
     { severity: "warning", rule: "PAGE_HEADING", category: "쪽 나눔", message: "1쪽 끝에 제목만 남고 내용은 다음 쪽에서 시작합니다.", context: "□ 추진 계획" },
-    { severity: "warning", category: "K팀장 · 숫자", message: "합계가 이상합니다" },
+    { severity: "warning", category: "AI 검토 · 숫자", message: "합계가 이상합니다" },
   ];
 
   it("표기 지적의 고칠 것·살필 것만, 같은 지적은 한 번, 사실 확인 지적은 넘기지 않음", () => {

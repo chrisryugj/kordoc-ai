@@ -518,6 +518,23 @@ function remapNumIds(bodyXml: string, numIdRemap: Map<number, number>): string {
 
 // ─── 메인 함수 ───────────��─────────────────────────────
 
+/** sectPr 뒤에 오는 자식 (스키마 차례: 머리글·바닥글 참조, 각주·미주 설정, type, pgSz ...) — w:type 을 이 앞에 넣는다 */
+const AFTER_TYPE = new Set(['pgSz', 'pgMar', 'paperSrc', 'pgBorders', 'lnNumType', 'pgNumType', 'cols', 'formProt', 'vAlign', 'noEndnote', 'titlePg', 'textDirection', 'bidi', 'rtlGutter', 'docGrid', 'printerSettings', 'sectPrChange']);
+
+/** 구역을 새 쪽에서 시작하게 (홀수·짝수 쪽 시작은 그대로 둔다) */
+function startOnNewPage(sectPr: any): void {
+  const type = getChildElements(sectPr, 'type')[0];
+  if (type) {
+    if (!/^(?:oddPage|evenPage)$/.test(type.getAttributeNS(W_NS, 'val') ?? type.getAttribute('w:val') ?? '')) type.setAttribute('w:val', 'nextPage');
+    return;
+  }
+  const el = sectPr.ownerDocument.createElementNS(W_NS, 'w:type');
+  el.setAttribute('w:val', 'nextPage');
+  let before: any = null;
+  for (let c = sectPr.firstChild; c; c = c.nextSibling) if (c.nodeType === 1 && AFTER_TYPE.has(c.localName)) { before = c; break; }
+  sectPr.insertBefore(el, before);
+}
+
 export async function concatDocx(
   params: MergeFilesParams,
   signal: AbortSignal,
@@ -685,10 +702,21 @@ export async function concatDocx(
         if (child.localName === 'sectPr') sectPr = node;
         else nodes.push(node);
       }
+      // 이 문서는 새 쪽에서 시작한다: 구역이 어디서 시작하는지는 그 구역 끝 sectPr 의 w:type 이 정한다 (continuous 문서가 앞 문서 끝 쪽에 이어 붙었다)
+      if (sectPr) startOnNewPage(sectPr);
 
-      // page break 삽입
-      const breakDoc: any = new DOMParser().parseFromString(PAGE_BREAK, 'text/xml');
-      baseBody.appendChild(baseDoc.importNode(breakDoc.documentElement, true));
+      // 앞 문서를 구역으로 끊는다: 앞 문서의 쪽 설정(용지·방향·여백)을 그 끝 문단의 sectPr 로 (구역 나누기 = 다음 쪽에서 시작).
+      // 쪽 나누기만 넣으면 합본 끝 sectPr 하나(마지막 문서 것)가 모든 쪽에 걸려, 앞 문서가 다른 여백·가로 방향으로 다시 짜였다
+      if (lastSectPr) {
+        const brk = baseDoc.createElementNS(W_NS, 'w:p');
+        const pPr = baseDoc.createElementNS(W_NS, 'w:pPr');
+        pPr.appendChild(lastSectPr.cloneNode(true));
+        brk.appendChild(pPr);
+        baseBody.appendChild(brk);
+      } else {
+        const breakDoc: any = new DOMParser().parseFromString(PAGE_BREAK, 'text/xml');
+        baseBody.appendChild(baseDoc.importNode(breakDoc.documentElement, true));
+      }
       for (const node of nodes) baseBody.appendChild(node);
       if (sectPr) lastSectPr = sectPr;
       // 이 문서가 쓰는 이름공간 선언과 "몰라도 되는 확장" 목록을 합본 뿌리에 더한다

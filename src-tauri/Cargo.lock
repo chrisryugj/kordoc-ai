@@ -2069,8 +2069,12 @@ name = "kordoc-ai"
 version = "2.3.2"
 dependencies = [
  "base64 0.22.1",
+ "block2",
  "getrandom 0.3.4",
  "keyring",
+ "objc2",
+ "objc2-foundation",
+ "objc2-web-kit",
  "serde",
  "serde_json",
  "tauri",

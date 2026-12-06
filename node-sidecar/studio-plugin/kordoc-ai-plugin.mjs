@@ -9,6 +9,8 @@
 import * as ops from './kordoc-ai-ops.mjs';
 
 export const AI_PLUGIN_ID = 'kordoc-ai';
+/** 스튜디오가 남기는 실행 취소 단계 수 (rhwp MAX_SNAPSHOTS 100 에서 지금 상태·기준 상태 둘을 뺀 값) */
+const UNDO_KEEP = 98;
 const REVEAL = 'ext:kordoc-ai-reveal';
 
 /** 읽기 연산 (문서를 바꾸지 않는다) */
@@ -63,6 +65,8 @@ export const aiPlugin = {
       /** count 번 실행 취소. 사용자가 그 사이 고쳤으면(foreign 이 달라짐) 하지 않는다 */
       undo(count, since) {
         if (since !== foreign) return { ok: false, reason: '이 요청 뒤에 문서를 직접 고쳐서 한 번에 되돌릴 수 없습니다. 편집기의 되돌리기(Ctrl+Z)를 쓰세요.' };
+        // 스튜디오는 실행 취소 기록을 98단계(스냅샷 100개 − 2)까지만 남긴다: 넘게 고친 요청을 되돌리면 앞쪽 변경이 남은 채 "되돌림"으로 보였다
+        if (count > UNDO_KEEP) return { ok: false, reason: `이 요청이 문서를 ${count}번 고쳐 편집기가 남긴 되돌리기 기록(${UNDO_KEEP}단계)을 넘었습니다. 한 번에 되돌릴 수 없으니 편집기의 되돌리기(Ctrl+Z)로 되돌리거나 저장하지 말고 다시 여세요.` };
         own = true;
         try {
           for (let i = 0; i < count; i++) host.automation.execute('edit:undo');

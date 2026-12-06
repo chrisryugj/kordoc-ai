@@ -74,6 +74,33 @@ describe('넘친 한두 줄', () => {
     expect(await header(r.bytes!)).toBe(await header(b));
   });
 
+  it('글 줄 간격으로 못 당기면 빈 줄 간격을 60% 까지 줄인다 (글 문단은 그대로)', async () => {
+    // 글 문단은 고정 줄 간격(줄일 수 없음), 글 사이 빈 문단은 100% — 빈 줄을 100% 아래로 줄여야만 앞 쪽에 들어가는 문서
+    const b = await find(async (n) => {
+      const zip = await JSZip.loadAsync(await hwpx(['# 시험 문서', '', ...body(n)].join('\n\n')));
+      let head = await zip.file('Contents/header.xml')!.async('string');
+      let sec = await zip.file('Contents/section0.xml')!.async('string');
+      const pr = /<hp:p\b[^>]*paraPrIDRef="(\d+)"[^>]*><hp:run charPrIDRef="(\d+)"><hp:t>\d+\)/.exec(sec)!;
+      const src = new RegExp(`<hh:paraPr\\b[^>]*\\sid="${pr[1]}"[\\s\\S]*?</hh:paraPr>`).exec(head)![0];
+      const ids = [...head.matchAll(/<hh:paraPr\b[^>]*\sid="(\d+)"/g)].map((m) => Number(m[1]));
+      const blankId = String(Math.max(...ids) + 1);
+      const blankPr = src.replace(/(<hh:paraPr\b[^>]*\sid=")\d+"/, `$1${blankId}"`).replace(/<hh:lineSpacing type="PERCENT" value="\d+"/g, '<hh:lineSpacing type="PERCENT" value="100"');
+      // 글 문단 모양은 모두 고정 줄 간격으로 (제목도: 줄일 데가 빈 줄뿐이게)
+      head = head.replace(/<hh:lineSpacing type="PERCENT" value="\d+"/g, '<hh:lineSpacing type="FIXED" value="1600"').replace('</hh:paraProperties>', `${blankPr}</hh:paraProperties>`)
+        .replace(/(<hh:paraProperties\b[^>]*itemCnt=")(\d+)"/, (_m, a: string, c: string) => `${a}${Number(c) + 1}"`);
+      const blank = `<hp:p paraPrIDRef="${blankId}" styleIDRef="0"><hp:run charPrIDRef="${pr[2]}"/></hp:p>`;
+      sec = sec.replace(new RegExp(`(<hp:p\\b[^>]*paraPrIDRef="${pr[1]}"[\\s\\S]*?</hp:p>)`, 'g'), `$1${blank}`);
+      zip.file('Contents/header.xml', head);
+      zip.file('Contents/section0.xml', sec);
+      return new Uint8Array(await zip.generateAsync({ type: 'uint8array' }));
+    }, (x) => x.findings.some((f) => f.kind === 'spill' && !!f.text), 14, 40);
+    const r = await fitBytes(b);
+    expect(r.result.pages_after).toBe(r.result.pages_before - 1);
+    expect(r.result.changes[0]?.message).toMatch(/빈 줄 간격 줄임/);
+    expect(await text(r.bytes!)).toBe(await text(b));
+    expect(await header(r.bytes!)).toMatch(/<hh:lineSpacing type="PERCENT" value="60"/);
+  });
+
   it('줄 간격·위아래 간격을 줄일 수 없으면(고정 줄 간격, 간격 0) 그대로 두고 까닭을 알린다', async () => {
     // 줄 간격이 모두 고정 값(1600 = 16pt)이고 문단 위아래 간격이 0 인 문서에서 마지막 쪽에 몇 줄만 넘친 것
     const b = await find(async (n) => {

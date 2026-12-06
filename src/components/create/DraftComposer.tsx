@@ -1,7 +1,7 @@
 /**
  * AI 초안 — 지시·참고 문서로 초안(ai_draft, 토큰 실시간) → 글 편집기에서 손보기 →
  * (초안이 끝나면 따로 한 줄 맞춤: 마지막 줄이 몇 글자 넘친 문단만 줄여 씀, 되돌리기·멈추기 가능. 맞추는 사이 고친 글이 우선)
- * 입력을 멈추고 600ms 뒤 실시간 미리보기(generate_hwpx preview_only + preview_hwpx → 화면 안 rhwp 로 전 쪽, 안 되면 엔진의 앞쪽 PNG)
+ * 입력을 멈추고 600ms 뒤 실시간 미리보기(generate_hwpx preview_only + preview_hwpx → kordoc 조판 쪽 SVG 로 전 쪽, 안 되면 엔진의 앞쪽 PNG)
  * + 표기법 결과(누르면 그 줄로) →
  * 한글 문서로 만들어 편집 단계로.
  */
@@ -25,7 +25,7 @@ import { Check, Field, Seg, SelectField } from "../common/Field";
 import { AiWhere } from "../common/AiGate";
 import { ErrorLine, StatusLine, Working } from "../common/Status";
 import { PageStack } from "../common/PageStack";
-import { useRhwpPages } from "../common/useRhwpPages";
+import { usePagePreview } from "../common/usePagePreview";
 import { b64ToBytes } from "../../lib/rhwp";
 import { LintList } from "../workbench/tools/ReviewTool";
 import { FormatOptions, type FormatOpts } from "./FormatOptions";
@@ -103,10 +103,10 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
     agency: settings?.org.agency ?? "", cover: false, coverOrg: settings?.org.name ?? "", coverDate: gongmunDate(),
     approval: (settings?.org.approval_line ?? []).join(", "), toc: false, pageNumbers: true, endMark: true, levelsFrom: "", profileFrom: "",
   }));
-  /** rhwp: 만든 HWPX 를 화면 안 rhwp 로 그림 (pages 는 비어 있음) · 아니면 엔진이 그린 앞쪽 PNG */
+  /** rhwp: 만든 HWPX 를 쪽 미리보기(kordoc 조판)로 그림 (pages 는 비어 있음) · 아니면 엔진이 그린 앞쪽 PNG */
   const [preview, setPreview] = useState<{ pages: PagePreview[]; lint: LintFinding[]; rhwp: boolean } | null>(null);
   const [pngOnly, setPngOnly] = useState(false);
-  const rh = useRhwpPages();
+  const rh = usePagePreview();
   const [previewState, setPreviewState] = useState<"idle" | "busy" | "error">("idle");
   const [previewError, setPreviewError] = useState("");
   const draft = useTask<void>();
@@ -229,7 +229,7 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
           try {
             if (!(await rh.open(b64ToBytes(r.preview_hwpx_b64))) || ac.signal.aborted) return;
           } catch {
-            if (!ac.signal.aborted) setPngOnly(true); // rhwp 가 안 되면 엔진 PNG 로 다시
+            if (!ac.signal.aborted) setPngOnly(true); // 쪽 미리보기가 안 되면 엔진 PNG 로 다시
             return;
           }
           setPreview({ pages: [], lint: r.lint, rhwp: true });
@@ -244,7 +244,7 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
     return () => { clearTimeout(t); ac.abort(); };
   }, [genParams, draft.busy, markdown, pngOnly, rh.open]);
 
-  // rhwp 쪽 그리기가 도중에 실패하면 엔진 PNG 로
+  // 쪽 그리기가 도중에 실패하면 엔진 PNG 로
   useEffect(() => { if (rh.error) setPngOnly(true); }, [rh.error]);
 
   const gotoLine = (f: LintFinding) => {

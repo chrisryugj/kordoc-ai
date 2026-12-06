@@ -75,6 +75,10 @@ export async function httpError(res: Response, who: string): Promise<Error> {
   if (res.status === 404) return new Error(`${who}: 모델이나 주소를 찾을 수 없습니다 (404). 설정 › AI 연결에서 주소와 모델 이름을 확인하세요. ${body}`);
   if (res.status === 429 && dailyQuota(full)) return new Error(`${who}: 오늘 쓸 수 있는 사용량을 다 썼습니다. 내일 다시 쓰거나, 설정 › AI 연결에서 다른 모델이나 다른 AI를 고르세요.`);
   if (res.status === 429) return new Error(`${who}: 요청 한도를 넘었습니다 (429). 잠시 후 다시 시도하세요.`);
+  // 맥락(한 번에 넣을 수 있는 글) 초과 — 영어 JSON 을 그대로 보이면 무엇을 할지 몰랐다
+  if ((res.status === 400 || res.status === 413) && /context[_\s-]?length|maximum context|too many tokens|prompt (?:is )?too long|context window|exceeds? (?:the )?(?:model'?s? )?(?:maximum|context)/i.test(full)) {
+    return new Error(`${who}: 문서가 이 모델이 한 번에 읽을 수 있는 양보다 깁니다. 문서를 나눠 넣거나 쪽 범위를 줄이고, 아니면 설정 › AI 연결에서 더 긴 글을 읽는 모델을 고르세요.`);
+  }
   return new Error(`${who}: 오류 ${res.status} ${body}`);
 }
 

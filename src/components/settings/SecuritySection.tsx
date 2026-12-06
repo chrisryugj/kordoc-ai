@@ -30,7 +30,7 @@ function clock(iso: string) {
 
 export function SecuritySection({ active }: { active: boolean }) {
   const mark = useSectionMark("set-sec");
-  const { settings, saveSettings } = useApp();
+  const { settings, saveSettings, uiMode } = useApp();
   const [st, setSt] = useState<SecurityStatus | null>(null);
   const [error, setError] = useState("");
   const [checkedAt, setCheckedAt] = useState(0);
@@ -87,8 +87,9 @@ export function SecuritySection({ active }: { active: boolean }) {
           <Switch {...lockProps("폐쇄망 모드", lk("privacy.offline"))} desc="켜면 외부 AI·법령 확인·모델 받기를 막고 기관 안 주소와 이 PC로만 연결합니다."
             checked={settings?.privacy.offline ?? false} onChange={(v) => void saveSettings({ privacy: { offline: v } })} />
 
-          <div>
-            <h3 className="kd-label mb-2">최근 통신 기록</h3>
+          {/* 쉬운 화면은 위 요약(인터넷으로 나간 요청 N건)만, 주소 표는 접어 둔다 (127.0.0.1 같은 주소는 처음 쓰는 사람에게 뜻이 없다) */}
+          <details className="kd-advanced" open={uiMode === "full"}>
+            <summary className="kd-label mb-2">최근 통신 기록 ({num(st.recent.length)}건)</summary>
             {st.recent.length === 0 ? <p className="kd-small kd-muted">이번 실행에서 통신한 곳이 없습니다.</p> : (
               <table className="kd-table">
                 <thead><tr><th>시각</th><th>주소</th><th>이 PC 밖</th><th>결과</th></tr></thead>
@@ -104,7 +105,7 @@ export function SecuritySection({ active }: { active: boolean }) {
                 </tbody>
               </table>
             )}
-          </div>
+          </details>
         </div>
       )}
       <div className="flex flex-wrap items-center gap-3 mt-5">

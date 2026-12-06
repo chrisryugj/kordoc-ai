@@ -106,6 +106,8 @@ export async function writeFromTemplate(p: TemplateWriteParams, signal: AbortSig
   const keepMasks = asksToMaskText(instruction);
   let markdown = cleanOutput(keepMasks ? first.text : first.restore(first.text)).trim();
   if (!markdown) throw new Error('AI가 문서를 쓰지 못했습니다. 지시를 조금 더 구체적으로 적어 다시 시도하세요.');
+  // 같은 모양으로 가려져 되돌리지 못한 개인정보가 남으면 문서를 만들지 않는다 (● 가 든 새 문서가 그대로 나갔다)
+  if (!keepMasks && first.unresolved?.(markdown)) throw new Error('외부 AI 로 보낼 때 같은 모양으로 가려진 개인정보(주소·전화 등)가 둘 이상이라 일부를 원래 값으로 되돌리지 못했습니다. ● 로 남은 자리를 원문을 보고 직접 쓰거나, 설정 › AI 연결에서 이 PC 안 AI 를 골라 다시 시도하세요.');
 
   sendProgress({ current: 3, total: 4, message: '공문서 점검을 하는 중' });
   let gate = gongmunGate(markdown, { parsed: true });

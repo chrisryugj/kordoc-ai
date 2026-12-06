@@ -37,7 +37,7 @@ export function HomeIndex({ onOpen, onCreate, onBatch, onCompare, onAsk, onInbox
       n: "3.", title: "검토", desc: "보내기 전에 확인",
       tasks: [
         ["공문서 표기법 검사", () => onOpen("review")],
-        ["K팀장 검토(AI)", () => onOpen("review"), "결재 전 AI가 팀장 눈으로 고칠 곳 짚기"],
+        ["AI 검토", () => onOpen("review"), "결재 전 AI가 팀장 눈으로 고칠 곳 짚기"],
         ["개인정보 가리기", () => onOpen("redact")],
         ["도장 찍기", () => onOpen("seal", true)],
       ],

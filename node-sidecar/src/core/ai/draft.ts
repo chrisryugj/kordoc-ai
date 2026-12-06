@@ -193,6 +193,7 @@ export async function draftDocument(params: DraftParams, signal: AbortSignal): P
     // 답이 길이 한도에서 끊겼으면 알린다 (끝이 빠진 초안이 완성본처럼 보이지 않게)
     first.truncated ? 'AI 답이 길이 한도에서 끊겨 초안의 끝부분이 빠졌습니다. 분량을 줄이거나 다시 만들어 보세요.' : '',
     // 참고 문서가 길어 일부만 읽었으면 알린다 (전체를 읽고 쓴 초안처럼 보이면 빠진 내용을 모른 채 쓴다)
+    !keepMasks && first.unresolved?.(markdown) ? '외부 AI 로 보낼 때 같은 모양으로 가려진 개인정보(주소·전화 등)가 둘 이상이라 일부를 원래 값으로 되돌리지 못했습니다. ● 로 남은 자리를 원문을 보고 직접 고치세요.' : '',
     refs.partial ? `참고 문서가 길어 ${refs.partial.total}부분으로 나눈 뒤 처음부터 끝까지 고르게 ${refs.partial.read}부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.` : '',
   ].filter(Boolean);
   return {

@@ -120,6 +120,13 @@ export interface RpcMethods {
   /** 쪽 미리보기 — HWP·HWPX(kordoc 렌더), PDF(pdfium), 이미지. 그 밖은 오류 'NO_LAYOUT:' 로 시작 → 프론트는 글 보기로.
    *  pages 없으면 앞 5쪽, 한 번에 20쪽까지. 이미지는 width·height 가 원본 px */
   render_pages: [{ path: string; pages?: string; max_width?: number; password?: string }, { page_count: number; pages: PagePreview[] }];
+  /** 한글 문서 쪽 미리보기(kordoc 조판, 쪽 다듬기·쪽 찾기와 같은 조판) — 열면 엔진이 조판 결과를 들고 있고 쪽 SVG 를 꺼내 준다.
+   *  path 나 data_b64(편집기에서 내보낸 것·생성 미리보기) 중 하나. sizes 는 쪽마다 [폭, 높이] pt. 못 그리면 'NO_LAYOUT:' 오류 */
+  preview_open: [{ path?: string; data_b64?: string; password?: string }, { id: string; page_count: number; sizes: number[] }];
+  /** pages 는 1부터, 한 번에 12쪽까지. 닫힌 미리보기는 'PREVIEW_GONE:' 오류 → 화면이 다시 연다 */
+  preview_pages: [{ id: string; pages: number[] }, { pages: Array<{ page: number; svg: string }> }];
+  /** 다 봤다 (잠시 뒤 엔진이 놓는다) */
+  preview_close: [{ id: string }, { ok: true }];
   /** HWP·HWPX 는 조판 그대로(rhwp 쪽 SVG → Chromium 인쇄, 실패 시 kordoc 렌더), 그 밖은 글 변환 후 인쇄용 PDF. Chromium(Edge·Chrome) 필요 — 없으면 안내 오류 */
   /** overwrite: 저장 창에서 고른 경로라 있는 파일을 바꾼다. 없으면 같은 이름이 있을 때 (2) 를 붙인다 */
   /** warnings: 원본대로 그리지 못해 대체 렌더로 만든 PDF (조판이 다를 수 있음) */

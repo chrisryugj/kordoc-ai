@@ -126,13 +126,13 @@ try {
   await sleep(600);
   const attached = await page.evaluate(() => [...document.querySelectorAll('.kd-home-ask .kd-ask-file')].map((e) => e.textContent));
   check('파일 첨부: 받은 공문이 붙음', attached.some((t) => t.includes('도민체육대회')), JSON.stringify(attached));
-  await ui.click('예시·내 프롬프트', { within: '.kd-home-ask' });
+  await ui.click('예시·저장한 문장', { within: '.kd-home-ask' });
   await ui.click('회신 기안문', { within: '.kd-home-ask .kd-pq' });
   const filled = await page.evaluate(() => { const t = document.querySelector('.kd-home-ask .kd-ask-input'); return { v: t.value, sel: t.value.slice(t.selectionStart, t.selectionEnd) }; });
   check('예시: 입력창에 문장, 채울 자리(○)를 골라 둠', filled.v.includes('회신') && filled.sel === '○', JSON.stringify(filled));
   await page.keyboard.type('20');
   // 내 프롬프트에 저장 → 목록에 생김
-  await page.click('.kd-home-ask button[aria-label="이 문장을 내 프롬프트에 저장"]');
+  await page.click('.kd-home-ask button[aria-label="이 문장을 저장해 두기"]');
   await sleep(400);
   check('내 프롬프트: 저장한 문장이 목록에', await page.evaluate(() => [...document.querySelectorAll('.kd-home-ask .kd-pq-row')].some((r) => r.textContent.includes('회신'))));
   await ui.click('보내기', { within: '.kd-home-ask .kd-ask-bar' });

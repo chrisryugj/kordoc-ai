@@ -352,6 +352,14 @@ describe('기한 날짜 읽기', () => {
     expect(labeledDue('신청기간: 5.1~5.9', '2025-03-01')?.due).toBe('2025-05-09');
   });
 
+  it('업체 일정(납품·준공 기한)은 버리고, 받은 기관이 할 일(이행기한)은 남긴다', async () => {
+    const { labeledDue } = await import('../src/core/inbox/dates.js');
+    expect(labeledDue('납품기한: 2026. 12. 31.', '2026-10-01')).toBeUndefined();
+    expect(labeledDue('준공기한 2026.12.31.', '2026-10-01')).toBeUndefined();
+    expect(labeledDue('시정 이행기한: 2026. 12. 31.', '2026-10-01')?.due).toBe('2026-12-31');
+    expect(labeledDue('처분요구 이행기한 2026.12.31.', '2026-10-01')?.due).toBe('2026-12-31');
+  });
+
   it('요일을 틀리게 적은 날짜의 기한을 지난해로 잡지 않는다', async () => {
     const { untilDates } = await import('../src/core/inbox/dates.js');
     // 2026-11-20 은 금요일이다

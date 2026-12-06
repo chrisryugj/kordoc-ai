@@ -74,7 +74,7 @@ async function mergeHangul(params: MergeFilesParams, signal: AbortSignal): Promi
       if (!bytes.length) throw new Error(EMPTY);
       if (extname(f).toLowerCase() === '.hwp') {
         const big = await tooBigForRhwp(bytes);
-        if (big) throw new Error(`문서가 너무 큽니다(약 ${big}쪽)`);
+        if (big) throw new Error(`문서가 너무 커서(약 ${big}쪽) HWP 로는 합치지 못했습니다. 한글에서 HWPX 로 저장해 넣거나 문서를 나눠 넣으세요.`);
         inputs.push(await hwpToHwpx(bytes, signal));
       } else {
         await checkHwpx(bytes);

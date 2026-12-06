@@ -17,8 +17,15 @@ import { FORMAT_KIND, fileSize, isHangul, num, stem } from "../../lib/format";
 export function WorkbenchScreen({ active }: { active: boolean }) {
   const { docs, activePath, setActive, closeDoc, openDocs, registerDrop, dragTarget, setBadge, startCreate, startPdf } = useApp();
   // 연 문서 목록: 사용자가 접거나 펴기 전에는 문서가 둘 이상일 때만 편다 (하나면 미리보기를 넓게)
+  // 좁은 창(1200px 아래)에서는 처음부터 접는다: 목록이 미리보기를 452px 까지 줄이고 파일 이름이 네 줄로 꺾였다
   const [listPref, setListOpen] = useState<boolean | null>(null);
-  const listOpen = listPref ?? docs.length > 1;
+  const [narrow, setNarrow] = useState(() => window.innerWidth < 1200);
+  useEffect(() => {
+    const on = () => setNarrow(window.innerWidth < 1200);
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  const listOpen = listPref ?? (docs.length > 1 && !narrow);
   const current = docs.find((d) => d.path === activePath) ?? null;
   // 쪽 그림 일꾼(rhwp WASM)·쪽 그림은 지금 문서와 바로 전 문서만 들고 있는다 (연 문서마다 남지 않게)
   const [prevPath, setPrevPath] = useState<string | null>(null);
@@ -102,7 +109,11 @@ export function WorkbenchScreen({ active }: { active: boolean }) {
           )}
           <div className="kd-wb-main">
             {!listOpen && (
-              <button type="button" className="kd-icon-btn kd-list-reopen" onClick={() => setListOpen(true)} aria-label={`연 문서 목록 펼치기 (${docs.length}개)`}><PanelLeftOpen size={15} /></button>
+              <button type="button" className="kd-icon-btn kd-list-reopen" onClick={() => setListOpen(true)} aria-label={`연 문서 목록 펼치기 (${docs.length}개)`}>
+                <PanelLeftOpen size={15} />
+                {/* 좁은 창은 목록을 접고 시작한다: 사본이 열려도 다른 문서가 있는 줄 알게 수를 보인다 */}
+                {docs.length > 1 && <span className="kd-list-reopen-n" aria-hidden="true">{docs.length}</span>}
+              </button>
             )}
             {docs.map((d) => <DocWorkspace key={d.path} doc={d} active={active && d.path === activePath} hidden={d.path !== activePath} live={d.path === activePath || d.path === prevPath} />)}
           </div>

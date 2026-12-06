@@ -9,7 +9,7 @@
  * puppeteer-core 는 node-sidecar/node_modules 에서, 크롬은 Playwright 가 받아 둔 Chrome for Testing.
  */
 import { createRequire } from 'node:module';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,8 +19,14 @@ export const ROOT = resolve(here, '..', '..');
 const require = createRequire(join(ROOT, 'node-sidecar', 'package.json'));
 const puppeteer = require('puppeteer-core');
 
-export const CHROME = process.env.CHROME_PATH
-  ?? join(homedir(), 'Library/Caches/ms-playwright/chromium-1243/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing');
+/** Playwright 가 받아 둔 Chrome for Testing 가운데 가장 새 판 (판 번호가 바뀌어도 시험이 크롬을 못 찾지 않게) */
+function newestChrome() {
+  const base = join(homedir(), 'Library/Caches/ms-playwright');
+  const bin = 'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
+  const dirs = existsSync(base) ? readdirSync(base).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.slice(9)) - Number(a.slice(9))) : [];
+  return dirs.map((d) => join(base, d, bin)).find((x) => existsSync(x)) ?? join(base, 'chromium-1243', bin);
+}
+export const CHROME = process.env.CHROME_PATH ?? newestChrome();
 export const APP = process.env.APP_URL ?? 'http://127.0.0.1:5173/';
 export const SAMPLES = join(ROOT, 'node-sidecar', 'samples');
 

@@ -393,8 +393,8 @@ function setCell(xml: string, cell: ScanCell | undefined, text: string, edits: S
 
 /** 서식에 값 넣기. values[i][field] = 그 줄의 칸 글, totals[field] = 합계 줄 값 */
 /** 서식 표의 합계 줄 자리 — 미리보기·복사 표를 저장 파일과 같은 차례로 (합계 줄이 없으면 none) */
-export async function templateTotalAt(templatePath: string | Uint8Array): Promise<'top' | 'bottom' | 'none'> {
-  const at = await locate(await openTemplate(templatePath));
+export async function templateTotalAt(templatePath: string | Uint8Array, strict = false): Promise<'top' | 'bottom' | 'none'> {
+  const at = await locate(await openTemplate(templatePath), strict);
   if (!at) return 'none';
   // 채울 줄은 저장 때와 같게(빈 줄 + 옛 자료 줄)
   const { rows, total } = fillRows(at, at.heads.map((h) => fieldOf(h.text)));
@@ -402,10 +402,11 @@ export async function templateTotalAt(templatePath: string | Uint8Array): Promis
   return rows.length && total > rows[0] ? 'bottom' : 'top';
 }
 
-export async function fillTemplate(templatePath: string | Uint8Array, columns: Array<{ field: string }>, values: Array<Record<string, string>>, totals: Record<string, string>): Promise<{ bytes: Uint8Array; warnings: string[] }> {
+/** strict: 그때그때 고른 서식(지급조서 등) — formColumns·receiptTableLabels 와 같은 표를 골라야 한다(라벨 칸과 빈칸이 번갈아 있는 위쪽 정보 표에 영수증이 들어갔다) */
+export async function fillTemplate(templatePath: string | Uint8Array, columns: Array<{ field: string }>, values: Array<Record<string, string>>, totals: Record<string, string>, strict = false): Promise<{ bytes: Uint8Array; warnings: string[] }> {
   const zip = await openTemplate(templatePath);
   const warnings: string[] = [];
-  let at = await locate(zip);
+  let at = await locate(zip, strict);
   if (!at) throw new Error('서식에서 영수증을 넣을 표를 찾지 못했습니다. 표 머리에 일자·거래처(지급처)·금액 같은 칸 이름이 있는 한글 서식인지 확인하세요.');
   // 서식이 바뀌어 칸 수가 달라졌으면 이름으로 다시 맞춘다
   const fields = at.heads.length === columns.length ? columns.map((c) => c.field) : at.heads.map((h) => fieldOf(h.text));
@@ -424,7 +425,7 @@ export async function fillTemplate(templatePath: string | Uint8Array, columns: A
     // 고른 줄도 합친 칸에 걸쳐 있으면(모든 빈 줄이 합친 비고 칸 안) 그 열에 빈 칸을 더해 복제한다
     const extra = src === at.header ? [] : coverCells(at.xml, at.table, src, at.heads.map((h) => h.col));
     zip.file(at.section, insertRows(at.xml, at.table, src, need, after, extra));
-    at = await locate(zip);
+    at = await locate(zip, strict);
     if (!at) throw new Error('서식 표에 줄을 더하지 못했습니다.');
     if (slots.length) ({ rows: slots, old, total } = fillRows(at, fields));
     else {

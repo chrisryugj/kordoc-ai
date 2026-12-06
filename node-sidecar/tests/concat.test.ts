@@ -280,10 +280,29 @@ describe('DOCX 서식 유지 수합', () => {
     expect(docXml).toContain('단락A1');
     expect(docXml).toContain('단락A2');
     expect(docXml).toContain('단락B1');
-    // page break 존재
-    expect(docXml).toContain('w:type="page"');
-    // sectPr 존재 (마지막 파일 것)
-    expect(docXml).toContain('sectPr');
+    // 문서 사이는 구역 나누기: 앞 문서의 쪽 설정을 그 끝 문단의 sectPr 로 (쪽 나누기만 넣으면 앞 문서가 마지막 문서 쪽 설정으로 다시 짜였다)
+    expect(docXml).toMatch(/<w:p><w:pPr><w:sectPr>[\s\S]*?<\/w:sectPr><\/w:pPr><\/w:p>[\s\S]*단락B1/);
+    // 끝 sectPr (마지막 파일 것)
+    expect(docXml).toMatch(/단락B1[\s\S]*<w:sectPr/);
+  });
+
+  it('이어 붙이기(continuous) 구역인 문서도 새 쪽에서 시작한다', async () => {
+    const file1 = join(tmpDir, 'a.docx');
+    const file2 = join(tmpDir, 'b.docx');
+    const out = join(tmpDir, 'merged-cont.docx');
+    const z2 = await JSZip.loadAsync(await createMinimalDocx(['단락B1']));
+    const xml = (await z2.file('word/document.xml')!.async('text')).replace(/<w:sectPr>/, '<w:sectPr><w:type w:val="continuous"/>');
+    expect(xml).toContain('continuous');
+    z2.file('word/document.xml', xml);
+    const fsp = await import('node:fs/promises');
+    await fsp.writeFile(file1, await createMinimalDocx(['단락A1']));
+    await fsp.writeFile(file2, await z2.generateAsync({ type: 'nodebuffer' }));
+    const result = await concatDocx({ files: [file1, file2], output_path: out, mode: 'native' }, signal);
+    expect(result.success).toBe(true);
+    const docXml = await (await JSZip.loadAsync(await readFile(out))).file('word/document.xml')!.async('text');
+    expect(docXml).not.toContain('continuous');
+    // B 구역을 끝내는 sectPr(합본 끝)이 새 쪽 시작
+    expect(docXml).toMatch(/단락B1[\s\S]*<w:sectPr[^>]*>[\s\S]*<w:type w:val="nextPage"\/>/);
   });
 });
 

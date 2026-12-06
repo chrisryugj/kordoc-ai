@@ -6,7 +6,7 @@
  * 인자가 도구 정의(필수 항목·형)에 안 맞으면 inputError 로 돌려 모델이 고쳐 부르게 한다.
  */
 
-import { ask, contextCharBudget, parseJsonLoose, type ChatMessage, type JsonSchema } from '../../infra/llm/index.js';
+import { ask, budgetCost, contextCharBudget, parseJsonLoose, type ChatMessage, type JsonSchema } from '../../infra/llm/index.js';
 
 export interface AgentToolDef { name: string; description: string; inputSchema: Record<string, unknown> }
 export interface AgentCall { id: string; name: string; input: Record<string, unknown>; inputError?: string }
@@ -17,6 +17,8 @@ export type AgentEvent =
 
 /** 도구 결과 한 개를 대화에 실을 때의 글자 상한 (긴 문서 읽기 결과가 맥락을 다 먹지 않게) */
 const RESULT_CHARS = 12_000;
+/** 가장 최근 도구 결과의 상한 — 모델이 지금 보고 답할 결과라 더 싣는다 (맥락 절반까지) */
+const LATEST_CHARS = 60_000;
 
 /** args 는 도구마다 모양이 달라 자유 객체로 둔다(additionalProperties: true). 이것이 없으면 내장 AI 의 문법(node-llama-cpp)이
  *  "properties 없는 객체 = 빈 객체 {} 만"으로 만들어, 인자가 필요한 도구를 하나도 부를 수 없다. 인자 검사는 checkArgs 가 한다 */
@@ -49,7 +51,8 @@ export function systemText(system: string, tools: AgentToolDef[]): string {
  *  넘치면 서버가 앞부분(지시문·도구 목록)을 조용히 잘라 답 형식이 깨진다. 도구 결과 한 건의 상한을 맥락에 맞춰 줄이고,
  *  그래도 넘치면 오래된 도구 결과부터 내용을 걷어 낸다 (가장 최근 결과는 모델이 지금 보고 답해야 하니 둔다) */
 export function fitMessages(events: AgentEvent[], budget: number): ChatMessage[] {
-  const msgs = toMessages(events, Math.max(1_000, Math.min(RESULT_CHARS, Math.floor(budget / 3))));
+  // 가장 최근 도구 결과는 맥락 절반까지 싣는다: 첨부를 읽고 고쳐 쓰는 일이 12,000자에서 잘린 본문으로 새 문서를 만들었다(31,697자 문서 앞 38%)
+  const msgs = toMessages(events, Math.max(1_000, Math.min(RESULT_CHARS, Math.floor(budget / 3))), Math.max(1_000, Math.min(LATEST_CHARS, Math.floor(budget / 2))));
   const size = () => msgs.reduce((n, m) => n + m.content.length, 0);
   const tools = events.flatMap((e, i) => (e.role === 'tool' ? [i] : []));
   for (const i of tools.slice(0, -1)) {
@@ -60,16 +63,21 @@ export function fitMessages(events: AgentEvent[], budget: number): ChatMessage[]
 }
 
 /** 대화 → 모델 메시지 (대화 한 건이 메시지 하나). 도구 결과는 사용자 차례의 글로 싣는다 */
-export function toMessages(events: AgentEvent[], resultChars = RESULT_CHARS): ChatMessage[] {
+export function toMessages(events: AgentEvent[], resultChars = RESULT_CHARS, latestChars = resultChars): ChatMessage[] {
   const out: ChatMessage[] = [];
-  for (const e of events) {
+  const lastTool = events.map((e) => e.role).lastIndexOf('tool');
+  for (const [at, e] of events.entries()) {
     if (e.role === 'user') {
       out.push({ role: 'user', content: e.context ? `${e.context}\n\n---\n요청: ${e.text}` : e.text });
     } else if (e.role === 'assistant') {
       out.push({ role: 'assistant', content: JSON.stringify({ say: e.text, calls: e.calls.map((c) => ({ tool: c.name, args: c.input })) }) });
     } else {
+      const cap = at === lastTool ? latestChars : resultChars;
       const lines = e.results.map((r) => {
-        const body = r.output.length > resultChars ? `${r.output.slice(0, resultChars)}\n(결과가 길어 잘렸습니다)` : r.output;
+        // 잘렸으면 얼마나 실었는지·이어 읽는 법을 적는다 (전체를 본 것처럼 문서를 다시 써 저장하지 않게)
+        const body = r.output.length > cap
+          ? `${r.output.slice(0, cap)}\n(결과가 길어 전체 ${r.output.length.toLocaleString('ko-KR')}자 가운데 앞 ${cap.toLocaleString('ko-KR')}자만 실었습니다. 뒤는 쪽 범위(pages)나 from 으로 나눠 다시 읽으세요. 일부만 보고 문서 전체를 고쳐 쓰거나 저장하지 마세요)`
+          : r.output;
         return `### ${r.name}${r.isError ? ' (실패)' : ''}\n${body}`;
       });
       out.push({ role: 'user', content: `도구 결과:\n${lines.join('\n\n')}` });
@@ -129,9 +137,10 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
   const system = systemText(p.system, p.tools);
   // 맥락 크기를 못 알아내면(공급자 설정 오류 등) 줄이지 않고 보낸다: 오류는 ask 가 제대로 알린다
   const room = await contextCharBudget({ signal }).catch(() => Infinity);
-  // 지시문·도구 목록만으로 모델이 한 번에 읽는 길이를 넘으면 앞쪽(지시문)이 잘려 답 형식이 깨진다 (4K 로컬 모델: 약 2,500자 < 6,800자)
-  if (room < system.length) throw new Error('지금 AI 모델은 한 번에 읽는 길이가 짧아 문서 일을 맡길 수 없습니다. 설정 › AI 연결에서 한 번에 읽는 길이를 8192 이상으로 올리거나 더 큰 모델을 고르세요.');
-  const messages = fitMessages(p.events, Math.max(2_000, room - system.length));
+  // 지시문·도구 목록만으로 모델이 한 번에 읽는 길이를 넘으면 앞쪽(지시문)이 잘려 답 형식이 깨진다 (4K 로컬 모델: 약 2,500 < 편집기 지시문 약 4,500)
+  const cost = budgetCost(system);
+  if (room < cost) throw new Error('지금 AI 모델은 한 번에 읽는 길이가 짧아 문서 일을 맡길 수 없습니다. 설정 › AI 연결에서 한 번에 읽는 길이를 8192 이상으로 올리거나 더 큰 모델을 고르세요.');
+  const messages = fitMessages(p.events, Math.max(2_000, room - cost));
   let r = await ask({ system, messages, schema: REPLY, signal, stream: false });
   let reply: { say?: unknown; calls?: unknown };
   try {
@@ -167,7 +176,13 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
     const tool = byName.get(name);
     if (!tool) return { id, name, input: {}, inputError: `"${name}" 라는 도구는 없습니다. 도구 목록의 이름을 쓰세요.` };
     const inputError = checkArgs(tool, call.args);
-    return { id, name, input: inputError ? {} : (unmask(call.args, keepMasks && !READS.test(name)) as Record<string, unknown>), ...(inputError ? { inputError } : {}) };
+    if (inputError) return { id, name, input: {}, inputError };
+    const input = unmask(call.args, keepMasks && !READS.test(name)) as Record<string, unknown>;
+    // 어느 값인지 알 수 없는 가림 모양이 남은 쓰기는 하지 않는다 (같은 모양으로 가려진 주소·전화가 둘이면 문서에 ● 가 들어갔다)
+    if (!keepMasks && !READS.test(name) && r.unresolved?.(JSON.stringify(input))) {
+      return { id, name, input: {}, inputError: '가린 개인정보(●)를 원래 값으로 되돌릴 수 없어 문서에 쓰지 않았습니다. 그 자리의 값은 바꾸지 말고 두거나, 사용자에게 값을 물어 그대로 적으세요.' };
+    }
+    return { id, name, input };
   });
   return { text: typeof reply.say === 'string' ? r.restore(reply.say) : '', calls, redacted: r.redacted };
 }

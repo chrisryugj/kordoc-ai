@@ -290,7 +290,9 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
         const sep = r.separate.find((x) => x.path === f.path);
         env.setRow(f.path, bad ? { status: "fail", error: bad.error } : { status: "ok", note: sep ? "따로 확인" : deptOf(f) || "모음" });
       }
-      return { kind: "gather", message: `${r.rows}줄을 엑셀 한 장으로 모았습니다`, result: r };
+      // 사람이 센 것은 낸 파일 수다 ("12줄을"은 무엇의 줄인지 몰랐다)
+      const got = paths.length - r.failed.length;
+      return { kind: "gather", message: `제출물 ${got}개를 엑셀 한 장으로 모았습니다${r.rows !== got ? ` (${r.rows}줄)` : ""}`, result: r };
     }
     case "print": {
       startRows(env);

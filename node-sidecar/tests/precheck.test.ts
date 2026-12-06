@@ -248,7 +248,7 @@ describe('precheck·find_pages', () => {
     const order = { error: 0, warning: 1, info: 2 } as const;
     const sev = r.items.map((f: { severity: keyof typeof order }) => order[f.severity]);
     expect(sev).toEqual([...sev].sort((a, b) => a - b));
-    expect(r.items.every((f: { page?: number }) => f.page === 1)).toBe(true);
+    expect(r.items.filter((f: { page?: number }) => f.page !== 1).map((f: { rule: string; excerpt?: string }) => `${f.rule}:${f.excerpt}`)).toEqual([]);
     expect(r.page_count).toBe(1);
     const json = JSON.stringify(r);
     expect(json).not.toContain('010-2345-6789'); // 개인정보는 가린 모양으로만

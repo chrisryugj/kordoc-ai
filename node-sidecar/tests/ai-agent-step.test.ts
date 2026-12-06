@@ -127,3 +127,17 @@ describe('agentStep: 형식이 깨진 답', () => {
     await expect(agentStep(one, signal())).rejects.toThrow(/형식이 깨져 읽지 못했습니다/);
   });
 });
+
+describe('지시문 길이 셈 (budgetCost)', () => {
+  it('영문·기호는 한국어 한 자보다 적게 센다: 편집기 지시문이 맥락을 모르는 8K 로컬 서버에 들어간다', async () => {
+    const { budgetCost } = await import('../src/infra/llm/index.js');
+    expect(budgetCost('가나다')).toBe(3);
+    expect(budgetCost('{"a":1}')).toBe(3);
+    const { createHwpSkill } = await import('../../src/lib/hwp-agent/tools.js');
+    const { systemText } = await import('../src/core/ai/agent-step.js');
+    const { skill } = createHwpSkill({ bridge: {} as never });
+    const cost = budgetCost(systemText(skill.systemPrompt, skill.tools));
+    expect(cost).toBeLessThan(Math.floor((8192 - 2048) * 1.2) - 2_000);
+    expect(cost).toBeGreaterThan(Math.floor((4096 - 2048) * 1.2));
+  });
+});

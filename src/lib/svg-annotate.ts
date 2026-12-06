@@ -1,53 +1,69 @@
 /**
- * rhwp SVG 라벨 어노테이션 — 필드 포커스 ↔ 미리보기 하이라이트/역방향 점프용.
+ * 쪽 SVG 라벨 어노테이션 — 필드 포커스 ↔ 미리보기 하이라이트/역방향 점프용.
  *
- * rhwp SVG는 글자 단위 <text x y>ch</text> 배치라 라벨 문자열이 연속 텍스트로
- * 존재하지 않는다. 같은 y(±1px)에서 x 오름차순으로 라벨 문자 시퀀스를 찾아
- * 해당 <text> 요소들에 data-kd-label 속성을 부착한다.
+ * 쪽 SVG 의 <text> 는 글자 하나(rhwp)이거나 글 조각(kordoc, textLength 로 폭 고정)이라 라벨 문자열이 한 덩어리로 있지 않을 수 있다.
+ * 글자마다 자리(조각은 폭을 글자 수로 나눠)를 잡고, 같은 y(±1)에서 x 오름차순으로 라벨 문자 시퀀스를 찾아
+ * 그 글자가 든 <text> 요소에 data-kd-label 속성을 붙인다 (조각은 통째로).
  */
 
-const TEXT_RE = /<text ([^>]*?)>([^<])<\/text>/g;
-const X_RE = /x="([\d.]+)"/;
-const Y_RE = /y="([\d.]+)"/;
+const TEXT_RE = /<text ([^>]*?)>([^<]+)<\/text>/g;
+const X_RE = /\bx="([\d.]+)"/;
+const Y_RE = /\by="([\d.]+)"/;
+const FS_RE = /\bfont-size="([\d.]+)"/;
+const TL_RE = /\btextLength="([\d.]+)"/;
 
-interface CharEl {
+interface TextEl {
   /** 원본 SVG 문자열 내 시작/끝 오프셋 */
   start: number;
   end: number;
   attrs: string;
+  body: string;
+}
+
+interface CharEl {
+  /** 이 글자가 든 <text> 요소 (els 순번) */
+  el: number;
   ch: string;
   x: number;
   y: number;
 }
 
+const ENTITY: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
+const unescapeXml = (t: string) => t.replace(/&(lt|gt|amp|quot|apos|#\d+|#x[0-9a-f]+);/gi, (m, e: string) =>
+  e[0] === "#" ? String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : ENTITY[e.toLowerCase()] ?? m);
+
+let lastEls: TextEl[] = [];
+
 function collectChars(svg: string): CharEl[] {
   const chars: CharEl[] = [];
+  const els: TextEl[] = [];
   TEXT_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = TEXT_RE.exec(svg)) !== null) {
     const x = X_RE.exec(m[1]);
     const y = Y_RE.exec(m[1]);
     if (!x || !y) continue;
-    chars.push({
-      start: m.index,
-      end: TEXT_RE.lastIndex,
-      attrs: m[1],
-      ch: m[2],
-      x: parseFloat(x[1]),
-      y: parseFloat(y[1]),
-    });
+    const el = els.push({ start: m.index, end: TEXT_RE.lastIndex, attrs: m[1], body: m[2] }) - 1;
+    const text = [...unescapeXml(m[2])];
+    const fs = parseFloat(FS_RE.exec(m[1])?.[1] ?? "10");
+    const tl = TL_RE.exec(m[1]);
+    const each = tl ? parseFloat(tl[1]) / text.length : fs * 0.9;
+    text.forEach((ch, k) => { if (ch.trim()) chars.push({ el, ch, x: parseFloat(x[1]) + k * each, y: parseFloat(y[1]) }); });
   }
+  lastEls = els;
   return chars;
 }
 
-/** 태그된 문자에 속성을 삽입한 SVG 반환 (뒤에서부터 치환해 오프셋 보존) */
+/** 태그된 글자가 든 <text> 요소에 속성을 넣은 SVG 반환 (뒤에서부터 치환해 오프셋 보존, 요소마다 처음 붙은 속성 하나) */
 function injectAttrs(svg: string, chars: CharEl[], tagged: Map<number, string>): string {
   if (tagged.size === 0) return svg;
+  const els = lastEls;
+  const byEl = new Map<number, string>();
+  for (const [idx, attr] of [...tagged].sort((a, b) => a[0] - b[0])) if (!byEl.has(chars[idx].el)) byEl.set(chars[idx].el, attr);
   let out = svg;
-  const indices = [...tagged.keys()].sort((a, b) => b - a);
-  for (const idx of indices) {
-    const c = chars[idx];
-    out = out.slice(0, c.start) + `<text ${tagged.get(idx)!} ${c.attrs}>${c.ch}</text>` + out.slice(c.end);
+  for (const el of [...byEl.keys()].sort((a, b) => b - a)) {
+    const e = els[el];
+    out = out.slice(0, e.start) + `<text ${byEl.get(el)!} ${e.attrs}>${e.body}</text>` + out.slice(e.end);
   }
   return out;
 }

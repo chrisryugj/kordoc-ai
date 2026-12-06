@@ -169,6 +169,8 @@ export interface ShapeChange {
   lineDown?: number;
   /** 줄 간격(%)을 이 값으로 (더 클 때만, 빈 줄용) */
   lineTo?: number;
+  /** lineTo 를 100% 아래까지 (빈 줄만: 글이 없어 겹쳐도 보이지 않는다) */
+  tight?: boolean;
   /** 문단 위·아래 간격을 반으로 */
   halveSpacing?: boolean;
 }
@@ -235,7 +237,7 @@ export class ParaShapes {
   derive(id: string, change: ShapeChange): string | null {
     const base = this.shapes.get(id);
     if (!base) return null;
-    const key = `${id}|${change.keepWithNext ? 1 : 0}|${change.pageBreakBefore ? 1 : 0}|${change.lineDown ?? 0}|${change.lineTo ?? 0}|${change.halveSpacing ? 1 : 0}`;
+    const key = `${id}|${change.keepWithNext ? 1 : 0}|${change.pageBreakBefore ? 1 : 0}|${change.lineDown ?? 0}|${change.lineTo ?? 0}|${change.tight ? 1 : 0}|${change.halveSpacing ? 1 : 0}`;
     const hit = this.made.get(key);
     if (hit) return hit;
     let x = base.xml;
@@ -254,8 +256,9 @@ export class ParaShapes {
       changed = true;
       x = x.replace(/<hh:breakSetting\b[^>]*>/, (t) => setAttr(t, 'pageBreakBefore', '1'));
     }
-    if ((change.lineDown || change.lineTo) && base.percent != null && base.percent > 100) {
-      const to = change.lineTo ? Math.min(base.percent, Math.max(100, change.lineTo)) : Math.max(100, base.percent - change.lineDown!);
+    const floor = change.tight && change.lineTo ? 50 : 100;
+    if ((change.lineDown || change.lineTo) && base.percent != null && base.percent > floor) {
+      const to = change.lineTo ? Math.min(base.percent, Math.max(floor, change.lineTo)) : Math.max(100, base.percent - change.lineDown!);
       if (to !== base.percent) {
         changed = true;
         x = x.replace(/<hh:lineSpacing\b[^>]*>/g, (t) => (attr(t, 'type') === 'PERCENT' ? setAttr(t, 'value', String(to)) : t));

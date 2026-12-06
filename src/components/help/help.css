@@ -32,6 +32,8 @@
 .kd-prose ul { list-style: disc; }
 .kd-prose ol { list-style: decimal; }
 .kd-prose li { margin: 4px 0; }
+/* 끝에 한 낱말만 남는 줄을 줄인다 ("묻습니다."가 혼자 한 줄) */
+.kd-prose p, .kd-prose li { text-wrap: pretty; }
 .kd-prose li::marker { color: var(--color-text-muted); }
 .kd-prose strong { font-weight: 600; color: var(--color-text-primary); }
 .kd-prose code { padding: 1px 6px; border-radius: 5px; background: var(--color-bg-tertiary); font-family: var(--font-mono); font-size: var(--fs-body); }

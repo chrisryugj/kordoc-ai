@@ -141,7 +141,8 @@ export async function summarize(params: SummarizeParams, signal: AbortSignal): P
     maxTokens,
     signal,
   });
-  const summary = cleanOutput(r.text);
+  // 보여 주는 답의 가린 값(●)은 원래 값으로 (이 PC 화면에만 나온다. 복사한 요약에 ● 가 남았다)
+  const summary = cleanOutput(r.restore(r.text));
   if (!summary) throw new Error('요약 결과가 비어 있습니다. 다시 시도하세요.');
   sendProgress({ current: 3, total: 3, message: '요약 완료' });
   const note = (c.partial ? `\n\n※ 문서가 길어 ${c.partial.total}부분으로 나눈 뒤 처음부터 끝까지 고르게 ${c.partial.read}부분만 읽고 요약했습니다.` : '')

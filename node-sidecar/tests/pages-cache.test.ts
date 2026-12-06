@@ -5,14 +5,14 @@ import { join } from 'node:path';
 import { SAMPLES } from './doc-helpers.js';
 
 const state = { fail: false };
-vi.mock('../src/core/render/rhwp.js', async (orig) => {
-  const real = await orig<typeof import('../src/core/render/rhwp.js')>();
+vi.mock('../src/core/render/kordoc-preview.js', async (orig) => {
+  const real = await orig<typeof import('../src/core/render/kordoc-preview.js')>();
   return {
     ...real,
     // 큰 문서(작업자 스레드)처럼: 실패하면 던지고, 취소되면 쪽을 다 내기 전에 멈춘다
-    rhwpPages: async function* (bytes: Uint8Array, password?: string, signal?: AbortSignal) {
+    kordocPages: async function* (bytes: Uint8Array, password?: string, signal?: AbortSignal) {
       if (state.fail) throw new Error('작업자가 멈췄습니다');
-      for await (const p of real.rhwpPages(bytes, password)) {
+      for await (const p of real.kordocPages(bytes, password)) {
         if (signal?.aborted) return;
         yield p;
       }

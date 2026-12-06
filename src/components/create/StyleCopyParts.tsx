@@ -15,7 +15,7 @@ import { FormatBadge } from "../common/FormatBadge";
 
 const KIND: Record<string, string> = {
   official: "기안문", report: "보고서", plan: "계획서", notice: "통지·안내", minutes: "회의록",
-  gaejosik: "개조식 보고서", press: "보도자료", ministry: "업무보고", bangchim: "방침서",
+  gaejosik: "개조식 보고서", press: "보도자료", ministry: "업무보고", bangchim: "방침서", gwangjin: "광진구 보고서",
 };
 
 const n = (v: number) => String(Math.round(v * 10) / 10);

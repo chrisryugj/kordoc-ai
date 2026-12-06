@@ -19,7 +19,7 @@ export type BatchTaskId =
   | "tables" | "images" | "search" | "redact" | "mailmerge" | "watch" | "print" | "compare" | "stylecopy" | "shrink" | "join" | "split" | "receipt"
   | "imghwpx" | "imgshrink" | "imgresize";
 export type ThemePref = "light" | "dark" | "system";
-/** 화면 방식: 쉬운 화면(처음 쓰는 사람: 메뉴를 줄이고 세부 설정을 접음) · 전체 화면(모든 기능과 설정) */
+/** 화면 방식: 쉬운 화면(처음 쓰는 사람: 메뉴를 줄이고 세부 설정을 접음) · 모든 기능 화면(모든 기능과 설정) */
 export type UiMode = "easy" | "full";
 
 export interface OpenDoc {

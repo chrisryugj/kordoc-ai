@@ -297,6 +297,11 @@ pub fn cold_quick() -> bool {
     COLD_QUICK.load(Ordering::SeqCst)
 }
 
+/// 꺼진 앱이 문서 카드로 켜졌다 (본창을 띄우지 않는다)
+pub fn cold_card() -> bool {
+    CARD_COLD.load(Ordering::SeqCst)
+}
+
 /// 화면: 빠른 동작이 실패했거나 결과를 창으로 보여야 할 때
 #[tauri::command]
 pub fn shell_show(app: AppHandle) {
@@ -473,7 +478,7 @@ impl ShellCollector {
 
     /// 빠른 동작을 아직 묶는 중인가
     /** 묶는 중이거나 넘기지 않은 묶음이 있다 */
-    fn gathering(&self) -> bool {
+    pub fn gathering(&self) -> bool {
         self.timing.lock().unwrap_or_else(|e| e.into_inner()).is_some() || !self.queue.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
     }
 
@@ -1514,6 +1519,11 @@ mod tests {
         }
         // MSI 는 이 설치가 건 키(KorDocExe 표지가 이 설치의 exe_mark)와 표지 없는 옛 키만 지우고, kordoc:// 키도 지운다
         assert!(wxs.contains(r"'Software\Classes\kordoc'") && wxs.contains("-Name KorDocExe") && wxs.contains("'kordoc-ai.exe'"));
+        // 32비트 NSIS 가 64비트 PowerShell 을 띄운다 (SysWOW64 PowerShell 은 64비트 node.exe 의 Path 를 못 읽어 엔진을 하나도 못 껐다)
+        assert!(nsh.contains("${DisableX64FSRedirection}") && nsh.contains("${EnableX64FSRedirection}"));
+        // 메뉴 키는 제거가 실제로 끝난 뒤(NSIS POSTUNINSTALL, MSI 는 파일 사용 검사 뒤)에 지운다
+        assert!(nsh.find("NSIS_HOOK_POSTUNINSTALL").unwrap() < nsh.find(r#"DeleteRegKey HKCU "Software\Classes\Directory\shell\KorDoc""#).unwrap());
+        assert!(wxs.contains(r#"<Custom Action="KordocRemoveMenus" After="InstallValidate">"#));
         // 제거 때 다른 AI 프로그램의 MCP 등록을 지우는 엔진 호출 (NSIS·MSI 둘 다, 동봉 Node 와 번들 자리)
         assert!(nsh.contains(r#""$INSTDIR\node\node.exe" "$INSTDIR\node-sidecar\dist\bundle.mjs" --mcp-remove"#));
         // MSI 는 숨긴 창·20초 제한으로 띄우고, 번들은 제 폴더에서 상대 경로로 (설치 경로를 큰따옴표로 감싸지 않게)

@@ -82,7 +82,7 @@ export function ShrinkTool({ doc, info }: ToolProps) {
     <div className="flex flex-col gap-4">
       <div className="kd-adv flex flex-col gap-4"><ShrinkOptions value={picked} onChange={(v) => { setChoice(v); task.reset(); }} /></div>
       {task.busy ? <Working label="용량을 줄이는 중" progress={task.progress} onCancel={task.cancel} /> : (
-        <div><Button onClick={run} data-tip={`결재 첨부 한도에 맞춰 PDF 속 그림을 줄인 새 PDF를 만듭니다. 글자·표는 그대로라 복사·검색이 됩니다.${info.format !== "pdf" ? " 이 문서는 PDF로 바꾼 뒤 줄입니다." : ""}`}><FileDown size={14} /> 용량 줄이기</Button></div>
+        <div><Button variant="secondary" onClick={run} data-tip={`결재 첨부 한도에 맞춰 PDF 속 그림을 줄인 새 PDF를 만듭니다. 글자·표는 그대로라 복사·검색이 됩니다.${info.format !== "pdf" ? " 이 문서는 PDF로 바꾼 뒤 줄입니다." : ""}`}><FileDown size={14} /> 용량 줄이기</Button></div>
       )}
       <ErrorLine message={task.error} />
       {r && (r.output_path ? (

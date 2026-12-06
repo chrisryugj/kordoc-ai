@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { DocInfo } from "../../lib/contract";
 import { useApp, type AutoRunKind, type OpenDoc, type ToolId } from "../../state/app";
 import { isHangul } from "../../lib/format";
+import { Button } from "../ui/Button";
 import { InfoTool } from "./tools/InfoTool";
 import { ExportTool } from "./tools/ExportTool";
 import { PrintTool } from "./tools/PrintTool";
@@ -61,10 +62,30 @@ const GROUPS: Array<{ id: GroupId; label: string; sections: SectionDef[] }> = [
 
 const groupOf = (t: ToolId): GroupId => GROUPS.find((g) => g.sections.some((s) => s.id === t))!.id;
 /** 탭 안 차례. AI 가 켜져 있으면 읽기 탭은 요약이 맨 위 (탭마다 맨 위에 주 행동 하나) */
-const sectionsOf = (g: (typeof GROUPS)[number], aiOn: boolean, i: DocInfo) =>
-  g.id === "read" && aiOn && !i.encrypted ? [...g.sections.filter((s) => s.id === "ai"), ...g.sections.filter((s) => s.id !== "ai")] : g.sections;
-/** 탭 안 도구가 모두 꺼졌으면 탭도 끈다 (이유는 첫 도구의 것) */
-const groupOff = (g: (typeof GROUPS)[number], i: DocInfo) => (g.sections.every((s) => s.off?.(i)) ? g.sections[0].off!(i) : false);
+const sectionsOf = (g: (typeof GROUPS)[number], aiOn: boolean, i: DocInfo, tool?: ToolId) => {
+  const list = g.id === "read" && aiOn && !i.encrypted ? [...g.sections.filter((s) => s.id === "ai"), ...g.sections.filter((s) => s.id !== "ai")] : g.sections;
+  // 다른 화면에서 콕 집어 연 도구(홈의 개인정보 가리기 등)는 그 탭 맨 위에 (점검이 맨 위에 있고 가린 사본 저장이 화면 아래로 밀렸다)
+  const at = g.id === "read" || !tool ? -1 : list.findIndex((s) => s.id === tool);
+  return at > 0 ? [list[at], ...list.filter((_, k) => k !== at)] : list;
+};
+/** 탭 안 도구가 모두 꺼졌으면 탭도 끈다 (이유는 첫 도구의 것).
+ *  PDF 의 고치기 탭은 끄지 않고 고칠 길(한글로 바꾸기·쪽 정리)을 안내한다 (꺼진 탭은 말풍선뿐이라 무엇을 하면 되는지 몰랐다). 그 탭을 누르면 첫 도구(꺼져 있음)로 연다 */
+const groupOff = (g: (typeof GROUPS)[number], i: DocInfo) => (g.id === "fix" && i.format === "pdf" ? false : g.sections.every((s) => s.off?.(i)) ? g.sections[0].off!(i) : false);
+
+/** PDF 고치기: PDF 는 바로 고칠 수 없어 고칠 길 둘을 보인다 */
+function PdfFixHint({ path }: { path: string }) {
+  const { startCreate, startPdf } = useApp();
+  return (
+    <section className="kd-tool-sec" aria-label="PDF 고치기">
+      <h3 className="kd-tool-sec-h">PDF 고치기</h3>
+      <p className="kd-small text-pretty">PDF는 한글 문서로 바꾼 뒤 고칩니다. 쪽 순서·나누기·지우기는 PDF 그대로 할 수 있습니다.</p>
+      <div className="flex flex-wrap gap-2 mt-2">
+        <Button size="sm" onClick={() => startCreate({ route: "convert", references: [path] })}>한글로 바꿔 고치기</Button>
+        <Button size="sm" variant="secondary" onClick={() => startPdf({ paths: [path] })}>쪽 정리·나누기</Button>
+      </div>
+    </section>
+  );
+}
 
 export function ToolPanel({ doc, info, tool, onTool, autoRun, onGoPage }: ToolProps & {
   tool: ToolId; onTool: (t: ToolId) => void; autoRun: { kind: AutoRunKind; nonce: number } | null; onGoPage: (page: number) => void;
@@ -78,7 +99,7 @@ export function ToolPanel({ doc, info, tool, onTool, autoRun, onGoPage }: ToolPr
   const bodyRef = useRef<HTMLDivElement>(null);
 
   // 다른 화면에서 도구를 콕 집어 열면(예: 개인정보 가리기) 탭 안에서 그 도구 자리로
-  const topId = sectionsOf(GROUPS.find((g) => g.id === current)!, aiOn, info)[0].id;
+  const topId = sectionsOf(GROUPS.find((g) => g.id === current)!, aiOn, info, tool)[0].id;
   useEffect(() => {
     if (tool === topId) { bodyRef.current?.scrollTo({ top: 0 }); return; }
     const el = bodyRef.current?.querySelector<HTMLElement>(`[data-tool="${tool}"]`);
@@ -118,7 +139,7 @@ export function ToolPanel({ doc, info, tool, onTool, autoRun, onGoPage }: ToolPr
           return (
             // 못 쓰는 탭도 초점은 받아 까닭(말풍선·화면 읽기 설명)을 알 수 있게: disabled 대신 aria-disabled
             <button key={g.id} type="button" role="tab" className="kd-tab" aria-selected={current === g.id} aria-disabled={!!off || undefined} data-group={g.id}
-              data-tip={off || undefined} tabIndex={current === g.id ? 0 : -1} onClick={() => { if (!off) onTool(sectionsOf(g, aiOn, info).find((s) => !s.off?.(info))!.id as ToolId); }}>
+              data-tip={off || undefined} tabIndex={current === g.id ? 0 : -1} onClick={() => { if (!off) onTool((sectionsOf(g, aiOn, info).find((s) => !s.off?.(info)) ?? g.sections[0]).id as ToolId); }}>
               {g.label}
             </button>
           );
@@ -127,7 +148,7 @@ export function ToolPanel({ doc, info, tool, onTool, autoRun, onGoPage }: ToolPr
       <div className="kd-tool-body" role="tabpanel" ref={bodyRef}>
         {GROUPS.filter((g) => opened.includes(g.id) && !groupOff(g, info)).map((g) => (
           <div key={g.id} hidden={g.id !== current}>
-            {sectionsOf(g, aiOn, info).map((s) => {
+            {g.id === "fix" && info.format === "pdf" ? <PdfFixHint path={doc.path} /> : sectionsOf(g, aiOn, info, tool).map((s) => {
               const off = s.off?.(info);
               return (
                 <section key={s.id} className="kd-tool-sec" data-tool={s.id} aria-label={s.title}>

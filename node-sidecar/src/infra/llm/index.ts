@@ -2,7 +2,7 @@
 
 // 외부 AI 로 보내기 전 가림: kordoc 규칙 + kordoc 이 놓치는 도로명·동·호 주소까지 (문서 가리기와 같은 규칙)
 import { DEFAULT_REDACT_RULES } from 'kordoc';
-import { redactMarkdown } from '../../core/redact/rules.js';
+import { redactForCloud } from '../../core/redact/rules.js';
 
 /** 외부 AI 로 나가는 글: kordoc 기본 규칙(주민·전화·전자우편·카드·계좌·외국인·여권·운전면허)에 주소까지. 이름은 문서 뜻을 망가뜨려 두지 않는다 */
 const CLOUD_RULES = [...DEFAULT_REDACT_RULES, 'address' as const];
@@ -88,21 +88,39 @@ export async function contextCharBudget(opts: { reserveTokens?: number; signal?:
   return Math.max(1500, Math.floor((tokens - (opts.reserveTokens ?? 2048)) * CHARS_PER_TOKEN));
 }
 
+/** 글이 contextCharBudget 단위(한국어 글자)로 얼마인지 — 영문·숫자·기호는 토큰당 약 3자라 한국어 한 자의 0.4 로 센다.
+ *  도구 목록(JSON)이 절반 넘게 영문인 지시문을 글자 수 그대로 재면 8K 모델에도 안 들어간다고 보고 편집기 AI 를 거절했다 */
+export const budgetCost = (text: string): number => {
+  const hangul = text.match(/[ᄀ-ᇿ㄰-㆏가-힣]/g)?.length ?? 0;
+  return Math.ceil(hangul + (text.length - hangul) * 0.4);
+};
+
 /** 외부 AI 로 나가는 글과 같은 기준으로 가린 글 (MCP 도구 결과를 기관 정책대로 가릴 때) */
-export const maskForCloud = (text: string): string => redactMarkdown(text, { rules: CLOUD_RULES }).text;
+export const maskForCloud = (text: string): string => redactForCloud(text, { rules: CLOUD_RULES }).text;
 
 /** 가린 모양 → 원래 값 대응표 — 외부 AI 로 보낼 때 가린 값("02-●●●-7114")이 답에 그대로 실려 오면 원래 값으로 되돌리는 데 쓴다.
  *  source 는 보낸 글(가리기 전). 고쳐 쓴 글·칸 값은 문서에 그대로 들어가므로, 되돌리지 않으면 전화·전자우편·주소가 ● 로 바뀐 문서가 만들어진다.
  *  같은 가림 모양이 서로 다른 값에서 나왔거나(끝자리가 같은 전화 둘) literal 에 그 모양이 글자 그대로 있었으면(사용자가 이미 가려 둔 자리)
  *  어느 값인지 알 수 없어 뺀다. 긴 모양부터 (짧은 모양이 긴 모양 안을 먼저 바꾸지 않게) */
-export function maskTable(source: string, literal = source): Array<[string, string]> {
-  const r = redactMarkdown(source, { rules: CLOUD_RULES });
+/** 가린 모양마다 원래 값들 — 보낸 글과 같은 가리기로 (칸에 나눠 적은 번호·끊긴 번호까지), 자리는 끊긴 곳을 붙인 글(r.source) 기준 */
+function masksOf(source: string): Map<string, Set<string>> {
+  const r = redactForCloud(source, { rules: CLOUD_RULES });
   const byMask = new Map<string, Set<string>>();
   for (const h of r.hits) {
     if (!h.masked.includes('●')) continue;
     if (!byMask.has(h.masked)) byMask.set(h.masked, new Set());
-    byMask.get(h.masked)!.add(source.slice(h.index, h.index + h.length));
+    byMask.get(h.masked)!.add(r.source.slice(h.index, h.index + h.length));
   }
+  return byMask;
+}
+
+/** 서로 다른 값이 같은 모양으로 가려져 되돌릴 수 없는 가림 모양 (같은 구·같은 길이 주소 둘, 끝 4자리가 같은 전화 둘) */
+export function ambiguousMasks(source: string, literal = source): string[] {
+  return [...masksOf(source)].filter(([masked, originals]) => originals.size > 1 && !literal.includes(masked)).map(([m]) => m);
+}
+
+export function maskTable(source: string, literal = source): Array<[string, string]> {
+  const byMask = masksOf(source);
   return [...byMask]
     .filter(([masked, originals]) => originals.size === 1 && !literal.includes(masked))
     .map(([masked, originals]): [string, string] => [masked, [...originals][0]])
@@ -138,7 +156,7 @@ export interface AskOptions {
 /** 공급자 호출 — 클라우드면 설정에 따라 개인정보를 가린 뒤 보낸다.
  *  system 은 가리지 않으니 고정 지시문만 넣고, 문서·기관 정보 같은 내용은 messages 로 보낼 것.
  *  구독 프로그램(Claude Code·Codex)은 system 도 대화와 같은 글로 넘어가므로 system 까지 가린다. */
-export async function ask(opts: AskOptions): Promise<{ text: string; redacted: number; truncated?: boolean; restore: (answer: string) => string }> {
+export async function ask(opts: AskOptions): Promise<{ text: string; redacted: number; truncated?: boolean; restore: (answer: string) => string; unresolved: (restored: string) => boolean }> {
   await primeHost();
   const p = getProvider();
   const { ai } = getSettings();
@@ -147,12 +165,12 @@ export async function ask(opts: AskOptions): Promise<{ text: string; redacted: n
   let system = opts.system;
   if (p.isCloud && ai.redact_before_cloud) {
     messages = messages.map((m) => {
-      const r = redactMarkdown(m.content, { rules: CLOUD_RULES });
+      const r = redactForCloud(m.content, { rules: CLOUD_RULES });
       redacted += r.hits.length;
       return { ...m, content: r.text };
     });
     if (system && (p.id === 'claude-code' || p.id === 'codex' || p.id === 'gemini-cli')) {
-      const r = redactMarkdown(system, { rules: CLOUD_RULES });
+      const r = redactForCloud(system, { rules: CLOUD_RULES });
       redacted += r.hits.length;
       system = r.text;
     }
@@ -194,8 +212,11 @@ export async function ask(opts: AskOptions): Promise<{ text: string; redacted: n
   // 대응표는 한 번만 만든다(도구 인자마다 대화 전체를 다시 가리면 30만 자 기록에서 50번에 5초, 그동안 엔진이 멈췄다)
   const literal = [opts.system ?? '', ...opts.messages.filter((m) => m.role !== 'assistant').map((m) => m.content)].join('\n');
   let table: Array<[string, string]> | undefined;
+  let unsure: string[] | undefined;
   const restore = (answer: string) => (redacted && answer.includes('●') ? restoreWith((table ??= maskTable(source, literal)), answer) : answer);
-  return { text, redacted, restore, ...(truncated ? { truncated: true } : {}) };
+  /** 되돌린 글에 어느 값인지 알 수 없는 가림 모양이 남았다 — 그 글을 문서에 쓰면 개인정보 자리가 ● 로 바뀐다(부르는 쪽이 거절·알림) */
+  const unresolved = (restored: string) => redacted > 0 && restored.includes('●') && (unsure ??= ambiguousMasks(source, literal)).some((m) => restored.includes(m));
+  return { text, redacted, restore, unresolved, ...(truncated ? { truncated: true } : {}) };
 }
 
 export const ANSWER_TOO_LONG = 'AI 답이 끝없이 길어져 멈췄습니다. 같은 말을 되풀이했을 수 있습니다. 다시 시도하거나 다른 모델로 바꿔 보세요.';

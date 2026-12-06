@@ -203,7 +203,8 @@ export function AiSection() {
           locked={offline ? "인터넷이 막힌 PC로 정해 두어 쓸 수 없습니다" : groupLock("ext")} />
       </div>
       <div className="mt-2 flex items-center gap-2">
-        {!pinned && <button type="button" className="kd-link kd-small" aria-pressed={route === "none"} onClick={() => setRoute("none")}>AI 쓰지 않기</button>}
+        {/* 골라진 상태가 보이게 (작은 글 링크라 지금 AI 를 안 쓰는지 알 수 없었다) */}
+        {!pinned && <Button size="sm" variant={route === "none" ? "primary" : "secondary"} aria-pressed={route === "none"} onClick={() => setRoute("none")}>AI 쓰지 않기</Button>}
         {route === "none" && <span className="kd-small kd-muted">문서 읽기·바꾸기·검사는 AI 없이도 됩니다.</span>}
       </div>
 
@@ -301,10 +302,11 @@ export function AiSection() {
               checked={draft.redact_before_cloud} onChange={(v) => setDraft((d) => ({ ...d, redact_before_cloud: v }))} />
           </>
         )}
-        {route === "none" && <p className="kd-text">AI 기능(요약·초안·다듬기·K팀장 검토)을 끕니다. 나머지 기능은 그대로 씁니다.</p>}
+        {route === "none" && <p className="kd-text">AI 기능(요약·초안·다듬기·AI 검토)을 끕니다. 나머지 기능은 그대로 씁니다.</p>}
 
         <div className="flex flex-wrap items-center gap-2 border-t pt-4" style={{ borderColor: "var(--color-border-subtle)" }}>
-          <Button onClick={() => void save()} disabled={saving}><Save size={14} /> {saving ? "저장하는 중" : "저장"}</Button>
+          {/* 내 기관 정보처럼 고친 것이 없으면 저장 단추를 끈다 */}
+          <Button onClick={() => void save()} disabled={saving || !dirty} data-tip={!dirty ? "바꾼 것이 없습니다" : undefined}><Save size={14} /> {saving ? "저장하는 중" : "저장"}</Button>
           {route !== "none" && (test.busy ? <Working label="연결을 시험하는 중" /> : <Button variant="secondary" onClick={runTest} data-tip="저장한 뒤 AI에 짧은 질문을 보내 답이 오는지 봅니다"><PlugZap size={14} /> 저장하고 연결 시험</Button>)}
           <span className="kd-small kd-muted ml-auto">지금: {ai?.configured ? `${PROVIDER_LABEL[ai.provider]}${ai.model ? ` · ${ai.model}` : ""}` : "연결 안 됨"}</span>
         </div>

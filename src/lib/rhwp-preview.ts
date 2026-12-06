@@ -1,5 +1,6 @@
 /**
- * rhwp 쪽 미리보기 — 편집기·PDF 와 같은 조판(rhwp)으로 HWP·HWPX 쪽을 그린다. 일꾼(rhwp-worker) 하나를 부리는 얇은 손잡이.
+ * rhwp 쪽 미리보기 — 편집기와 같은 조판(rhwp)으로 HWP·HWPX 쪽을 그린다. 일꾼(rhwp-worker) 하나를 부리는 얇은 손잡이.
+ * 미리보기는 kordoc 조판(kordoc-preview.ts)이 먼저고, 이것은 kordoc 이 못 그린 문서에만 쓴다.
  *
  * - 여는 데 RHWP_OPEN_TIMEOUT_MS 를 넘기면 일꾼을 끝내고(그래야 CPU 를 놓는다) 실패로 돌려준다 → 호출부는 엔진 렌더(render_pages, PNG)로.
  * - 쪽이 아주 많은 문서는 처음부터 엔진 렌더로: rhwp 는 쪽 수에 따라 여는 시간이 가파르게 는다
@@ -10,6 +11,7 @@
 import type { DocFormat, PagePreview } from "./contract";
 import { rpc } from "./rpc";
 import { b64ToBytes, bytesToB64 } from "./rhwp";
+import { KordocPreview, type PageEngine, type PreviewSource } from "./kordoc-preview";
 
 export const RHWP_OPEN_TIMEOUT_MS = 8000;
 export const RHWP_MAX_PAGES = 1000;
@@ -27,7 +29,7 @@ export interface RhwpMeta {
 
 type Wait = { resolve: (v: unknown) => void; reject: (e: Error) => void };
 
-export class RhwpPreview {
+export class RhwpPreview implements PageEngine {
   private worker: Worker | null = null;
   private seq = 0;
   private waits = new Map<number, Wait>();
@@ -52,8 +54,9 @@ export class RhwpPreview {
     });
   }
 
-  /** 문서 열기 (앞에 연 문서는 닫힌다). bytes 는 일꾼으로 넘겨 이쪽에선 못 쓴다 */
-  async open(bytes: Uint8Array, opts: { password?: string; timeoutMs?: number } = {}): Promise<RhwpMeta> {
+  /** 문서 열기 (앞에 연 문서는 닫힌다). bytes 는 일꾼으로 넘겨 이쪽에선 못 쓴다. 경로면 미리보기 사본 바이트를 읽는다 */
+  async open(src: PreviewSource, opts: { password?: string; timeoutMs?: number } = {}): Promise<RhwpMeta> {
+    const bytes = src instanceof Uint8Array ? src : await readBytes(src.path);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => { this.dispose(); reject(new Error("제때 문서를 열지 못했습니다")); }, opts.timeoutMs ?? RHWP_OPEN_TIMEOUT_MS);
@@ -92,12 +95,12 @@ export async function previewOf(bytes: Uint8Array): Promise<Uint8Array> {
   return b64ToBytes((await rpc("preview_bytes", { data_b64: bytesToB64(bytes) })).data_b64);
 }
 
-/** 첫 쪽 그림 — 한글 문서는 rhwp(Blob 주소, 다 쓰면 URL.revokeObjectURL), 안 되면 엔진 렌더(PNG) */
+/** 첫 쪽 그림 — 한글 문서는 kordoc 조판(Blob 주소, 다 쓰면 URL.revokeObjectURL), 안 되면 엔진 렌더(PNG) */
 export async function firstPage(path: string, format: DocFormat): Promise<PagePreview | null> {
-  if (rhwpWorth(format)) {
-    const p = new RhwpPreview();
+  if (format === "hwp" || format === "hwpx") {
+    const p = new KordocPreview();
     try {
-      const meta = await p.open(await readBytes(path));
+      const meta = await p.open({ path });
       const blob = await p.render(0);
       return { page: 1, width: meta.sizes[0], height: meta.sizes[1], data_url: URL.createObjectURL(blob) };
     } catch {

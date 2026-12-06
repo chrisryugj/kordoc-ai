@@ -144,6 +144,8 @@ async function* pagesHere(bytes: Uint8Array, password?: string): AsyncGenerator<
   const doc = await openRhwp(bytes, password);
   try {
     for (let i = 0; i < doc.pageCount(); i++) {
+      // 쪽 사이에 숨을 돌린다 (yield 만으로는 마이크로태스크라 그동안 ping·멈춤 요청을 못 읽었다: 1.1MB 763쪽 HWP 가 39초 멈춤)
+      if (i % 8 === 7) await new Promise((r) => setImmediate(r));
       const info = JSON.parse(doc.getPageInfo(i)) as { width: number; height: number };
       yield { svg: doc.renderPageSvg(i), width: info.width, height: info.height };
     }

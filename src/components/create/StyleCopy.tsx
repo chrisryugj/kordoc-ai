@@ -16,7 +16,7 @@ import { Note, StatusLine, Working } from "../common/Status";
 import { FormatBadge } from "../common/FormatBadge";
 import { FileDrop } from "../common/FileDrop";
 import { PageStack } from "../common/PageStack";
-import { useRhwpPages } from "../common/useRhwpPages";
+import { usePagePreview } from "../common/usePagePreview";
 import { ActionBar } from "./ActionBar";
 import { FormatFacts, SavedStyleList, StyleResults, useSavedStyles } from "./StyleCopyParts";
 
@@ -33,7 +33,7 @@ export function StyleCopy({ active }: { active: boolean }) {
   const extract = useTask<void>();
   const save = useTask<void>();
   const apply = useTask<void>();
-  const rh = useRhwpPages();
+  const rh = usePagePreview();
   const [preview, setPreview] = useState<"idle" | "busy" | "ready" | "error">("idle");
 
   const savedEntry = chosen?.kind === "saved" ? saved.styles?.find((s) => s.id === chosen.id) : undefined;
@@ -44,7 +44,7 @@ export function StyleCopy({ active }: { active: boolean }) {
     if (!chosen && saved.styles?.length) setChosen({ kind: "saved", id: saved.styles[0].id });
   }, [saved.styles, chosen]);
 
-  // 고른 서식으로 가상의 짧은 글을 만들어 rhwp 로 그린다
+  // 고른 서식으로 가상의 짧은 글을 만들어 쪽 미리보기(kordoc 조판)로 그린다
   useEffect(() => {
     if (!format) return;
     const ac = new AbortController();

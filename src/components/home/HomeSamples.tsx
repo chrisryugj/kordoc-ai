@@ -12,21 +12,26 @@ type Samples = RpcResult<"samples_list">;
 type Scenario = Samples["scenarios"][number];
 
 const MARK: Record<Scenario["id"], string> = { reply: "①", collect: "②", redact: "③", summary: "④", versions: "⑤" };
+/** AI 가 있어야 하는 예제 (꺼져 있으면 "AI 필요" 표시, AI 없이 되는 예제를 위로) */
+const NEEDS_AI = new Set<Scenario["id"]>(["reply", "summary"]);
 
 /** 예제 시나리오 하나 시작 — 홈 예제 목록과 첫 실행 "예제로 연습"이 같이 쓴다 */
 export function useStartSample() {
-  const { startCreate, startBatch, openDocs, toast } = useApp();
+  const { ai, startCreate, startBatch, openDocs, toast } = useApp();
   return (s: Scenario) => {
     if (!s.files.length) { toast("예제 파일을 찾지 못했습니다. 앱을 다시 설치해 보세요.", "error"); return; }
-    if (s.id === "reply") startCreate({ route: "ai", kind: "reply", references: [s.files[0]] });
+    // AI 가 꺼져 있으면 회신은 서식함 기안문으로 (막다른 "AI가 연결되지 않았습니다" 화면 대신)
+    if (s.id === "reply" && !ai?.configured) { toast("AI가 꺼져 있어 서식함의 기안문으로 회신을 씁니다. AI를 켜면 초안까지 씁니다.", "info"); startCreate({ route: "library" }); }
+    else if (s.id === "reply") startCreate({ route: "ai", kind: "reply", references: [s.files[0]] });
     else if (s.id === "collect") startBatch({ paths: s.files, task: "collect" });
     else if (s.id === "redact") openDocs([s.files[0]], { tool: "redact", run: "redact" });
     else openDocs([s.files[0]], { tool: "ai", run: "summarize" });
   };
 }
 
-export function HomeSamples() {
-  const { ready } = useApp();
+export function HomeSamples({ collapsed = false }: { collapsed?: boolean }) {
+  const { ready, ai } = useApp();
+  const aiOff = !ai?.configured;
   const [samples, setSamples] = useState<Samples | null>(null);
   const start = useStartSample();
   // 최종본 찾기는 AI 없이 창에서 (판 계보·앞 판과 비교)
@@ -37,21 +42,20 @@ export function HomeSamples() {
     rpc("samples_list", {}).then(setSamples).catch(() => setSamples(null));
   }, [ready]);
 
-  return (
-    <section className="kd-home-block" aria-labelledby="samples-t">
-      <div className="kd-block-head">
-        <h2 id="samples-t" className="kd-h2 flex items-center gap-2"><FlaskConical size={16} className="kd-muted" /> 예제로 해 보기</h2>
-      </div>
+  // AI 가 꺼져 있으면 AI 없이 되는 예제를 위로
+  const scenarios = samples ? (aiOff ? [...samples.scenarios].sort((a, b) => Number(NEEDS_AI.has(a.id)) - Number(NEEDS_AI.has(b.id))) : samples.scenarios) : [];
+  const body = (
+    <>
       {!samples ? (
         <p className="kd-text kd-muted py-3">{ready ? "예제 문서 묶음을 찾지 못했습니다." : "문서 엔진을 켜는 중입니다."}</p>
       ) : (
         <>
           <div className="kd-rows">
-            {samples.scenarios.map((s) => (
+            {scenarios.map((s) => (
               <div key={s.id} className="kd-row">
                 <span className="kd-sample-n" aria-hidden="true">{MARK[s.id]}</span>
                 <span className="kd-row-main">
-                  <span className="kd-row-title block">{s.title}</span>
+                  <span className="kd-row-title block">{s.title}{NEEDS_AI.has(s.id) && aiOff && <span className="kd-badge ml-1.5" data-tone="warn">AI 필요</span>}</span>
                   <span className="kd-row-desc block">{s.description}</span>
                 </span>
                 <span className="kd-row-aside">
@@ -64,6 +68,23 @@ export function HomeSamples() {
           <VersionsDialog path={ver} onClose={() => setVer(null)} />
         </>
       )}
+    </>
+  );
+  // 문서를 한 번 연 뒤에도 예제는 접어서 남긴다 (AI 가 필요한 예제를 먼저 눌러 본 사람이 AI 없이 되는 예제로 돌아갈 길이 사라졌다)
+  if (collapsed) {
+    return (
+      <details className="kd-home-block kd-adv">
+        <summary className="kd-h2 flex items-center gap-2"><FlaskConical size={16} className="kd-muted" /> 예제로 해 보기{samples ? ` (${samples.scenarios.length})` : ""}</summary>
+        {body}
+      </details>
+    );
+  }
+  return (
+    <section className="kd-home-block" aria-labelledby="samples-t">
+      <div className="kd-block-head">
+        <h2 id="samples-t" className="kd-h2 flex items-center gap-2"><FlaskConical size={16} className="kd-muted" /> 예제로 해 보기</h2>
+      </div>
+      {body}
     </section>
   );
 }

@@ -94,7 +94,7 @@ const USAGE = [
   { key: "gongmun", label: "공문서 만들기", unit: "건", count: 18, baseline_min: 40 },
   { key: "collect", label: "취합해서 엑셀로", unit: "문서", count: 45, baseline_min: 5 },
   { key: "redact", label: "개인정보 가리기", unit: "건", count: 23, baseline_min: 15 },
-  { key: "review", label: "표기법·K팀장 검토", unit: "건", count: 31, baseline_min: 10 },
+  { key: "review", label: "표기법·AI 검토", unit: "건", count: 31, baseline_min: 10 },
   { key: "compare", label: "신구대조표", unit: "건", count: 4, baseline_min: 60 },
 ];
 
@@ -145,6 +145,10 @@ function parseRange(spec: string | undefined, max: number): number[] {
   }
   return out;
 }
+
+/** 열어 둔 가짜 쪽 미리보기: id → 경로 */
+const previewDocs = new Map<string, string>();
+let previewSeq = 0;
 
 function previews(bodies: string[][], nums: number[]): PagePreview[] {
   return nums.map((n) => ({ page: n, width: 595, height: 842, data_url: pageDataUrl(bodies[n - 1] ?? [], n, bodies.length) }));
@@ -285,6 +289,25 @@ const handlers: Handlers = {
     const bodies = pagesOf(p.path);
     return { page_count: bodies.length, pages: previews(bodies, parseRange(p.pages, bodies.length)) };
   },
+  // 한글 문서 쪽 미리보기 (엔진은 kordoc 조판, 가짜는 render_pages 와 같은 쪽 그림을 SVG 로 감싼다)
+  preview_open: async (p) => {
+    const path = p.path ?? "생성 미리보기.hwpx";
+    if (!["hwp", "hwpx"].includes(formatOf(path))) throw new Error("NO_LAYOUT: 한글 문서(HWP·HWPX)만 이 방식으로 미리 봅니다.");
+    await wait(160);
+    const bodies = pagesOf(path);
+    const id = `mock-${++previewSeq}`;
+    previewDocs.set(id, path);
+    return { id, page_count: bodies.length, sizes: bodies.flatMap(() => [595, 842]) };
+  },
+  preview_pages: async (p) => {
+    const path = previewDocs.get(p.id);
+    // 설치본처럼 앞머리를 붙여 던진다 (화면이 앞머리를 떼고 보는지 E2E 에서도 확인되게)
+    if (!path) throw new Error("JSON-RPC error: PREVIEW_GONE: 미리보기를 닫았습니다. 문서를 다시 열어 보세요.");
+    await wait(60);
+    const bodies = pagesOf(path);
+    return { pages: previews(bodies, p.pages.filter((n) => n >= 1 && n <= bodies.length)).map((x) => ({ page: x.page, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 595 842" width="595pt" height="842pt"><image href="${x.data_url}" width="595" height="842"/></svg>` })) };
+  },
+  preview_close: async () => ({ ok: true as const }),
   export_pdf: async (p) => { await wait(500); return { output_path: p.output_path ?? out(p.path, "pdf") }; },
   ocr: async (p) => { await wait(700); return { success: true, output_path: out(p.input_path, "md"), markdown: sampleMarkdown(stem(p.input_path)), page_count: 1, engine: "local" }; },
   compare: async (p) => {

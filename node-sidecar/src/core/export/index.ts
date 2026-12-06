@@ -1,6 +1,6 @@
 /** PDF 만들기 — export_pdf(한 문서) · bundle_pdf(본문+붙임 합본) · pdf_stamp(워터마크·쪽번호)
  *
- * 문서 → PDF: HWP·HWPX 는 rhwp 쪽 SVG 를 Chromium 으로 인쇄(실패하면 kordoc 렌더), PDF 는 그대로, 이미지는 A4 쪽으로,
+ * 문서 → PDF: HWP·HWPX 는 kordoc 쪽 SVG(미리보기·쪽 다듬기와 같은 조판)를 Chromium 으로 인쇄(실패하면 rhwp 쪽 SVG), PDF 는 그대로, 이미지는 A4 쪽으로,
  * 그 밖(워드·엑셀·파워포인트·md 등)은 글 변환 후 인쇄용 PDF(Chromium). Chromium 은 Edge·Chrome 을 찾아 쓴다.
  * 보안(암호) 설정 때문에 pdf-lib 이 못 여는 PDF 는 PDFium 으로 쪽을 그림으로 바꿔 합친다.
  */
@@ -8,7 +8,7 @@
 import { readFile } from 'node:fs/promises';
 import { atomicWriteFile } from '../files/io.js';
 import { basename } from 'node:path';
-import { blocksToMarkdown, extractClickHereFields, fillHwpx, renderDocument, renderHtml } from 'kordoc';
+import { blocksToMarkdown, extractClickHereFields, fillHwpx, renderHtml } from 'kordoc';
 import { PDFDocument } from 'pdf-lib';
 import type { BatchItemResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
@@ -19,7 +19,8 @@ import { formatOf, TEXT_FORMATS, tiffPages } from '../files/format.js';
 import { outputFile, sameFile, stemOf } from '../output/index.js';
 import { openPdf, rasterPdfPage } from '../render/pdfium.js';
 import { rhwpPages, tooBigForRhwp } from '../render/rhwp.js';
-import { htmlToPdf, NO_BROWSER, pagesToPdf, preferredBrowser } from './chromium.js';
+import { kordocPages } from '../render/kordoc-preview.js';
+import { htmlToPdf, NO_BROWSER, pagesToPdf } from './chromium.js';
 import { stampPdf } from './stamp.js';
 
 const A4: [number, number] = [595.28, 841.89];
@@ -99,24 +100,22 @@ export async function docToPdf(path: string, signal?: AbortSignal, note?: (warni
   if (fmt === 'pdf') return new Uint8Array(await readFile(path));
   if (fmt === 'hwp' || fmt === 'hwpx') {
     const raw = new Uint8Array(await readFile(path));
+    // 쪽마다 취소를 본다: 안 보면 수백 쪽 문서는 취소한 뒤에도 끝까지 만들어 파일까지 쓴다
+    const onPage = (n: number) => { signal?.throwIfAborted(); if (n % 20 === 0) sendProgress({ current: n, total: 0, message: `PDF 만드는 중 (${n}쪽)` }); };
+    // kordoc 쪽 SVG → Chromium 인쇄, 쪽 묶음마다 찍어 잇는다. kordoc 은 빈 누름틀 안내 글자를 그리지 않는다(한/글 인쇄와 같다)
+    try {
+      return await pagesToPdf(kordocPages(raw, undefined, signal), onPage, signal);
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.message === NO_BROWSER)) throw err;
+      logger.warn(`[pdf] kordoc 조판 실패 → rhwp: ${err instanceof Error ? err.message : err}`);
+    }
+    signal?.throwIfAborted();
+    // rhwp 는 빈 누름틀 안내 글자를 찍는다 → 공백으로 채운 사본으로
     const bytes = fmt === 'hwpx' ? await blankGuides(raw) : raw;
     const big = await tooBigForRhwp(bytes);
     if (big) throw new Error(`문서가 너무 커서(약 ${big.toLocaleString('ko-KR')}쪽) PDF로 한 번에 만들 수 없습니다. 한글에서 쪽을 나눠 저장한 뒤 다시 시도하세요.`);
-    // rhwp 쪽 SVG → Chromium 인쇄, 쪽 묶음마다 찍어 잇는다 (kordoc 렌더는 칸 안 줄바꿈을 아직 무시). rhwp 가 못 읽으면 kordoc 렌더로
-    try {
-      // 쪽마다 취소를 본다: 안 보면 수백 쪽 문서는 취소한 뒤에도 끝까지 만들어 파일까지 쓴다
-      return await pagesToPdf(rhwpPages(bytes, undefined, signal), (n) => { signal?.throwIfAborted(); if (n % 20 === 0) sendProgress({ current: n, total: 0, message: `PDF 만드는 중 (${n}쪽)` }); }, signal);
-    } catch (err) {
-      if (signal?.aborted || (err instanceof Error && err.message === NO_BROWSER)) throw err;
-      logger.warn(`[pdf] rhwp 경로 실패 → kordoc 렌더: ${err instanceof Error ? err.message : err}`);
-    }
-    // 대체 렌더는 취소를 받지 못한다: 들어가기 전에 본다
-    signal?.throwIfAborted();
     note?.(FALLBACK_NOTE);
-    const r = await renderDocument(Buffer.from(bytes), { format: 'pdf', title: stemOf(path), browserExecutablePath: preferredBrowser() });
-    const pdf = r.assets.find((a) => a.format === 'pdf');
-    if (!pdf || typeof pdf.data === 'string') throw new Error('PDF를 만들지 못했습니다.');
-    return new Uint8Array(pdf.data);
+    return await pagesToPdf(rhwpPages(bytes, undefined, signal), onPage, signal);
   }
   if (fmt === 'image') return imageToPdf(path);
   if (!TEXT_FORMATS.has(fmt)) note?.(OFFICE_NOTE);
@@ -201,8 +200,11 @@ export async function bundlePdf(
   signal.throwIfAborted();
   // overwrite: 화면이 덮어쓰기를 확인한 경로. 합칠 원본 자리면 덮어쓰지 않는다
   const overwrite = !!p.overwrite && !!p.output_path && !p.paths.some((x) => sameFile(x, p.output_path!));
+  // 저장(save)은 쉬어 가며 돌아 그사이 멈춤이 올 수 있다 → 바이트를 다 만든 뒤 한 번 더 보고 쓴다 (멈췄는데 파일을 쓰고 성공으로 끝났다)
+  const bytes = await merged.save();
+  signal.throwIfAborted();
   const outPath = outputFile({ output_path: p.output_path, source: p.paths[0], name: `${stemOf(p.paths[0])}${p.paths.length > 1 ? `_외${p.paths.length - 1}건` : ''}_합본.pdf`, overwrite });
-  await atomicWriteFile(outPath, await merged.save());
+  await atomicWriteFile(outPath, bytes);
   if (secured.length) warnings.push(securedNote(secured));
   return { output_path: outPath, page_count: merged.getPageCount(), failed, ...(warnings.length ? { warnings } : {}) };
 }
@@ -213,7 +215,9 @@ export async function pdfStamp(p: { path: string; watermark?: string; page_numbe
   const doc = await loadPdf(await docToPdf(p.path, signal, (w) => warnings.push(w)), { signal, onSecured: () => warnings.push(securedNote([basename(p.path)])) });
   await stampPdf(doc, p);
   signal?.throwIfAborted();
+  const bytes = await doc.save();
+  signal?.throwIfAborted();
   const outPath = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_${p.watermark?.trim() ? '워터마크' : '쪽번호'}.pdf` });
-  await atomicWriteFile(outPath, await doc.save());
+  await atomicWriteFile(outPath, bytes);
   return { output_path: outPath, ...(warnings.length ? { warnings } : {}) };
 }

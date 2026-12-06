@@ -356,7 +356,9 @@ export async function redact(p: RedactParams, signal?: AbortSignal): Promise<Red
     await writeFile(outPath, text, 'utf-8');
   }
   // 사본 이름의 사람 이름도 가린다 (한글·PDF 와 같게)
-  return maskOutputNames(p, { ...(outPath ? { output_path: outPath } : {}), hits: summarize(hits), total: hits.length, residual: residual.length, preserved: false, unchecked_rules: unchecked(rules) }, rules, maskChar, signal);
+  // 남길 것으로 뺀 수도 알린다 (한글 문서처럼: 안 알리면 남긴 곳을 놓친 것으로 보였다)
+  const kept = masked.hits.length - hits.length;
+  return maskOutputNames(p, { ...(outPath ? { output_path: outPath } : {}), hits: summarize(hits), total: hits.length, residual: residual.length, preserved: false, unchecked_rules: unchecked(rules), ...(kept ? { kept } : {}) }, rules, maskChar, signal);
 }
 
 /** 가린 사본 이름에 남은, 문서에서 가린 글(이름 등)을 가린다. 파일 이름만으로는 이름 규칙이 못 잡는다("홍길동_민원처리" 는 앞에

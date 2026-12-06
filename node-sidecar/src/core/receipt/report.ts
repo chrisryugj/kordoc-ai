@@ -15,6 +15,7 @@ import { outputFile, safeFileName, stemOf } from '../output/index.js';
 import { formatOf } from '../files/format.js';
 import { sampleBytes } from '../style/extract.js';
 import { fillTemplate, formColumns, headerKey, receiptTableLabels, templateTotalAt } from './template.js';
+import { dateIn } from './parse.js';
 
 const DEFAULT_COLUMNS: Array<{ header: string; field: string }> = [
   { header: '연번', field: 'seq' }, { header: '지출일자', field: 'date' }, { header: '거래처', field: 'vendor' }, { header: '사업자등록번호', field: 'brn' },
@@ -135,7 +136,7 @@ async function loadForm(path: string, signal: AbortSignal): Promise<Form> {
   // HWP 는 서식 그대로 HWPX 로 (원본은 건드리지 않는다)
   const bytes = await sampleBytes(path, signal);
   const columns = await formColumns(bytes);
-  const totalAt = columns ? await templateTotalAt(bytes).catch(() => 'top' as const) : 'none';
+  const totalAt = columns ? await templateTotalAt(bytes, true).catch(() => 'top' as const) : 'none';
   formCache = { key, name: basename(path), bytes, columns, totalAt };
   return formCache;
 }
@@ -145,7 +146,8 @@ async function loadForm(path: string, signal: AbortSignal): Promise<Form> {
 function outsideValues(rows: ReceiptRow[], heads: string[], noTable: boolean): Record<string, string> {
   const { org } = getSettings();
   const total = comma(rows.reduce((sum, r) => sum + toNumber(r.amount), 0));
-  const dates = rows.map((r) => r.date.trim()).filter(Boolean).sort();
+  // 날짜는 화면에서 사람이 고쳐 꼴이 섞일 수 있다(2026-11-4) → YYYY-MM-DD 로 맞춰 차례를 정한다 (글자 차례면 11-10 이 11-4 보다 앞이었다)
+  const dates = rows.map((r) => r.date.trim()).filter(Boolean).map((d) => ({ d, key: dateIn(d) ?? d })).sort((a, b) => a.key.localeCompare(b.key)).map((x) => x.key);
   const first = dates[0];
   const last = dates[dates.length - 1];
   const period = !first ? '' : first === last ? dateText(first) : `${dateText(first)} ~ ${dateText(last)}`;
@@ -236,7 +238,7 @@ async function formReport(p: Parameters<typeof receiptReport>[0], form: Form, wa
   if (columns.length) {
     const values = p.rows.map((r, i) => Object.fromEntries(columns.map((c) => [c.field, cellOf(r, c.field, i)])));
     const totals = Object.fromEntries(table.fields.map((f, k) => [f, table.total[k]]).filter(([f]) => MONEY_FIELDS.has(f)));
-    const r = await fillTemplate(form.bytes, form.columns!, values, totals);
+    const r = await fillTemplate(form.bytes, form.columns!, values, totals, true);
     bytes = r.bytes;
     warnings.push(...r.warnings);
   } else if (!form.columns && p.rows.length > 1) {

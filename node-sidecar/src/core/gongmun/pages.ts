@@ -1,12 +1,17 @@
 /** 글 → 쪽 찾기 (find_pages·결재 전 점검) — 화면 미리보기와 같은 조판으로 쪽마다 글을 뽑아 둔다
  *
- * HWP·HWPX: rhwp 쪽 SVG 의 글(작업대 미리보기가 rhwp 로 그린다), PDF: PDFium 쪽 글. 그 밖 형식은 쪽이 없다.
+ * HWP·HWPX: kordoc 쪽 SVG 의 글(작업대 미리보기·PDF 만들기와 같은 조판), PDF: PDFium 쪽 글. 그 밖 형식은 쪽이 없다.
  * 띄어쓰기·줄바꿈은 조판마다 달라 빼고 비교한다. (경로·수정 시각·크기) 로 캐시.
  */
 
 import { readFile, stat } from 'node:fs/promises';
 import { formatOf } from '../files/format.js';
-import { RHWP_MAX_PAGES, rhwpPages, tooBigForRhwp } from '../render/rhwp.js';
+import { kordocPages } from '../render/kordoc-preview.js';
+import { tooBigForRhwp } from '../render/rhwp.js';
+import { showFieldGuides } from '../render/guides.js';
+
+/** 쪽 글을 모으는 쪽 수 상한 (글자 찾기용이라 이보다 뒤 쪽은 쪽 번호 없이) */
+const MAX_PAGES = 3000;
 import { closePdfPage, openPdf } from '../render/pdfium.js';
 
 const squash = (s: string) => s.replace(/\\([\\`*_{}[\]()#+\-.!~$>|])/g, '$1').replace(/\*\*/g, '').replace(/[\s 　]+/g, '');
@@ -18,11 +23,15 @@ async function load(path: string, signal?: AbortSignal): Promise<string[] | null
   const fmt = formatOf(path);
   const bytes = new Uint8Array(await readFile(path));
   if (fmt === 'hwp' || fmt === 'hwpx') {
-    if (await tooBigForRhwp(bytes)) return null;
+    // 쪽 수를 먼저 어림한다(1만 쪽도 1초 안): 상한보다 훨씬 큰 문서를 끝까지 짜느라 점검이 오래 멈추지 않게
+    const big = await tooBigForRhwp(bytes);
+    if (big && big > MAX_PAGES) return null;
     const out: string[] = [];
-    for await (const p of rhwpPages(bytes, undefined, signal)) {
+    // kordoc 은 빈 누름틀 안내 글자를 그리지 않는다(인쇄와 같다) → 안내 글자를 글로 넣은 사본에서 뽑아 "빈칸 안내 글자" 지적도 쪽을 찾게
+    const shown = fmt === 'hwpx' ? await showFieldGuides(bytes) : bytes;
+    for await (const p of kordocPages(shown, undefined, signal)) {
       out.push(squash(decode([...p.svg.matchAll(/<text\b[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join(''))));
-      if (out.length >= RHWP_MAX_PAGES) break;
+      if (out.length >= MAX_PAGES) break;
     }
     return out;
   }

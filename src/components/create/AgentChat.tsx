@@ -161,7 +161,7 @@ export function AgentChat() {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(prompt); }
   };
 
-  if (!ai?.configured) return <AiOffNote>말로 고치기는 AI가 필요합니다. 칸 채우기와 점검은 AI 없이 됩니다.</AiOffNote>;
+  if (!ai?.configured) return <AiOffNote>말로 고치기는 AI가 필요합니다. 칸 채우기와 점검은 AI 없이 됩니다.</AiOffNote>;
   if (editorState !== "ready") return <Note tone="info">편집기에 문서가 열리면 말로 고칠 수 있습니다.</Note>;
 
   return (

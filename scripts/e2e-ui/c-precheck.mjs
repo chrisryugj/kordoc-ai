@@ -59,7 +59,7 @@ async function run(width, height) {
     check(`[${tag}] 금액 고칠 값에 천 단위 쉼표`, panel.includes('금1,500,000원(금일백오십만원)'));
     check(`[${tag}] 낱말 단위 발췌 (련 : 아님)`, panel.includes('관련 :') && !/(^|\s)련 :/.test(panel));
     check(`[${tag}] 남길 것(대표번호·내 이름)은 짚지 않음`, !panel.includes('031-●●●-4567') && !panel.includes('홍●●'));
-    check(`[${tag}] AI 없을 때: AI를 켜면 함께 봅니다`, panel.includes('AI를 켜면 함께 봅니다') && panel.includes('AI 켜기'));
+    check(`[${tag}] AI 없을 때: AI 검토는 AI를 켜면 함께 합니다`, panel.includes('AI를 켜면 함께 합니다') && panel.includes('AI 켜기'));
     check(`[${tag}] 쪽 표시 (1쪽·2쪽)`, list.some((x) => /\b1쪽/.test(x)) && list.some((x) => /\b2쪽/.test(x)));
     await ui.shot(join(OUT, `c-${tag}-01-precheck.png`));
     const orph1 = await ui.orphans(`${ws} [data-tool="review"] p, ${ws} [data-tool="review"] .kd-small, ${ws} [data-tool="review"] .kd-note, ${ws} [data-tool="review"] .kd-text`);
@@ -74,13 +74,13 @@ async function run(width, height) {
     await ui.shot(join(OUT, `c-${tag}-02-jump.png`));
 
     // 고칠 수 있는 것 모두 고치기 → 고친 사본을 다시 점검 → 남은 고칠 것은 날짜와 요일뿐 (날짜·요일 중 어느 쪽이 맞는지는 사람이 본다: 자동으로 안 고침)
-    await ui.click('고칠 수 있는 것 모두 고치기', { within: `${ws} [data-tool="review"]` });
+    await ui.click('자동으로 고치기 (사본으로)', { within: `${ws} [data-tool="review"]` });
     await ui.waitText('고친 사본을 저장하고 다시 점검했습니다', 30000);
     await ui.waitText('점검 결과', 10000);
     await sleep(1000);
     const panel2 = await page.evaluate((s) => document.querySelector(`${s} [data-tool="review"]`).innerText, ws);
     const left = await page.evaluate((s) => [...document.querySelectorAll(`${s} [data-tool="review"] .kd-finding`)].map((e) => e.innerText).filter((x) => x.startsWith('고칠 것')), ws);
-    check(`[${tag}] 모두 고친 뒤 고친 사본 기준 남은 고칠 것은 날짜와 요일뿐`, panel2.includes('_수정') && left.every((x) => x.includes('날짜와 요일')) && !panel2.includes('고칠 수 있는 것 모두 고치기'), `${left.length}곳 · ${panel2.slice(0, 160).replace(/\n/g, '⏎')}`);
+    check(`[${tag}] 모두 고친 뒤 고친 사본 기준 남은 고칠 것은 날짜와 요일뿐`, panel2.includes('_수정') && left.every((x) => x.includes('날짜와 요일')) && !panel2.includes('자동으로 고치기 (사본으로)'), `${left.length}곳 · ${panel2.slice(0, 160).replace(/\n/g, '⏎')}`);
     await page.evaluate((s) => document.querySelector(`${s} [data-tool="review"]`).scrollIntoView(), ws);
     await ui.shot(join(OUT, `c-${tag}-03-fixed.png`));
     const orph2 = await ui.orphans(`${ws} [data-tool="review"] p, ${ws} [data-tool="review"] .kd-small, ${ws} [data-tool="review"] .kd-note`);
@@ -108,6 +108,9 @@ async function run(width, height) {
     check(`[${tag}] 저장하면 가린 사본을 작업대에 연다`, opened.includes('_가림'), opened.slice(0, 120).replace(/\n/g, '⏎'));
     await ui.shot(join(OUT, `c-${tag}-05-redacted-open.png`));
     // 원본 탭으로 돌아가 저장 결과(남은 곳 없음 + 안 본 항목)
+    // 좁은 창은 연 문서 목록을 접고 시작한다: 펼친 뒤 고른다
+    await page.evaluate(() => document.querySelector('.kd-list-reopen')?.click());
+    await sleep(200);
     await page.evaluate(() => [...document.querySelectorAll('.kd-docitem')].find((e) => e.textContent.includes('결재전점검_예시') && !e.textContent.includes('가림') && !e.textContent.includes('수정'))?.querySelector('.kd-docitem-main')?.click());
     await sleep(800);
     await tab('검토');

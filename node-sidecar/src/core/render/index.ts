@@ -1,11 +1,11 @@
-/** 쪽 미리보기 (render_pages) — HWP·HWPX 는 kordoc 렌더(PNG), PDF 는 PDFium, 이미지는 그대로(크면 축소)
+/** 쪽 미리보기 (render_pages) — HWP·HWPX 는 kordoc 조판(미리보기 세션의 쪽 SVG 를 PNG 로), PDF 는 PDFium, 이미지는 그대로(크면 축소)
  *
  * 그 밖의 형식은 'NO_LAYOUT:' 으로 시작하는 오류 — 프론트는 글 보기로 바꾼다.
  * 쪽을 안 고르면 앞 5쪽, 한 번에 최대 20쪽 (data URL 크기 상한).
  */
 
 import { readFile } from 'node:fs/promises';
-import { renderDocument } from 'kordoc';
+import { previewClose, previewOpen, previewPages } from './kordoc-preview.js';
 import type { PagePreview } from '../../types/rpc-contract.js';
 import { logger } from '../../infra/logger.js';
 import { formatOf, tiffPages } from '../files/format.js';
@@ -61,28 +61,32 @@ export async function renderPages(
   throw new Error('NO_LAYOUT: 이 형식은 쪽 모양 미리보기가 없습니다. 글 보기로 확인하세요.');
 }
 
+/** 한글 문서: 미리보기 세션(작업자 스레드에서 한 번 조판해 둔 것)의 쪽 SVG 를 PNG 로. 예전엔 부를 때마다 주 스레드에서 문서 전체를 다시 짰다
+ *  (384쪽 13MB 문서에 앞 5쪽만 달라고 해도 17.6초 동안 엔진이 멈췄다) */
 async function renderHangul(path: string, spec: string | undefined, maxW: number, password: string | undefined, signal?: AbortSignal) {
   const wanted = parsePageSpec(spec);
   if (spec?.trim() && !wanted.length) throw new Error('쪽 번호를 "1-3,5"처럼 적으세요.');
-  const buf = await readFile(path);
-  const r = await renderDocument(buf, {
-    format: 'png',
-    pages: wanted.length ? wanted.slice(0, MAX_PAGES).join(',') : `1-${DEFAULT_PAGES}`,
-    maxWidthPx: maxW,
-    password,
-  }).catch((err: unknown) => {
-    // kordoc 렌더(4.21.18)는 암호 HWPX 를 풀지 못하고 영어 XML 오류를 낸다. 화면은 NO_LAYOUT 을 보고 글 보기로 넘어간다
-    logger.warn(`[render_pages] kordoc 렌더 실패: ${err instanceof Error ? err.message : String(err)}`);
-    throw new Error(`NO_LAYOUT: ${password ? '암호가 걸린 문서는' : '이 문서는'} 쪽 모양 미리보기를 만들지 못했습니다. 글 보기로 확인하세요.`);
-  });
-  signal?.throwIfAborted();
-  const pages: PagePreview[] = [];
-  for (const a of r.assets) {
-    if (!a.page || !Buffer.isBuffer(a.data)) continue;
-    const size = r.scene.pages.find((sp) => sp.page === a.page);
-    pages.push({ page: a.page, width: pt(size?.width ?? 0), height: pt(size?.height ?? 0), data_url: dataUrl('image/png', a.data) });
+  const meta = await previewOpen({ path, password }, signal);
+  try {
+    const nums = (wanted.length ? wanted.filter((n) => n <= meta.page_count) : Array.from({ length: Math.min(DEFAULT_PAGES, meta.page_count) }, (_, i) => i + 1)).slice(0, MAX_PAGES);
+    const sharp = (await import('sharp')).default;
+    const pages: PagePreview[] = [];
+    for (let i = 0; i < nums.length; i += 12) {
+      const got = await previewPages({ id: meta.id, pages: nums.slice(i, i + 12) }, signal);
+      for (const { page, svg } of got.pages) {
+        signal?.throwIfAborted();
+        const w = meta.sizes[(page - 1) * 2], h = meta.sizes[(page - 1) * 2 + 1];
+        if (!svg || !w) continue;
+        // pt 단위 SVG 는 libvips·rsvg 판에 따라 밀도가 제곱으로 먹는다(kordoc rasterize 실측) → 같은 수의 px 단위로 바꿔 선형으로
+        const px = svg.replace(/^(<svg\b[^>]*?)\swidth="[\d.]+pt"\sheight="[\d.]+pt"/, `$1 width="${w}" height="${h}"`);
+        const png = await sharp(Buffer.from(px), { density: Math.min(600, (72 * maxW) / w), limitInputPixels: false }).png().toBuffer();
+        pages.push({ page, width: pt(w), height: pt(h), data_url: dataUrl('image/png', png) });
+      }
+    }
+    return { page_count: meta.page_count, pages };
+  } finally {
+    previewClose({ id: meta.id });
   }
-  return { page_count: r.scene.pages.length, pages };
 }
 
 async function renderPdf(path: string, spec: string | undefined, maxW: number, password: string | undefined, signal?: AbortSignal) {

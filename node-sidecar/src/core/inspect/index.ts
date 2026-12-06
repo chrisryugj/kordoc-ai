@@ -181,7 +181,7 @@ export async function reviewDocument(params: { path: string }, signal: AbortSign
   let redacted = 0;
   for (let i = 0; i < pieces.length; i++) {
     signal.throwIfAborted();
-    sendProgress({ current: i, total: pieces.length, message: pieces.length > 1 ? `K팀장이 검토하는 중 (${i + 1}/${pieces.length})` : 'K팀장이 검토하는 중' });
+    sendProgress({ current: i, total: pieces.length, message: pieces.length > 1 ? `AI가 검토하는 중 (${i + 1}/${pieces.length})` : 'AI가 검토하는 중' });
     const part = pieces.length > 1 ? `(긴 문서의 ${i + 1}/${pieces.length} 부분)\n` : '';
     const r = await ask({
       system: SYSTEM,
@@ -195,11 +195,12 @@ export async function reviewDocument(params: { path: string }, signal: AbortSign
     try {
       // 끊긴 답은 닫는 괄호가 우연히 맞아도 믿지 않는다 (아래에서 닫힌 지적만 건진다)
       if (r.truncated) throw new Error('truncated');
-      const parsed = parseJsonLoose<{ summary?: unknown; issues?: unknown }>(r.text);
+      // 지적에 인용된 가린 값(●)은 원래 값으로 — 쪽 찾기가 문서에서 그 글을 찾는다
+      const parsed = parseJsonLoose<{ summary?: unknown; issues?: unknown }>(r.restore(r.text));
       issues.push(...normalize(parsed.issues));
       if (str(parsed.summary)) summaries.push(str(parsed.summary));
     } catch {
-      const kept = normalize(closedIssues(r.text));
+      const kept = normalize(closedIssues(r.restore(r.text)));
       issues.push(...kept);
       broken.set(i + 1, kept.length);
       logger.warn(`[ai_review] ${i + 1}번째 부분 ${r.truncated ? '답이 길이 한도에서 끊김' : 'JSON 해석 실패'} (건진 지적 ${kept.length}건)`);

@@ -21,7 +21,7 @@ import { useDialogKeys } from "../ui/useDialogKeys";
 import { askQuit, useAsk } from "../ui/useAsk";
 import { onQuitGuard } from "../../lib/quit";
 import { b64ToBytes } from "../../lib/rhwp";
-import { RhwpPreview } from "../../lib/rhwp-preview";
+import { KordocPreview, type PageEngine } from "../../lib/kordoc-preview";
 import { annotateLabels, annotateValues } from "../../lib/svg-annotate";
 import type { ImportedFile } from "../../types/pipeline";
 import { dirName, joinPath } from "../../lib/format";
@@ -146,8 +146,8 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
   // 창을 닫았다: 늦게 온 답(미리보기 반영·저장)이 일꾼을 새로 만들면 끄는 곳이 없다
   const closed = useRef(false);
   useEffect(() => { closed.current = false; return () => { closed.current = true; }; }, []);
-  // rhwp 일꾼 하나를 계속 쓴다 — 열기·그리기를 화면 스레드 밖에서 (쪽이 많으면 여는 데만 수 초, 화면이 멈추지 않게)
-  const rhwpRef = useRef<RhwpPreview | null>(null);
+  // 쪽 미리보기(kordoc 조판, 엔진이 짜 둔 쪽 SVG) 하나를 계속 쓴다 — 조판은 엔진 작업자에서 (화면이 멈추지 않게)
+  const rhwpRef = useRef<PageEngine | null>(null);
   const rhwpReady = useRef(false);                         // 지금 문서가 일꾼에 열려 있다
   const [wasmOk, setWasmOk] = useState<boolean | null>(null);
   const [pageCount, setPageCount] = useState(0);
@@ -195,13 +195,15 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     docB64Ref.current = b64;
     const bytes = b64ToBytes(b64);
     // 일꾼은 받은 차례대로 일한다: 여는 사이 들어온 그리기 요청도 새 문서로 그린다
-    rhwpRef.current ??= new RhwpPreview();
+    rhwpRef.current ??= new KordocPreview();
     try {
       const meta = await rhwpRef.current.open(bytes.slice()); // 일꾼에 넘기는 사본 (넘긴 버퍼는 이쪽에서 못 쓴다)
       rhwpReady.current = true;
       setPageCount(meta.pageCount);
       setWasmOk(true);
     } catch (e) {
+      // 새 열기가 덮은 앞 열기의 거절("미리보기를 닫았습니다")은 지금 문서와 상관없다: 대체 렌더로 넘기지 않는다
+      if (docB64Ref.current !== b64) return;
       console.warn("[FillWizard] rhwp 문서 열기 실패 — 사이드카 폴백:", e);
       rhwpReady.current = false;
       setWasmOk(false);

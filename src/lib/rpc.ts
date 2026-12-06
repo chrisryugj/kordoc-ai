@@ -65,7 +65,7 @@ const DEAD = /프로세스 종료|Sidecar not started|Sidecar process closed|Wri
 /** 엔진이 죽었다 켜진 뒤 한 번 더 보내도 되는 메서드: 읽기만 한다. 저장·인쇄·목록 추가·AI 호출은 두 번 하면 안 되니 다시 보내지 않는다 */
 const RETRY_SAFE = new Set([
   "ping", "system_info", "get_settings", "list_files", "scan_paths", "read_batch_manifest", "detect_mcp_env", "models_status",
-  "doc_info", "render_pages", "read_file_b64", "preview_bytes", "pdf_page_count", "lint", "validate_hwpx", "gongmun_meta",
+  "doc_info", "render_pages", "preview_open", "preview_close", "read_file_b64", "preview_bytes", "pdf_page_count", "lint", "validate_hwpx", "gongmun_meta",
   "template_library", "template_fields", "org_autofill", "inbox_list", "watch_list", "list_printers", "search_files", "collect_fields",
   "ai_status", "llm_catalog", "llm_list", "usage_report", "security_status", "editor_server", "form_schema",
 ]);
