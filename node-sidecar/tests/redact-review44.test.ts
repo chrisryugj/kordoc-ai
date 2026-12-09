@@ -2,7 +2,8 @@
  *  다른 말로 시킨 가리기 · 다른 사람 주소 되돌리기 · 되돌리지 못한 ● 알림 · 줄바꿈으로 끊긴 번호 · 남길 것 부분 일치 */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { markdownToHwpx } from 'kordoc';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -14,7 +15,7 @@ import { ask, maskTable, restoreWith } from '../src/infra/llm/index.js';
 import { rewriteText } from '../src/core/ai/rewrite.js';
 import { asksToMaskText } from '../src/core/ai/agent-step.js';
 import { redactForCloud } from '../src/core/redact/rules.js';
-import { keepMatcher } from '../src/core/redact/index.js';
+import { keepMatcher, redact } from '../src/core/redact/index.js';
 
 let fake: FakeServer;
 let reply: (b: ChatBody) => string = () => '';
@@ -92,4 +93,15 @@ describe('44차: 남길 것', () => {
     expect(keep('시청로 1', text, text.indexOf('시청로 1'))).toBe(true);
     expect(keep('시청로 1', text, text.lastIndexOf('시청로 1'))).toBe(false);
   });
+});
+
+describe('44차: 가린 사본 쓰기', () => {
+  it('숨긴 임시 이름에서 손질을 마치고 최종 이름으로 바꾼다 (임시 파일이 남지 않는다)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kordoc-redact44-out-'));
+    const src = join(dir, '명부.hwpx');
+    writeFileSync(src, Buffer.from(await markdownToHwpx('# 명부\n\n신청인 연락처 010-2345-6789, 주소 가온시 행복로 12, 101동 202호')));
+    const r = await redact({ path: src, rules: ['phone', 'address'], suffix: '공개용', output_dir: dir }, sig());
+    expect(r.output_path).toBe(join(dir, '명부_공개용.hwpx'));
+    expect(readdirSync(dir).filter((f) => f.startsWith('.kordoc-redact-'))).toEqual([]);
+  }, 60_000);
 });

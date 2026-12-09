@@ -6,6 +6,7 @@
  * 결과·로그에는 원본 개인정보를 싣지 않는다 — samples 는 가려진 문자열, 파일 이름 속 개인정보도 가린다.
  */
 
+import { randomUUID } from 'node:crypto';
 import { copyFile, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { DEFAULT_REDACT_RULES, parse, type RedactHit } from 'kordoc';
@@ -197,12 +198,16 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
   // 이름은 엔진(CLI)이 도는 동안 빈 파일로 잡아 둔다(claim): 같은 원본을 둘이 가리면 둘이 같은 이름을 골라, 뒤 작업이 앞 사본을 덮거나
   // 실패해 지우면서 앞 작업의 사본을 지웠다. 엔진이 사본을 안 만들면(가릴 것 없음) 아래에서 잡은 빈 파일을 지운다
   const outPath = p.dry_run ? undefined : outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: p.path, name: `${stem}_${p.suffix || '가림'}.${format}`, claim: true });
-  const args = ['redact', p.path, '--json', '--silent', `--rules=${rules.join(',')}`, `--mask-char=${maskChar}`, ...(outPath ? [`--output=${outPath}`] : ['--dry-run'])];
+  // 엔진과 뒤 손질(남길 글 되살리기·주소 마저 가리기)은 숨긴 임시 이름에서 하고 다 끝나면 최종 이름으로 바꾼다: 최종 이름에 바로 쓰면
+  // 손질 도중 엔진이 꺼질 때 주소가 덜 가려진 사본이 "_공개용" 이름으로 남았다
+  const work = outPath ? join(dirname(outPath), `.kordoc-redact-${randomUUID().slice(0, 8)}.${format}`) : undefined;
+  const args = ['redact', p.path, '--json', '--silent', `--rules=${rules.join(',')}`, `--mask-char=${maskChar}`, ...(work ? [`--output=${work}`] : ['--dry-run'])];
   let report: CliReport;
   try {
     report = parseCliJson<CliReport>(await runKordocCli(args, { signal }), '개인정보를 가리지 못했습니다.');
   } catch (err) {
     if (outPath) await rm(outPath, { force: true }).catch(() => undefined);
+    if (work) await rm(work, { force: true }).catch(() => undefined);
     throw err;
   }
   let listed = report.fileHits.length ? report.fileHits : report.hits;
@@ -263,8 +268,8 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
     if (extra.length) {
       listed = [...listed, ...extra.map((h) => ({ rule: h.rule, masked: h.masked }))];
       // 엔진 규칙에 걸린 것이 없으면 엔진은 사본을 만들지 않는다 → 원본을 복사해 거기서 가린다 (안 그러면 찾았다고만 하고 파일이 없다)
-      const fresh = !report.output && Boolean(outPath);
-      if (fresh) { await copyFile(p.path, outPath!); report.output = outPath!; }
+      const fresh = !report.output && Boolean(work);
+      if (fresh) { await copyFile(p.path, work!); report.output = work!; }
       if (report.output) {
         let out = md;
         for (const h of extra) out = out.slice(0, h.index) + h.masked + out.slice(h.index + h.length);
@@ -308,6 +313,11 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
     const fixed = await withVersionXml(bytes);
     if (fixed !== bytes) await writeFile(report.output, fixed);
   }
+  // 손질이 다 끝났다: 숨긴 임시 사본을 최종 이름으로 (잡아 둔 빈 파일을 덮는다)
+  if (work && outPath && report.output === work) {
+    await renameRetry(work, outPath);
+    report.output = outPath;
+  }
   if (report.output && p.also_pdf && !report.output.toLowerCase().endsWith('.md')) {
     // PDF 를 못 만들어도 가린 한글 사본은 온전하다 → 그것까지 버리지 않고 알리기만 한다
     try {
@@ -327,6 +337,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
     // (가리지 않은 파일을 가린 것으로 알고 내보내지 않게)
     if (report.output && !p.dry_run) await rm(report.output, { force: true }).catch(() => undefined);
     if (outPath) await rm(outPath, { force: true }).catch(() => undefined);
+    if (work) await rm(work, { force: true }).catch(() => undefined);
     if (pdfPath) await rm(pdfPath, { force: true }).catch(() => undefined);
     throw err;
   }
