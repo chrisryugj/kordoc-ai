@@ -31,7 +31,7 @@ export async function condense(
   budgetChars: number,
   signal: AbortSignal,
   focus = '핵심 내용, 숫자·날짜·고유명사, 결정·요청 사항',
-): Promise<{ text: string; redacted: number; partial?: { read: number; total: number } }> {
+): Promise<{ text: string; redacted: number; partial?: { read: number; total: number }; cut?: boolean }> {
   let redacted = 0;
   let cur = text;
   let partial: { read: number; total: number } | undefined;
@@ -62,6 +62,8 @@ export async function condense(
     }
     cur = notes.join('\n\n');
   }
-  if (cur.length > budgetChars) cur = cur.slice(0, budgetChars);
-  return { text: cur, redacted, ...(partial ? { partial } : {}) };
+  // 세 번 줄여도 넘치면 뒤를 자른다 — 말없이 자르면 요약이 문서 끝을 본 것처럼 보였다(cut 으로 알린다)
+  const cut = cur.length > budgetChars;
+  if (cut) cur = cur.slice(0, budgetChars);
+  return { text: cur, redacted, ...(partial ? { partial } : {}), ...(cut ? { cut } : {}) };
 }
