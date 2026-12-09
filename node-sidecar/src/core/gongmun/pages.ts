@@ -71,14 +71,30 @@ export async function pageTexts(path: string, signal?: AbortSignal): Promise<str
   return hit.pages;
 }
 
-/** 글이 처음 나오는 쪽 (1부터). 긴 글은 앞 40자로, 너무 짧은 글(2자 이하)은 찾지 않는다 */
-export function findPage(pages: string[] | null, text: string | undefined): number | undefined {
+/** 글이 nth 번째(0부터)로 나오는 쪽 (1부터). 긴 글은 앞 40자로, 너무 짧은 글(2자 이하)은 찾지 않는다.
+ *  같은 글이 여러 곳이면 차례대로: 종전엔 둘째 지적도 첫 쪽을 가리켰다. 나온 횟수보다 nth 가 크면 마지막 곳 */
+export function findPage(pages: string[] | null, text: string | undefined, nth = 0): number | undefined {
   if (!pages || !text) return undefined;
   // 점검 글은 표 칸을 " · " 로 이어 쓴다(lint plainText). 쪽 글에는 그 이음표가 없어 표 안 지적은 쪽을 못 찾았다 → 양쪽에서 "·" 를 빼고 견준다
   const dot = (s: string) => s.replace(/·/g, '');
-  const needle = dot(squash(text)).slice(0, 40);
+  // 줄여 쓴 앞뒤 글("…앞 글 지적 뒤 글…")은 줄임표 사이 가장 긴 토막으로: 줄임표째 찾으면 쪽 글에 없어 쪽이 비었다
+  const body = text.split('…').map((t) => t.trim()).sort((a, b) => b.length - a.length)[0] ?? '';
+  const needle = dot(squash(body)).slice(0, 40);
   if (needle.length < 3) return undefined;
-  const i = pages.findIndex((p) => dot(p).includes(needle));
+  let last: number | undefined;
+  let seen = 0;
+  for (const [i, p] of pages.entries()) {
+    const t = dot(p);
+    for (let at = t.indexOf(needle); at >= 0; at = t.indexOf(needle, at + needle.length)) {
+      last = i + 1;
+      if (seen++ === nth) return last;
+    }
+  }
+  if (last) return last;
+  // 그대로는 없으면 낱말마다: 표 합계 지적의 "줄 이름 + 합계" 는 쪽 글에서 떨어져 있다(구분|국비|시비|계 표). 낱말이 모두 든 첫 쪽
+  const parts = body.split(/[\s·]+/).map((t) => dot(t)).filter((t) => t.length >= 2);
+  if (parts.length < 2) return undefined;
+  const i = pages.findIndex((p) => parts.every((t) => dot(p).includes(t)));
   return i >= 0 ? i + 1 : undefined;
 }
 

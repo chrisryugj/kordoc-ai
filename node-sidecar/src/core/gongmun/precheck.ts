@@ -44,7 +44,13 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
   // 쪽 글은 kordoc 조판·PDFium 으로 따로 — 표기 검사와 같이 돌린다
   const pagesP = pageTexts(p.path, signal);
   const fitP = hangul ? pageFitScan(p.path, signal).catch(() => null) : Promise.resolve(null);
-  const lint = await lintWithText({ path: p.path, markdown, numbers: true, styles: fmt === 'hwpx', munche: p.munche }, signal);
+  // 표기법 검사(kordoc CLI)가 실패해도 나머지 점검은 낸다: 종전엔 표기법 하나가 실패하면 점검 결과가 통째로 없었다
+  const lint = await lintWithText({ path: p.path, markdown, numbers: true, styles: fmt === 'hwpx', munche: p.munche }, signal).catch((err: unknown) => {
+    if (signal?.aborted) throw err;
+    checked.splice(checked.indexOf('표기법'), 1);
+    skipped.push(`표기법(${err instanceof Error ? err.message.replace(/[.。]\s*$/, '') : '검사하지 못했습니다'})`);
+    return { findings: [] as LintFinding[], counts: countFindings([]), markdown };
+  });
   const lines = markdown.split('\n');
 
   // ── 엔진 검사 (kordoc 이 보지 않는 것) ──
@@ -132,8 +138,14 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
   // ── 쪽 붙이기 ──
   const pages = await pagesP;
   if (!pages && (hangul || fmt === 'pdf')) skipped.push('쪽 번호(쪽을 나누지 못해 지적에 쪽 번호를 달지 못했습니다)');
+  // 같은 글의 지적이 여럿이면 문서 차례대로 그 글이 나오는 곳을 하나씩 짚는다
+  const used = new Map<string, number>();
   const withPage = <T extends LintFinding>(f: T, needle?: string): T => {
-    const page = findPage(pages, needle ?? f.context ?? f.excerpt);
+    const text = needle ?? f.context ?? f.excerpt;
+    const key = `${f.rule ?? ''}\u0000${text ?? ''}`;
+    const nth = used.get(key) ?? 0;
+    used.set(key, nth + 1);
+    const page = findPage(pages, text, nth);
     return page ? { ...f, page } : f;
   };
   const items = sortFindings([

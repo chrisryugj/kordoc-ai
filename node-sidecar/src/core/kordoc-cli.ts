@@ -5,7 +5,9 @@
  */
 
 import { spawn } from 'node:child_process';
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { cleanMessage } from './errors.js';
 
@@ -24,32 +26,39 @@ export interface CliResult {
 
 export function runKordocCli(args: string[], opts: { input?: string; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<CliResult> {
   opts.signal?.throwIfAborted();
-  return new Promise((resolve, reject) => {
+  // 표준 출력은 파이프가 아니라 임시 파일로 받는다: 자식이 큰 JSON 을 쓰고 바로 process.exit 하면 파이프(비동기 쓰기)로는 64KB 에서
+  // 잘려(맥) 표기법 위반이 많은 문서의 결재 전 점검이 깨진 JSON 으로 실패했다. 파일 쓰기는 동기라 다 쓴 뒤 끝난다
+  const dir = mkdtempSync(join(tmpdir(), 'kordoc-cli-'));
+  const outFile = join(dir, 'stdout');
+  const fd = openSync(outFile, 'w');
+  const cleanup = () => { try { closeSync(fd); } catch { /* 이미 닫음 */ } rmSync(dir, { recursive: true, force: true }); };
+  return new Promise<CliResult>((resolve, reject) => {
     const child = spawn(process.execPath, [kordocCliPath(), ...args], {
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: ['pipe', fd, 'pipe'],
       windowsHide: true,
       env: process.env,
     });
-    const out: Buffer[] = [];
     const err: Buffer[] = [];
-    child.stdout.on('data', (d: Buffer) => out.push(d));
-    child.stderr.on('data', (d: Buffer) => err.push(d));
+    child.stderr!.on('data', (d: Buffer) => err.push(d));
     const timer = setTimeout(() => child.kill(), opts.timeoutMs ?? 600_000);
     const onAbort = () => child.kill();
     opts.signal?.addEventListener('abort', onAbort, { once: true });
     child.on('error', (e) => {
       clearTimeout(timer);
+      cleanup();
       reject(e);
     });
     child.on('close', (code) => {
       clearTimeout(timer);
       opts.signal?.removeEventListener('abort', onAbort);
-      if (opts.signal?.aborted) return reject(opts.signal.reason);
-      resolve({ code: code ?? -1, stdout: Buffer.concat(out).toString('utf-8'), stderr: Buffer.concat(err).toString('utf-8') });
+      if (opts.signal?.aborted) { cleanup(); return reject(opts.signal.reason); }
+      let stdout = '';
+      try { stdout = readFileSync(outFile, 'utf-8'); } finally { cleanup(); }
+      resolve({ code: code ?? -1, stdout, stderr: Buffer.concat(err).toString('utf-8') });
     });
     // 취소로 자식이 먼저 끝나면 stdin 쓰기가 EPIPE 를 낸다: 처리 안 하면 엔진 전체가 끝난다
-    child.stdin.on('error', () => {});
-    child.stdin.end(opts.input ?? '');
+    child.stdin!.on('error', () => {});
+    child.stdin!.end(opts.input ?? '');
   });
 }
 

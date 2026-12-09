@@ -93,7 +93,8 @@ async function pack(zip: JSZip, level: number): Promise<Uint8Array> {
 }
 
 /** 지금 상태를 줄 배치 정보 없이 다시 조판해 문단·표마다 쪽 자리를 잰다 */
-async function measure(w: Work): Promise<Layout> {
+/** keepLines: 줄 배치 정보를 지우지 않고 잰다(한글이 저장한 쪽 그대로) */
+async function measure(w: Work, keepLines = false): Promise<Layout> {
   const where = new Map<string, [number, number]>();
   const tableKey = new Map<string, string>();
   const paras: TopPara[][] = [];
@@ -113,7 +114,7 @@ async function measure(w: Work): Promise<Layout> {
         edits.push({ at: t, set: { id: tid } });
       }
     }
-    w.zip.file(w.names[s], stripLinesegs(editTags(xml, edits)));
+    w.zip.file(w.names[s], keepLines ? editTags(xml, edits) : stripLinesegs(editTags(xml, edits)));
   });
   w.zip.file('Contents/header.xml', w.shapes.output());
   // 장면만 쓴다: 쪽 SVG 는 1쪽만 만들게 해 문서 전체의 SVG 글(큰 문서는 수 MB)을 만들지 않는다 (장면은 같다)
@@ -387,12 +388,15 @@ const readable = (err: unknown) => (err instanceof Error && /[가-힣]/.test(err
 
 async function start(bytes: Uint8Array): Promise<{ w: Work; L: Layout }> {
   try {
-    const { w, hwpx } = await open(bytes);
-    // 줄 배치 정보가 있으면 한글이 저장한 쪽 그대로 잰 수. 지운 뒤 다시 조판한 수와 다르면 이 문서는 쪽 계산을 믿을 수 없다
-    const saved = (await renderDocumentToScene(Buffer.from(hwpx), { pages: [1] })).scene.pages.length;
-    if (saved > MAX_PAGES) throw new Error(`문서가 ${MAX_PAGES}쪽보다 길어 쪽 다듬기를 하지 않았습니다. 한글에서 줄 간격이나 문단 모양으로 맞추세요.`);
+    const { w } = await open(bytes);
+    // 줄 배치 정보가 있으면 한글이 저장한 쪽 그대로 잰 것. 지운 뒤 다시 조판한 것과 쪽 수가 다르거나, 쪽 수는 같아도 최상위 문단이
+    // 다른 쪽에서 시작하면 이 문서는 쪽 계산을 믿을 수 없다(쪽 수만 보면 표·제목이 미리보기와 다른 쪽에 있다는 지적이 나왔다: 1,029건 중 15건)
+    const saved = await measure(w, true);
+    if (saved.pages > MAX_PAGES) throw new Error(`문서가 ${MAX_PAGES}쪽보다 길어 쪽 다듬기를 하지 않았습니다. 한글에서 줄 간격이나 문단 모양으로 맞추세요.`);
     const L = await measure(w);
-    if (L.pages !== saved) throw new Error(UNSURE);
+    if (L.pages !== saved.pages) throw new Error(UNSURE);
+    const startAt = new Map(saved.items.map((it) => [`${it.s}:${it.para.index}`, it.first]));
+    if (L.items.some((it) => { const f = startAt.get(`${it.s}:${it.para.index}`); return f !== undefined && f !== it.first; })) throw new Error(UNSURE);
     return { w, L };
   } catch (err) {
     throw readable(err);
@@ -483,9 +487,10 @@ export async function fitBytes(bytes: Uint8Array): Promise<{ bytes?: Uint8Array;
   } else L = moved;
 
   // 넘친 줄 당기기는 한 번에 5곳까지라 남은 곳은 알리고 다시 할 수 있게 한다 (말없이 두면 사본에 넘친 쪽이 남는데 화면은 단추를 숨겼다)
+  // 사본을 만들지 않았으면(고친 곳 없음) "사본에서 한 번 더"·다시 하기를 내지 않는다: 원본을 다시 해도 같은 결과였다
   const rest = spills(L, w).filter((x) => !failed.has(`${x.s}:${x.from}`)).map((x) => x.page);
-  if (rest.length) notes.push(`그 밖에 ${rest.slice(0, 8).join('·')}쪽${rest.length > 8 ? ' 등' : ''}에 넘친 줄은 이번에 보지 않았습니다. 다듬은 사본에서 쪽 다듬기를 한 번 더 하세요.`);
-  const result: PageFitResult = { pages_before: before, pages_after: L.pages, changes: changes.sort((a, b) => a.page - b.page), notes, ...(rest.length ? { more: true } : {}) };
+  if (rest.length) notes.push(`그 밖에 ${rest.slice(0, 8).join('·')}쪽${rest.length > 8 ? ' 등' : ''}에 넘친 줄은 이번에 보지 않았습니다.${changes.length ? ' 다듬은 사본에서 쪽 다듬기를 한 번 더 하세요.' : ''}`);
+  const result: PageFitResult = { pages_before: before, pages_after: L.pages, changes: changes.sort((a, b) => a.page - b.page), notes, ...(rest.length && changes.length ? { more: true } : {}) };
   if (!changes.length) return { result };
   // 고친 구역은 줄 배치 정보를 지운다 (한글이 열 때 다시 조판). 손대지 않은 구역은 원본 그대로
   w.xml.forEach((xml, s) => w.zip.file(w.names[s], w.touched.has(s) ? stripLinesegs(xml) : w.orig[s]));
@@ -493,10 +498,12 @@ export async function fitBytes(bytes: Uint8Array): Promise<{ bytes?: Uint8Array;
   return { bytes: await withVersionXml(await pack(w.zip, 6)), result };
 }
 
-/** 넘친 줄 당기기 (덩어리마다 한 번, 줄 간격을 줄여도 안 되던 덩어리는 다시 해 보지 않는다) */
+/** 넘친 줄 당기기 (덩어리마다 한 번, 줄 간격을 줄여도 안 되던 덩어리는 다시 해 보지 않는다).
+ *  한 번에 당긴 곳 5곳까지(시도는 20곳까지): 당기지 못한 곳까지 세면 고칠 수 없는 덩어리에 한도를 다 써 사본 없이 "다시 하기"만 남았다 */
 async function pullSpills(w: Work, L: Layout, changes: PageFitChange[], notes: string[], failed: Set<string>): Promise<Layout> {
   const tried = new Set<string>();
-  for (let pass = 0; pass < 5; pass++) {
+  let pulled = 0;
+  for (let pass = 0; pass < 20 && pulled < 5; pass++) {
     const sp = spills(L, w).find((x) => !tried.has(`${x.s}:${x.from}`) && !failed.has(`${x.s}:${x.from}`));
     if (!sp) break;
     tried.add(`${sp.s}:${sp.from}`);
@@ -527,7 +534,8 @@ async function pullSpills(w: Work, L: Layout, changes: PageFitChange[], notes: s
       }
       restore(w, snap);
     }
-    if (!done) {
+    if (done) pulled++;
+    else {
       failed.add(`${sp.s}:${sp.from}`);
       notes.push(`${sp.page}쪽에 넘어간 내용은 줄 간격과 빈 줄 간격을 줄여도 앞 쪽에 들어가지 않아 그대로 두었습니다. 내용이나 빈 줄을 조금 줄이면 한 쪽이 줄어듭니다.`);
     }
