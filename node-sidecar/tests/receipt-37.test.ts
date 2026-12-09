@@ -59,6 +59,11 @@ describe('서식', () => {
     const { out } = await fill('ft.hwpx', '# 지출조서\n\n<table><tr><th>연번</th><th>일자</th><th>거래처</th><th>금액</th></tr><tr><td>1</td><td></td><td></td><td></td></tr><tr><td>2</td><td></td><td></td><td></td></tr><tr><td colspan="4"></td></tr></table>\n', [...rows, { ...rows[1], vendor: '한결인쇄', amount: '36000' }]);
     expect(out).toContain('한결인쇄');
   });
+  it('천원 단위 금액 칸: 1,000 으로 나눠 넣고 알린다', async () => {
+    const { r, t } = await fill('k.hwpx', '# 지출조서\n\n| 연번 | 일자 | 거래처 | 금액(천원) |\n| --- | --- | --- | --- |\n| 합계 |  |  |  |\n| 1 |  |  |  |\n| 2 |  |  |  |\n', rows);
+    expect(t.slice(1)).toEqual(['| 합계 |  |  | 106.8 |', '| 1 | 2026. 11. 1. | 가온25 | 61.7 |', '| 2 | 2026. 11. 2. | 가온문구 | 45.1 |']);
+    expect(r.warnings.join(' ')).toContain('천원 단위');
+  });
   it('F8 기본 지출조서: 칸 글의 마크다운이 풀림(별표·밑줄·링크가 하이퍼링크로)', async () => {
     const { parse } = await import('kordoc');
     const r = await call('receipt_report', { rows: [{ ...rows[1], vendor: '__가온__', purpose: '[링크](http://x) 다과' }], output_dir: env.out });

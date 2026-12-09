@@ -40,13 +40,23 @@ export function dateText(s: string): string {
   return m ? `${m[1]}. ${Number(m[2])}. ${Number(m[3])}.` : s.trim();
 }
 
+/** 머리 칸이 천원 단위("금액(천원)"·"금액 (단위: 천원)")면 1,000 으로 나눠 쓴다: 원 단위를 그대로 넣어 1,000배가 됐다 */
+const thousands = (header = '') => /천\s*원/.test(header);
+/** 금액 글: 천원 칸은 나눈 값(원 단위 끝자리를 잃지 않게 소수 셋째 자리까지) */
+const money = (n: number, header = '') => (thousands(header) ? (n / 1000).toLocaleString('en-US', { maximumFractionDigits: 3 }) : comma(n));
+
 /** 칸 글 (field → 그 줄 값) */
-function cellOf(row: ReceiptRow, field: string, i: number): string {
+function cellOf(row: ReceiptRow, field: string, i: number, header = ''): string {
   if (field === 'seq') return String(i + 1);
   if (field === 'date') return dateText(row.date);
   const v = (row as unknown as Record<string, string | undefined>)[field] ?? '';
-  if (MONEY_FIELDS.has(field)) return v.trim() ? comma(toNumber(v)) : '';
+  if (MONEY_FIELDS.has(field)) return v.trim() ? money(toNumber(v), header) : '';
   return v.replace(/\s+/g, ' ').trim();
+}
+
+function warnThousands(columns: Array<{ header?: string; field: string }>, warnings: string[]): void {
+  const hit = columns.filter((c) => MONEY_FIELDS.has(c.field) && thousands(c.header)).map((c) => c.header);
+  if (hit.length) warnings.push(`${hit.join('·')} 칸은 천원 단위라 금액을 1,000으로 나눠 넣었습니다(원 단위 끝자리는 소수로). 서식의 반올림 규칙에 맞게 고치세요.`);
 }
 
 export interface ReportTable {
@@ -62,10 +72,10 @@ export interface ReportTable {
 /** template: 기관 서식. 서식의 합계 줄에는 금액만 들어가므로 "영수증 N장" 은 넣지 않는다 */
 export function buildTable(rows: ReceiptRow[], columns = DEFAULT_COLUMNS, totalAt: ReportTable['totalAt'] = 'top', template = false): ReportTable {
   const fields = columns.map((c) => c.field);
-  const body = rows.map((r, i) => fields.map((f) => cellOf(r, f, i)));
+  const body = rows.map((r, i) => columns.map((c) => cellOf(r, c.field, i, c.header)));
   const sums = Object.fromEntries([...MONEY_FIELDS].map((f) => [f, rows.reduce((s, r) => s + toNumber((r as unknown as Record<string, string>)[f]), 0)]));
   const total = fields.map((f, k) => {
-    if (MONEY_FIELDS.has(f)) return f === 'amount' || sums[f] ? comma(sums[f]) : '';
+    if (MONEY_FIELDS.has(f)) return f === 'amount' || sums[f] ? money(sums[f], columns[k].header) : '';
     if (f === 'purpose' && !template) return `영수증 ${rows.length}장`;
     return k === 0 ? '합계' : '';
   });
@@ -216,13 +226,14 @@ export async function receiptReport(p: { rows: ReceiptRow[]; save?: boolean; tem
   const fromTpl = !!tpl && columns.length > 0;
   const totalAt = tpl && fromTpl ? await templateTotalAt(tpl.template_path).catch(() => 'top' as const) : 'top';
   const table = buildTable(p.rows, fromTpl ? columns : DEFAULT_COLUMNS, totalAt, fromTpl);
+  if (fromTpl) warnThousands(columns, warnings);
   const total = p.rows.reduce((sum, r) => sum + toNumber(r.amount), 0);
   const out = { tsv: toTsv(table), html: toHtml(table), total, count: p.rows.length, ...(tpl ? { template: tpl.template_name } : {}), warnings };
   if (p.save === false) return out;
   signal.throwIfAborted();
   let bytes: Uint8Array;
   if (tpl) {
-    const values = p.rows.map((r, i) => Object.fromEntries(tpl.columns.filter((c) => c.field).map((c) => [c.field, cellOf(r, c.field, i)])));
+    const values = p.rows.map((r, i) => Object.fromEntries(tpl.columns.filter((c) => c.field).map((c) => [c.field, cellOf(r, c.field, i, c.header)])));
     const totals = Object.fromEntries(table.fields.map((f, k) => [f, table.total[k]]).filter(([f]) => MONEY_FIELDS.has(f)));
     const r = await fillTemplate(tpl.template_path, tpl.columns, values, totals);
     warnings.push(...r.warnings);
@@ -242,13 +253,14 @@ export async function receiptReport(p: { rows: ReceiptRow[]; save?: boolean; tem
 async function formReport(p: Parameters<typeof receiptReport>[0], form: Form, warnings: string[], signal: AbortSignal): Promise<Awaited<ReturnType<typeof receiptReport>>> {
   const columns = form.columns?.filter((c) => c.field) ?? [];
   const table = buildTable(p.rows, columns.length ? columns : DEFAULT_COLUMNS, columns.length ? form.totalAt : 'top', columns.length > 0);
+  warnThousands(columns, warnings);
   const total = p.rows.reduce((sum, r) => sum + toNumber(r.amount), 0);
   const out = { tsv: toTsv(table), html: toHtml(table), total, count: p.rows.length, template: form.name, warnings };
   if (p.save === false) return out;
   signal.throwIfAborted();
   let bytes = form.bytes;
   if (columns.length) {
-    const values = p.rows.map((r, i) => Object.fromEntries(columns.map((c) => [c.field, cellOf(r, c.field, i)])));
+    const values = p.rows.map((r, i) => Object.fromEntries(columns.map((c) => [c.field, cellOf(r, c.field, i, c.header)])));
     const totals = Object.fromEntries(table.fields.map((f, k) => [f, table.total[k]]).filter(([f]) => MONEY_FIELDS.has(f)));
     const r = await fillTemplate(form.bytes, form.columns!, values, totals, true);
     bytes = r.bytes;
