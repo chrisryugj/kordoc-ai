@@ -50,6 +50,8 @@ export function fieldOf(header: string): ReceiptColumn | '' {
 }
 
 const TOTAL_CELL = /^(합\s*계|총\s*계|계|소\s*계|총\s*액)$/;
+/** 합계 줄 이름: 빈칸·괄호 덧말을 빼고 본다("총합계"·"합 계 (원)"·"합계금액"). 못 알아보면 빈 서식은 합계가 비고 지난 조서는 합계 줄 이름까지 지웠다 */
+const isTotalCell = (x: string) => TOTAL_CELL.test(x) || /^(총)?(합계|총계|계|소계|총액)(금액)?$/.test(x.replace(/\([^)]*\)|（[^）]*）/g, '').replace(/\s+/g, ''));
 const cellText = (c: ScanCell) => c.paragraphs.map((p) => p.text).join(' ').trim();
 
 interface Located {
@@ -149,8 +151,11 @@ function headDepth(t: ScanTable, header: number): number {
   return Math.max(split ? 2 : 1, ...t.rows[header].map((c) => c.rowSpan || 1));
 }
 
+/** 빈 줄에 인쇄된 자리 글(". ."·"원"·"년 월 일"): 숫자 없이 점·단위만 있으면 빈 칸이다. 글로 보면 그 줄을 빈 줄로 보지 않아
+ *  머리줄 사본에 영수증을 넣고 인쇄된 빈 줄은 아래에 남아 연번이 1·2·1·2 가 됐다 */
+const PLACEHOLDER = /^[\s.·:/~()\-원년월일시분개건]*$/;
 /** 빈 줄인지 볼 칸 글: 세로로 합친 칸(비고 "일괄")은 그 줄의 글이 아니다. 연번 숫자만 있어도 빈 줄 */
-const ownTexts = (row: ScanCell[]) => row.map((c) => ((c.rowSpan || 1) > 1 ? '' : cellText(c))).filter((x, k) => x && !(k === 0 && /^\d{1,3}\.?$/.test(x)));
+const ownTexts = (row: ScanCell[]) => row.map((c) => ((c.rowSpan || 1) > 1 ? '' : cellText(c))).filter((x, k) => x && !PLACEHOLDER.test(x) && !(k === 0 && /^\d{1,3}\.?$/.test(x)));
 
 /** 머리줄 아래의 빈 줄(연번 숫자만 있어도 빈 줄)·적혀 있는 줄과 합계 줄 */
 function bodyRows(t: ScanTable, header: number): { blank: number[]; filled: number[]; total: number } {
@@ -160,7 +165,7 @@ function bodyRows(t: ScanTable, header: number): { blank: number[]; filled: numb
   let total = -1;
   for (let i = header + span; i < t.rows.length; i++) {
     const texts = t.rows[i].map(cellText);
-    if (texts.some((x) => TOTAL_CELL.test(x))) { if (total < 0) total = i; continue; }
+    if (texts.some(isTotalCell)) { if (total < 0) total = i; continue; }
     const rest = ownTexts(t.rows[i]);
     (rest.length ? filled : blank).push(i);
   }
@@ -182,9 +187,11 @@ function fillRows(at: Located, fields: string[]): { rows: number[]; old: Set<num
   for (let i = at.header + span; i < t.rows.length; i++) {
     if (i === total) continue;
     const texts = t.rows[i].map(cellText);
-    if (texts.some((x) => TOTAL_CELL.test(x))) continue;
+    if (texts.some(isTotalCell)) continue;
     const c = col === undefined ? undefined : cellAt(t.rows[i], col);
-    if (!ownTexts(t.rows[i]).length) blankAll.push(i);
+    // 머리 칸 둘 이상에 걸쳐 가로로 합친 칸이 있는 줄(표 맨 아래 합친 빈 줄)은 채울 줄이 아니다: 연번만 들어가고 값이 빠졌다
+    const across = t.rows[i].some((cell) => at.heads.filter((h) => h.col >= (cell.colAddr ?? -1) && h.col < (cell.colAddr ?? -1) + (cell.colSpan || 1)).length > 1);
+    if (!ownTexts(t.rows[i]).length) { if (!across) blankAll.push(i); }
     else if (c && /\d/.test(cellText(c))) old.add(i);
   }
   let rows = [...blankAll, ...old].sort((a, b) => a - b);
@@ -465,7 +472,7 @@ export async function fillTemplate(templatePath: string | Uint8Array, columns: A
     at.heads.forEach((h, k) => {
       const f = fields[k];
       const c = cellAt(table.rows[total], h.col);
-      if (f && totals[f] !== undefined && c && !TOTAL_CELL.test(cellText(c))) setCell(xml, c, totals[f], edits);
+      if (f && totals[f] !== undefined && c && !isTotalCell(cellText(c))) setCell(xml, c, totals[f], edits);
     });
   }
   zip.file(at.section, applySplices(xml, edits));

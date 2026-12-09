@@ -146,7 +146,9 @@ export function ReceiptEditor({ receipts, aiUsed = false, warnings = [], autoCop
     setSaved("");
     staleCopy();
     setChanged(true);
-    setLines((ls) => ls.map((l) => (l.key === key ? { ...l, row: { ...l.row, [k]: v }, low: { ...l.low, [k]: false }, touched: new Set(l.touched).add(k) } : l)));
+    // 금액을 고치면 OCR 이 읽은 공급가액·부가세는 고친 금액과 맞지 않는다: 화면에서 못 고치는 그 값이 서식에 그대로 들어가 합이 어긋났다 → 비운다
+    const stale = k === "amount" ? { supply: "", vat: "" } : {};
+    setLines((ls) => ls.map((l) => (l.key === key ? { ...l, row: { ...l.row, [k]: v, ...(k === "amount" && v !== l.row.amount ? stale : {}) }, low: { ...l.low, [k]: false }, touched: new Set(l.touched).add(k) } : l)));
   };
 
   const save = async () => {

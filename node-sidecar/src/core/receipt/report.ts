@@ -95,7 +95,8 @@ export function toHtml(t: ReportTable): string {
   return `<table style="border-collapse:collapse;font-size:10pt;">${head}${ordered(t, total, rows).join('')}</table>`;
 }
 
-const mdCell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ') || ' ';
+// 칸 글의 마크다운 표지(별표·밑줄·괄호·꺾쇠 …)는 글자로: 안 막으면 "__가온__"이 굵은 "가온"이 되고 "[링크](http://x)"가 하이퍼링크가 됐다
+const mdCell = (s: string) => s.replace(/([\\`*_~[\]<>#|])/g, '\\$1').replace(/\n/g, ' ') || ' ';
 
 function today(): string {
   const d = new Date();
@@ -193,6 +194,15 @@ export async function receiptReport(p: { rows: ReceiptRow[]; save?: boolean; tem
   output_path?: string; tsv: string; html: string; total: number; count: number; template?: string; warnings: string[];
 }> {
   const warnings: string[] = [];
+  // 공급가액 + 부가세가 금액과 맞지 않으면(금액만 고침) 그 둘은 옛 값이다: 그대로 넣으면 서식의 합이 어긋났다 → 비우고 알린다
+  const num = (v?: string) => Number(String(v ?? '').replace(/[^\d-]/g, '')) || 0;
+  const mismatched: number[] = [];
+  p = { ...p, rows: p.rows.map((r, i) => {
+    if (!String(r.supply ?? '').trim() || !String(r.vat ?? '').trim() || num(r.supply) + num(r.vat) === num(r.amount)) return r;
+    mismatched.push(i + 1);
+    return { ...r, supply: '', vat: '' };
+  }) };
+  if (mismatched.length) warnings.push(`${mismatched.join('·')}번 영수증은 공급가액과 부가세의 합이 금액과 달라 두 칸을 비웠습니다. 영수증을 보고 채우세요.`);
   if (p.form_path?.trim()) {
     if (existsSync(p.form_path)) return formReport(p, await loadForm(p.form_path, signal), warnings, signal);
     warnings.push(`고른 서식(${basename(p.form_path)})을 찾지 못해 ${getSettings().receipt?.template_path ? '등록한 기관 서식' : '기본 서식'}으로 만들었습니다. 서식을 다시 고르세요.`);
