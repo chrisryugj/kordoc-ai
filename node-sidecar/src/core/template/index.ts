@@ -84,7 +84,8 @@ export async function templateFill(p: { template?: string; path?: string; values
     throw new Error(`서식에서 맞는 칸을 찾지 못해 채우지 않았습니다. ${why}${names.length ? `서식의 칸 이름: ${names.slice(0, 20).join(', ')}${names.length > 20 ? ' 등' : ''}. 이 이름으로 다시 넣으세요.` : '서식의 칸 이름을 확인해 다시 넣으세요.'}`);
   }
   const name = t.source ? `${t.name}_채움.hwpx` : `${safeFileName(values['제목'] ?? '', t.name)}.hwpx`;
-  const outPath = outputFile({ output_path: p.output_path, source: t.source, name });
+  // 자리를 먼저 잡는다: 같은 서식 채우기 두 건이 같은 이름으로 "성공"하고 파일은 하나만 남았다
+  const outPath = outputFile({ output_path: p.output_path, source: t.source, name, claim: true });
   await atomicWriteFile(outPath, Buffer.from(r.buffer));
   return { output_path: outPath, filled: [...new Set(r.filled.map((f) => f.label))], unmatched: r.unmatched, ...(r.rejected.length ? { rejected: r.rejected } : {}) };
 }
@@ -248,7 +249,7 @@ export async function mailMerge(
           throw new Error('이 줄의 값이 양식 칸에 하나도 들어가지 않았습니다. 명부 첫 줄의 열 이름을 양식 칸 이름에 맞추세요.');
         }
         const base = nameCol >= 0 ? safeFileName(r.cells[nameCol] ?? '', '') : '';
-        const outPath = outputFile({ output_dir: dir, name: `${base || `${t.name}_${i + 1}`}.hwpx` });
+        const outPath = outputFile({ output_dir: dir, name: `${base || `${t.name}_${i + 1}`}.hwpx`, claim: true });
         await atomicWriteFile(outPath, Buffer.from(res.buffer));
         outputs.push(outPath);
       } catch (err) {

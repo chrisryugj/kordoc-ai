@@ -175,7 +175,7 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   if (!dry_run) {
     // 덮어쓰기는 저장 창에서 확인받은 자리만. 양식 원본 자리는 덮지 않는다 (빈 양식을 잃는다)
     const overwrite = params.overwrite === true && !!output_path && !sameFile(output_path, input_path);
-    outPath = outputFile({ output_path, source: input_path, name: `${stemOf(input_path)}_채움.hwpx`, overwrite });
+    outPath = outputFile({ output_path, source: input_path, name: `${stemOf(input_path)}_채움.hwpx`, overwrite, claim: true });
     // 덮어쓰기를 확인받은 자리도 옆에 다 쓴 뒤 바꿔 넣는다 (쓰다 끊기면 덮던 파일까지 잃는다)
     await atomicWriteFile(outPath, filledBuf);
   }

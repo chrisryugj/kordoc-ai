@@ -270,8 +270,76 @@ describe('collect_gather', () => {
     // 제출물 폴더 옆에 저장된 수합 엑셀은 폴더째 다시 넣어도 제출물로 치지 않는다
     const numbered = await call('collect_gather', { paths: [...files, late, first.output_path], roster: ROSTER, output_path: first.output_path });
     expect(numbered.rows).toBe(10);
+    expect(numbered.skipped).toEqual([first.output_path]);
     expect(basename(numbered.output_path)).toBe('2026년 하반기 직무교육 수요조사서_수합 (2).xlsx');
     expect(existsSync(numbered.output_path)).toBe(true);
+  }, 60_000);
+
+  it('엑셀 제출물은 머리 줄이 같은 시트를 모두 모으고, 작성 예시 시트는 건너뛴다 (첫 시트만 읽어 둘째 시트가 빠지거나 예시 값이 합계에 들어갔다)', async () => {
+    const d = join(env.base, '여러 시트 제출물');
+    mkdirSync(d, { recursive: true });
+    const a = join(d, '교육수요_총무과.xlsx');
+    writeFileSync(a, await buildXlsx([
+      { name: '작성 예시', rows: [['부서', '팀', '희망인원'], ['예시과', '1팀', '10']] },
+      { name: '1팀', rows: [['부서', '팀', '희망인원'], ['총무과', '1팀', '3']] },
+      { name: '2팀', rows: [['부서', '팀', '희망인원'], ['총무과', '2팀', '6']] },
+    ]));
+    const r = await call('collect_gather', { paths: [a], roster: ['총무과'], output_dir: join(d, 'out') });
+    expect(r.rows).toBe(2);
+    expect(r.columns.find((c: { label: string }) => c.label === '희망인원')?.total).toBe(9);
+  }, 60_000);
+
+  it('같은 부서 세 사람이 낸 같은 서식(내려받기 번호 (1)·(2))은 담당자가 다르면 판이 아니라 모두 센다', async () => {
+    const d = join(env.base, '내려받기 번호');
+    mkdirSync(d, { recursive: true });
+    const edit = async (path: string, from: RegExp, to: string) => {
+      const zip = await JSZip.loadAsync(readFileSync(path));
+      for (const name of Object.keys(zip.files).filter((n) => /Contents\/section\d+\.xml$/.test(n))) zip.file(name, (await zip.file(name)!.async('string')).replace(from, to));
+      writeFileSync(path, await zip.generateAsync({ type: 'nodebuffer' }));
+    };
+    const people = [['교육수요조사서.hwpx', '이가람', '6명'], ['교육수요조사서 (1).hwpx', '박하늘', '3명'], ['교육수요조사서 (2).hwpx', '최누리', '2명']];
+    const paths: string[] = [];
+    for (const [i, [n, who, count]] of people.entries()) {
+      const p = join(d, n);
+      copyFileSync(sample('취합/교육수요조사서_총무과.hwpx'), p);
+      await edit(p, />이가람</, `>${who}<`);
+      await edit(p, />6명</, `>${count}<`);
+      const t = new Date(Date.now() - (3 - i) * 60_000);
+      utimesSync(p, t, t);
+      paths.push(p);
+    }
+    const r = await call('collect_gather', { paths, roster: ['총무과'], output_dir: join(d, 'out') });
+    expect(r.rows).toBe(3);
+    const book = await readBook(r.output_path);
+    const notes = Object.values(book['수합']).map((c) => c.v).filter((v) => /이 판은 뺐습니다/.test(v));
+    expect(notes).toEqual([]);
+  }, 60_000);
+
+  it('읽지 못한 파일만 낸 부서는 "다시 받아야 함"으로 적고 독촉 대상에 넣는다 ("제출"로 적어 독촉에서 빠졌다)', async () => {
+    const d = join(env.base, '깨진 제출물');
+    mkdirSync(d, { recursive: true });
+    const bad = join(d, '교육수요_총무과.hwpx');
+    writeFileSync(bad, 'not a zip');
+    const ok = join(d, '교육수요_기획예산과.csv');
+    writeFileSync(ok, '부서,팀,희망인원\n기획예산과,1팀,4\n');
+    const r = await call('collect_gather', { paths: [bad, ok], roster: ['총무과', '기획예산과'], output_dir: join(d, 'out') });
+    expect(r.missing).toEqual(['총무과']);
+    expect(r.status.find((s: { dept: string }) => s.dept === '총무과')).toMatchObject({ submitted: false, unreadable: true });
+    const st = (await readBook(r.output_path))['제출 현황'];
+    expect(Object.values(st).map((c) => c.v)).toContain('다시 받아야 함');
+  }, 60_000);
+
+  it('부서가 "…_수합.xlsx" 로 낸 제출물은 앞서 만든 수합 결과가 아니라 모은다 (이름만 보고 빼 미제출로 독촉했다)', async () => {
+    const d = join(env.base, '이름이 수합인 제출물');
+    mkdirSync(d, { recursive: true });
+    const a = join(d, '교육수요_총무과_수합.xlsx');
+    writeFileSync(a, await buildXlsx([{ name: '자료', rows: [['부서', '팀', '희망인원'], ['총무과', '1팀', '3'], ['총무과', '2팀', '5']] }]));
+    const b = join(d, '교육수요_기획예산과.csv');
+    writeFileSync(b, '부서,팀,희망인원\n기획예산과,1팀,4\n');
+    const r = await call('collect_gather', { paths: [a, b], roster: ['총무과', '기획예산과'], output_dir: join(d, 'out') });
+    expect(r.skipped).toBeUndefined();
+    expect(r.missing).toEqual([]);
+    expect(r.rows).toBe(3);
   }, 60_000);
 
   it('같은 파일 바꾸기: 앞서 만든 엑셀을 엑셀에서 고쳐 저장했으면 .bak 을 남기고, 우리가 쓴 그대로면 남기지 않는다', async () => {
@@ -381,7 +449,9 @@ describe('collect_gather', () => {
     const r = await call('collect_gather', { paths: [files[0], files[1], bad], roster: ['총무과', '기획예산과', '세무과'] });
     expect(r.failed).toHaveLength(1);
     expect(r.failed[0].path).toBe(bad);
-    expect(r.status.find((s: { dept: string }) => s.dept === '세무과')).toMatchObject({ submitted: true, files: ['깨진파일_세무과.hwpx'] });
+    // 읽지 못한 파일만 낸 부서는 제출이 아니다 — 다시 받아야 한다(독촉 대상)
+    expect(r.status.find((s: { dept: string }) => s.dept === '세무과')).toMatchObject({ submitted: false, unreadable: true, files: ['깨진파일_세무과.hwpx'] });
+    expect(r.missing).toContain('세무과');
     await expect(call('collect_gather', { paths: [] })).rejects.toThrow(/하나 이상/);
   }, 60_000);
 

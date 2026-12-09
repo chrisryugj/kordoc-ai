@@ -73,7 +73,7 @@ export function GatherResult({ result, message, onAddLate }: { result: Gather; m
               {r.status.map((s, i) => (
                 <tr key={`${s.dept}-${i}`}>
                   <td title={s.files.join(", ")}>{s.dept || "부서 확인 필요"}{hasRoster && s.dept && !s.in_roster ? " (명단에 없음)" : ""}</td>
-                  <td>{s.submitted ? "제출" : <span className="kd-badge" data-tone="warn">미제출</span>}</td>
+                  <td>{s.submitted ? "제출" : <span className="kd-badge" data-tone="warn">{s.unreadable ? "다시 받아야 함" : "미제출"}</span>}</td>
                   <td className="kd-num">{s.submitted ? num(s.blanks) : ""}</td>
                 </tr>
               ))}

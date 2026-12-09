@@ -655,11 +655,14 @@ export interface CollectGatherResult {
   /** 서식이 달라 따로 봐야 할 문서 */
   separate: Array<{ path: string; dept: string; reason: string }>;
   failed: BatchItemResult[];
+  /** 앞서 앱이 만든 수합 결과라 입력에서 뺀 파일 (전체 경로) */
+  skipped?: string[];
   /** 빈 필수 칸 수 */
   blanks: number;
   /** 제출 현황 — 명단 순서, 그 뒤 명단에 없는 부서·부서를 모르는 파일(dept '') */
   /** files 는 파일 이름, paths 는 같은 차례의 전체 경로 (하위 폴더의 같은 이름 파일을 가른다) */
-  status: Array<{ dept: string; in_roster: boolean; submitted: boolean; files: string[]; paths: string[]; blanks: number }>;
+  /** unreadable: 읽지 못한 파일만 냈다 (다시 받아야 함, missing 에 든다) */
+  status: Array<{ dept: string; in_roster: boolean; submitted: boolean; unreadable?: boolean; files: string[]; paths: string[]; blanks: number }>;
   missing: string[];
   /** 미제출 부서에 보낼 독촉 글 (미제출이 없으면 '') */
   reminder: string;

@@ -36,6 +36,8 @@ let formPath: string;
 
 beforeAll(async () => {
   tmpDir = tempDir('kordoc-edit-');
+  // 저장이 덮기 전 백업용 기록(editor-written.json)을 앱 데이터에 쓴다 — 실제 앱 폴더를 건드리지 않게
+  process.env.KORDOC_AI_DATA_DIR = join(tmpDir, 'data');
   const buf = await markdownToHwpx(SYNTH_MD);
   formPath = join(tmpDir, 'synthetic.hwpx');
   await writeFile(formPath, Buffer.from(buf));

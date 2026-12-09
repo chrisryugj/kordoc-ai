@@ -48,11 +48,13 @@ async function splitPdf(env: RunEnv, f: FileEntry) {
   const groups: number[][] = [];
   for (let p = 1; p <= src.page_count; p += size) groups.push(Array.from({ length: Math.min(size, src.page_count - p + 1) }, (_, i) => p + i));
   if (groups.length < 2) return { empty: true, note: `${src.page_count}쪽이라 나눌 것 없음` };
-  const dir = joinPath(opts.outDir || env.defaultDir || dirName(f.path), `${stem(f.name)}_나누기`);
   const digits = Math.max(2, String(groups.length).length);
+  // 이름과 폴더만 준다: 엔진이 "<이름>_나누기" 새 폴더를 만들고 있으면 "(2)" 폴더로 (우클릭 나누기와 같다).
+  // 조각마다 경로를 직접 주면 다시 나눌 때 앞 조각과 "_01 (2)" 가 한 폴더에 섞였다
   const r = await rpc("pdf_compose", {
     source: f.path,
-    outputs: groups.map((g, i) => ({ output_path: joinPath(dir, `${stem(f.name)}_${String(i + 1).padStart(digits, "0")}.pdf`), pages: g.map((page) => ({ path: src.source, page })) })),
+    output_dir: opts.outDir || env.defaultDir || dirName(f.path),
+    outputs: groups.map((g, i) => ({ name: `${stem(f.name)}_${String(i + 1).padStart(digits, "0")}`, pages: g.map((page) => ({ path: src.source, page })) })),
   }, { signal });
   // 다른 방식으로 그린·다시 짠 원본(src.notice), 쪽 그림으로 나눈 보안 PDF 는 "완료"에 묻히지 않게 경고 줄로
   const warns = [src.notice, r.secured.length ? "보안 설정 PDF라 쪽을 그림으로 나눠 글자 찾기·복사가 되지 않습니다" : ""].filter((x): x is string => !!x);
@@ -288,10 +290,12 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
       for (const f of files) {
         const bad = r.failed.find((x) => x.path === f.path);
         const sep = r.separate.find((x) => x.path === f.path);
-        env.setRow(f.path, bad ? { status: "fail", error: bad.error } : { status: "ok", note: sep ? "따로 확인" : deptOf(f) || "모음" });
+        // 앞서 만든 수합 결과는 모으지 않았다 (모음으로 적으면 들어간 줄 알았다)
+        const own = r.skipped?.includes(f.path);
+        env.setRow(f.path, bad ? { status: "fail", error: bad.error } : { status: "ok", note: own ? "앞 수합 결과라 뺌" : sep ? "따로 확인" : deptOf(f) || "모음" });
       }
       // 사람이 센 것은 낸 파일 수다 ("12줄을"은 무엇의 줄인지 몰랐다)
-      const got = paths.length - r.failed.length;
+      const got = paths.length - r.failed.length - (r.skipped?.length ?? 0);
       return { kind: "gather", message: `제출물 ${got}개를 엑셀 한 장으로 모았습니다${r.rows !== got ? ` (${r.rows}줄)` : ""}`, result: r };
     }
     case "print": {

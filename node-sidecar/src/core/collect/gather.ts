@@ -7,7 +7,8 @@
  * 열 이름은 띄어쓰기·괄호 설명을 지우고 맞춘다(희망 인원(명) = 희망인원). 부서·담당자·연락처는 흔한 다른 이름도 같은 열로 친다.
  */
 
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import JSZip from 'jszip';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { BatchItemResult, CollectGatherParams, CollectGatherResult } from '../../types/rpc-contract.js';
@@ -23,6 +24,7 @@ import { readFormDoc } from '../extract/index.js';
 import { writeWithBackup } from '../files/backup.js';
 import { formatOf } from '../files/format.js';
 import { atomicWriteFile } from '../files/io.js';
+import { entryText } from '../files/zip-read.js';
 import { outputFile, safeFileName, stemOf } from '../output/index.js';
 import { buildBook, buildStatus, reminderText, type Column, type GatherRow } from './book.js';
 import { matchDept, norm, rosterFromFile, rosterFromText } from './dept.js';
@@ -74,17 +76,11 @@ function docTitle(md: string): string {
   return t.length <= 60 ? t : '';
 }
 
-async function readExcel(path: string, signal: AbortSignal): Promise<{ header: string[]; rows: string[][] }> {
-  let grid: string[][];
-  let merges: NonNullable<ReturnType<typeof tableMerges>> = [];
-  if (formatOf(path) === 'csv') grid = parseCsv(await readTextFile(path));
-  else {
-    const r = await parseDoc(path, { images: false, ocr: 'off', signal });
-    const t = r.blocks.find((b) => b.type === 'table' && b.table && b.table.rows >= 2)?.table;
-    if (!t) throw new Error('엑셀 첫 시트에서 표를 찾지 못했습니다. 첫 줄에 열 이름이 있는지 확인하세요.');
-    grid = tableGrid(t);
-    merges = tableMerges(t) ?? [];
-  }
+/** 작성 예시·작성 요령 시트 (기관 서식에 흔하다: 예시 값이 합계에 들어갔다) */
+const GUIDE_SHEET = /예시|작성\s*(?:요령|방법|안내)|기재\s*요령|sample|example/i;
+
+/** 칸 격자 → 머리(열 이름)·자료 줄 */
+function sheetRows(grid: string[][], merges: NonNullable<ReturnType<typeof tableMerges>>): { header: string[]; rows: string[][] } {
   const filled = (r: string[]) => r.filter((c) => c.trim()).length;
   const hi = grid.findIndex((r) => filled(r) >= 2);
   if (hi < 0) throw new Error('엑셀에 열 이름 줄이 없습니다. 첫 줄에 열 이름을 적어 주세요.');
@@ -94,6 +90,34 @@ async function readExcel(path: string, signal: AbortSignal): Promise<{ header: s
   const header = head.names.map((c, i) => c || `열${i + 1}`);
   const rows = grid.slice(hi + head.depth).filter((r) => filled(r) > 0 && !r.some((c) => TOTAL_CELL.test(norm(c))));
   return { header, rows };
+}
+
+async function readExcel(path: string, signal: AbortSignal): Promise<{ header: string[]; rows: string[][] }> {
+  if (formatOf(path) === 'csv') return sheetRows(parseCsv(await readTextFile(path)), []);
+  const r = await parseDoc(path, { images: false, ocr: 'off', signal });
+  // 시트마다(쪽 번호) 이름과 첫 표 — 첫 시트만 읽으면 팀별로 나눠 낸 둘째 시트가 말없이 빠졌다
+  const sheets: Array<{ name: string; t: NonNullable<(typeof r.blocks)[number]['table']> }> = [];
+  let name = '';
+  for (const b of r.blocks) {
+    if (b.type === 'heading') name = (b.text ?? '').trim();
+    else if (b.type === 'table' && b.table && b.table.rows >= 2 && !sheets.some((x) => x.t === b.table)) {
+      const page = b.pageNumber ?? sheets.length + 1;
+      if (!sheets.some((x, i) => (r.blocks.find((q) => q.table === x.t)?.pageNumber ?? i + 1) === page)) sheets.push({ name, t: b.table });
+    }
+  }
+  if (!sheets.length) throw new Error('엑셀 시트에서 표를 찾지 못했습니다. 첫 줄에 열 이름이 있는지 확인하세요.');
+  // 작성 예시·요령 시트는 건너뛴다 (그런 시트뿐이면 첫 시트를 쓴다)
+  const use = sheets.filter((x) => !GUIDE_SHEET.test(x.name));
+  const picked = use.length ? use : sheets.slice(0, 1);
+  const first = sheetRows(tableGrid(picked[0].t), tableMerges(picked[0].t) ?? []);
+  // 머리 줄이 같은 시트는 이어 붙인다 (머리가 다른 시트는 다른 자료라 섞지 않는다)
+  const key = (h: string[]) => h.map((c) => norm(c)).join('\u0000');
+  for (const x of picked.slice(1)) {
+    let more: { header: string[]; rows: string[][] };
+    try { more = sheetRows(tableGrid(x.t), tableMerges(x.t) ?? []); } catch { continue; }
+    if (key(more.header) === key(first.header)) first.rows.push(...more.rows);
+  }
+  return first;
 }
 
 export async function collectRoster(p: { text?: string; path?: string }, signal?: AbortSignal): Promise<{ names: string[] }> {
@@ -111,9 +135,25 @@ const mostCommon = (xs: string[]) => {
 /** 앞서 만든 수합 엑셀 (제출물 폴더 옆에 저장돼 폴더째 다시 넣으면 섞여 들어온다) */
 const OWN_OUTPUT = /_수합(?: \(\d+\))?\.xlsx$/;
 
+/** 앞서 앱이 만든 수합 결과인가 — 이름만 보면 부서가 팀별 자료를 모아 "…_총무과_수합.xlsx" 로 낸 제출물까지 말없이 빠졌다.
+ *  앱이 쓴 수합 엑셀은 '수합'·'제출 현황' 두 시트다(book.ts) */
+async function isOwnOutput(path: string): Promise<boolean> {
+  if (!OWN_OUTPUT.test(basename(path).normalize('NFC'))) return false;
+  try {
+    const zip = await JSZip.loadAsync(await readFile(path));
+    const wb = (await entryText(zip, 'xl/workbook.xml')) ?? '';
+    const names = [...wb.matchAll(/<(?:\w+:)?sheet\b[^>]*\bname="([^"]*)"/g)].map((m) => m[1]);
+    return names.length === 2 && names[0] === '수합' && names[1] === '제출 현황';
+  } catch {
+    return false;
+  }
+}
+
 export async function collectGather(p: CollectGatherParams, signal: AbortSignal): Promise<CollectGatherResult> {
-  p = { ...p, paths: p.paths.filter((x) => !OWN_OUTPUT.test(basename(x).normalize('NFC'))) };
-  if (!p.paths.length) throw new Error('수합할 제출 파일을 넣으세요.');
+  const own = new Set<string>();
+  for (const x of p.paths) if (await isOwnOutput(x)) own.add(x);
+  p = { ...p, paths: p.paths.filter((x) => !own.has(x)) };
+  if (!p.paths.length) throw new Error(own.size ? '넣은 파일이 모두 앞서 만든 수합 결과입니다. 부서가 낸 제출 파일을 넣으세요.' : '수합할 제출 파일을 넣으세요.');
   const roster = rosterFromText((p.roster ?? []).join('\n'));
   const total = p.paths.length + 1;
 
@@ -184,7 +224,7 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
 
   // ── 행 ──
   const rows: GatherRow[] = [];
-  const filed: Array<{ file: string; path: string; dept: string; in_roster: boolean }> = [];
+  const filed: Array<{ file: string; path: string; dept: string; in_roster: boolean; failed?: boolean }> = [];
   const separate: CollectGatherResult['separate'] = [];
   const docDept = (d: DocSub) => matchDept(roster, { path: d.path, values: d.fields.filter((f) => colKey(f.label) === DEPT_KEY).map((f) => f.value), text: d.text });
   /** 문서 한 건 = 한 줄인 행 → 그 문서 경로 (같은 부서가 다시 낸 판 가리기) */
@@ -265,15 +305,19 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   for (const f of failed) {
     const m = matchDept(roster, { path: f.path, values: [], text: '' });
     rows.push({ file: basename(f.path), dept: m.dept, cells: new Map(), note: '읽지 못함', skip: true });
-    filed.push({ file: basename(f.path), path: f.path, ...m });
+    filed.push({ file: basename(f.path), path: f.path, ...m, failed: true });
   }
   // 같은 부서가 고쳐 다시 낸 문서(…_수정.hwpx)는 가장 늦게 고친 판만 합계에 넣는다. 둘 다 넣으면 그 부서가 합계에 두 번 들어갔다.
   // 같은 부서의 같은 문서인지는 판 표시(수정·최종·(2)·날짜)를 뗀 이름으로 본다: 사람마다 따로 낸 문서(…_홍길동)는 모두 센다.
   // 엑셀 제출본은 한 파일에 여러 줄이 정상이라 파일 단위로, 한 부서만 든 파일만 본다 (여러 부서를 모은 표는 판이 아니다)
   const byDept = new Map<string, Array<{ rows: GatherRow[]; file: string; at: number }>>();
+  // 담당자·작성자 칸 값도 열쇠에 넣는다: 같은 부서 세 사람이 낸 "조사서.hwpx·조사서 (1).hwpx·조사서 (2).hwpx"(내려받기 번호)를
+  // 한 문서의 판으로 보아 마지막 것만 셌다(6+3+2 중 2). 사람이 다르면 판이 아니다
+  const personKeys = columns.filter((c) => /담당자|작성자|성\s*명|이\s*름|담\s*당/.test(c.label)).map((c) => c.key);
+  const personOf = (list: GatherRow[]) => personKeys.map((k) => norm(list[0]?.cells.get(k) ?? '')).join('/');
   const addVersion = async (dept: string, path: string, list: GatherRow[]) => {
     const at = (await stat(path).catch(() => null))?.mtimeMs ?? 0;
-    const key = `${dept}|${splitName(path).core}`;
+    const key = `${dept}|${splitName(path).core}|${personOf(list)}`;
     byDept.set(key, [...(byDept.get(key) ?? []), { rows: list, file: basename(path), at }]);
   };
   for (const [row, path] of docRows) if (!row.skip && row.dept) await addVersion(row.dept, path, [row]);
@@ -313,6 +357,7 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
     by_kind: { form: same.length, excel: excels.length, ai: aiCount },
     separate,
     failed,
+    ...(own.size ? { skipped: [...own] } : {}),
     blanks: book.blanks,
     status,
     missing,

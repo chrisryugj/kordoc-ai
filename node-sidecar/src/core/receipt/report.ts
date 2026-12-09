@@ -223,7 +223,7 @@ export async function receiptReport(p: { rows: ReceiptRow[]; save?: boolean; tem
   } else {
     bytes = await defaultHwpx(table, p.title?.trim() || '지출조서');
   }
-  const output_path = outputFile({ output_path: p.output_path, output_dir: p.output_dir, name: `지출조서_${stamp()}.hwpx` });
+  const output_path = outputFile({ output_path: p.output_path, output_dir: p.output_dir, name: `지출조서_${stamp()}.hwpx`, claim: true });
   await atomicWriteFile(output_path, bytes);
   return { ...out, output_path };
 }
@@ -249,7 +249,7 @@ async function formReport(p: Parameters<typeof receiptReport>[0], form: Form, wa
   const o = await fillOutside(bytes, outsideValues(p.rows, form.columns?.map((c) => c.header) ?? [], !form.columns), form.columns ? await receiptTableLabels(bytes, true) : []);
   if (o.filled.length) warnings.push(`표 밖 칸도 채웠습니다: ${o.filled.join('·')}. 맞는지 확인하세요.`);
   else if (!columns.length) warnings.push('서식에서 채울 칸을 찾지 못했습니다. 칸 이름(지급처·금액·작성일 등) 옆에 빈칸이 있는 서식인지 확인하세요.');
-  const output_path = outputFile({ output_path: p.output_path, output_dir: p.output_dir, name: `${safeFileName(stemOf(form.name))}_작성.hwpx` });
+  const output_path = outputFile({ output_path: p.output_path, output_dir: p.output_dir, name: `${safeFileName(stemOf(form.name))}_작성.hwpx`, claim: true });
   await atomicWriteFile(output_path, o.bytes);
   return { ...out, output_path };
 }

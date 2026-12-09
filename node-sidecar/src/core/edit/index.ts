@@ -16,6 +16,7 @@ import { HwpxSession, type BlockEdit, type BlockCapabilityInfo, type IRBlock } f
 import { logger } from '../../infra/logger.js';
 import { uniquePath } from '../output/index.js';
 import { atomicWriteFile } from '../files/io.js';
+import { writeWithBackup } from '../files/backup.js';
 
 /** 동시 보유 세션 상한 — 초과 시 가장 오래 안 쓴 세션 강제 종료 */
 const MAX_SESSIONS = 4;
@@ -220,15 +221,17 @@ export interface EditSaveParams {
   fresh?: boolean;
 }
 
-export async function editSave(params: EditSaveParams): Promise<{ success: boolean; output_path: string }> {
+export async function editSave(params: EditSaveParams): Promise<{ success: boolean; output_path: string; backup_path?: string }> {
   const { session_id } = params;
   const entry = getSession(session_id);
   const output_path = params.fresh ? uniquePath(params.output_path) : params.output_path;
   await mkdir(dirname(output_path), { recursive: true });
-  // 임시 파일에 다 쓴 뒤 바꿔 넣는다 (쓰다 끊기면 반쯤 쓴 파일이 남지 않게)
-  await atomicWriteFile(output_path, entry.session.bytes);
-  logger.info(`[edit_save] 세션 ${session_id} → ${output_path}`);
-  return { success: true, output_path };
+  // 임시 파일에 다 쓴 뒤 바꿔 넣는다 (쓰다 끊기면 반쯤 쓴 파일이 남지 않게). 앱이 마지막으로 쓴 판이 아니면(첫 저장 뒤 한글에서 고친 판)
+  // 옆에 백업을 남긴다: 30초 자동 저장이 한글에서 고친 내용을 말없이 덮었다
+  const bytes = entry.session.bytes;
+  const backup = await writeWithBackup(output_path, bytes, () => atomicWriteFile(output_path, bytes));
+  logger.info(`[edit_save] 세션 ${session_id} → ${output_path}${backup ? ` (백업 ${backup})` : ''}`);
+  return { success: true, output_path, ...(backup ? { backup_path: backup } : {}) };
 }
 
 // ── edit_close ──
