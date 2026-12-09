@@ -1,7 +1,7 @@
 /** 우리 기관 서식 묶음 — 넣기(HWPX·HWP·폴더·중복·한글 아닌 것)·갈래·대표 견본·구성·표현·생성에 더할 값·견본 모드 생성·AI 초안 지시문 */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { markdownToHwpx, parse } from 'kordoc';
 import { call, setupEnv } from './doc-helpers.js';
@@ -283,6 +283,12 @@ describe('문서 모음 지키기 (RPC)', () => {
     writeFileSync(idx, before);
     const id = JSON.parse(before).docs[0].id;
     await call('org_corpus_set', { id, exemplar: true });
+    expect((await call('org_corpus_list')).notice).toBeUndefined();
+    // 다른 엔진(MCP)이 먼저 읽어 옮겼으면 이 엔진은 깨진 것을 본 적이 없어도 알린다 (빈 목록만 보이던 것)
+    const saved = readFileSync(idx, 'utf8');
+    renameSync(idx, `${idx}.broken-${Date.now()}`);
+    expect((await call('org_corpus_list')).notice).toMatch(/깨져/);
+    writeFileSync(idx, saved);
     expect((await call('org_corpus_list')).notice).toBeUndefined();
     // 권한 문제로 못 읽으면 빈 목록으로 보지 않고 알린다 (다음 저장이 덮어쓰지 않게)
     if (process.platform !== 'win32' && process.getuid?.() !== 0) {

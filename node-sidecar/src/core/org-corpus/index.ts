@@ -7,7 +7,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { OrgCorpusView, OrgReference } from '../../types/rpc-contract.js';
@@ -70,8 +70,17 @@ function locked<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/** 깨진 목록을 옆에 옮겨 두었다는 알림 (다음에 저장할 때까지 목록마다 실린다: 설정 말고 다른 곳이 먼저 읽어도 남게) */
-let brokenNotice = '';
+const BROKEN_NOTICE = '문서 모음 목록 파일이 깨져 새로 시작했습니다. 문서를 다시 넣으세요(넣어 둔 사본은 그대로 있습니다).';
+/** 깨진 목록을 옆에 옮겨 두었다는 알림: 옮겨 둔 파일(index.json.broken-시각)이 지금 목록보다 새로우면(다음에 저장할 때까지) 목록마다 싣는다.
+ *  파일로 본다: 엔진 메모리에 두면 MCP 엔진이 먼저 읽어 옮겼을 때 앱 화면에는 알림 없이 빈 목록만 보였다 */
+function brokenNotice(): string {
+  try {
+    const at = Math.max(0, ...readdirSync(root()).filter((f) => f.startsWith('index.json.broken-')).map((f) => Number(f.slice('index.json.broken-'.length)) || 0));
+    return at && at > (statSync(indexPath(), { throwIfNoEntry: false })?.mtimeMs ?? 0) ? BROKEN_NOTICE : '';
+  } catch {
+    return '';
+  }
+}
 /** 돌고 있는 넣기 (멈춘 뒤 목록을 새로 읽는 쪽이 넣기가 진행분을 다 넣을 때까지 기다리게) */
 const running = new Set<Promise<unknown>>();
 
@@ -95,7 +104,6 @@ async function load(): Promise<OrgCorpus> {
     const keep = `${indexPath()}.broken-${Date.now()}`;
     await rename(indexPath(), keep).catch(() => undefined);
     logger.warn(`우리 기관 문서 모음 목록을 읽지 못해 옮겨 두었습니다: ${keep} (${errorText(err)})`);
-    brokenNotice = '문서 모음 목록 파일이 깨져 새로 시작했습니다. 문서를 다시 넣으세요(넣어 둔 사본은 그대로 있습니다).';
     return { version: 1, docs: [], exemplars: {} };
   }
 }
@@ -103,7 +111,6 @@ async function load(): Promise<OrgCorpus> {
 async function save(c: OrgCorpus): Promise<void> {
   mkdirSync(root(), { recursive: true });
   await atomicWriteFile(indexPath(), JSON.stringify(c, null, 1));
-  brokenNotice = '';
 }
 
 /** 제목·장(Ⅰ.)·항목부호 줄 (HWP 를 다시 읽은 글은 # 없이 "Ⅰ 추진 배경", 부호 뒤 탭) */
@@ -209,7 +216,8 @@ function view(c: OrgCorpus): OrgCorpusView {
     id: d.id, title: d.title, name: d.name, path: d.path, kind: d.kind, summary: d.summary, added_at: d.added_at,
     exemplar: exemplarOf(d.kind) === d.id, missing: !has.get(d.id),
   }));
-  return { kinds, docs, ...(brokenNotice ? { notice: brokenNotice } : {}) };
+  const notice = brokenNotice();
+  return { kinds, docs, ...(notice ? { notice } : {}) };
 }
 
 /** settle: 돌고 있는 넣기가 끝날 때까지 기다린 뒤 (멈춘 넣기가 진행분을 다 넣은 목록을 보려고) */
