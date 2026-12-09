@@ -12,3 +12,20 @@ export function keepEdits(
     return [i.key, edited ? typed : String(i.baseline_min)];
   }));
 }
+
+/** 저장할 기준 시간: 고친 칸만 (안 고친 칸까지 쓰면 기본 가정치가 기관이 정한 값으로 굳었다).
+ *  비었거나 숫자가 아닌 칸이 있으면 저장하지 않고 그 칸을 돌려준다 (빈 칸이 Number("") 로 0분이 됐다) */
+export function editedBaselines(
+  items: Array<{ key: string; label: string; baseline_min: number }>,
+  base: Record<string, string>,
+): { values: Record<string, number> } | { bad: { key: string; label: string; empty: boolean } } {
+  const values: Record<string, number> = {};
+  for (const i of items) {
+    const typed = base[i.key];
+    if (typed === undefined || typed === String(i.baseline_min)) continue;
+    const v = typed.trim();
+    if (!/^\d+(\.\d+)?$/.test(v)) return { bad: { key: i.key, label: i.label, empty: !v } };
+    values[i.key] = Number(v);
+  }
+  return { values };
+}

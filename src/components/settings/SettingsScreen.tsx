@@ -124,6 +124,8 @@ export function SettingsScreen({ active }: { active: boolean }) {
     // 화면 방식이 바뀌어 구획이 보일 때까지 몇 장면 기다린다
     if (wait && !el.getClientRects().length) { if (wait < 10) requestAnimationFrame(() => goTo(id, wait + 1)); return; }
     setCurrent(id);
+    // 초점도 그 구획 제목으로 (목차에 남으면 키보드로는 Tab 이 목차 다음 칸으로 갔다). 굴리기는 아래에서 하므로 초점으로는 굴리지 않는다
+    document.getElementById(`${id}-t`)?.focus({ preventScroll: true });
     jumping.current = true;
     const gap = () => el.getBoundingClientRect().top - root.getBoundingClientRect().top - 12;
     root.scrollTo({ top: root.scrollTop + gap(), behavior: "smooth" });

@@ -16,7 +16,7 @@ import { Button } from "../ui/Button";
 import { Modal } from "../ui/Modal";
 import { Seg } from "../common/Field";
 import { ErrorLine, Note, SavedFile, Working } from "../common/Status";
-import { keepEdits } from "./baselines";
+import { editedBaselines, keepEdits } from "./baselines";
 
 const hm = (min: number) => {
   const h = Math.floor(min / 60);
@@ -57,9 +57,19 @@ export function ImpactScreen({ active }: { active: boolean }) {
 
   const changed = useMemo(() => report?.items.some((i) => base[i.key] != null && base[i.key] !== String(i.baseline_min)) ?? false, [report, base]);
 
+  /** 저장을 막은 이유 (비운 칸·숫자가 아닌 칸) */
+  const [baseError, setBaseError] = useState("");
   const saveBase = async () => {
-    const baselines = { ...(settings?.impact.baselines ?? {}) };
-    for (const i of report?.items ?? []) { const n = Number(baseOf(i)); if (Number.isFinite(n) && n >= 0) baselines[i.key] = n; }
+    const r = editedBaselines(report?.items ?? [], base);
+    if ("bad" in r) {
+      setBaseError(r.bad.empty
+        ? `${r.bad.label}의 기준 시간 칸이 비어 있습니다. 한 건에 걸리는 분을 적은 뒤 저장하세요.`
+        : `${r.bad.label}의 기준 시간이 숫자가 아닙니다. 한 건에 걸리는 분을 숫자로 적은 뒤 저장하세요.`);
+      document.querySelector<HTMLInputElement>(`.kd-impact-table input[data-base="${r.bad.key}"]`)?.focus();
+      return;
+    }
+    setBaseError("");
+    const baselines = { ...(settings?.impact.baselines ?? {}), ...r.values };
     if (await saveSettings({ impact: { baselines } })) { toast("기준 시간을 저장했습니다", "success"); await load(); setBase({}); }
   };
 
@@ -113,8 +123,8 @@ export function ImpactScreen({ active }: { active: boolean }) {
                       <td className="text-right kd-num">{num(i.count)}{i.unit}</td>
                       <td className="text-right">
                         <span className="inline-flex items-center gap-1.5">
-                          <input className="kd-input kd-num text-right" style={{ width: 72, height: 30 }} inputMode="numeric" value={baseOf(i)} aria-label={`${i.label} 한 건 기준 분`}
-                            onChange={(e) => setBase((b) => ({ ...b, [i.key]: e.target.value.replace(/[^\d.]/g, "") }))} />
+                          <input className="kd-input kd-num text-right" style={{ width: 72, height: 30 }} inputMode="numeric" value={baseOf(i)} aria-label={`${i.label} 한 건 기준 분`} data-base={i.key}
+                            onChange={(e) => { setBaseError(""); setBase((b) => ({ ...b, [i.key]: e.target.value.replace(/[^\d.]/g, "") })); }} />
                           <span className="kd-small kd-muted">분</span>
                         </span>
                       </td>
@@ -132,6 +142,7 @@ export function ImpactScreen({ active }: { active: boolean }) {
                 <span className="flex-1" />
                 <Button variant="ghost" size="sm" onClick={() => setConfirmReset(true)}><RotateCcw size={13} /> 기록 지우기</Button>
               </div>
+              <ErrorLine message={baseError} />
               <ErrorLine message={exp.error} />
               {exp.result && <SavedFile path={exp.result} label="기관 보고용 문서를 저장했습니다" />}
             </>

@@ -149,6 +149,8 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
   /** 미리보기에 그려진 값 (칸을 고르면 그 값을 짚는다) */
   const shown = useRef<Array<{ label: string; value: string }>>([]);
   const annotate = useCallback((raw: string) => annotateValues(annotateLabels(raw, labels), shown.current), [labels]);
+  // React 19 는 dangerouslySetInnerHTML 객체가 바뀌면 글이 같아도 쪽 그림을 다시 넣는다: 칸에 글자를 칠 때마다 칸 이름 표시가 사라졌다. 쪽 그림이 바뀔 때만 새 객체로
+  const previewHtml = useMemo(() => ({ __html: svg }), [svg]);
 
   // ── 렌더 (프론트 WASM 우선, 실패 시 사이드카 RPC) ──
   const renderPage = useCallback(async (pageNum: number) => {
@@ -683,7 +685,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                   className="kd-preview mx-auto rounded shadow-lg"
                   style={{ maxWidth: 900, backgroundColor: "var(--color-paper)" }}
                   // rhwp WASM이 생성한 SVG (로컬 신뢰 소스) — 라벨 어노테이션만 후처리
-                  dangerouslySetInnerHTML={{ __html: svg }}
+                  dangerouslySetInnerHTML={previewHtml}
                 />
               ) : (
                 <div className="flex items-center justify-center gap-2 mt-12" style={{ color: "var(--color-text-muted)" }}>

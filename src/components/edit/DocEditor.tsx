@@ -178,6 +178,9 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
   }, [sidecarCall]);
 
   const svg = useMemo(() => (rawSvg ? annotateBlocks(rawSvg, annotations) : ""), [rawSvg, annotations]);
+  // React 19 는 dangerouslySetInnerHTML 객체가 바뀌면 글이 같아도 쪽 그림을 통째로 다시 넣는다: 다시 그릴 때마다(마우스를 올림·저장 상태)
+  // 초점이 간 고칠 자리와 잠금 표시가 사라졌다. 쪽 그림이 바뀔 때만 새 객체로
+  const previewHtml = useMemo(() => ({ __html: svg }), [svg]);
 
   /** 새 문서 바이트로 미리보기 교체. 일꾼이 제때(8초) 못 열면 사이드카 렌더로 */
   const loadPreviewDoc = useCallback(async (b64: string) => {
@@ -393,10 +396,11 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
     return () => window.removeEventListener("keydown", onKey);
   }, [busy, canUndo, canRedo, editing, doHistory, doSave]);
 
-  // ── 미리보기 클릭 → 인라인 편집기 ──
-  const handlePreviewClick = useCallback((e: React.MouseEvent) => {
-    const target = (e.target as Element).closest?.("[data-kd-block]");
-    if (!target) { setEditing(null); return; }
+  // ── 미리보기 클릭·키 → 인라인 편집기 ──
+  /** 고치는 칸을 닫으면 초점을 돌려줄 자리 (키보드로 연 사람이 처음부터 다시 Tab 하지 않게). 고친 뒤 쪽을 다시 그려도 같은 자리로 */
+  const returnTo = useRef<string | null>(null);
+  /** 그 자리(문단·표 칸)의 글 조각을 열어 고치는 칸을 띄운다. x·y 는 화면 좌표 (누른 곳, 키면 그 글 아래) */
+  const openAt = useCallback((target: Element, clientX: number, clientY: number) => {
     const blockIndex = parseInt(target.getAttribute("data-kd-block") ?? "", 10);
     if (Number.isNaN(blockIndex)) return;
     const cap = caps[blockIndex];
@@ -422,15 +426,41 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
     const root = previewRef.current;
     if (!root) return;
     const rect = root.getBoundingClientRect();
-    const x = Math.min(e.clientX - rect.left + root.scrollLeft, root.scrollWidth - 360);
-    const y = e.clientY - rect.top + root.scrollTop + 14;
+    const x = Math.min(clientX - rect.left + root.scrollLeft, root.scrollWidth - 360);
+    const y = clientY - rect.top + root.scrollTop + 14;
 
     const value = cell ? (block.table?.cells[cell.row]?.[cell.col]?.text ?? "") : (block.text ?? "");
+    returnTo.current = `[data-kd-block="${blockIndex}"]${cellAttr ? `[data-kd-cell="${cellAttr}"]` : ":not([data-kd-cell])"}[tabindex="0"]`;
     setEditing({ block: blockIndex, cell, value, x: Math.max(8, x), y });
   }, [blocks, caps, showToast]);
 
-  // hover 하이라이트 — 같은 편집 단위(블록 또는 셀)의 모든 글자
-  const handlePreviewMove = useCallback((e: React.MouseEvent) => {
+  const handlePreviewClick = useCallback((e: React.MouseEvent) => {
+    const target = (e.target as Element).closest?.("[data-kd-block]");
+    if (!target) { setEditing(null); return; }
+    openAt(target, e.clientX, e.clientY);
+  }, [openAt]);
+
+  // 키보드: 고칠 자리(문단·표 칸의 첫 조각, svg-annotate 가 tabindex 를 단다)에서 Enter·Space 로 연다
+  const handlePreviewKey = useCallback((e: React.KeyboardEvent) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const target = (e.target as Element).closest?.("[data-kd-block]");
+    if (!target) return;
+    e.preventDefault();
+    const r = target.getBoundingClientRect();
+    openAt(target, r.left, r.bottom);
+  }, [openAt]);
+
+  // 고치는 칸이 닫혀 초점이 갈 곳을 잃었으면(본문·대화상자 자체) 연 자리로 돌려준다. 다른 곳으로 옮긴 초점은 두고 기억을 버린다
+  useEffect(() => {
+    if (editing || !returnTo.current) return;
+    const a = document.activeElement;
+    if (a && a !== document.body && a !== boxRef.current && !a.matches(returnTo.current)) { returnTo.current = null; return; }
+    if (a?.matches(returnTo.current)) return;
+    previewRef.current?.querySelector<SVGElement>(returnTo.current)?.focus();
+  }, [editing, svg]);
+
+  // hover 하이라이트: 같은 편집 단위(블록 또는 셀)의 모든 글자. 키보드 초점이 간 자리도 같은 색으로 보인다
+  const handlePreviewMove = useCallback((e: React.MouseEvent | React.FocusEvent) => {
     const target = (e.target as Element).closest?.("[data-kd-block]");
     if (!target) { setHoverKey(""); return; }
     const key = `${target.getAttribute("data-kd-block")}${target.getAttribute("data-kd-cell") ? ":" + target.getAttribute("data-kd-cell") : ""}`;
@@ -556,8 +586,11 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
             ref={previewRef}
             className="kd-editor relative flex-1 overflow-auto px-6 pb-6"
             onClick={handlePreviewClick}
+            onKeyDown={handlePreviewKey}
             onMouseMove={handlePreviewMove}
+            onFocus={handlePreviewMove}
             onMouseLeave={() => setHoverKey("")}
+            onBlur={() => setHoverKey("")}
           >
             {renderError ? (
               <p className="kd-small text-center mt-8" style={{ color: "var(--color-error)" }}>{renderError}</p>
@@ -566,7 +599,7 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
                 className="kd-preview mx-auto rounded shadow-lg"
                 style={{ maxWidth: 900, backgroundColor: "var(--color-paper)" }}
                 // rhwp WASM이 생성한 SVG (로컬 신뢰 소스) — 블록 어노테이션만 후처리
-                dangerouslySetInnerHTML={{ __html: svg }}
+                dangerouslySetInnerHTML={previewHtml}
               />
             ) : (
               <div className="flex items-center justify-center gap-2 mt-12" style={{ color: "var(--color-text-muted)" }}>

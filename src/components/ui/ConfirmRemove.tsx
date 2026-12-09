@@ -7,6 +7,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "./Button";
 import "./confirm.css";
 
+const FOCUSABLE = "button:not(:disabled), a[href], input:not(:disabled), [tabindex]:not([tabindex='-1'])";
+
 export function ConfirmRemove({ ask, verb = "지우기", onConfirm, children, openSignal = 0 }: {
   /** 묻는 말 (예: "이 서식을 지울까요?") */
   ask: string;
@@ -19,14 +21,30 @@ export function ConfirmRemove({ ask, verb = "지우기", onConfirm, children, op
 }) {
   const [on, setOn] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLSpanElement>(null);
+  /** 취소로 닫을 때 묻는 줄이 있던 자리: 다시 그린 여는 단추가 그 자리에 온다 */
+  const back = useRef<{ parent: Element; at: number } | null>(null);
   useEffect(() => { if (openSignal) setOn(true); }, [openSignal]);
-  useEffect(() => { if (on) cancel.current?.focus(); }, [on]);
+  useEffect(() => {
+    if (on) { cancel.current?.focus(); return; }
+    // 취소·Esc 뒤 초점을 연 단추로 (묻는 줄이 사라지며 본문으로 빠졌다)
+    const b = back.current;
+    back.current = null;
+    const el = b?.parent.children[b.at];
+    const target = el && (el.matches(FOCUSABLE) ? el : el.querySelector(FOCUSABLE));
+    if (target instanceof HTMLElement) target.focus();
+  }, [on]);
+  const close = () => {
+    const el = box.current;
+    if (el?.parentElement) back.current = { parent: el.parentElement, at: [...el.parentElement.children].indexOf(el) };
+    setOn(false);
+  };
   if (!on) return <>{children(() => setOn(true))}</>;
   return (
-    <span className="kd-confirm" role="group" aria-label={ask} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setOn(false); } }}>
+    <span ref={box} className="kd-confirm" role="group" aria-label={ask} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } }}>
       <span className="kd-confirm-ask">{ask}</span>
       <Button size="sm" variant="danger" onClick={() => { setOn(false); onConfirm(); }}>{verb}</Button>
-      <Button ref={cancel} size="sm" variant="ghost" onClick={() => setOn(false)}>취소</Button>
+      <Button ref={cancel} size="sm" variant="ghost" onClick={close}>취소</Button>
     </span>
   );
 }

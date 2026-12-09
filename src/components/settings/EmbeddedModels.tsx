@@ -12,7 +12,7 @@ import { useTask } from "../../hooks/useTask";
 import { Button } from "../ui/Button";
 import { ConfirmRemove } from "../ui/ConfirmRemove";
 import { Field, Seg, SelectField } from "../common/Field";
-import { ErrorLine, Note, StatusLine } from "../common/Status";
+import { ErrorLine, Note, StatusLine, Working } from "../common/Status";
 import { Advanced } from "./dirty";
 
 interface Props {
@@ -33,6 +33,8 @@ export function EmbeddedModels({ modelPath, contextSize, gpu, onChange, saved }:
   const down = useModelDownload();
   const [error, setError] = useState("");
   const warm = useTask<{ gpu: string | false; context_size: number }>();
+  // 가져오기는 수 GB 를 복사한다: 도는 동안 단추를 막고 진행·멈추기를 보인다 (또 누르면 같은 임시 파일에 겹쳐 써 실패했다)
+  const imp = useTask<string>();
 
   const refresh = useCallback(async () => {
     try {
@@ -62,11 +64,9 @@ export function EmbeddedModels({ modelPath, contextSize, gpu, onChange, saved }:
   const importFile = async () => {
     const [p] = await pickFiles({ multiple: false, filters: FILTERS.gguf });
     if (!p) return;
-    try {
-      const r = await rpc("llm_import", { path: p });
-      onChange({ model_path: r.path });
-      void refresh();
-    } catch (e) { setError(errorText(e)); }
+    setError("");
+    const path = await imp.run(async ({ signal, onProgress }) => (await rpc("llm_import", { path: p }, { signal, onProgress })).path);
+    if (path) { onChange({ model_path: path }); void refresh(); }
   };
 
   const remove = async (path: string) => {
@@ -125,7 +125,9 @@ export function EmbeddedModels({ modelPath, contextSize, gpu, onChange, saved }:
         ))}
       </div>
       {offline && <Note tone="info">폐쇄망 모드라 인터넷에서 받지 않습니다. 인터넷이 되는 PC에서 받은 모델 파일을 USB로 옮겨 가져오세요.</Note>}
-      <div><Button variant="secondary" onClick={() => void importFile()} data-tip="다른 PC에서 받아 USB로 옮긴 모델 파일(.gguf)을 씁니다"><FileUp size={14} /> 가진 모델 파일 가져오기</Button></div>
+      <div><Button variant="secondary" disabled={imp.busy} onClick={() => void importFile()} data-tip="다른 PC에서 받아 USB로 옮긴 모델 파일(.gguf)을 씁니다"><FileUp size={14} /> 가진 모델 파일 가져오기</Button></div>
+      {imp.busy && <Working label="모델 파일 가져오는 중" progress={imp.progress} onCancel={imp.cancel} />}
+      <ErrorLine message={imp.error} />
       {modelPath && <p className="kd-small kd-muted">고른 모델: {baseName(modelPath)}</p>}
       <ErrorLine message={error} />
 

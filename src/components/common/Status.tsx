@@ -1,6 +1,6 @@
 /** 상태 부품 — 글로도 알리는 상태 줄, 알림 상자, 비어 있음, 작업 진행, 저장한 파일 */
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode, type Ref, type RefObject } from "react";
 import { AlertTriangle, CheckCircle2, CircleAlert, ExternalLink, Eye, FolderOpen, Info, Loader2, Square, XCircle } from "lucide-react";
 import { Button } from "../ui/Button";
 import type { Progress } from "../../lib/rpc";
@@ -20,10 +20,10 @@ export function StatusLine({ tone, children }: { tone: Tone; children: ReactNode
   return <span className="kd-status" data-tone={tone}>{icon}<span>{children}</span></span>;
 }
 
-export function Note({ tone = "info", children }: { tone?: "info" | "warn" | "err" | "ok"; children: ReactNode }) {
+export function Note({ tone = "info", children, ref }: { tone?: "info" | "warn" | "err" | "ok"; children: ReactNode; ref?: Ref<HTMLDivElement> }) {
   const icon = tone === "warn" ? <AlertTriangle size={15} /> : tone === "err" ? <CircleAlert size={15} /> : tone === "ok" ? <CheckCircle2 size={15} /> : <Info size={15} />;
   // 경고도 화면 읽기 프로그램에 알린다 (결과 옆에 늦게 뜨는 경고가 읽히지 않으면 눈으로만 알 수 있다)
-  return <div className="kd-note" data-tone={tone} role={tone === "err" ? "alert" : tone === "warn" ? "status" : undefined}>{icon}<div className="min-w-0 flex-1">{children}</div></div>;
+  return <div ref={ref} tabIndex={ref ? -1 : undefined} className="kd-note" data-tone={tone} role={tone === "err" ? "alert" : tone === "warn" ? "status" : undefined}>{icon}<div className="min-w-0 flex-1">{children}</div></div>;
 }
 
 export function Empty({ icon, title, children, action }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
@@ -37,11 +37,23 @@ export function Empty({ icon, title, children, action }: { icon?: ReactNode; tit
   );
 }
 
+/** 초점이 갈 곳을 잃었으면(누른 시작 단추가 진행 표시로 바뀌어 사라졌거나 막힘) 이 자리로 받는다.
+ *  다른 칸에 둔 초점은 빼앗지 않고, 화면을 굴리지 않는다(저절로 도는 일의 진행 표시가 긴 화면을 끌어내리지 않게) */
+function useTakeLostFocus(ref: RefObject<HTMLElement | null>, shown: unknown = true) {
+  useEffect(() => {
+    if (!shown) return;
+    const a = document.activeElement;
+    if (!a || a === document.body || (a instanceof HTMLButtonElement && a.disabled)) ref.current?.focus({ preventScroll: true });
+  }, [ref, shown]);
+}
+
 /** 진행 중 표시 + 멈추기 */
 export function Working({ label, progress, onCancel }: { label: string; progress?: Progress | null; onCancel?: () => void }) {
   const pct = progress && progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : null;
+  const box = useRef<HTMLDivElement>(null);
+  useTakeLostFocus(box);
   return (
-    <div className="flex flex-col gap-2" aria-live="polite">
+    <div ref={box} tabIndex={-1} className="flex flex-col gap-2" aria-live="polite">
       <div className="flex items-center justify-between gap-3">
         <StatusLine tone="busy">{progress?.message || label}{pct != null ? ` (${pct}%)` : ""}</StatusLine>
         {onCancel && (
@@ -58,8 +70,11 @@ export function Working({ label, progress, onCancel }: { label: string; progress
 }
 
 export function ErrorLine({ message }: { message: string }) {
+  // 일이 실패·멈춰 진행 표시가 사라지면 잃은 초점은 이 알림으로
+  const box = useRef<HTMLDivElement>(null);
+  useTakeLostFocus(box, message);
   if (!message) return null;
-  return <Note tone={message === "멈췄습니다" ? "info" : "err"}>{message}</Note>;
+  return <Note ref={box} tone={message === "멈췄습니다" ? "info" : "err"}>{message}</Note>;
 }
 
 /** 저장한 파일 한 줄 — 파일 열기·폴더에서 보기 */
@@ -74,8 +89,11 @@ export function SavedFile({ path, label = "저장했습니다", folder, view, ch
   const menu = useFileMenu();
   // 파일을 옮겼거나 지웠으면 열리지 않는다 → 아무 일도 안 일어나는 것처럼 보이지 않게 알린다
   const fail = (e: unknown) => toast(errorText(e), "error");
+  // 다 됐다는 것을 화면 읽기 프로그램이 읽게 status 자리로, 진행 표시가 사라져 잃은 초점은 이 카드로
+  const card = useRef<HTMLDivElement>(null);
+  useTakeLostFocus(card);
   return (
-    <div className="kd-note" data-tone="ok" onContextMenu={(e) => menu.open(e, path, { folder })}>
+    <div ref={card} tabIndex={-1} role="status" className="kd-note" data-tone="ok" onContextMenu={(e) => menu.open(e, path, { folder })}>
       <CheckCircle2 size={15} />
       <div className="min-w-0 flex-1">
         <div className="font-semibold">{label}</div>

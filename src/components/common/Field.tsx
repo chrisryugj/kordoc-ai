@@ -101,7 +101,8 @@ export function Section({ id, mark, title, sub, children, aside }: {
     <section className="kd-section" id={id} aria-labelledby={id ? `${id}-t` : undefined}>
       <div className="kd-section-head">
         {mark && <span className="kd-section-mark">{mark}</span>}
-        <h2 className="kd-section-title flex-1" id={id ? `${id}-t` : undefined}>{title}</h2>
+        {/* 목차로 옮겨 오면 제목에 초점을 둔다 (tabIndex -1: Tab 차례에는 넣지 않음) */}
+        <h2 className="kd-section-title flex-1" id={id ? `${id}-t` : undefined} tabIndex={id ? -1 : undefined}>{title}</h2>
         {aside}
       </div>
       {sub && <p className="kd-section-sub">{sub}</p>}

@@ -82,12 +82,14 @@ cd src-tauri && cargo test --lib
 - Windows NSIS 는 사용자 단위 설치(관리자 불필요). WebView2 백그라운드 통신·SmartScreen 은 창 설정에서 끈다(`tauri.windows.conf.json`). WebView2 는 `offlineInstaller` 로 설치 파일에 넣는다(기본 내려받기 방식은 폐쇄망에서 설치가 막힌다). MSI(기관 일괄 배포용, PC 전체 설치)도 같이 낸다: NSIS 훅(`windows/hooks.nsh`)이 하는 세 일(설치·업그레이드·제거 전 설치 폴더 node.exe 끄기(WMI 말고 Get-Process, 15초 제한), 진짜 제거 때 우클릭 메뉴 키 지우기, 진짜 제거 때 동봉 엔진을 `--mcp-remove` 로 띄워 이 설치를 가리키는 다른 AI 프로그램의 MCP 등록만 지우기)을 WiX 조각 `windows/fragments/kordoc-hooks.wxs` 가 같이 한다(파일 사용 검사 InstallValidate 앞, 지금 사용자와 불러온 모든 사용자 하이브. MSI 는 KorDocExe 표지가 이 설치이거나 표지 없는 메뉴·kordoc:// 키만 지운다). MSI 명령 칸은 255자라 스크립트는 속성 값에 둔다. 메뉴 확장자를 늘리면 hooks.nsh·kordoc-hooks.wxs·`docs/remove-explorer-menu.reg` 를 함께 고친다(Rust 시험 `uninstaller_removes_every_menu_key` 가 맞춰 본다).
 - **Node 가 없는 PC 조건.** 설치본은 동봉 Node 만 쓴다(`locate_node` 의 시스템 Node 탐색은 개발 빌드 전용). 스모크는 PATH 에서 node·npm·npx 폴더와 `NODE_OPTIONS` 를 빼고 돌린다. 엔진 안에서 Node 를 부를 땐 `process.execPath`(kordoc CLI·MCP).
 - **Windows VC++ 런타임.** onnxruntime·node-llama-cpp 의 .node·.dll 은 MSVCP140·VCRUNTIME140 을 불러오는데, Node 는 모듈을 `LOAD_WITH_ALTERED_SEARCH_PATH`(모듈 폴더 먼저)로 불러서 node.exe 옆 DLL 은 안 잡힌다 → `stage-natives.mjs` 가 PE 가져오기 표를 읽어 필요한 모듈 폴더마다 VS 재배포 CRT 를 복사(CI 에서 못 찾으면 실패). node-llama-cpp CUDA 판(519MB)·onnxruntime DirectML(38MB, kordoc 은 CPU EP 만)은 뺀다.
+- **React 19 의 dangerouslySetInnerHTML** 은 넘긴 객체가 바뀌면 글이 같아도 innerHTML 을 다시 넣는다: 효과로 칠한 표시·키보드 초점이 다시 그릴 때마다 사라진다. 쪽 그림은 `useMemo(() => ({ __html: svg }), [svg])` 로 넘긴다(DocEditor·FillWizard).
+- 화면 부품 시험(`src/**/*.test.tsx`)의 DOM 은 엔진 개발 의존의 jsdom 을 빌려 쓴다(`src/test/dom.ts`, react-dom 보다 먼저 불러온다). node-sidecar 의존을 깔지 않은 곳(CI 화면 일)에서는 그 시험을 건너뛴다.
 - 셸 훅: `npm`/`npx` 를 직접 치면 pnpm 으로 바뀌어 node_modules 가 깨진다 → `/opt/homebrew/bin/npm`, 도구는 `node node_modules/...` 직접.
 
 ## 문구 규칙
 
 사용자에게 보이는 한국어에 줄표(—·–) 금지(`:`·`·`·괄호). 오류 문장은 무엇을 하면 되는지까지. 숫자는 지어내지 않는다. 효과 집계의 기준 시간은 가정치로 밝히고 설정에서 바꾸게 한다.
 
-화면 말 사전 `src/lib/terms.ts`: 화면에 쓰지 않는 말(내부 부품 이름·옛 이름·줄표)과 대신 쓸 말. `terms.test.ts` 가 `src/components` 의 화면 글(한글이 든 글자열·JSX 글, 주석·console 은 뺌)을 훑는다. 이름을 바꾸면 옛 이름을 사전에 더한다.
+화면 말 사전 `src/lib/terms.ts`: 화면에 쓰지 않는 말(내부 부품 이름·옛 이름·줄표)과 대신 쓸 말. `terms.test.ts` 가 `src/components` 의 화면 글(한글이 든 글자열·JSX 글, 주석·console 은 뺌)과 도움말 설명서 `docs/manual/*.md` 의 모든 줄을 훑는다. 이름을 바꾸면 옛 이름을 사전에 더한다.
 
 사본을 만드는 도구는 `SavedFile` 카드 하나로 결과를 보인다(무엇을 했는지 · 파일 이름 · `view` 앱 안에서 보기 · 열기 · 폴더 · 바뀐 내용). 사본을 문서 화면에 열 때는 `openDocs(paths, { copyOf: { path: 원본, what } })` 로 열어 미리보기 맨 위에 사본 띠(원본 보기)를 낸다. 점검 지적으로 갈 때는 `mark`(고칠 글 → 찾은 글 → 발췌)를 넘겨 그 쪽 SVG 의 글 뒤에 상자를 깐다(`svg-annotate.ts markText`, 한글 쪽 그림만).

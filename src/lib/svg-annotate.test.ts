@@ -1,6 +1,6 @@
 /** 쪽 SVG 글 표시 (svg-annotate.ts markText·annotateValues) — kordoc 글 조각(textLength)·rhwp 글자 하나·<g transform> 안 글 */
 import { describe, expect, it } from "vitest";
-import { annotateValues, markText } from "./svg-annotate";
+import { annotateBlocks, annotateValues, markText } from "./svg-annotate";
 
 const KORDOC = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 595 842"><g transform="translate(10,20)">`
   + `<text x="50" y="100" font-size="10" textLength="60">금번 행사를 엽니다</text>`
@@ -50,5 +50,32 @@ describe("annotateValues", () => {
     expect(out).toMatch(/data-kd-value="수령인" x="200" y="160"/);
     expect(out).toMatch(/data-kd-value="수량" x="300" y="200"/);
     expect(out).not.toMatch(/data-kd-value="[^"]*" x="40"/);
+  });
+});
+
+describe("annotateBlocks 키보드 자리 (51차 UI-3)", () => {
+  // 문단 하나(두 조각)와 표 한 줄(고칠 수 있는 칸 · 잠긴 칸)
+  const SVG = `<svg xmlns="http://www.w3.org/2000/svg">`
+    + `<text x="10" y="20" font-size="10" textLength="27">가온시</text><text x="40" y="20" font-size="10" textLength="18">보고</text>`
+    + `<text x="10" y="40" font-size="10" textLength="18">이름</text><text x="60" y="40" font-size="10" textLength="27">홍길동</text></svg>`;
+  const out = annotateBlocks(SVG, [
+    { block: 0, text: "가온시 보고", locked: false },
+    { block: 1, cell: { row: 0, col: 0 }, text: "이름", locked: false },
+    { block: 1, cell: { row: 0, col: 1 }, text: "홍길동", locked: true },
+  ]);
+  const texts = [...out.matchAll(/<text ([^>]*)>([^<]*)<\/text>/g)].map((m) => ({ attrs: m[1], body: m[2] }));
+
+  it("고칠 수 있는 문단·칸마다 첫 조각 하나에만 Tab 자리·단추 역할·이름을 단다", () => {
+    const focusable = texts.filter((t) => /tabindex="0"/.test(t.attrs));
+    expect(focusable.map((t) => t.body)).toEqual(["가온시", "이름"]);
+    for (const t of focusable) expect(t.attrs).toContain('role="button"');
+    expect(focusable[0].attrs).toContain('aria-label="문단 고치기: 가온시 보고"');
+    expect(focusable[1].attrs).toContain('aria-label="표 칸 1행 1열 고치기: 이름"');
+  });
+
+  it("잠긴 칸과 같은 단위의 나머지 조각은 Tab 자리가 아니다", () => {
+    expect(texts.find((t) => t.body === "보고")?.attrs).not.toContain("tabindex");
+    expect(texts.find((t) => t.body === "홍길동")?.attrs).not.toContain("tabindex");
+    expect(texts.find((t) => t.body === "홍길동")?.attrs).toContain('data-kd-locked="1"');
   });
 });

@@ -1,10 +1,12 @@
-/** 화면 말 사전(terms.ts): src/components 의 화면 글에 쓰지 않는 말이 없는지 */
+/** 화면 말 사전(terms.ts): src/components 의 화면 글과 앱 안 도움말(docs/manual)에 쓰지 않는 말이 없는지 */
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { BANNED_TERMS } from "./terms";
 
 const ROOT = join(__dirname, "..", "components");
+/** 도움말 화면이 그대로 보이는 설명서 (51차 리뷰 UI-5: 화면에서 바꾼 이름이 여기 남아 "내 프롬프트" 등 없는 단추를 찾게 했다) */
+const MANUAL = join(__dirname, "..", "..", "docs", "manual");
 const files = (dir: string): string[] => readdirSync(dir).flatMap((n) => {
   const p = join(dir, n);
   return statSync(p).isDirectory() ? files(p) : /\.tsx?$/.test(n) && !/\.test\.tsx?$/.test(n) ? [p] : [];
@@ -47,6 +49,18 @@ describe("화면 말 사전", () => {
       for (const t of screenTexts(readFileSync(f, "utf8"))) {
         for (const b of BANNED_TERMS) if (b.word.test(t)) hits.push(`${f.slice(ROOT.length + 1)}: "${t.slice(0, 60)}" → ${b.use} (${b.why})`);
       }
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("도움말 설명서(docs/manual)에도 쓰지 않는 말이 없다", () => {
+    const hits: string[] = [];
+    const docs = readdirSync(MANUAL).filter((n) => n.endsWith(".md"));
+    expect(docs.length).toBeGreaterThan(0);
+    for (const f of docs) {
+      readFileSync(join(MANUAL, f), "utf8").split("\n").forEach((line, i) => {
+        for (const b of BANNED_TERMS) if (b.word.test(line)) hits.push(`${f}:${i + 1}: "${line.trim().slice(0, 60)}" → ${b.use} (${b.why})`);
+      });
     }
     expect(hits).toEqual([]);
   });

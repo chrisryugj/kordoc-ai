@@ -11,7 +11,8 @@ import { VersionsDialog } from "../agent/VersionsDialog";
 type Samples = RpcResult<"samples_list">;
 type Scenario = Samples["scenarios"][number];
 
-const MARK: Record<Scenario["id"], string> = { precheck: "①", reply: "②", collect: "③", redact: "④", summary: "⑤", versions: "⑥" };
+/** 번호는 보이는 차례대로 (AI 가 꺼져 순서가 바뀌어도 ①부터 이어지게: 예제마다 번호를 붙이면 ①③④⑥②⑤ 로 보였다) */
+const MARK = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨"];
 /** AI 가 있어야 하는 예제 (꺼져 있으면 "AI 필요" 표시, AI 없이 되는 예제를 위로) */
 const NEEDS_AI = new Set<Scenario["id"]>(["reply", "summary"]);
 
@@ -53,9 +54,9 @@ export function HomeSamples({ collapsed = false }: { collapsed?: boolean }) {
       ) : (
         <>
           <div className="kd-rows">
-            {scenarios.map((s) => (
+            {scenarios.map((s, i) => (
               <div key={s.id} className="kd-row">
-                <span className="kd-sample-n" aria-hidden="true">{MARK[s.id]}</span>
+                <span className="kd-sample-n" aria-hidden="true">{MARK[i]}</span>
                 <span className="kd-row-main">
                   <span className="kd-row-title block">{s.title}{NEEDS_AI.has(s.id) && aiOff && <span className="kd-badge ml-1.5" data-tone="warn">AI 필요</span>}</span>
                   <span className="kd-row-desc block">{s.description}</span>

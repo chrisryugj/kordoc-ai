@@ -1,6 +1,6 @@
 /** 가. 내 기관 정보 — 서식 칸 자동 채움·공문 머리와 끝·결재란·도장에 쓴다 */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, ImagePlus, Plus, Save, X } from "lucide-react";
 import type { Settings } from "../../lib/contract";
 import { useApp } from "../../state/app";
@@ -20,24 +20,42 @@ type Org = Settings["org"];
 
 export function ApprovalLine({ value, onChange, disabled }: { value: string[]; onChange: (v: string[]) => void; disabled?: boolean }) {
   const [add, setAdd] = useState("");
-  const move = (i: number, d: number) => { const n = [...value]; [n[i], n[i + d]] = [n[i + d], n[i]]; onChange(n); };
+  const list = useRef<HTMLOListElement>(null);
+  const addInput = useRef<HTMLInputElement>(null);
+  // 누른 단추는 줄을 옮기거나 빼면 사라지거나 자리를 옮겨 초점이 본문으로 빠진다: 다시 그린 뒤 옮긴 줄의 같은 단추(막혔으면 반대쪽),
+  // 뺐으면 그 자리에 온 줄(마지막 줄이었으면 앞 줄)의 빼기, 다 뺐으면 직위 칸으로
+  const refocus = useRef<{ at: number; act: "up" | "down" | "del" } | null>(null);
+  useEffect(() => {
+    const r = refocus.current;
+    refocus.current = null;
+    if (!r) return;
+    if (r.at < 0) { addInput.current?.focus(); return; }
+    const row = list.current?.children[r.at];
+    const pick = (a: string) => row?.querySelector<HTMLButtonElement>(`button[data-act="${a}"]:not(:disabled)`);
+    (pick(r.act) ?? pick(r.act === "up" ? "down" : "up") ?? pick("del"))?.focus();
+  }, [value]);
+  const move = (i: number, d: number) => { const n = [...value]; [n[i], n[i + d]] = [n[i + d], n[i]]; refocus.current = { at: i + d, act: d < 0 ? "up" : "down" }; onChange(n); };
+  const drop = (i: number) => { refocus.current = { at: Math.min(i, value.length - 2), act: "del" }; onChange(value.filter((_, j) => j !== i)); };
+  // 줄 key 는 직위와 같은 직위 중 몇 번째인지: 자리 번호를 넣으면 옮길 때마다 두 줄이 새로 그려졌다
+  const seen = new Map<string, number>();
+  const keys = value.map((p) => { const n = seen.get(p) ?? 0; seen.set(p, n + 1); return `${p}#${n}`; });
   return (
     <div className="flex flex-col gap-2">
-      <ol className="kd-approval">
+      <ol className="kd-approval" ref={list}>
         {value.map((p, i) => (
-          <li key={`${p}-${i}`} className="kd-approval-item">
+          <li key={keys[i]} className="kd-approval-item">
             <span className="kd-order-n kd-num">{i + 1}</span>
             <span className="flex-1 text-sm font-semibold">{p}</span>
             {!disabled && <>
-            <button type="button" className="kd-icon-btn" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`${p} 앞으로`}><ChevronUp size={14} /></button>
-            <button type="button" className="kd-icon-btn" disabled={i === value.length - 1} onClick={() => move(i, 1)} aria-label={`${p} 뒤로`}><ChevronDown size={14} /></button>
-            <button type="button" className="kd-icon-btn" onClick={() => onChange(value.filter((_, j) => j !== i))} aria-label={`${p} 빼기`}><X size={13} /></button>
+            <button type="button" className="kd-icon-btn" data-act="up" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`${p} 앞으로`}><ChevronUp size={14} /></button>
+            <button type="button" className="kd-icon-btn" data-act="down" disabled={i === value.length - 1} onClick={() => move(i, 1)} aria-label={`${p} 뒤로`}><ChevronDown size={14} /></button>
+            <button type="button" className="kd-icon-btn" data-act="del" onClick={() => drop(i)} aria-label={`${p} 빼기`}><X size={13} /></button>
             </>}
           </li>
         ))}
       </ol>
       {!disabled && <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (add.trim()) { onChange([...value, add.trim()]); setAdd(""); } }}>
-        <input className="kd-input" style={{ maxWidth: 200 }} value={add} onChange={(e) => setAdd(e.target.value)} placeholder="직위 (예: 국장)" aria-label="결재 직위 더하기" />
+        <input ref={addInput} className="kd-input" style={{ maxWidth: 200 }} value={add} onChange={(e) => setAdd(e.target.value)} placeholder="직위 (예: 국장)" aria-label="결재 직위 더하기" />
         <Button type="submit" variant="secondary" disabled={!add.trim()}><Plus size={14} /> 더하기</Button>
       </form>}
     </div>

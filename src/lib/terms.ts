@@ -1,5 +1,5 @@
 /** 화면 말 사전 — 화면에 쓰지 않는 말(내부 부품 이름·옛 이름·기술 말)과 대신 쓸 말.
- *  시험(terms.test.ts)이 src/components 의 화면 글(한글이 든 글자열·JSX 글)에서 찾는다. 새 이름으로 바꾸면 옛 이름을 여기 더한다 */
+ *  시험(terms.test.ts)이 src/components 의 화면 글(한글이 든 글자열·JSX 글)과 도움말 설명서(docs/manual)에서 찾는다. 새 이름으로 바꾸면 옛 이름을 여기 더한다 */
 export interface Term { word: RegExp; use: string; why: string }
 
 export const BANNED_TERMS: Term[] = [

@@ -208,12 +208,21 @@ export function annotateBlocks(svg: string, items: BlockAnnotation[]): string {
           taken.add(idx);
           tagged.set(idx, attr);
         }
+        // 고칠 수 있는 단위는 첫 조각 하나를 키보드 자리로: Tab 으로 가서 Enter·Space 로 연다 (조각마다 달면 한 문단에 Tab 이 여러 번 선다)
+        if (!item.locked) tagged.set(hit[0], `${attr} tabindex="0" role="button" aria-label="${escapeAttr(blockName(item))}"`);
         break; // 항목당 한 시퀀스만 — 같은 텍스트의 다음 블록이 다음 occurrence를 소비
       }
     }
   }
 
   return injectAttrs(svg, chars, tagged);
+}
+
+/** 키보드 자리의 이름: 무엇을 고치는지와 글 앞부분 (화면 읽기 프로그램이 읽는다) */
+function blockName(item: BlockAnnotation): string {
+  const text = item.text.replace(/\s+/g, " ").trim();
+  const what = item.cell ? `표 칸 ${item.cell.row + 1}행 ${item.cell.col + 1}열` : "문단";
+  return `${what} 고치기: ${text.length > 40 ? `${text.slice(0, 40)}…` : text}`;
 }
 
 /** 글을 찾아 그 글 뒤에 밝은 상자를 깐 SVG (점검 지적을 미리보기에서 보일 때). 못 찾으면 앞부분(20·10·6자)으로 다시 찾고, 그래도 없으면 그대로.

@@ -129,7 +129,7 @@
 button.kd-finding { cursor: pointer; }
 button.kd-finding:hover { border-color: var(--color-border-hover); }
 /* 누르면 그 쪽으로 간다는 것을 글로 보인다 (말풍선만으로는 카드를 누를 수 있는지 몰랐다) */
-.kd-finding-go { display: block; margin-top: 4px; font-size: var(--fs-small); font-weight: 600; color: var(--color-accent-ink, var(--color-accent)); }
+.kd-finding-go { display: block; margin-top: 4px; font-size: var(--fs-small); font-weight: 600; color: var(--color-accent); }
 button.kd-finding:hover .kd-finding-go { text-decoration: underline; }
 .kd-strike { text-decoration: line-through; color: var(--color-text-muted); }
 /* 법령 근거: 공문 문장과 법제처 원문 나란히 (좁으면 위아래) */
@@ -192,7 +192,7 @@ button.kd-finding:hover .kd-finding-go { text-decoration: underline; }
 .kd-zoom { min-width: 50px; text-align: center; }
 .kd-zoom-btn { min-height: 28px; padding: 0 6px; border-radius: var(--radius-sm); color: var(--color-text-secondary); }
 .kd-zoom-btn:hover { background: var(--color-bg-tertiary); color: var(--color-text-primary); }
-.kd-zoom-btn[aria-pressed="true"] { color: var(--color-accent-ink, var(--color-accent)); font-weight: 600; }
+.kd-zoom-btn[aria-pressed="true"] { color: var(--color-accent); font-weight: 600; }
 .kd-textview { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 16px; background: var(--color-desk); }
 .kd-tools { min-height: 0; min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--color-border); }
 /* 탭 넷은 한 줄로 고르게 (1024·1280 에서도 접히지 않게) */
