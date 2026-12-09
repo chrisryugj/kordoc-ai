@@ -93,7 +93,12 @@ pub fn summarize_value(value: Option<&serde_json::Value>) -> String {
                 Value::Array(arr)
             }
             Value::String(text) => {
-                let compact = text.replace('\n', "\\n");
+                // 앞 400바이트만 떼어 줄바꿈을 바꾼다: 문서 base64 처럼 몇 MB 인 글을 통째로 복사하지 않게(잘린 결과는 같다)
+                let mut cut = text.len().min(400);
+                while cut > 0 && !text.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                let compact = text[..cut].replace('\n', "\\n");
                 if compact.len() > 200 {
                     let mut end = 197;
                     while end > 0 && !compact.is_char_boundary(end) {

@@ -1328,10 +1328,16 @@ fn reg_value_is_one(reg_query_out: &str) -> bool {
     reg_query_out.lines().any(|l| l.contains("REG_DWORD") && l.trim_end().ends_with("0x1"))
 }
 
-/// 창 없이 한 일의 결과를 시스템 알림으로 보여 줄 수 있는가 (못 하면 화면이 창을 열어 알린다)
+/// 창 없이 한 일의 결과를 시스템 알림으로 보여 줄 수 있는가 (못 하면 화면이 창을 열어 알린다).
+/// reg 프로세스를 띄우니 뒤 스레드에서: async 가 아닌 명령은 주 스레드에서 돌아 그동안 창이 멈춘다
 #[tauri::command]
-pub fn shell_toast_ok() -> bool {
-    platform::toasts_enabled()
+pub async fn shell_toast_ok() -> Result<bool, String> {
+    blocking(platform::toasts_enabled).await
+}
+
+/// 레지스트리·파일을 만지는 우클릭 메뉴 일을 뒤 스레드에서 (주 스레드를 막지 않게)
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())
 }
 
 /// 켤 때 kordoc:// 를 이 실행 파일로 걸어도 되는가 (더 새 판이 걸어 두었고 그 exe 가 있으면 아니다). 레지스트리를 읽으니 뒤에서 부른다
@@ -1352,20 +1358,18 @@ pub fn refresh_menu_if_stale() {
 }
 
 #[tauri::command]
-pub fn shell_menu_status() -> MenuStatus {
-    platform::status()
+pub async fn shell_menu_status() -> Result<MenuStatus, String> {
+    blocking(platform::status).await
 }
 
 #[tauri::command]
-pub fn shell_menu_install() -> Result<MenuStatus, String> {
-    platform::install()?;
-    Ok(platform::status())
+pub async fn shell_menu_install() -> Result<MenuStatus, String> {
+    blocking(|| { platform::install()?; Ok(platform::status()) }).await?
 }
 
 #[tauri::command]
-pub fn shell_menu_uninstall() -> Result<MenuStatus, String> {
-    platform::uninstall()?;
-    Ok(platform::status())
+pub async fn shell_menu_uninstall() -> Result<MenuStatus, String> {
+    blocking(|| { platform::uninstall()?; Ok(platform::status()) }).await?
 }
 
 /// 화면 없이 우클릭 메뉴 넣기·빼기·상태 — 기관 배포 스크립트용 (`kordoc-ai.exe --shell-menu install`).
