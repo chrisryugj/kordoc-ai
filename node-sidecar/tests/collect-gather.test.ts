@@ -479,3 +479,28 @@ describe('collect_gather', () => {
     expect(r2.columns.map((x: { label: string }) => x.label)).toEqual(['부서', '인원']);
   }, 60_000);
 });
+
+describe('한글 명단형 표 제출물', () => {
+  it('머리 줄 + 연번 자료 줄 표는 엑셀처럼 줄마다 한 행으로 모은다 (첫 줄만 엉뚱한 열로 읽고 성공이라 하던 것)', async () => {
+    const d = join(dir, '명단형');
+    mkdirSync(d, { recursive: true });
+    const depts: Array<[string, string[][]]> = [
+      ['총무과', [['1', '김가온', '주무관', '엑셀 실무'], ['2', '이나라', '주무관', 'AI 활용'], ['3', '박다온', '팀장', '보고서 작성']]],
+      ['기획예산과', [['1', '최라온', '주무관', '엑셀 실무'], ['2', '정마루', '사무관', '예산 실무']]],
+      ['복지정책과', [['1', '한바다', '주무관', 'AI 활용']]],
+    ];
+    const paths: string[] = [];
+    for (const [dept, rows] of depts) {
+      const md = `# 직무교육 신청 명단\n\n| 부서명 | ${dept} |\n| --- | --- |\n| 담당자 | 담당${dept} |\n\n| 연번 | 성명 | 직급 | 희망 과정 |\n| --- | --- | --- | --- |\n${rows.map((r) => `| ${r.join(' | ')} |`).join('\n')}\n`;
+      const p = join(d, `신청명단_${dept}.hwpx`);
+      writeFileSync(p, Buffer.from(await markdownToHwpx(md)));
+      paths.push(p);
+    }
+    const r = await call('collect_gather', { paths, roster: ['총무과', '기획예산과', '복지정책과'] });
+    expect(r.columns.map((c: { label: string }) => c.label)).toEqual(['연번', '성명', '직급', '희망 과정']);
+    expect(r.rows).toBe(6);
+    expect(r.by_kind).toMatchObject({ form: 3, excel: 0 });
+    const md = (await parse(readFileSync(r.output_path))) as { success: boolean; markdown: string };
+    expect(md.markdown).toContain('| 신청명단_복지정책과.hwpx | 복지정책과 | 1 | 한바다 | 주무관 | AI 활용 |');
+  }, 60_000);
+});

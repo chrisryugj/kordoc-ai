@@ -5,7 +5,7 @@
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { extractClickHereFields, extractFormFields } from 'kordoc';
+import { extractClickHereFields, extractFormFields, type IRBlock } from 'kordoc';
 import type { BatchItemResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
 import { errorText } from '../errors.js';
@@ -35,8 +35,8 @@ async function docFields(path: string, signal?: AbortSignal): Promise<Array<{ la
   return (await readFormDoc(path, signal)).fields;
 }
 
-/** 칸 이름·값 + 본문 글 (문서 수합이 부서 이름을 본문에서도 찾는다) */
-export async function readFormDoc(path: string, signal?: AbortSignal): Promise<{ fields: Array<{ label: string; value: string }>; markdown: string }> {
+/** 칸 이름·값 + 본문 글 (문서 수합이 부서 이름을 본문에서도 찾는다) + 최상위 표 (명단형 표를 줄마다 읽는다) */
+export async function readFormDoc(path: string, signal?: AbortSignal): Promise<{ fields: Array<{ label: string; value: string }>; markdown: string; tables: NonNullable<IRBlock['table']>[] }> {
   const out: Array<{ label: string; value: string }> = [];
   if (formatOf(path) === 'hwpx') {
     const buf = await readFile(path);
@@ -46,7 +46,8 @@ export async function readFormDoc(path: string, signal?: AbortSignal): Promise<{
   }
   const r = await parseDoc(path, { images: false, ocr: 'off', keepLayout: true, signal });
   for (const f of extractFormFields(r.blocks).fields) out.push({ label: label(f.label), value: f.value.trim() });
-  return { fields: out.filter((f) => f.label && f.label.length <= 40), markdown: r.markdown };
+  const tables = r.blocks.flatMap((b) => (b.type === 'table' && b.table ? [b.table] : []));
+  return { fields: out.filter((f) => f.label && f.label.length <= 40), markdown: r.markdown, tables };
 }
 
 export async function collectFields(p: { paths: string[] }, signal: AbortSignal): Promise<{ fields: Array<{ label: string; count: number }> }> {

@@ -66,7 +66,26 @@ export function fileKeys(labels: string[], splitSame: boolean): Array<{ key: str
 }
 
 interface DocSub { kind: 'doc'; path: string; fields: Array<{ label: string; value: string }>; text: string; title: string }
-interface ExcelSub { kind: 'excel'; path: string; header: string[]; rows: string[][] }
+interface ExcelSub { kind: 'excel'; path: string; header: string[]; rows: string[][]; text?: string }
+
+/** 한글 제출물 속 명단형 표(머리 줄 + 자료 줄 둘 이상, 첫 칸이 연번·번호): 엑셀 제출물처럼 줄마다 한 행으로 읽는다.
+ *  "이름: 값" 서식으로 읽으면 첫 줄만, 그것도 머리 칸끼리 짝을 지어("연번 → 성명") 엉뚱한 열·값이 나왔다 */
+function listTable(tables: Awaited<ReturnType<typeof readFormDoc>>['tables']): { header: string[]; rows: string[][] } | null {
+  let best: { header: string[]; rows: string[][] } | null = null;
+  for (const t of tables) {
+    const grid = tableGrid(t);
+    if (grid.length < 2 || grid[0].length < 3 || grid[0].some((c) => !c.trim())) continue;
+    const data = grid.slice(1).filter((r) => r.some((c) => c.trim()));
+    // 첫 머리 칸이 연번·번호면 자료가 한 줄이어도 명단(한 명만 낸 부서), 아니면 첫 칸이 번호인 자료 줄이 둘 이상일 때만
+    const headed = /^(연번|번호|순번|no\.?)$/i.test(norm(grid[0][0]));
+    const numbered = data.length >= 2 && data.every((r) => /^\d{1,4}\.?$/.test((r[0] ?? '').trim()));
+    if (!data.length || !(headed || numbered)) continue;
+    let read: { header: string[]; rows: string[][] };
+    try { read = sheetRows(grid, tableMerges(t) ?? []); } catch { continue; }
+    if (!best || read.rows.length > best.rows.length) best = read;
+  }
+  return best;
+}
 
 /** 마크다운 첫 제목 (없으면 표가 아닌 첫 줄) */
 function docTitle(md: string): string {
@@ -167,7 +186,9 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
       if (EXCEL.has(formatOf(path))) subs.push({ kind: 'excel', path, ...(await readExcel(path, signal)) });
       else {
         const d = await readFormDoc(path, signal);
-        subs.push({ kind: 'doc', path, fields: d.fields.filter((f) => !HEADER_VALUE.test(norm(f.value))), text: d.markdown, title: docTitle(d.markdown) });
+        const list = listTable(d.tables);
+        if (list) subs.push({ kind: 'excel', path, ...list, text: d.markdown });
+        else subs.push({ kind: 'doc', path, fields: d.fields.filter((f) => !HEADER_VALUE.test(norm(f.value))), text: d.markdown, title: docTitle(d.markdown) });
       }
     } catch (err) {
       if (signal.aborted) throw err;
@@ -249,7 +270,7 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   for (const x of excels) {
     const file = basename(x.path);
     const mine: GatherRow[] = [];
-    const fileM = matchDept(roster, { path: x.path, values: [], text: [x.header, ...x.rows].map((r) => r.join(' ')).join('\n') });
+    const fileM = matchDept(roster, { path: x.path, values: [], text: x.text ?? [x.header, ...x.rows].map((r) => r.join(' ')).join('\n') });
     const keys = excelKeys.get(x)!;
     const deptCol = keys.findIndex((k) => k.key === DEPT_KEY);
     const depts = new Map<string, boolean>();
@@ -354,7 +375,8 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
     ...(backup ? { backup_path: backup } : {}),
     rows: rows.length,
     columns: columns.map((c) => ({ label: c.label, required: c.required, ...(book.totals.has(c.key) ? { total: book.totals.get(c.key) } : {}) })),
-    by_kind: { form: same.length, excel: excels.length, ai: aiCount },
+    // 한글 명단형 표(text 가 있는 것)는 엑셀이 아니라 같은 서식으로 센다 (화면이 "엑셀 3개" 라 했다)
+    by_kind: { form: same.length + excels.filter((x) => x.text !== undefined).length, excel: excels.filter((x) => x.text === undefined).length, ai: aiCount },
     separate,
     failed,
     ...(own.size ? { skipped: [...own] } : {}),
