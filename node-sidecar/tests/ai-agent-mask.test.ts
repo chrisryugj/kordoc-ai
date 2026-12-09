@@ -44,6 +44,9 @@ describe('편집기 AI 가린 값', () => {
     // 쪽 번호 숨기기·"가려져 안 보인다"(입음꼴)도 개인정보를 가리라는 말이 아니다: 다듬은 문단의 연락처를 되돌린다
     expect((await step('쪽 번호 숨겨 줘')).calls[0].input).toEqual({ text: `문의 ${original}` });
     expect((await step('주소 칸 글자가 가려져 안 보이니 칸을 넓혀 줘')).calls[0].input).toEqual({ text: `문의 ${original}` });
+    // "가려져 있으니·숨겨져 있어"(문서 상태)도 가리라는 말이 아니다: 사용자가 다시 적으라는 번호가 ● 로 들어가던 것
+    expect((await step('담당자 연락처 칸이 가려져 있으니 다시 적어 줘')).calls[0].input).toEqual({ text: `문의 ${original}` });
+    expect((await step('전화번호가 숨겨져 있어서 원래대로 보여 줘')).calls[0].input).toEqual({ text: `문의 ${original}` });
     // 번호 갈래·시키는 꼴(가려지게·가려진 채로)은 가리라는 말이다
     for (const ask of ['핸드폰 번호 가려 줘', '사업자등록번호 가려 줘', '주민번호가 가려지게 해 줘', '연락처가 가려진 채로 보내 줘']) {
       expect((await step(ask)).calls[0].input, ask).toEqual({ text: `문의 ${masked}` });

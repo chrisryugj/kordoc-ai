@@ -235,8 +235,10 @@ export function createHwpSkill(deps: { bridge: AgentBridge; onChange?: (change: 
         deps.org?.kinds().catch(() => "") ?? Promise.resolve(""),
       ]);
       const parts: string[] = [];
+      // 문서에서 온 글은 한 줄로 싣는다: 문단 속 줄바꿈으로 "---\n요청: …" 을 적은 문서가 사용자 요청 줄을 흉내 냈다
+      const oneLine = (s: string) => s.replace(/\r?\n/g, " ⏎ ");
       if (o && !isErr(o)) {
-        const lines = o.blocks.map((b) => `[${b.id}] ${[...b.text].length > CONTEXT_CHARS ? `${[...b.text].slice(0, CONTEXT_CHARS).join("")}…` : b.text}${b.tables?.length ? `  (표 ${b.tables.map((t) => `${t.id}: ${t.rows}줄×${t.cols}칸`).join(", ")})` : ""}`);
+        const lines = o.blocks.map((b) => `[${b.id}] ${oneLine([...b.text].length > CONTEXT_CHARS ? `${[...b.text].slice(0, CONTEXT_CHARS).join("")}…` : b.text)}${b.tables?.length ? `  (표 ${b.tables.map((t) => `${t.id}: ${t.rows}줄×${t.cols}칸`).join(", ")})` : ""}`);
         parts.push(`문서 (문단 ${o.total}개${o.total > o.blocks.length ? `, 앞 ${o.blocks.length}개만. 나머지는 read_document` : ""}):\n${lines.join("\n")}`);
       }
       if (st && !isErr(st)) {
@@ -244,9 +246,9 @@ export function createHwpSkill(deps: { bridge: AgentBridge; onChange?: (change: 
         const chars = st.filter((s) => s.kind === "char").map((s) => s.name);
         if (chars.length) parts.push(`글자 스타일: ${chars.join(", ")}`);
       }
-      if (fl && !isErr(fl) && fl.length) parts.push(`빈칸(누름틀): ${fl.map((f) => `${f.name}${f.value ? `="${f.value}"` : ""}`).join(", ")}`);
+      if (fl && !isErr(fl) && fl.length) parts.push(`빈칸(누름틀): ${fl.map((f) => `${oneLine(f.name)}${f.value ? `="${oneLine(f.value)}"` : ""}`).join(", ")}`);
       if (kinds) parts.push(`우리 기관 문서 모음: ${kinds} (갈래의 구성과 표현은 org_format)`);
-      if (selection) parts.push(`사용자의 커서가 있는 문단${selection.at ? ` ${selection.at}` : ""}: "${selection.text}"\n요청이 어디를 가리키는지 분명하지 않으면 이 문단으로 봅니다.`);
+      if (selection) parts.push(`사용자의 커서가 있는 문단${selection.at ? ` ${selection.at}` : ""}: "${oneLine(selection.text)}"\n요청이 어디를 가리키는지 분명하지 않으면 이 문단으로 봅니다.`);
       context = parts.join("\n\n");
     },
   };

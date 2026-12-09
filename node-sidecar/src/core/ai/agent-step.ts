@@ -110,7 +110,8 @@ export function checkArgs(tool: AgentToolDef, args: unknown): string | undefined
 // "가리키는"·"가리봉동" 은 가리라는 말이 아니다: 그 차례에 되돌리기를 꺼서 새 문서에 02-●●●-1234 가 남았다.
 // "가려져 안 보여"(가려진 것을 탓하는 말)와 쪽·문단 번호는 개인정보를 가리라는 말이 아니다("쪽 번호 숨겨 줘"): 그 차례에 다듬은 문단의 연락처가 ● 로 남았다.
 // "가려지게·가려진 채로"·"폰번호·사업자등록번호" 는 가리라는 말이다
-const MASK_REQUEST = /(?:가려(?!져\s*(?:서\s*)?(?:안\s*보|잘\s*안|보이지))|가리(?!키|봉)|가림|감춰|감추|숨겨|숨기|마스킹|비식별|익명)/;
+// "가려져 있으니·숨겨져 있어"(문서 상태를 말하는 말)도 가리라는 말이 아니다: 사용자가 직접 적은 번호가 02-●●●-1234 로 들어갔다
+const MASK_REQUEST = /(?:가려(?!져\s*(?:서\s*)?(?:안\s*보|잘\s*안|보이지|있))|가리(?!키|봉)|가림|감춰(?!져\s*있)|감추|숨겨(?!져\s*있)|숨기|마스킹|비식별|익명)/;
 const PERSONAL = /(?:개인정보|주민|전화|휴대|연락처|(?<!(?:쪽|페이지|문단|개요|각주|미주|일련|순|차례|목차|장|절|항목)\s*)번호|주소|이메일|메일|이름|성명|계좌|생년월일)/;
 export const asksToMaskText = (text: string) => MASK_REQUEST.test(text) && PERSONAL.test(text);
 /** 앞 요청을 이어 시키는 말 ("아래 표도 똑같이 해 줘") — 앞 요청이 가리기였으면 이 차례도 가리기다 */
@@ -166,7 +167,9 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
       return { text: r.restore(r.text.trim()), calls: [], redacted: r.redacted };
     }
   }
-  // 외부 AI 로 보내며 가린 값이 도구 인자에 실려 오면 되돌린다 — 편집기 AI 의 고쳐 쓰기·칸 채우기가 문서의 연락처를 ● 로 바꿨다
+  // 답 덩이가 객체가 아니면(배열·숫자) 한 말이다: "[0.3] 문단의 … 바꿀까요?" 를 배열 [0.3] 으로 읽어 말이 사라지고 "끝났습니다" 만 떴다
+  if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return { text: r.restore(r.text.trim()), calls: [], redacted: r.redacted };
+  // 외부 AI 로 보내며 가린 값이 도구 인자에 실려 오면 되돌린다: 편집기 AI 의 고쳐 쓰기·칸 채우기가 문서의 연락처를 ● 로 바꿨다
   const keepMasks = asksToMask(p.events);
   const unmask = (v: unknown, writes: boolean, keep = false): unknown => typeof v === 'string' ? (keep ? v : r.restore(v))
     : Array.isArray(v) ? v.map((x) => unmask(x, writes, keep))

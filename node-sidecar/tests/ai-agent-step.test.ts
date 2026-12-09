@@ -78,6 +78,12 @@ describe('agentStep', () => {
     const r = await agentStep({ system: '', tools, events: [{ role: 'user', text: '해 줘' }] }, signal());
     expect(r).toMatchObject({ text: '그건 할 수 없습니다.', calls: [] });
   });
+
+  it('문단 자리 표기 "[0.3]" 로 시작하는 말은 배열이 아니라 글이다 (말이 사라지고 "끝났습니다" 만 뜨던 것)', async () => {
+    reply = () => '[0.3] 문단의 "추진 일정"을 "추진 계획"으로 바꿀까요?';
+    const r = await agentStep({ system: '', tools, events: [{ role: 'user', text: '해 줘' }] }, signal());
+    expect(r).toMatchObject({ text: '[0.3] 문단의 "추진 일정"을 "추진 계획"으로 바꿀까요?', calls: [] });
+  });
 });
 
 describe('fitMessages', () => {
