@@ -10,6 +10,7 @@
  */
 
 import { readFile, mkdir } from 'node:fs/promises';
+import { statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { HwpxSession, type BlockEdit, type BlockCapabilityInfo, type IRBlock } from 'kordoc';
@@ -35,7 +36,15 @@ interface EditSessionEntry {
   undoStack: Uint8Array[];
   redoStack: Uint8Array[];
   lastAccess: number;
+  /** 이 세션이 쓴 파일마다 쓴 뒤의 크기·수정 시각 — 다음 저장 전에 그사이 바깥(한/글)에서 고쳐 저장했는지 본다 */
+  written?: Map<string, { size: number; mtimeMs: number }>;
 }
+
+/** 문서 편집이 저장하려는 파일을 그사이 다른 프로그램에서 고쳐 저장했다 — 화면이 이 문장을 보고 덮어쓸지 묻는다 */
+export const EDIT_CHANGED_OUTSIDE = '저장한 뒤 다른 프로그램에서 고쳐 저장한 파일입니다. 덮어쓰면 그쪽에서 고친 판은 백업으로만 남습니다.';
+const statOf = (path: string): { size: number; mtimeMs: number } | undefined => {
+  try { const st = statSync(path); return { size: st.size, mtimeMs: st.mtimeMs }; } catch { return undefined; }
+};
 
 const sessions = new Map<string, EditSessionEntry>();
 
@@ -219,17 +228,24 @@ export interface EditSaveParams {
   output_path: string;
   /** 이 편집에서 처음 저장 — 같은 이름 파일(지난번 편집본)이 있으면 덮지 않고 새 이름으로 */
   fresh?: boolean;
+  /** 바깥에서 고친 파일이어도 덮는다 (사용자가 덮어쓰기를 골랐다) */
+  force?: boolean;
 }
 
 export async function editSave(params: EditSaveParams): Promise<{ success: boolean; output_path: string; backup_path?: string }> {
   const { session_id } = params;
   const entry = getSession(session_id);
   const output_path = params.fresh ? uniquePath(params.output_path) : params.output_path;
+  // 이 세션이 쓴 뒤 바깥에서 고쳐 저장했으면 묻지 않고 덮지 않는다: 30초 자동 저장이 한/글에서 고친 판을 백업으로만 남기고 덮었다
+  const mine = entry.written?.get(output_path), now = mine && statOf(output_path);
+  if (!params.force && mine && now && (now.size !== mine.size || Math.abs(now.mtimeMs - mine.mtimeMs) >= 2)) throw new Error(EDIT_CHANGED_OUTSIDE);
   await mkdir(dirname(output_path), { recursive: true });
   // 임시 파일에 다 쓴 뒤 바꿔 넣는다 (쓰다 끊기면 반쯤 쓴 파일이 남지 않게). 앱이 마지막으로 쓴 판이 아니면(첫 저장 뒤 한글에서 고친 판)
   // 옆에 백업을 남긴다: 30초 자동 저장이 한글에서 고친 내용을 말없이 덮었다
   const bytes = entry.session.bytes;
   const backup = await writeWithBackup(output_path, bytes, () => atomicWriteFile(output_path, bytes));
+  const after = statOf(output_path);
+  if (after) (entry.written ??= new Map()).set(output_path, after);
   logger.info(`[edit_save] 세션 ${session_id} → ${output_path}${backup ? ` (백업 ${backup})` : ''}`);
   return { success: true, output_path, ...(backup ? { backup_path: backup } : {}) };
 }

@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { Button } from "../ui/Button";
 import { useDialogKeys } from "../ui/useDialogKeys";
+import { useAsk } from "../ui/useAsk";
 import { b64ToBytes } from "../../lib/rhwp";
 import { KordocPreview, type PageEngine } from "../../lib/kordoc-preview";
 import { annotateBlocks, type BlockAnnotation } from "../../lib/svg-annotate";
@@ -26,6 +27,9 @@ import type { ImportedFile } from "../../types/pipeline";
 import { joinPath } from "../../lib/format";
 import { onQuitGuard } from "../../lib/quit";
 import { errorText } from "../../lib/rpc";
+
+/** 엔진 edit_save 가 바깥에서 고친 파일을 덮지 않고 멈춘 오류 (EDIT_CHANGED_OUTSIDE) */
+const OUTSIDE = /다른 프로그램에서 고쳐 저장한 파일/;
 
 // ── 사이드카 응답 타입 (node-sidecar/src/core/edit과 동기) ──
 
@@ -244,6 +248,9 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
   const saving = useRef<Promise<string | null> | null>(null);
   /** 닫으려는데 저장이 실패했다 — 버리고 닫을 길을 보인다 */
   const [closeFailed, setCloseFailed] = useState(false);
+  /** 저장한 파일을 바깥에서 고쳐 저장했다 — 자동 저장을 멈추고, 직접 저장할 때 묻는다 */
+  const [outsideChanged, setOutsideChanged] = useState(false);
+  const { ask, dialog } = useAsk();
   /** 고친 횟수 — 저장하는 사이 또 고쳤으면 그 저장으로 "저장됨"이 되지 않게 (그 고침은 파일에 안 들어갔을 수 있다) */
   const edits = useRef(0);
   const doSave = useCallback((auto: boolean): Promise<string | null> => {
@@ -260,10 +267,30 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
     const at = edits.current;
     try {
       // 처음 저장은 지난번 편집본을 덮지 않게 새 이름을 받는다
-      const r = await sidecarCall("edit_save", { session_id: sessionId, output_path: savedPath ?? savePath, fresh: !savedPath }) as { output_path: string };
+      const save = (extra: { force?: boolean; fresh?: boolean } = {}) => sidecarCall("edit_save", {
+        session_id: sessionId, output_path: extra.fresh ? savePath : savedPath ?? savePath, fresh: extra.fresh ?? !savedPath, ...(extra.force ? { force: true } : {}),
+      }) as Promise<{ output_path: string; backup_path?: string }>;
+      let r: { output_path: string; backup_path?: string };
+      try {
+        r = await save();
+      } catch (e) {
+        if (!OUTSIDE.test(errorText(e))) throw e;
+        // 저장한 파일을 그사이 한/글 등에서 고쳐 저장했다: 자동 저장은 멈추고 알리기만, 직접 저장이면 어떻게 할지 묻는다
+        setOutsideChanged(true);
+        if (auto) { showToast("저장한 파일을 다른 프로그램에서 고쳐 저장했습니다. 자동 저장을 멈췄습니다. 저장을 누르면 어떻게 할지 고를 수 있습니다.", "info"); return null; }
+        const a = await ask({
+          title: "다른 프로그램에서 고친 파일",
+          body: <p className="kd-text" style={{ overflowWrap: "anywhere" }}>{savedPath ?? savePath} 을(를) 여기서 저장한 뒤 다른 프로그램에서 고쳐 저장했습니다. 덮어쓰면 그쪽에서 고친 판은 백업 파일로만 남습니다. 둘 다 남기려면 새 이름으로 저장하세요.</p>,
+          choices: [{ id: "cancel", label: "취소", variant: "ghost" }, { id: "overwrite", label: "덮어쓰기", variant: "secondary" }, { id: "fresh", label: "새 이름으로 저장" }],
+        });
+        if (a === "cancel") return null;
+        r = await save(a === "overwrite" ? { force: true } : { fresh: true });
+      }
+      setOutsideChanged(false);
       setSavedPath(r.output_path);
       if (edits.current === at) setDirty(false);
       setSavedAt(new Date());
+      if (r.backup_path) showToast(`덮어쓰기 전 파일을 ${r.backup_path} 로 남겼습니다`, "info");
       if (!auto) showToast(`저장했습니다: ${r.output_path}`, "success");
       return r.output_path;
     } catch (e) {
@@ -276,10 +303,10 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
 
   // 변경 후 30초 뒤 자동저장 — dirty가 유지되는 동안 1회 (저장하는 사이 또 고쳐 dirty 가 남았으면 그 저장 뒤 다시 잰다)
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty || outsideChanged) return;
     const t = setTimeout(() => void doSave(true), 30_000);
     return () => clearTimeout(t);
-  }, [dirty, doSave, savedAt]);
+  }, [dirty, doSave, savedAt, outsideChanged]);
 
   // ── 패치/undo/redo ──
   const doPatch = useCallback(async () => {
@@ -588,6 +615,7 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
           </div>
         </div>
       )}
+      {dialog}
     </div>
   );
 }
