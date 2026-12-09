@@ -114,9 +114,9 @@ export function StyleResults({ results, onOpen }: { results: BatchItemResult[]; 
           {r.ok && r.output_path ? (
             <div className="flex flex-wrap gap-1.5">
               <Button size="sm" onClick={() => onOpen(r.output_path!)}><FilePen size={13} /> 편집기에서 열기</Button>
-              <Button variant="secondary" size="sm" onClick={() => void rpc("reveal_file", { path: r.output_path! }).catch(() => undefined)}><FolderOpen size={13} /> 폴더에서 보기</Button>
+              <Button variant="secondary" size="sm" onClick={() => void rpc("reveal_file", { path: r.output_path! }).catch((e) => toast(`열지 못했습니다: ${errorText(e)}`, "error"))}><FolderOpen size={13} /> 폴더에서 보기</Button>
               {pdfDone[r.output_path] ? (
-                <Button variant="secondary" size="sm" onClick={() => void rpc("reveal_file", { path: pdfDone[r.output_path!] }).catch(() => undefined)}><FileDown size={13} /> PDF 보기</Button>
+                <Button variant="secondary" size="sm" onClick={() => void rpc("reveal_file", { path: pdfDone[r.output_path!] }).catch((e) => toast(`열지 못했습니다: ${errorText(e)}`, "error"))}><FileDown size={13} /> PDF 폴더에서 보기</Button>
               ) : (
                 <Button variant="secondary" size="sm" disabled={pdf.busy} onClick={() => void pdf.run(async () => {
                   const made = await rpc("export_pdf", { path: r.output_path! });

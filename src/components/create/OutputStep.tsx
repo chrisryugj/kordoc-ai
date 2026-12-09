@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Combine, EyeOff, FilePlus2, FileText, FolderOpen, Printer, Save, Stamp } from "lucide-react";
 import { useApp } from "../../state/app";
 import { useCreate, visibleField } from "./session";
-import { rpc } from "../../lib/rpc";
+import { rpc, errorText } from "../../lib/rpc";
 import { pickFiles, pickSavePath } from "../../lib/native";
 import { baseName, formatOf, joinPath, stem } from "../../lib/format";
 import { firstPage } from "../../lib/rhwp-preview";
@@ -397,7 +397,7 @@ export function OutputStep({ active }: { active: boolean }) {
                 <p className="kd-small">앱 작업 폴더에만 있는 작업 사본입니다.</p>
                 <div className="flex flex-wrap gap-1.5">
                   <Button variant="secondary" size="sm" onClick={() => saveAs("hwpx")}><Save size={13} /> 한글 파일도 저장</Button>
-                  <Button variant="ghost" size="sm" onClick={() => void rpc("reveal_file", { path: session.path }).catch(() => undefined)}><FolderOpen size={13} /> 작업 폴더</Button>
+                  <Button variant="ghost" size="sm" onClick={() => void rpc("reveal_file", { path: session.path }).catch((e) => toast(`열지 못했습니다: ${errorText(e)}`, "error"))}><FolderOpen size={13} /> 작업 폴더</Button>
                 </div>
               </div>
             ) : <p className="kd-path">{session.path}</p>}

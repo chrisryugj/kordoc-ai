@@ -179,7 +179,7 @@ export function ChatScreen({ active }: { active: boolean }) {
               dropName="chat"
               placeholder={empty ? undefined : "이어서 맡길 일 입력"}
               suggestions={empty ? sampleSuggestions(samples) : []}
-              gallery={empty}
+              gallery={empty && !aiOff}
             />
           </div>
         </section>

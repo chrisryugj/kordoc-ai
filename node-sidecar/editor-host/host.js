@@ -17,8 +17,9 @@ import { installHangulKeys } from './hangul-keys.js';
 const params = new URLSearchParams(location.search);
 const parentOrigin = params.get('parent') || '';
 const ALLOWED = [/^tauri:\/\/localhost$/, /^https?:\/\/tauri\.localhost$/, /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/];
-const parentOk = parentOrigin === 'null' || ALLOWED.some((re) => re.test(parentOrigin));
-const target = parentOrigin && parentOrigin !== 'null' ? parentOrigin : '*';
+// 부모 출처는 허용 목록과 정확히 맞아야 한다('null' 출처는 받지 않음: 아무 웹페이지가 ?parent=null 로 띄우면 출처 검사 없이 모든 동작을 불렀다)
+const parentOk = ALLOWED.some((re) => re.test(parentOrigin));
+const target = parentOk ? parentOrigin : '*';
 const send = (msg, transfer = []) => window.parent.postMessage(msg, target, transfer);
 
 const FS = '\u0002';
@@ -287,8 +288,7 @@ const ops = {
 };
 
 window.addEventListener('message', async (e) => {
-  if (e.source !== window.parent || !parentOk) return;
-  if (parentOrigin !== 'null' && e.origin !== parentOrigin) return;
+  if (e.source !== window.parent || !parentOk || e.origin !== parentOrigin) return;
   const msg = e.data;
   if (!msg || msg.kd !== 'req' || typeof msg.op !== 'string') return;
   const fn = ops[msg.op];

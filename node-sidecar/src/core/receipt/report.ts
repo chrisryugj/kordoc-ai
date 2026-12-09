@@ -16,6 +16,7 @@ import { formatOf } from '../files/format.js';
 import { sampleBytes } from '../style/extract.js';
 import { fillTemplate, formColumns, headerKey, receiptTableLabels, templateTotalAt } from './template.js';
 import { dateIn } from './parse.js';
+import { neutral } from '../excel/csv.js';
 
 const DEFAULT_COLUMNS: Array<{ header: string; field: string }> = [
   { header: '연번', field: 'seq' }, { header: '지출일자', field: 'date' }, { header: '거래처', field: 'vendor' }, { header: '사업자등록번호', field: 'brn' },
@@ -75,7 +76,8 @@ export function buildTable(rows: ReceiptRow[], columns = DEFAULT_COLUMNS, totalA
 /** 머리줄 다음 줄들 (합계 줄 자리대로) */
 const ordered = <T>(t: ReportTable, total: T, rows: T[]): T[] => (t.totalAt === 'top' ? [total, ...rows] : t.totalAt === 'bottom' ? [...rows, total] : rows);
 
-const tsvCell = (s: string) => s.replace(/[\t\r\n]+/g, ' ');
+// 영수증에서 읽은 값이 = + - @ 로 시작하면 엑셀에 붙일 때 수식이 된다(=HYPERLINK 등) → 앞에 ' (금액·음수는 그대로)
+const tsvCell = (s: string) => neutral(s.replace(/[\t\r\n]+/g, ' '));
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** 엑셀·한글 붙여 넣기: 머리줄 · 합계 · 줄들 (합계 자리는 totalAt) */

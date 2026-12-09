@@ -18,10 +18,11 @@ const NEEDS_AI = new Set<Scenario["id"]>(["reply", "summary"]);
 /** 예제 시나리오 하나 시작 — 홈 예제 목록과 첫 실행 "예제로 연습"이 같이 쓴다 */
 export function useStartSample() {
   const { ai, startCreate, startBatch, openDocs, toast } = useApp();
-  return (s: Scenario) => {
+  /** aiOn: 부른 쪽이 AI 상태를 더 잘 알 때(첫 실행 마법사가 방금 저장한 AI). 없으면 지금 화면의 AI 상태 */
+  return (s: Scenario, aiOn: boolean = !!ai?.configured) => {
     if (!s.files.length) { toast("예제 파일을 찾지 못했습니다. 앱을 다시 설치해 보세요.", "error"); return; }
     // AI 가 꺼져 있으면 회신은 서식함 기안문으로 (막다른 "AI가 연결되지 않았습니다" 화면 대신)
-    if (s.id === "reply" && !ai?.configured) { toast("AI가 꺼져 있어 서식함의 기안문으로 회신을 씁니다. AI를 켜면 초안까지 씁니다.", "info"); startCreate({ route: "library" }); }
+    if (s.id === "reply" && !aiOn) { toast("AI가 꺼져 있어 서식함의 기안문으로 회신을 씁니다. AI를 켜면 초안까지 씁니다.", "info"); startCreate({ route: "library" }); }
     else if (s.id === "reply") startCreate({ route: "ai", kind: "reply", references: [s.files[0]] });
     else if (s.id === "collect") startBatch({ paths: s.files, task: "collect" });
     else if (s.id === "precheck") openDocs([s.files[0]], { tool: "review", run: "precheck" });
@@ -48,7 +49,7 @@ export function HomeSamples({ collapsed = false }: { collapsed?: boolean }) {
   const body = (
     <>
       {!samples ? (
-        <p className="kd-text kd-muted py-3">{ready ? "예제 문서 묶음을 찾지 못했습니다." : "문서 엔진을 켜는 중입니다."}</p>
+        <p className="kd-text kd-muted py-3">{ready ? "예제 문서 묶음을 찾지 못했습니다. 앱을 다시 설치해 보세요." : "문서 엔진을 켜는 중입니다."}</p>
       ) : (
         <>
           <div className="kd-rows">

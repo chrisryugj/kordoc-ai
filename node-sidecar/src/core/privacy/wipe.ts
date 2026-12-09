@@ -51,12 +51,15 @@ function rmEach(dir: string, pick: (name: string) => boolean, r: WipeResult): vo
 
 export function wipeTraces(dirs: { data?: string; temp?: string } = {}): WipeResult {
   const data = dirs.data ?? dataDir();
-  const temp = dirs.temp ?? tmpdir();
+  // Node tmpdir() 은 TEMP 를, Rust 는 TMP 를 먼저 본다: 둘이 다른 PC 에서 Rust 가 쓴 붙여 넣은 글·묶음 목록이 남았다 → 셋 다 훑는다
+  const temps = dirs.temp ? [dirs.temp] : [...new Set([tmpdir(), process.env.TMP, process.env.TEMP].filter((d): d is string => !!d))];
   const r: WipeResult = { removed: 0, skipped: 0 };
   rmEach(join(data, 'recovery'), () => true, r);
   rmEach(join(data, '작업 사본'), () => true, r);
-  rmEach(temp, (n) => TEMP_NAMES.some((re) => re.test(n)), r);
-  // 붙여 넣은 글·그림 (Rust 가 %TEMP%\kordoc-ai\clipboard_* 로 쓴다)
-  rmEach(join(temp, 'kordoc-ai'), (n) => n.startsWith('clipboard_'), r);
+  for (const temp of temps) {
+    rmEach(temp, (n) => TEMP_NAMES.some((re) => re.test(n)), r);
+    // 붙여 넣은 글·그림 (Rust 가 %TEMP%\kordoc-ai\clipboard_* 로 쓴다)
+    rmEach(join(temp, 'kordoc-ai'), (n) => n.startsWith('clipboard_'), r);
+  }
   return r;
 }

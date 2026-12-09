@@ -325,7 +325,8 @@ button.kd-row:hover { background: var(--color-bg-primary); }
   /* 문서 도구 탭, 설정의 "AI를 돌릴 곳" 칸(외부 AI 로 보내는 설정인지 화면으로만 알 수 있다), 칩 */
   .kd-tab[aria-selected="true"],
   [role="radio"][aria-checked="true"],
-  .kd-chip[aria-pressed="true"] {
+  .kd-chip[aria-pressed="true"],
+  .kd-todo-check[aria-pressed="true"] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }

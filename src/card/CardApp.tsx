@@ -165,7 +165,7 @@ function Card({ input }: { input: CardInput }) {
   // 카드 창에는 설정 화면이 없다: 본창을 띄우고 어디를 누를지 알린다
   const toMainSettings = () => {
     void invokeCmd("shell_show").catch(() => undefined);
-    toast("본창 왼쪽 아래 'AI 꺼짐 · 켜기'를 누르세요", "info");
+    toast("본창 왼쪽 아래 'AI 꺼짐'을 누르세요", "info");
   };
   const others = vers ? vers.versions.length - 1 : 0;
   const latestName = vers ? baseName(vers.latest) : "";

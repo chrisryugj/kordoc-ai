@@ -9,7 +9,7 @@
 import { readFile } from 'node:fs/promises';
 import { extractClickHereFields } from 'kordoc';
 // 가리기 도구와 같은 규칙으로 본다 (보충 주소 규칙 포함. 점검은 0건인데 가리기에서는 걸리면 안 된다)
-import { redactMarkdownCells } from '../redact/rules.js';
+import { applyHits, redactMarkdownCells } from '../redact/rules.js';
 import type { LintFinding, PrecheckResult, RedactRule } from '../../types/rpc-contract.js';
 import { parseDoc } from '../converter/index.js';
 import { formatOf, TEXT_FORMATS } from '../files/format.js';
@@ -101,9 +101,7 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
   for (const l of lines) { offsets.push(acc); acc += l.length + 1; }
   const rowOf = (index: number) => { let r = 0; while (r + 1 < offsets.length && offsets[r + 1] <= index) r++; return r; };
   // 화면 발췌는 가린 글로 (남길 것은 원문 그대로)
-  let shown = markdown;
-  for (const h of hits) shown = shown.slice(0, h.index) + h.masked + shown.slice(h.index + h.length);
-  const maskedLines = shown.split('\n');
+  const maskedLines = applyHits(markdown, hits).split('\n');
   for (const h of hits.slice(0, PRIVACY_MAX)) {
     const r = rowOf(h.index);
     const at = h.index - offsets[r];

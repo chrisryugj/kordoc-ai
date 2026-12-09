@@ -42,7 +42,7 @@ export function PrintTool({ doc, info }: ToolProps) {
 
   return (
     <div className="flex flex-col gap-3">
-      {printers && !printers.length && !failed ? <Note tone="info">이 PC에 연결된 프린터가 없습니다. 프린터를 연결한 뒤 이 탭을 다시 열거나, PDF로 저장해 다른 PC에서 인쇄하세요.</Note> : print.busy ? <Working label="인쇄를 준비하는 중" /> : (
+      {printers && !printers.length && !failed ? <Note tone="info">이 PC에 연결된 프린터가 없습니다. 프린터를 연결한 뒤 <button type="button" className="kd-link" onClick={load}>다시 찾기</button>를 누르거나, PDF로 저장해 다른 PC에서 인쇄하세요.</Note> : print.busy ? <Working label="인쇄를 준비하는 중" /> : (
         <>
           {failed && (
             <Note tone="warn">

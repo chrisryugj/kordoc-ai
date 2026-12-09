@@ -50,7 +50,7 @@ export function Working({ label, progress, onCancel }: { label: string; progress
           </Button>
         )}
       </div>
-      <div className="kd-progress" data-indeterminate={pct == null} role="progressbar" aria-valuenow={pct ?? undefined} aria-valuemin={0} aria-valuemax={100}>
+      <div className="kd-progress" data-indeterminate={pct == null} role="progressbar" aria-label={label} aria-valuenow={pct ?? undefined} aria-valuemin={0} aria-valuemax={100}>
         <div style={pct != null ? { width: `${pct}%` } : undefined} />
       </div>
     </div>

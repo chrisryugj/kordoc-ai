@@ -253,7 +253,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
         return true;
       } catch (e) {
         // iframe 도 비운다: 같은 주소가 그대로면 다시 시도할 때 편집기가 다시 뜨지 않는다
-        stopEditor(`${errorText(e)} 앱을 다시 켜도 같으면 설정의 엔진 점검을 눌러 보세요.`);
+        stopEditor(`${errorText(e)} 앱을 다시 켜도 같으면 설정 맨 아래 '모든 기능 화면으로'를 누른 뒤 엔진과 모델의 엔진 점검을 눌러 보세요.`);
         return false;
       }
     })();

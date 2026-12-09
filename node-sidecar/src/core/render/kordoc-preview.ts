@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { registerJob, runJob, type JobHandle } from '../../infra/worker.js';
 import { formatOf } from '../files/format.js';
 import { logger } from '../../infra/logger.js';
+import { zipXmlBytes } from '../files/zip-read.js';
 
 const PREVIEW_JOB = 'kordoc-preview';
 /** 작업자가 들고 있는 문서 수 상한 (넘으면 아무도 안 보는 것부터 놓는다) */
@@ -209,6 +210,8 @@ type Page = { svg: string; width: number; height: number };
 /** 이보다 큰 문서는 쪽 흘리기도 작업자 스레드에서 (조판 동안 엔진이 멈추지 않게). 바이트가 작아도 쪽이 많을 수 있어(1.1MB 763쪽 HWP) 낮게 잡는다:
  *  PDF 만들기·쪽 글 뽑기는 기다리는 일이라 작업자를 띄우는 0.5초가 아깝지 않다 */
 const WORKER_BYTES = 256 * 1024;
+/** HWPX 는 풀린 XML 이 이보다 크면 작업자에서 */
+const WORKER_XML_BYTES = 2 * 1024 * 1024;
 /** kordoc 쪽 크기는 pt, 쪽 SVG 를 PDF 로 찍는 쪽(pagesHtml)은 96dpi px 을 받는다 */
 const PX = 96 / 72;
 
@@ -226,7 +229,8 @@ registerJob('kordoc-pages', async ({ bytes, password }: { bytes: Uint8Array; pas
 
 /** 한글 문서 쪽 SVG 를 차례로 (PDF 만들기·나란히 비교). 쪽 크기는 px(96dpi). 큰 문서는 작업자에서, 취소하면 바로 멈춘다 */
 export async function* kordocPages(bytes: Uint8Array, password?: string, signal?: AbortSignal): AsyncGenerator<Page> {
-  if (bytes.length < WORKER_BYTES) {
+  // 압축된 크기만 보면 190KB HWPX(구역 XML 4.1MB)가 주 스레드에서 1초 짜였다 → 풀린 XML 크기도 본다
+  if (bytes.length < WORKER_BYTES && zipXmlBytes(bytes) < WORKER_XML_BYTES) {
     yield* pagesHere(bytes, password);
     return;
   }

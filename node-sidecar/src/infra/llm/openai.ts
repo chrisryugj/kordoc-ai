@@ -25,8 +25,10 @@ function trimBase(url: string): string {
 }
 
 const hostOf = (url: string) => { try { return new URL(url).hostname.replace(/^\[|\]$/g, ''); } catch { return ''; } };
-/** 이름 → 내부망 여부 (DNS 로 푼 결과) */
-const hostPrivacy = new Map<string, boolean>();
+/** 이름 → 내부망 여부 (DNS 로 푼 결과, 푼 시각). 5분 지나면 다시 푼다: VPN 을 끊어 같은 이름이 공인 주소로 바뀌어도
+ *  내부로 남으면 외부 서버에 가리기 없이 보냈다 */
+const hostPrivacy = new Map<string, { priv: boolean; at: number }>();
+const HOST_TTL_MS = 5 * 60_000;
 
 /** 내부망 주소인지 — 모르면 undefined. 점 없는 이름·내부 도메인 접미사는 내부로 본다 */
 function knownPrivate(host: string): boolean | undefined {
@@ -34,7 +36,7 @@ function knownPrivate(host: string): boolean | undefined {
   if (host === 'localhost' || isPrivateAddress(host)) return true;
   if (isIP(host)) return false;
   const cached = hostPrivacy.get(host);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) return cached.priv;
   if (!host.includes('.') || /\.(local|lan|internal|intranet|corp|home\.arpa|localdomain)$/i.test(host)) return true;
   return undefined;
 }
@@ -42,14 +44,17 @@ function knownPrivate(host: string): boolean | undefined {
 /** 요청 전에 한 번 — 호스트 이름을 실제 주소로 풀어 내부망인지 기억 (공급자의 isCloud 가 이 값을 쓴다) */
 export async function resolveOpenAiHost(baseUrl: string): Promise<void> {
   const host = hostOf(baseUrl);
-  if (!host || isIP(host) || host === 'localhost' || hostPrivacy.has(host)) return;
+  const known = hostPrivacy.get(host);
+  if (!host || isIP(host) || host === 'localhost' || (known && Date.now() - known.at < HOST_TTL_MS)) return;
   const addrs = await Promise.race([
     lookup(host, { all: true }).catch(() => []),
     new Promise<[]>((r) => setTimeout(() => r([]), 3000)),
   ]);
   // 이름이 127.0.0.1 이 아닌 루프백(127.x.y.z)으로 풀리면 가짜 주소를 돌려주는 프록시(DNS)를 거친 것이다: 그 통신은 프록시를 타고 밖으로 나간다.
   // 내부로 보면 외부 AI 서버가 "이 PC"로 판정돼 가리기가 꺼지고 폐쇄망 모드에서도 문서가 나간다 → 내부로 보지 않는다
-  if (addrs.length) hostPrivacy.set(host, addrs.every((a) => isPrivateAddress(a.address) && !isFakeLoopback(a.address)));
+  if (addrs.length) hostPrivacy.set(host, { priv: addrs.every((a) => isPrivateAddress(a.address) && !isFakeLoopback(a.address)), at: Date.now() });
+  // 다시 풀지 못하면(이름이 사라짐) 옛 판정을 버린다: 내부라고 남겨 두면 가리기가 꺼진 채로 간다
+  else if (known) hostPrivacy.delete(host);
 }
 
 /** 넘겨주기 응답이면 따라가지 않고 고칠 방법을 알린다 */

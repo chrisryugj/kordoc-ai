@@ -210,7 +210,8 @@ export async function convert(p: ConvertParams & { path: string; save?: boolean 
     await writeFile(outPath, content, 'utf-8');
     if (imgDir) {
       await mkdir(imgDir, { recursive: true });
-      for (const img of images) await writeFile(join(imgDir, img.filename), img.data);
+      // 이름은 끝 이름만: 그림 이름에 경로가 섞여 와도 그림 폴더 밖에 쓰지 않게
+      for (const img of images) await writeFile(join(imgDir, basename(img.filename.replace(/\\/g, '/'))), img.data);
     }
   }
   return {

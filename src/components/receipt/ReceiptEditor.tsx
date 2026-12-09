@@ -157,7 +157,7 @@ export function ReceiptEditor({ receipts, aiUsed = false, warnings = [], autoCop
         setSaved(r.output_path);
         // 저장하는 사이 고친 칸이 있으면 rows 가 달라져 여전히 저장 전으로 남는다
         setSavedRows(rows);
-        void rpc("open_file", { path: r.output_path }).catch(() => undefined);
+        void rpc("open_file", { path: r.output_path }).catch((e) => toast(`저장은 했지만 열지 못했습니다: ${errorText(e)}`, "error"));
       }
       // 경고는 화면에 남긴다 (저장하면 곧바로 한글이 앞에 떠서 잠깐 뜨는 알림은 못 본다: "기본 서식으로 만들었습니다" 등)
       setLater(r.warnings);

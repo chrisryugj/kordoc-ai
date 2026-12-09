@@ -27,4 +27,7 @@
 .kd-todo-check { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; margin-top: 10px; border-radius: 6px; border: 1.5px solid var(--color-border-strong, var(--color-border)); background: var(--color-bg-primary); color: transparent; cursor: pointer; }
 .kd-todo-check:hover { border-color: var(--color-accent); color: var(--color-text-muted); }
 .kd-todo-check[aria-pressed="true"] { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-accent-ink); }
+/* 안 누른 칸의 체크는 숨긴다(글자색 transparent 만으로는 고대비 강제 색이 덮어 모든 칸이 체크된 것처럼 보인다). 마우스를 올리면 흐리게 */
+.kd-todo-check:not([aria-pressed="true"]) svg { visibility: hidden; }
+.kd-todo-check:not([aria-pressed="true"]):hover svg { visibility: visible; }
 .kd-todo[data-done] > .kd-finding { opacity: 0.55; }

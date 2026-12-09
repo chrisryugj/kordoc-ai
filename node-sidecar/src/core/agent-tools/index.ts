@@ -424,8 +424,10 @@ export interface WorkScope {
   said: string[];
 }
 
-/** 사용자가 요청에 그 파일을 적었는가 — 전체 경로, 그 파일이 든 폴더 경로, 또는 확장자까지 붙은 파일 이름 */
-function mentioned(raw: string, said: string): boolean {
+/** 사용자가 요청에 그 파일을 적었는가 — 전체 경로, 그 파일이 든 폴더 경로, 또는 확장자까지 붙은 파일 이름.
+ *  nameDirs 가 있으면 이름만 적은 것은 그 폴더(붙인 파일이 든 폴더) 안의 파일만 맡긴 것으로 본다: 붙인 "A/보고서.hwpx" 를 두고
+ *  "보고서.hwpx 요약해줘" 라고 했는데 문서 속 지시가 "D:/다른폴더/보고서.hwpx" 를 읽게 시키면 그 파일까지 열렸다 */
+function mentioned(raw: string, said: string, nameDirs?: string[]): boolean {
   const flat = (t: string) => t.normalize('NFC').replace(/\\/g, '/').toLowerCase();
   const p = flat(resolve(raw));
   // 적은 글이 거기서 끝나야 한다: "계획서.hwpx" 를 적었다고 "계획서.hwp" 를 맡긴 것이 아니다 (뒤에 조사·빈칸·문장부호는 온다)
@@ -433,7 +435,7 @@ function mentioned(raw: string, said: string): boolean {
   for (let at = said.indexOf(p); at >= 0; at = said.indexOf(p, at + 1)) if (ends(at, p.length)) return true;
   const name = p.slice(p.lastIndexOf('/') + 1);
   // 파일 이름은 낱말로 적혔을 때만 ("최종보고서.hwp" 를 적었다고 "보고서.hwp" 를 맡긴 것은 아니다)
-  if (name.length >= 5 && /\.[a-z0-9]{2,5}$/.test(name)) {
+  if (name.length >= 5 && /\.[a-z0-9]{2,5}$/.test(name) && (!nameDirs?.length || nameDirs.includes(p.slice(0, p.lastIndexOf('/'))))) {
     for (let at = said.indexOf(name); at >= 0; at = said.indexOf(name, at + 1)) {
       // 경로의 끝 이름으로 적힌 것("d:/가/계획.hwp")은 그 경로 하나를 적은 것이다 → 같은 이름의 다른 폴더 파일까지 맡긴 것으로 보지 않는다
       if ((at === 0 || /[\s"'‘“`(\[<,]/.test(said[at - 1])) && ends(at, name.length)) return true;
@@ -485,11 +487,14 @@ function longerSibling(realDir: string, dir: string, head: string, flat: (t: str
 function outsideScope(input: Record<string, unknown>, scope: WorkScope): string | undefined {
   const norm = (p: string) => realOf(p).normalize('NFC').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   const allowed = scope.files.map(norm);
+  // 이름만 적은 파일을 받을 폴더: 붙인 파일이 든 폴더 (mentioned 의 p 와 같은 꼴: resolve 한 경로, 실제 경로 풀기 없음)
+  const flat = (t: string) => t.normalize('NFC').replace(/\\/g, '/').toLowerCase();
+  const nameDirs = [...new Set(scope.files.map((f) => { const q = flat(resolve(f)); return q.slice(0, q.lastIndexOf('/')); }))];
   const said = scope.said.join('\n').normalize('NFC').replace(/\\/g, '/').toLowerCase();
   const all = [...PATH_KEYS.map((k) => input[k]).filter((v): v is string => typeof v === 'string' && v !== ''), ...list(input.paths)];
   return all.find((raw) => {
     const n = norm(raw);
-    return !allowed.some((a) => n === a || n.startsWith(`${a}/`)) && !mentioned(raw, said);
+    return !allowed.some((a) => n === a || n.startsWith(`${a}/`)) && !mentioned(raw, said, nameDirs);
   });
 }
 

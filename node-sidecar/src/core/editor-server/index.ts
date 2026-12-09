@@ -54,6 +54,9 @@ export const EDITOR_CSP = [
   "form-action 'none'",
 ].join('; ');
 
+/** 받는 Host 헤더: 127.0.0.1·localhost(포트 붙음 포함) */
+export const LOOPBACK_HOST = /^(?:127\.0\.0\.1|localhost)(?::\d+)?$/i;
+
 /** 편집기 서버가 먼저 써 보는 포트 (동적 포트 범위 아래). 다른 프로그램이 쓰고 있으면 빈 포트로 넘어간다 */
 const EDITOR_PORT = 47613;
 
@@ -72,6 +75,11 @@ export function startEditorServer(): Promise<{ host_url: string; studio_version:
     const srv = createServer((req, res) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         res.writeHead(405).end();
+        return;
+      }
+      // 이 PC 주소로 부른 요청만: 남의 도메인 이름을 127.0.0.1 로 다시 풀게 한 웹페이지(DNS 재바인딩)가 같은 출처로 편집기를 읽지 못하게
+      if (!LOOPBACK_HOST.test(req.headers.host ?? '')) {
+        res.writeHead(403).end();
         return;
       }
       let pathname: string;

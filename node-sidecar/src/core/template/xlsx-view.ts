@@ -5,6 +5,7 @@
  */
 
 import JSZip from 'jszip';
+import { entryText } from '../files/zip-read.js';
 
 export interface SheetView {
   /** `${행},${열}`(0부터) → 엑셀 화면에 보이는 글 */
@@ -149,7 +150,8 @@ const isDateCode = (code: string) => /[ymdhs]/i.test(code.replace(/"[^"]*"/g, ''
 export async function readSheetView(buf: Uint8Array, sheetIndex: number): Promise<SheetView> {
   const view: SheetView = { display: new Map(), hiddenRows: new Set() };
   const zip = await JSZip.loadAsync(buf);
-  const text = (p: string) => zip.file(p)?.async('text');
+  // 상한을 세며 푼다: kordoc 이 건너뛴 시트·스타일에 든 압축 폭탄도 엔진 메모리를 다 쓰지 못하게
+  const text = (p: string) => entryText(zip, p);
   const workbook = await text('xl/workbook.xml');
   if (!workbook) return view;
   const rid = [...workbook.matchAll(/<(?:\w+:)?sheet\b([^>]*)\/?>/g)].map((m) => attr(m[1], 'r:id') ?? attr(m[1], '\\w+:id'))[sheetIndex];

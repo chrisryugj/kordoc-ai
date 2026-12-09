@@ -73,7 +73,10 @@ export function NavRail({ collapsed, onToggle }: { collapsed: boolean; onToggle:
     : engine.status === "error"
       ? { tone: "err", icon: <CircleAlert size={13} />, text: "문서 엔진 멈춤", short: "멈춤" }
       : { tone: "busy", icon: <Loader2 size={13} className="kd-spin" />, text: "문서 엔진 켜는 중", short: "켜는 중" };
-  const aiLine = !ai?.configured
+  const aiLine = !ai
+    // 엔진이 AI 상태를 알려 오기 전 (켜 둔 사람도 앱을 켤 때마다 "AI 꺼짐"을 잠깐 봤다)
+    ? { icon: <Loader2 size={13} className="kd-spin" />, text: "AI 확인 중", tone: "busy", short: "확인 중" }
+    : !ai.configured
     ? { icon: <Sparkles size={13} />, text: "AI 꺼짐 · 켜기", tone: "idle", short: "AI 꺼짐" }
     : ai.is_cloud ? { icon: <Cloud size={13} />, text: "외부 AI", tone: "warn", short: "AI" }
     : ai.provider === "embedded" ? { icon: <Cpu size={13} />, text: "이 PC에서 · 내장 AI", tone: "ok", short: "AI" }

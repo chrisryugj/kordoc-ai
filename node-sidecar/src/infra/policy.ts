@@ -40,19 +40,20 @@ export const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !
  *  그때 이 자리를 후보에서 빼면 기관이 고정한 폐쇄망 모드·AI 서버 주소가 MCP 쪽에서만 풀린다 → 다른 변수와 기본 자리로 찾는다 */
 const programData = (env: NodeJS.ProcessEnv): string => env.ProgramData || env.PROGRAMDATA || env.ALLUSERSPROFILE || `${env.SystemDrive || 'C:'}\\ProgramData`;
 
-/** 찾을 자리, 앞에서부터. 기계 전체 자리가 먼저: 환경 변수가 먼저면 일반 사용자가 자기 계정 변수 하나로 기관 파일 대신 빈 정책을 읽혀
- *  폐쇄망 모드·AI 서버 주소 고정이 모두 풀렸다(관리자 권한 불필요). 환경 변수 자리는 기계 정책이 없거나 믿지 못할 때만 쓰이고,
- *  그때도 믿지 못한 기계 정책의 조이는 고정값은 남는다(withSkipped) */
+/** 찾을 자리, 앞에서부터: 기계 전체 → 설치 폴더 → 환경 변수. 환경 변수가 앞이면 일반 사용자가 자기 계정 변수 하나로 기관 파일 대신 빈 정책을 읽혀
+ *  폐쇄망 모드·AI 서버 주소 고정이 모두 풀렸다(관리자 권한 불필요). 설치 폴더도 환경 변수보다 앞: MSI 로 Program Files 에 깐 설치 폴더는
+ *  관리자만 고치는데, 환경 변수가 앞이면 그 정책을 읽지도 않았다. 환경 변수 자리는 앞의 둘이 없거나 믿지 못할 때만 쓰이고,
+ *  그때도 믿지 못한 앞 정책의 조이는 고정값은 남는다(withSkipped) */
 export function policyCandidates(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, execPath = process.execPath): string[] {
   const path = platform === 'win32' ? win32 : posix;
   const out: string[] = [];
   if (platform === 'win32') out.push(path.join(programData(env), 'KorDoc AI', 'policy.json'));
   if (platform === 'darwin') out.push('/Library/Application Support/KorDoc AI/policy.json');
-  const fromEnv = env.KORDOC_AI_POLICY?.trim();
-  if (fromEnv) out.push(fromEnv);
   // 설치본은 동봉 Node(<resources>/node/node[.exe])로 돈다 → <resources>/policy.json (Windows 는 설치 폴더)
   const nodeDir = path.dirname(execPath);
   if (path.basename(nodeDir) === 'node' && /^node(\.exe)?$/i.test(path.basename(execPath))) out.push(path.join(path.dirname(nodeDir), 'policy.json'));
+  const fromEnv = env.KORDOC_AI_POLICY?.trim();
+  if (fromEnv) out.push(fromEnv);
   return out;
 }
 

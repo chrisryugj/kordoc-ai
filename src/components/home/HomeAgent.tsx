@@ -17,9 +17,8 @@ import { pickFiles } from "../../lib/native";
 import { baseName, formatOf } from "../../lib/format";
 
 /** AI 없이 시작하는 홈: 문서를 놓거나 고르면 할 수 있는 일을 바로 보인다 */
-function HomeDocs() {
+function HomeDocs({ paths, setPaths }: { paths: string[]; setPaths: (p: string[]) => void }) {
   const { ai, openDocs, startBatch, registerDrop, dragTarget, openSettings } = useApp();
-  const [paths, setPaths] = useState<string[]>([]);
   const [setup, setSetup] = useState(false);
   const problem = subscriptionProblem(ai);
   const pathsRef = useRef(paths);
@@ -29,12 +28,15 @@ function HomeDocs() {
   const one = paths.length === 1 ? paths[0] : null;
   const hangul = paths.length > 0 && paths.every((x) => ["hwp", "hwpx"].includes(formatOf(x)));
   const done = () => setPaths([]);
+  // 폴더·모르는 형식은 문서 화면으로 못 연다("열 수 없는 형식") → 여러 파일 화면(폴더 안을 펼쳐 줌)으로
+  const docsOnly = paths.every((x) => formatOf(x) !== "unknown");
   const actions = [
     { id: "check", icon: <ClipboardCheck size={15} />, label: "결재 전 점검", show: hangul && !!one, run: () => { openDocs([one!], { tool: "review", run: "precheck" }); done(); } },
-    { id: "redact", icon: <EyeOff size={15} />, label: "개인정보 가리기", show: true, run: () => { if (one) openDocs([one], { tool: "redact", run: "redact" }); else startBatch({ paths, task: "redact" }); done(); } },
-    { id: "pdf", icon: <FileOutput size={15} />, label: "PDF로 저장", show: true, run: () => { startBatch({ paths, task: "pdf" }); done(); } },
-    { id: "hwpx", icon: <FileType2 size={15} />, label: "한글 파일로 바꾸기", show: !hangul || paths.some((x) => formatOf(x) === "hwp"), run: () => { startBatch({ paths, task: "hwpx" }); done(); } },
-    { id: "open", icon: <BookOpenText size={15} />, label: "문서 화면에서 보기", show: true, run: () => { openDocs(paths); done(); } },
+    { id: "redact", icon: <EyeOff size={15} />, label: "개인정보 가리기", show: true, run: () => { if (one && docsOnly) openDocs([one], { tool: "redact", run: "redact" }); else startBatch({ paths, task: "redact" }); done(); } },
+    // PDF 만 넣었으면 바꿀 것이 없다 ("쓸 수 있는 형식이 없습니다")
+    { id: "pdf", icon: <FileOutput size={15} />, label: "PDF로 저장", show: paths.some((x) => formatOf(x) !== "pdf"), run: () => { startBatch({ paths, task: "pdf" }); done(); } },
+    { id: "hwpx", icon: <FileType2 size={15} />, label: "한글로 바꾸기", show: !hangul || paths.some((x) => formatOf(x) === "hwp"), run: () => { startBatch({ paths, task: "hwpx" }); done(); } },
+    { id: "open", icon: <BookOpenText size={15} />, label: "문서 화면에서 보기", show: docsOnly, run: () => { openDocs(paths); done(); } },
   ].filter((a) => a.show);
   return (
     <section className="kd-home-ask" aria-labelledby="home-ask-t">
@@ -67,7 +69,7 @@ function HomeDocs() {
           <span>{problem}</span>
           <Button size="sm" variant="secondary" onClick={() => openSettings("set-ai")}>AI 연결 열기</Button>
         </div>
-      ) : setup ? <AiQuickSetup /> : (
+      ) : !ai ? null /* 엔진이 AI 상태를 알려 오기 전: 켜 둔 사람에게도 'AI를 켜면…' 이 잠깐 보였다 */ : setup ? <AiQuickSetup /> : (
         <div className="kd-aioff">
           <Sparkles size={15} />
           <span>AI를 켜면 회신 초안·요약·말로 고치기도 맡길 수 있습니다.</span>
@@ -80,13 +82,14 @@ function HomeDocs() {
 
 export function HomeAgent() {
   const { ai } = useApp();
-  return ai?.configured ? <HomeAsk /> : <HomeDocs />;
+  // 넣은 문서는 여기 둔다: 엔진이 AI 상태를 알려 오면 화면이 "문서로 할 일" → "AI에게 맡기기" 로 바뀌는데, 그때 놓아 둔 문서가 사라졌다
+  const [paths, setPaths] = useState<string[]>([]);
+  return ai?.configured ? <HomeAsk paths={paths} setPaths={setPaths} /> : <HomeDocs paths={paths} setPaths={setPaths} />;
 }
 
-function HomeAsk() {
+function HomeAsk({ paths, setPaths }: { paths: string[]; setPaths: (p: string[]) => void }) {
   const { openDocs, go } = useApp();
   const chat = useChats();
-  const [paths, setPaths] = useState<string[]>([]);
 
   const send = (text: string) => {
     void chat.start(text, paths);

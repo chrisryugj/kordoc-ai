@@ -13,8 +13,8 @@
 | --- | --- | --- |
 | 1 | Windows: `%ProgramData%\KorDoc AI\policy.json` (보통 `C:\ProgramData\KorDoc AI\policy.json`) | **권장.** 관리자만 고칠 수 있게 둠 |
 | 1 | macOS: `/Library/Application Support/KorDoc AI/policy.json` | **권장.** 관리자 권한이 있어야 쓸 수 있는 곳 |
-| 2 | 환경변수 `KORDOC_AI_POLICY` 에 적은 경로 | 시험·특수 배치용. 1번 파일이 없거나 믿을 수 없을 때만 읽음 |
-| 3 | 설치 폴더의 `policy.json`: `node` 폴더가 들어 있는 폴더 (Windows 는 `kordoc-ai.exe` 가 있는 폴더, macOS 는 `KorDoc AI.app/Contents/Resources/`) | 설치 파일과 함께 묶어 배포할 때 |
+| 2 | 설치 폴더의 `policy.json`: `node` 폴더가 들어 있는 폴더 (Windows 는 `kordoc-ai.exe` 가 있는 폴더, macOS 는 `KorDoc AI.app/Contents/Resources/`) | 설치 파일과 함께 묶어 배포할 때 |
+| 3 | 환경변수 `KORDOC_AI_POLICY` 에 적은 경로 | 시험·특수 배치용. 1·2번 파일이 없거나 믿을 수 없을 때만 읽음 |
 
 - 고정(`locked`)을 지키려면 1번 위치에 두고 사용자에게 쓰기 권한을 주지 않음.
 - **1번 위치의 파일은 관리자만 고칠 수 있을 때만 적용함.** Windows 는 파일과 `KorDoc AI` 폴더의 소유자가 Administrators·SYSTEM 이어야 하고, 관리자·SYSTEM 이 아닌 계정에 쓰기·지우기·권한 바꾸기 권한이 없어야 함. macOS 는 소유자가 root 이고 다른 사용자가 쓸 수 없어야 함. `%ProgramData%` 는 일반 사용자도 폴더와 파일을 만들 수 있어서, 이것을 보지 않으면 여럿이 쓰는 PC 에서 한 사용자가 만들거나 고친 정책 파일이 다른 사용자에게 적용됨.
@@ -26,9 +26,9 @@
     icacls "C:\ProgramData\KorDoc AI" /inheritance:r /grant:r "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Users:(OI)(CI)RX" /T
     ```
 
-  - 소유자·권한 확인에는 PowerShell 을 씀. PowerShell 실행이 막힌 PC 에서는 확인하지 못해 1번 위치의 파일을 적용하지 않으므로, 그런 환경은 3번 위치(MSI 로 `Program Files` 에 설치한 폴더)를 씀.
-- 1번 위치에 관리자만 고칠 수 있는 파일이 있으면 사용자 환경변수(2번)는 읽지 않음. 1번 파일을 믿을 수 없어 2·3번으로 넘어가도 1번 파일의 조이는 고정값(폐쇄망 모드 켜기 등)은 그대로 남음.
-- Windows 사용자 단위 설치(NSIS)는 설치 폴더를 사용자가 고칠 수 있으므로 3번 위치의 고정은 사용자가 지울 수 있음.
+  - 소유자·권한 확인에는 PowerShell 을 씀. PowerShell 실행이 막힌 PC 에서는 확인하지 못해 1번 위치의 파일을 적용하지 않으므로, 그런 환경은 2번 위치(MSI 로 `Program Files` 에 설치한 폴더)를 씀.
+- 1·2번 위치에 쓸 수 있는 파일이 있으면 사용자 환경변수(3번)는 읽지 않음. 1번 파일을 믿을 수 없어 2·3번으로 넘어가도 1번 파일의 조이는 고정값(폐쇄망 모드 켜기 등)은 그대로 남음.
+- Windows 사용자 단위 설치(NSIS)는 설치 폴더를 사용자가 고칠 수 있으므로 2번 위치의 고정은 사용자가 지울 수 있음.
 - macOS 는 앱 묶음(.app) 안을 고치면 서명 검사에 걸릴 수 있어 1번 위치를 씀.
 - 파일을 고친 뒤에는 앱을 끝내고(트레이 포함) 다시 켜야 적용됨.
 

@@ -168,6 +168,8 @@ button.kd-finding:hover .kd-finding-go { text-decoration: underline; }
 .kd-wb { flex: 1; min-height: 0; display: grid; grid-template-columns: 216px minmax(0, 1fr); }
 .kd-wb[data-list="false"] { grid-template-columns: minmax(0, 1fr); }
 .kd-wb[data-list="false"] .kd-toolbar { padding-left: 52px; }
+/* 사본 띠가 도구 줄 위에 오면 목록 펼치기 단추(왼쪽 위 32px)가 띠의 아이콘·앞머리를 가렸다 */
+.kd-wb[data-list="false"] .kd-copy-banner { padding-left: 52px; }
 /* 화면 안 왼쪽 목록(연 문서·할 일·설정 목차·대화 목록·도움말 목차)은 모두 옅은 회색 면 + 고른 줄은 흰 카드 (왼쪽 탐색과 같은 문법) */
 .kd-doclist { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--color-border); background: var(--color-bg-primary); }
 .kd-doclist-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 4px 14px; }

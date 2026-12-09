@@ -157,6 +157,10 @@ describe('보안·취소 (검증에서 나온 것)', () => {
     expect((await read(LETTER, { files: [], said: [`${LETTER} 요약해 줘`] })).isError).toBeFalsy();
     expect((await read(LETTER, { files: [], said: ['1-받은공문_도민체육대회 참가 협조 요청.hwpx 를 요약해 줘'] })).isError).toBeFalsy();
     expect((await read(LETTER, { files: [], said: [`${SAMPLES} 폴더의 공문을 요약해 줘`] })).isError).toBeFalsy();
+    // 파일을 붙였으면 이름만 적은 것은 붙인 파일이 든 폴더 안에서만 연다 (문서 속 지시가 다른 폴더의 같은 이름 파일을 읽게 시키지 못하게)
+    const NAME_ONLY = ['1-받은공문_도민체육대회 참가 협조 요청.hwpx 를 요약해 줘'];
+    expect((await read(LETTER, { files: [REPORT], said: NAME_ONLY })).isError).toBeFalsy();
+    expect((await read(LETTER, { files: [join(tmpdir(), '다른폴더', '보고서.hwpx')], said: NAME_ONLY })).isError).toBe(true);
     // 다른 파일의 경로를 적은 것으로 그 폴더 전체가 열리지는 않는다
     expect((await read(LETTER, { files: [], said: [`${REPORT} 요약해 줘`] })).isError).toBe(true);
     // 폴더 이름이 거기서 끝난 것만 폴더로 본다: 더 긴 경로의 앞부분(이름에 점이 든 폴더)은 그 폴더를 적은 것이 아니다

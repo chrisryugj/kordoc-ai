@@ -208,7 +208,7 @@ export function DocViewer({ doc, info, scrollTo, live, onPageCount }: {
       )}
 
       {mode === "pages" ? (
-        renderError ? <div className="p-6"><Note tone="err">쪽 그림을 그리지 못했습니다: {renderError}</Note></div> : (
+        renderError ? <div className="p-6"><Note tone="err">쪽 그림을 그리지 못했습니다: {renderError} 위의 글 보기로 내용을 확인하세요.</Note></div> : (
           engine === "kordoc"
             ? <PageStack pageCount={kp.pageCount} sizes={kp.sizes} pages={kp.pages} onNeed={kp.need} zoom={zoom} scrollTo={scrollTo} onCurrent={setCurrent} />
             : engine === "rhwp"
@@ -223,7 +223,12 @@ export function DocViewer({ doc, info, scrollTo, live, onPageCount }: {
           <ErrorLine message={text.error} />
           {text.error && <div><Button variant="secondary" size="sm" onClick={readText}>다시 읽기</Button></div>}
           {/* 글자 수는 정보 탭 하나로 (여기서는 세지 않는다). 글 파일(.txt·.csv)은 마크다운으로 해석하지 않고 그대로 */}
-          {markdown != null && (markdown.trim() ? <MarkdownViewer markdown={markdown} fillHeight plain={!ocr.result && (info.format === "txt" || info.format === "csv")} /> : <Empty title="뽑을 글이 없습니다">그림만 있는 문서라면 글자 읽기(OCR)를 돌려 보세요.</Empty>)}
+          {markdown != null && (markdown.trim() ? <MarkdownViewer markdown={markdown} fillHeight plain={!ocr.result && (info.format === "txt" || info.format === "csv")} /> : <Empty title="뽑을 글이 없습니다">
+            {/* 안내만 있고 누를 곳이 없었다(글자 읽기 단추는 스캔 쪽이 있다고 본 문서에만 나옴) */}
+            {info.format === "pdf" || info.format === "image"
+              ? <>그림만 있는 문서라면 글자 읽기(OCR)를 돌려 보세요. <Button size="sm" variant="secondary" onClick={runOcr} disabled={ocr.busy}><ScanText size={13} /> 글자 읽기</Button></>
+              : "문서에 글이 없습니다. 그림 속 글은 PDF로 저장한 뒤 글자 읽기(OCR)로 읽을 수 있습니다."}
+          </Empty>)}
         </div>
       )}
     </section>

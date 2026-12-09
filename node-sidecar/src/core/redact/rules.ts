@@ -39,15 +39,43 @@ export function extraAddressHits(text: string, maskChar = '●'): RedactHit[] {
   return out;
 }
 
-const overlaps = (a: RedactHit, b: RedactHit) => a.index < b.index + b.length && b.index < a.index + a.length;
+/** more 에서 base 와 겹치지 않는 것만. base 를 자리 순으로 두고 앞에서부터 가장 먼 끝을 기억해 이분 찾기
+ *  (more 마다 base 를 다 대 보면 명부 1만 줄(3만 곳)에서 4초 가까이 걸려 엔진 감시에 닿을 수 있었다) */
+function notOverlapping(more: RedactHit[], base: RedactHit[]): RedactHit[] {
+  if (!base.length || !more.length) return more;
+  const sorted = [...base].sort((a, b) => a.index - b.index);
+  const maxEnd: number[] = [];
+  let far = -Infinity;
+  for (const b of sorted) { far = Math.max(far, b.index + b.length); maxEnd.push(far); }
+  return more.filter((h) => {
+    const end = h.index + h.length;
+    let lo = 0;
+    let hi = sorted.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (sorted[mid].index < end) lo = mid + 1; else hi = mid; }
+    return lo === 0 || maxEnd[lo - 1] <= h.index;
+  });
+}
+
+/** 가린 글을 한 번에 이어 붙인다 (자리마다 글 전체를 다시 만들면 3만 곳에서 몇 초). 겹친 자리는 앞 것이 가린 뒤만 더한다 */
+export function applyHits(text: string, hits: RedactHit[]): string {
+  const parts: string[] = [];
+  let i = 0;
+  for (const h of [...hits].sort((a, b) => a.index - b.index)) {
+    const end = h.index + h.length;
+    if (end <= i) continue;
+    if (h.index < i) parts.push(h.masked.slice(i - h.index));
+    else parts.push(text.slice(i, h.index), h.masked);
+    i = end;
+  }
+  parts.push(text.slice(i));
+  return parts.join('');
+}
 
 function withAddress(text: string, base: { text: string; hits: RedactHit[] }, opts: Opts) {
   if (!(opts.rules ?? []).includes('address')) return base;
-  const more = extraAddressHits(text, opts.maskChar || '●').filter((h) => !base.hits.some((b) => overlaps(b, h)));
+  const more = notOverlapping(extraAddressHits(text, opts.maskChar || '●'), base.hits);
   if (!more.length) return base;
-  let masked = base.text;
-  for (const h of more) masked = masked.slice(0, h.index) + h.masked + masked.slice(h.index + h.length);
-  return { ...base, text: masked, hits: [...base.hits, ...more].sort((a, b) => a.index - b.index) };
+  return { ...base, text: applyHits(base.text, more), hits: [...base.hits, ...more].sort((a, b) => a.index - b.index) };
 }
 
 export function redactText(text: string, opts: Opts = {}): ReturnType<typeof kordocText> {
@@ -136,11 +164,9 @@ export function splitCellHits(markdown: string, opts: Opts = {}): RedactHit[] {
 /** redactMarkdown + 칸에 나눠 적은 번호 (워드·엑셀 가린 사본, 결재 전 점검) */
 export function redactMarkdownCells(markdown: string, opts: Opts = {}): ReturnType<typeof kordocMarkdown> {
   const base = redactMarkdown(markdown, opts);
-  const more = splitCellHits(markdown, opts).filter((h) => !base.hits.some((b) => overlaps(b, h)));
+  const more = notOverlapping(splitCellHits(markdown, opts), base.hits);
   if (!more.length) return base;
-  let text = base.text;
-  for (const h of more) text = text.slice(0, h.index) + h.masked + text.slice(h.index + h.length);
-  return { ...base, text, hits: [...base.hits, ...more].sort((a, b) => a.index - b.index) };
+  return { ...base, text: applyHits(base.text, more), hits: [...base.hits, ...more].sort((a, b) => a.index - b.index) };
 }
 
 /** JSON 글자 배열(편집기 AI 의 표 읽기 결과 ["800101","-","1234560"])을 한 표 줄처럼 이어 보아 칸에 나눠 적은 번호.
@@ -175,15 +201,13 @@ export function jsonRowHits(text: string, opts: Opts = {}): RedactHit[] {
 export function redactForCloud(text: string, opts: Opts = {}): ReturnType<typeof kordocMarkdown> & { source: string } {
   const source = text.replace(/(?<=[\d@-])\s*<br\s*\/?>\s*(?=[\d@-])/gi, '').replace(/(?<=[\d@-])\\n(?=[\d@-])/g, '');
   const base = redactMarkdownCells(source, opts);
-  const more = jsonRowHits(source, opts).filter((h) => !base.hits.some((b) => overlaps(b, h)));
+  const more = notOverlapping(jsonRowHits(source, opts), base.hits);
   if (!more.length) return { ...base, source };
-  let out = base.text;
-  for (const h of more) out = out.slice(0, h.index) + h.masked + out.slice(h.index + h.length);
-  return { ...base, text: out, hits: [...base.hits, ...more].sort((a, b) => a.index - b.index), source };
+  return { ...base, text: applyHits(base.text, more), hits: [...base.hits, ...more].sort((a, b) => a.index - b.index), source };
 }
 
 /** kordoc 주소 규칙이 못 잡는 주소만 (같은 글에서 kordoc 이 잡은 곳과 겹치면 뺀다) */
 export function missedAddressHits(text: string, maskChar = '●'): RedactHit[] {
   const base = kordocMarkdown(text, { rules: ['address'], maskChar }).hits;
-  return extraAddressHits(text, maskChar).filter((h) => !base.some((b) => overlaps(b, h)));
+  return notOverlapping(extraAddressHits(text, maskChar), base);
 }

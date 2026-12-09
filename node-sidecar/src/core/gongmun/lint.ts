@@ -229,6 +229,15 @@ export function sortFindings<T extends { severity: LintFinding['severity']; line
 
 /** 바꿀 말이 낱말 가운데에 붙어 있으면(예: "금일백만원" 속 "금일") 바꾸지 않는다 */
 export function replaceWords(text: string, from: string, to: string): { text: string; count: number } {
+  return scanWords(text, from, to, true);
+}
+
+/** 바꿀 수 있는 곳 수만 (바꾼 글은 만들지 않는다) */
+export function countWords(text: string, from: string): number {
+  return scanWords(text, from, '', false).count;
+}
+
+function scanWords(text: string, from: string, to: string, build: boolean): { text: string; count: number } {
   let out = '';
   let count = 0;
   let i = 0;
@@ -238,15 +247,15 @@ export function replaceWords(text: string, from: string, to: string): { text: st
     const before = text[j - 1];
     const after = text[j + from.length];
     if ((isWord(before) && isWord(from[0])) || (isWord(after) && isWord(from.at(-1))) || inQuote(text, j)) {
-      out += text.slice(i, j + 1);
+      if (build) out += text.slice(i, j + 1);
       i = j + 1;
       continue;
     }
-    out += text.slice(i, j) + to;
+    if (build) out += text.slice(i, j) + to;
     i = j + from.length;
     count++;
   }
-  return { text: out + text.slice(i), count };
+  return { text: build ? out + text.slice(i) : '', count };
 }
 
 /** 고칠 값이 지적한 자리 말고 다른 곳의 같은 글까지 바꾸게 되면 고칠 거리에서 뺀다 — lintFix 는 글 전체에서 바꾼다. 표 칸 "2026. 11. 5" 를
@@ -255,11 +264,21 @@ export function dropSpreadingFixes(findings: LintFinding[], text: string): void 
   const key = (f: { from: string; to: string }) => `${f.from}\u0000${f.to}`;
   const flagged = new Map<string, number>();
   for (const f of findings) if (f.fix) flagged.set(key(f.fix), (flagged.get(key(f.fix)) ?? 0) + 1);
-  for (const f of findings) if (f.fix && replaceWords(text, f.fix.from, f.fix.to).count > flagged.get(key(f.fix))!) delete f.fix;
+  // 같은 고칠 값은 문서를 한 번만 센다: 지적마다 문서 전체를 다시 훑으면 같은 날짜가 줄마다 든 4,000줄 표가 9초 걸려 엔진 감시(120초)에 닿을 수 있었다
+  const found = new Map<string, number>();
+  const spread = (fix: { from: string; to: string }) => {
+    const k = key(fix);
+    let n = found.get(k);
+    if (n === undefined) found.set(k, (n = countWords(text, fix.from)));
+    return n > flagged.get(k)!;
+  };
+  for (const f of findings) if (f.fix && spread(f.fix)) delete f.fix;
   // 한 날짜에 띄어쓰기·0 지적이 겹치면 띄어쓰기 고칠 값이 0 빼기까지 한다: 0 빼기를 먼저 바꾸면 "2026.11. 5." 로 어긋난 채 남았다
+  const spacing = new Map<number | undefined, string[]>();
+  for (const g of findings) if (g.rule === 'DATE_NO_SPACE' && g.fix) spacing.set(g.line, [...(spacing.get(g.line) ?? []), g.fix.from]);
   for (const f of findings) {
     const part = f.excerpt;
-    if (f.rule === 'DATE_ZERO_PAD' && f.fix && part && findings.some((g) => g.rule === 'DATE_NO_SPACE' && g.fix && g.line === f.line && g.fix.from.includes(part))) delete f.fix;
+    if (f.rule === 'DATE_ZERO_PAD' && f.fix && part && spacing.get(f.line)?.some((from) => from.includes(part))) delete f.fix;
   }
 }
 

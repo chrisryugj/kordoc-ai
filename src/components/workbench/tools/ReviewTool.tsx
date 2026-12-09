@@ -267,7 +267,8 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
         // 결과가 나오면 다음 할 일(자동으로 고치기·쪽 다듬기)이 주 단추다 — 다시 점검은 보조로
         <Button className="w-full" variant={done ? "secondary" : "primary"} onClick={() => { fix.reset(); fit.reset(); runAll(doc.path); }}
           data-tip={`표기법·날짜와 요일·표 합계·끝. 표시·빈칸 안내 글자·남은 개인정보·쪽 나눔을 봅니다.${ai?.configured ? " AI 검토(팀장 눈으로 읽기)와 법령 근거 확인도 이어서 합니다." : ""} 원본은 바꾸지 않습니다.`}>
-          <ClipboardCheck size={14} /> {done ? "다시 점검" : "결재 전 한 번에 점검"}
+          {/* 고친 사본을 점검한 뒤엔 이 단추가 원본을 다시 보고 사본 카드를 지운다 → 이름으로 알린다 */}
+          <ClipboardCheck size={14} /> {done ? (fixedCopy ? "원본 다시 점검" : "다시 점검") : "결재 전 한 번에 점검"}
         </Button>
       )}
       {/* 점검은 K팀장(AI) 검토까지 이어서 하니, 문서가 어디로 가는지 단추 곁에 밝힌다 */}
@@ -281,7 +282,7 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
       {fixedCopy && fix.result && !pre.busy && (
         <div className="flex flex-col gap-3" aria-live="polite">
           <SavedFile path={fix.result.output_path} label={`${fix.result.replaced}곳을 고친 사본을 저장${done ? "하고 다시 점검했습니다" : "했습니다"}`}
-            view={{ label: "고친 사본 열어 보기", tip: "사본을 열고 그 사본의 점검 결과를 검토 탭에 보입니다", onClick: () => openDocs([fix.result!.output_path], { tool: "review", run: "precheck", copyOf: copyOf(fix.result!.output_path) }) }}>
+            view={{ label: "고친 사본 열어 보기", tip: "사본을 엽니다. 사본의 점검 결과는 이 탭에 그대로 있습니다", onClick: () => openDocs([fix.result!.output_path], { tool: "review", copyOf: copyOf(fix.result!.output_path) }) }}>
             {fix.result.skipped.length > 0 && (
               <p className="kd-small kd-muted kd-num">서식을 지키려고 {fix.result.skipped.length}곳은 고치지 않았습니다. 그 부분은 한글 편집기에서 고치세요.</p>
             )}
@@ -293,7 +294,7 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
           {fit.result.output_path ? (
             <>
               <SavedFile path={fit.result.output_path} label={`쪽을 다듬은 사본을 저장${done ? "하고 다시 점검했습니다" : "했습니다"} (${fit.result.pages_before}쪽 → ${fit.result.pages_after}쪽)`}
-                view={{ label: "다듬은 사본 열어 보기", tip: "사본을 열고 그 사본의 점검 결과를 검토 탭에 보입니다", onClick: () => openDocs([fit.result!.output_path!], { tool: "review", run: "precheck", copyOf: copyOf(fit.result!.output_path!) }) }}>
+                view={{ label: "다듬은 사본 열어 보기", tip: "사본을 엽니다. 사본의 점검 결과는 이 탭에 그대로 있습니다", onClick: () => openDocs([fit.result!.output_path!], { tool: "review", copyOf: copyOf(fit.result!.output_path!) }) }}>
                 <ul className="kd-small flex flex-col gap-1 text-balance">
                   {fit.result.changes.map((c, i) => <li key={i}>{c.message}{c.text && c.kind !== "spill" && <span className="kd-muted"> {c.text}</span>}</li>)}
                 </ul>
@@ -306,7 +307,7 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
       {done && (
         <div className="flex flex-col gap-3" aria-live="polite">
           {counts.error === 0 && more ? (
-            <p className="kd-text font-semibold kd-num" role="status">빠른 검사: 고칠 것 0 · 살필 것 {counts.warning}. AI·법령 확인이 끝나면 결과를 더합니다</p>
+            <p className="kd-text font-semibold kd-num" role="status">빠른 검사: 고칠 것 0 · 살필 것 {counts.warning}. {ai?.configured ? "AI·법령" : "법령"} 확인이 끝나면 결과를 더합니다</p>
           ) : counts.error === 0 ? (
             <Note tone="ok">
               <span className="block font-semibold">점검 결과: 고칠 것 0</span>
@@ -376,7 +377,7 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
                   return (
                     <li key={x.key} className="kd-todo" data-done={done || undefined}>
                       <button type="button" className="kd-todo-check" aria-pressed={done} onClick={() => toggleSeen(x.key)}
-                        aria-label={done ? "확인함 표시 지우기" : "확인함으로 표시"} data-tip={done ? "확인함 표시 지우기" : "확인했으면 누르세요"}>
+                        aria-label={`${x.message} 확인함`} data-tip={done ? "확인함 표시 지우기" : "확인했으면 누르세요"}>
                         <CheckIcon size={13} aria-hidden="true" />
                       </button>
                       {x.page != null

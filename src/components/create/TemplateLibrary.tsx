@@ -151,7 +151,7 @@ function Detail({ entry, onStyleSample }: { entry: TemplateEntry; onStyleSample:
       {wizard && entry.path && (
         <FillWizard file={{ path: entry.path, name: baseName(entry.path), size: 0, type: detectFileType(entry.path) }} sidecarCall={callRaw}
           outputDir={settings?.convert.output_dir ?? ""} saveDir={settings?.convert.output_dir ?? ""} showToast={toast} onClose={() => setWizard(false)}
-          onOpenFolder={(p) => void rpc("reveal_file", { path: p }).catch(() => undefined)} />
+          onOpenFolder={(p) => void rpc("reveal_file", { path: p }).catch((e) => toast(`열지 못했습니다: ${errorText(e)}`, "error"))} />
       )}
     </div>
   );

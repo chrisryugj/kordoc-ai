@@ -19,7 +19,7 @@ import { DirtyContext, type DirtyEntry } from "./dirty";
 import { INDEX, sectionMark } from "./marks";
 
 export function SettingsScreen({ active }: { active: boolean }) {
-  const { settings, ready, engine, setLeaveGuard, settingsIntent, uiMode, setUiMode } = useApp();
+  const { settings, ready, engine, setLeaveGuard, settingsIntent, uiMode, setUiMode, toast } = useApp();
   const [current, setCurrent] = useState(INDEX[0].id);
   // 저장 안 한 구획 (구획 id → 이름·저장·되돌리기)
   const [dirty, setDirty] = useState<Record<string, DirtyEntry>>({});
@@ -111,7 +111,13 @@ export function SettingsScreen({ active }: { active: boolean }) {
 
   const goTo = (id: string, wait = 0) => {
     // 쉬운 화면에서 숨긴 구획을 찾아오면 모든 기능 화면으로 바꾸고 간다 (다음 차례의 goTo 는 옛 uiMode 를 들고 있어 다시 묻지 않는다)
-    if (!wait && uiMode === "easy" && INDEX.find((x) => x.id === id)?.adv) { setUiMode("full"); requestAnimationFrame(() => goTo(id, 1)); return; }
+    // 말없이 바꾸면 앱 전체 메뉴가 왜 바뀌었는지 모른다 → 알린다
+    if (!wait && uiMode === "easy" && INDEX.find((x) => x.id === id)?.adv) {
+      setUiMode("full");
+      toast("이 설정을 보이려고 모든 기능 화면으로 바꿨습니다. 왼쪽 아래에서 쉬운 화면으로 돌아갈 수 있습니다.", "info");
+      requestAnimationFrame(() => goTo(id, 1));
+      return;
+    }
     const el = document.getElementById(id);
     const root = scrollRef.current;
     if (!el || !root) return;

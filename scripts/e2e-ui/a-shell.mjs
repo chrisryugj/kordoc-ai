@@ -101,7 +101,7 @@ try {
   check('오늘: 기한 임박 공문 (최대 3)', due.length >= 1 && due.length <= 3 && /D-\d/.test(due[0]), due.join(' | '));
   // 이름만 (AI 필요 배지 글은 빼고)
   const tasks = await page.evaluate(() => [...document.querySelectorAll('.kd-task-title')].map((h) => h.firstChild?.textContent ?? ''));
-  check('빠른 작업 여섯 (전체 화면)', tasks.join('/') === '공문 작성/회신 작성/결재 전 점검/합치기 · 나누기/한글 변환/제출물 취합', tasks.join('/'));
+  check('빠른 작업 여섯 (전체 화면)', tasks.join('/') === '공문 작성/회신 작성/결재 전 점검/합치기 · 나누기/한글로 바꾸기/제출물 취합', tasks.join('/'));
   check('모든 기능 보기는 전체 화면에서 처음에 펼침', await page.evaluate(() => !!document.querySelector('.kd-allfeatures')?.open));
   await page.evaluate(() => { document.querySelector('.kd-allfeatures').open = true; });
   await sleep(200);

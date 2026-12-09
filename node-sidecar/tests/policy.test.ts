@@ -52,9 +52,9 @@ describe('찾기', () => {
     expect(s.privacy.offline).toBe(true);
   });
 
-  it('찾는 순서: 기계 전체 → 환경변수 → 설치 폴더(동봉 Node 의 위 폴더). 사용자 환경변수가 기관 파일을 앞지르지 않는다', () => {
+  it('찾는 순서: 기계 전체 → 설치 폴더(동봉 Node 의 위 폴더) → 환경변수. 사용자 환경변수가 기관 파일·설치 폴더 정책을 앞지르지 않는다', () => {
     expect(policyCandidates({ KORDOC_AI_POLICY: 'D:\\배포\\policy.json', ProgramData: 'C:\\ProgramData' }, 'win32', 'C:\\Program Files\\KorDoc AI\\node\\node.exe'))
-      .toEqual(['C:\\ProgramData\\KorDoc AI\\policy.json', 'D:\\배포\\policy.json', 'C:\\Program Files\\KorDoc AI\\policy.json']);
+      .toEqual(['C:\\ProgramData\\KorDoc AI\\policy.json', 'C:\\Program Files\\KorDoc AI\\policy.json', 'D:\\배포\\policy.json']);
     expect(policyCandidates({}, 'darwin', '/Applications/KorDoc AI.app/Contents/Resources/node/node'))
       .toEqual(['/Library/Application Support/KorDoc AI/policy.json', '/Applications/KorDoc AI.app/Contents/Resources/policy.json']);
     // 시스템 Node(개발 실행)는 설치 폴더 후보가 없다

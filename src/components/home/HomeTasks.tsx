@@ -39,7 +39,7 @@ export function HomeTasks() {
       run: () => void pickOne("점검할 문서 고르기", (p) => openDocs([p], { tool: "review", run: "precheck" })),
     },
     {
-      id: "topdf", icon: <FileOutput size={20} />, title: "PDF 변환", sub: "한글 · 워드 · 엑셀 · 그림", easyOnly: true,
+      id: "topdf", icon: <FileOutput size={20} />, title: "PDF로 저장", sub: "한글 · 워드 · 엑셀 · 그림", easyOnly: true,
       tip: "고른 파일을 인쇄 모양 그대로 PDF로 저장합니다. 원본은 그대로 둡니다",
       run: () => void pickFiles({ title: "PDF로 바꿀 파일 고르기" }).then((p) => p.length && startBatch({ paths: p, task: "pdf" })),
     },
@@ -49,7 +49,7 @@ export function HomeTasks() {
       run: () => void pickFiles({ title: "합치거나 나눌 파일 고르기 (여러 개면 합치기)" }).then((p) => p.length && startBatch({ paths: p, task: p.length > 1 ? "join" : "split" })),
     },
     {
-      id: "tohwp", icon: <FileType2 size={20} />, title: "한글 변환", sub: "PDF·워드·스캔본을 한글 파일로",
+      id: "tohwp", icon: <FileType2 size={20} />, title: "한글로 바꾸기", sub: "PDF·워드·스캔본을 한글 파일로",
       tip: "PDF·워드·엑셀·스캔본을 고쳐 쓸 수 있는 한글 문서(HWPX)로 바꿉니다",
       run: () => startCreate({ route: "convert" }),
     },

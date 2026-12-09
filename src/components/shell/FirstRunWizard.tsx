@@ -153,7 +153,8 @@ export function FirstRunWizard() {
       // AI 없이도 되는 1분 연습(결재 전 점검)으로, AI 가 준비됐으면 받은 공문 회신 예제로
       const r = await rpc("samples_list", {}).catch(() => null);
       const sc = r?.scenarios.find((x) => x.id === (aiReady ? "reply" : "precheck"));
-      if (sc) { startSample(sc); return; }
+      // 방금 저장한 AI 상태를 넘긴다: 이 함수는 저장 전 화면에서 만들어져 AI 를 꺼진 것으로 봤다
+      if (sc) { startSample(sc, aiReady); return; }
     }
     // AI 를 골랐는데 아직 덜 됐으면(모델·주소·키 없음) 설정의 AI 연결 구획으로 바로. AI 없이 시작이면 홈 그대로
     if (route !== "none" && !aiReady) openSettings("set-ai");
@@ -187,7 +188,7 @@ export function FirstRunWizard() {
     : route === "local" ? "AI 프로그램(Ollama 등)을 켜 두면, 저장한 뒤 설정 › AI 연결에서 찾습니다."
     : route === "subscription" ? "저장하면 설정 › AI 연결로 가서 구독 계정 로그인과 문서 보내기 허용을 확인합니다."
     : route === "cloud" ? "저장하면 설정 › AI 연결로 가서 API 키를 넣습니다."
-    : "나중에 왼쪽 아래 'AI 꺼짐 · 켜기'로 켤 수 있습니다.";
+    : "나중에 왼쪽 아래 'AI 꺼짐'을 눌러 켤 수 있습니다.";
 
   const steps = ["기관 정보", "AI 연결", "화면 고르기"];
 
@@ -240,7 +241,7 @@ export function FirstRunWizard() {
               <div className="kd-ai-tiles kd-wiz-tiles mt-4" role="radiogroup" aria-label="AI 연결">
                 <RouteTile id="none" route={group} onPick={() => pick("none")} icon={<Sparkles size={20} />} title="AI 없이 시작"
                   desc="필요할 때 켭니다" badge={found ? undefined : "처음이면 이걸로"} locked={tileLock("none")}
-                  tip="나중에 왼쪽 아래 'AI 꺼짐 · 켜기'로 켤 수 있습니다" />
+                  tip="나중에 왼쪽 아래 'AI 꺼짐'을 눌러 켤 수 있습니다" />
                 <RouteTile id="pc" route={group} onPick={pickGroup} icon={<Cpu size={20} />} title="이 PC에서"
                   desc={found ? `켜 둔 AI 프로그램을 찾았습니다 (${found.model})` : "문서가 PC 밖으로 나가지 않습니다"}
                   badge={found ? "추천" : "인터넷 없이 됨"} locked={tileLock("pc")}
