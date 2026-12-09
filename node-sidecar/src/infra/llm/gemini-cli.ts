@@ -100,7 +100,10 @@ let running = 0;
 export async function forgetAgyConversation(id: string | null, cwd: string, env: NodeJS.ProcessEnv = process.env, o: { guess?: boolean } = {}): Promise<boolean> {
   const base = agyHome(env);
   let c = id;
-  if (!c && (o.guess ?? running <= 1)) {
+  // 다른 요청이 돌고 있어 최근 대화로 찾기를 건너뛰면 지운 것이 아니다: "다 지웠다" 로 돌려 지울 대화 표시까지 지워
+  // 시작 보고 전에 끊긴 요청의 대화 기록(요청 전문)이 영영 남았다 → false 로 표시를 남겨 다음 청소가 다시 본다
+  if (!c && !(o.guess ?? running <= 1)) return false;
+  if (!c) {
     try {
       const last = JSON.parse(await readFile(join(base, 'cache', 'last_conversations.json'), 'utf-8')) as Record<string, unknown>;
       // macOS /var → /private/var, Windows 짧은 이름(8.3) 때문에 실제 경로로도 견준다

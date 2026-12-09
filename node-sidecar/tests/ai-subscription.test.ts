@@ -564,6 +564,9 @@ describe('Antigravity CLI (agy, 예전 Gemini CLI 자리)', () => {
     await forgetAgyConversation(mine, work, env);
     expect(existsSync(dir('conversations', `${mine}.db`))).toBe(false);
     expect(existsSync(dir('conversations', `${other}.db`))).toBe(true);
+    // 다른 요청이 돌아 작업 폴더 몫 찾기를 건너뛰면 지운 것이 아니다: false 로 표시를 남긴다 (지웠다고 해 기록이 영영 남던 것)
+    expect(await forgetAgyConversation(null, work, env, { guess: false })).toBe(false);
+    expect(existsSync(dir('conversations', `${other}.db`))).toBe(true);
     // id 를 못 받았을 때만 작업 폴더 몫으로
     await forgetAgyConversation(null, work, env);
     expect(existsSync(dir('conversations', `${other}.db`))).toBe(false);
