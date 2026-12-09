@@ -249,7 +249,8 @@ export function baseName(b: Board): string {
 
 function pagesOf(b: Board, items: PageItem[]): PdfComposePage[] {
   return items.map((it) => {
-    if (it.blank) return { blank: it.blank };
+    // 빈 쪽은 돌린 각을 크기로 넘긴다(엔진은 빈 쪽에 각을 받지 않는다): 돌려 가로로 보이던 빈 쪽이 세로로 저장됐다
+    if (it.blank) return { blank: shownSize(b, it) };
     const f = fileOf(b, it)!;
     return it.rotate ? { path: f.source, page: it.page, rotate: it.rotate } : { path: f.source, page: it.page };
   });

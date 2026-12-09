@@ -151,6 +151,9 @@ describe("저장 계획", () => {
     expect(o.pages[2]).toEqual({ path: "/문서/가.pdf", page: 1 });
     const one = addFile(EMPTY, file("보고서.pdf", 2));
     expect(planAll(one)[0].name).toBe("보고서_정리");
+    // 빈 쪽을 돌리면 보이는 방향 크기로 저장한다 (가로로 보이던 빈 쪽이 세로로 저장되던 것)
+    const turned = rotate(b, new Set([b.items[1].key]), 90);
+    expect(planAll(turned)[0].pages[1]).toEqual({ blank: { width: 842, height: 595 } });
   });
 
   it("고른 쪽만: 지금 차례대로, 이름에 쪽 번호", () => {

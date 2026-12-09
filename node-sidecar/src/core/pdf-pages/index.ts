@@ -107,9 +107,23 @@ function restoreWorkCopy(path: string, signal?: AbortSignal): Promise<void> {
   return job;
 }
 
+/** PDF 작업에 넣을 때 본 원본 PDF 의 크기·수정 시각. 저장할 때 그사이 바뀌었으면 멈춘다. 바뀐 판에서 쪽 번호로 뽑으면
+ *  다른 쪽이 저장됐다(3쪽 중 2쪽을 지웠는데 그사이 맨 앞에 표지가 든 판으로 바뀌어 "표지, 지운 쪽"이 저장됨, 화면 그림은 옛 판) */
+const seenSources = new Map<string, { size: number; mtimeMs: number }>();
+export const SOURCE_CHANGED = 'PDF 작업에 넣은 뒤 원본 파일이 바뀌었습니다. 화면의 쪽이 지금 파일과 다를 수 있어 저장하지 않았습니다. 그 파일을 빼고 다시 넣으세요.';
+
+async function checkSource(path: string): Promise<void> {
+  const seen = seenSources.get(resolve(path));
+  if (!seen) return;
+  const now = await stat(path).catch(() => null);
+  if (!now || now.size !== seen.size || Math.abs(now.mtimeMs - seen.mtimeMs) >= 2) throw new Error(SOURCE_CHANGED);
+}
+
 export async function pdfOpen(p: { path: string }, signal?: AbortSignal): Promise<PdfWorkSource> {
   const converted = formatOf(p.path) !== 'pdf';
   const source = converted ? await convertedPdf(p.path, signal) : p.path;
+  // 임시 사본(바꾼 PDF)은 restoreWorkCopy 가 원래 파일과 견준다
+  if (!converted) { const st = statSync(source); seenSources.set(resolve(source), { size: st.size, mtimeMs: st.mtimeMs }); }
   const bytes = new Uint8Array(await readFile(source));
   let doc: PDFDocument | null = null;
   try {
@@ -241,7 +255,7 @@ function sources(signal?: AbortSignal, need?: Map<string, Set<number>>) {
   const open = (path: string) => {
     let d = docs.get(path);
     if (!d) {
-      d = restoreWorkCopy(path, signal).then(() => readFile(path)).then(async (buf) => {
+      d = restoreWorkCopy(path, signal).then(() => checkSource(path)).then(() => readFile(path)).then(async (buf) => {
         const bytes = new Uint8Array(buf);
         return loadPdf(bytes, { pages: need?.get(path), signal, copy: true, onSecured: () => secured.push(path) });
       });
@@ -416,6 +430,16 @@ function annotNotice(c: AnnotCount): string | undefined {
   return s.length ? `${s.join('. ')}.` : undefined;
 }
 
+/** 쓴 원본 가운데 책갈피(목차)가 있던 것: 쪽을 옮기면 책갈피는 따라오지 않아 말없이 사라졌다 → 알린다 */
+async function bookmarkNote(pages: PdfComposePage[], src: ReturnType<typeof sources>): Promise<string | undefined> {
+  let n = 0;
+  for (const path of new Set(pages.flatMap((it) => ('blank' in it ? [] : [it.path])))) {
+    const doc = await src.open(path);
+    if (doc.catalog.lookupMaybe(PDFName.of('Outlines'), PDFDict)?.get(PDFName.of('First'))) n++;
+  }
+  return n ? `원본 PDF의 책갈피는 결과에 옮기지 않았습니다(책갈피가 있던 원본 ${n}개). 책갈피가 필요하면 PDF 프로그램에서 다시 만드세요.` : undefined;
+}
+
 export async function pdfCompose(p: PdfComposeParams, signal: AbortSignal): Promise<PdfComposeResult> {
   if (!p.outputs.length || p.outputs.some((o) => !o.pages.length)) throw new Error('저장할 쪽이 없습니다. 쪽을 하나 이상 남기세요.');
   const src = sources(signal, neededPages(p.outputs.flatMap((o) => o.pages)));
@@ -448,7 +472,7 @@ export async function pdfCompose(p: PdfComposeParams, signal: AbortSignal): Prom
       signal.throwIfAborted();
       await atomicWriteFile(path, bytes);
       if (fresh) created.push(path);
-      const notice = annotNotice(annots);
+      const notice = [annotNotice(annots), await bookmarkNote(o.pages, src)].filter(Boolean).join(' ');
       results.push({ output_path: path, page_count: out.getPageCount(), bytes: bytes.length, ...(notice ? { notice } : {}) });
     }
   } catch (err) {

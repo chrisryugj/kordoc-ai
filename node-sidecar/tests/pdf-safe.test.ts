@@ -83,6 +83,29 @@ describe('지운 쪽이 결과 파일 안에 남지 않는다', () => {
   });
 });
 
+describe('책갈피', () => {
+  it('책갈피가 있던 원본에서 쪽을 옮기면 결과 안내에 알린다 (말없이 사라지던 것)', async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([595, 842]);
+    doc.addPage([595, 842]);
+    const ctx = doc.context;
+    const outlines = ctx.obj({ Type: 'Outlines', Count: 1 });
+    const outlinesRef = ctx.register(outlines);
+    const item = ctx.register(ctx.obj({ Title: PDFString.of('1장'), Parent: outlinesRef, Dest: [page.ref, 'Fit'] }));
+    outlines.set(PDFName.of('First'), item);
+    outlines.set(PDFName.of('Last'), item);
+    doc.catalog.set(PDFName.of('Outlines'), outlinesRef);
+    const src = join(env.work, '책갈피.pdf');
+    writeFileSync(src, await doc.save());
+    const r = await call('pdf_compose', { source: src, outputs: [{ name: '책갈피결과', pages: [{ path: src, page: 2 }, { path: src, page: 1 }] }] });
+    expect(r.outputs[0].notice).toMatch(/책갈피는 결과에 옮기지 않았습니다.*1개/);
+    // 책갈피 없는 원본은 알리지 않는다
+    const plain = await linked();
+    const p2 = await call('pdf_compose', { source: plain, outputs: [{ name: '책갈피없음', pages: [{ path: plain, page: 1 }] }] });
+    expect(p2.outputs[0].notice ?? '').not.toMatch(/책갈피/);
+  });
+});
+
 describe('그대로 옮길 수 없는 객체', () => {
   it('그 객체를 쓰는 쪽만 찾는다', async () => {
     const ow = console.warn;

@@ -203,6 +203,19 @@ describe('pdf_compose', () => {
     expect(dark(Math.floor(info.width / 2), info.width)).toBeGreaterThan(dark(0, Math.floor(info.width / 2)));
   });
 
+  it('넣은 뒤 원본 PDF 가 바뀌었으면 저장하지 않는다 (바뀐 판에서 쪽 번호로 뽑아 다른 쪽이 저장되던 것)', async () => {
+    const src = await pdf('바뀔원본.pdf', ['X1', 'SECRET2', 'X3']);
+    await call('pdf_open', { path: src });
+    // 그사이 다른 프로그램이 맨 앞에 표지를 넣은 판으로 바꿔 저장했다
+    await pdf('바뀔원본.pdf', ['COVER', 'X1', 'SECRET2', 'X3']);
+    await expect(call('pdf_compose', { source: src, outputs: [{ name: '1·3쪽', pages: [{ path: src, page: 1 }, { path: src, page: 3 }] }] }))
+      .rejects.toThrow(/원본 파일이 바뀌었습니다/);
+    // 다시 넣으면 된다
+    await call('pdf_open', { path: src });
+    const r = await call('pdf_compose', { source: src, outputs: [{ name: '1·3쪽', pages: [{ path: src, page: 1 }, { path: src, page: 3 }] }] });
+    expect(r.outputs[0].page_count).toBe(2);
+  });
+
   it('없는 쪽·빈 목록은 알아들을 말로 거절', async () => {
     await expect(call('pdf_compose', { outputs: [{ name: 'x', pages: [{ path: A, page: 4 }] }] })).rejects.toThrow(/없는 쪽입니다 \(4쪽\)/);
     await expect(call('pdf_compose', { outputs: [{ name: 'x', pages: [] }] })).rejects.toThrow(/쪽을 하나 이상/);
