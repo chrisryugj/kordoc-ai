@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import fontkit from '@pdf-lib/fontkit';
-import { StandardFonts, degrees, rgb, type PDFDocument, type PDFFont, type PDFPage } from 'pdf-lib';
+import { PDFArray, PDFName, PDFRef, StandardFonts, degrees, rgb, type PDFDocument, type PDFFont, type PDFPage } from 'pdf-lib';
 
 function koreanFontCandidates(): string[] {
   if (process.platform === 'win32') {
@@ -67,11 +67,21 @@ function placer(page: PDFPage) {
   return { vw, vh, rot, map };
 }
 
+/** 쪽이 제 /Contents 배열을 갖게 한다: 두 쪽이 배열 하나(간접 참조·복제한 쪽 사전)를 같이 쓰면 한 쪽에 그린 쪽 번호·워터마크가
+ *  다른 쪽에도 찍혔다("- 1 -" 과 "- 2 -" 가 두 쪽에 겹침). 내용 흐름 자체는 그대로 두고 배열만 새로 만든다 */
+export function ownContents(doc: PDFDocument, page: PDFPage): void {
+  const key = PDFName.of('Contents');
+  const v = page.node.get(key);
+  const arr = v instanceof PDFRef ? doc.context.lookup(v) : v;
+  if (arr instanceof PDFArray) page.node.set(key, doc.context.obj(arr.asArray()));
+}
+
 export async function stampPdf(doc: PDFDocument, opts: { watermark?: string; page_numbers?: boolean }): Promise<void> {
   const text = opts.watermark?.trim();
   const wmFont = text ? await fontFor(doc, text) : undefined;
   const numFont = opts.page_numbers ? await doc.embedFont(StandardFonts.Helvetica) : undefined;
   doc.getPages().forEach((page, i) => {
+    if (text || numFont) ownContents(doc, page);
     const { vw, vh, rot, map } = placer(page);
     if (text && wmFont) {
       const diag = Math.hypot(vw, vh);

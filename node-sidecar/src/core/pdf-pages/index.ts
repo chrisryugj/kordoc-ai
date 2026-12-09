@@ -13,13 +13,13 @@ import { atomicWriteFile } from '../files/io.js';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
-  PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRef, PDFStream, concatTransformationMatrix, degrees, drawObject, popGraphicsState, pushGraphicsState,
-  type PDFEmbeddedPage, type PDFObject, type PDFOperator, type PDFPage,
+  PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFPage, PDFRef, PDFStream, PDFString, concatTransformationMatrix, degrees, drawObject, popGraphicsState, pushGraphicsState,
+  type PDFEmbeddedPage, type PDFObject, type PDFOperator,
 } from 'pdf-lib';
 import { validatePath } from '../../infra/pathGuard.js';
 import type { PDFiumDocument } from '@hyzyla/pdfium';
 import type { PdfComposePage, PdfComposeParams, PdfComposeResult, PdfWorkSource } from '../../types/rpc-contract.js';
-import { sendProgress } from '../../infra/progress.js';
+import { progressScope, sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import { docToPdf, FALLBACK_NOTE, loadPdf } from '../export/index.js';
 import { pageBox, stampPdf } from '../export/stamp.js';
@@ -50,7 +50,8 @@ export function sweepWorkDir() {
   } catch { /* 폴더가 없으면 지울 것도 없다 */ }
 }
 
-const workName = (path: string, st: Stats) => `${createHash('sha1').update(`${path}\0${st.size}\0${st.mtimeMs}`).digest('hex').slice(0, 20)}.pdf`;
+// 크기·수정 시각만 보면 수정 시각을 지킨 채 내용만 바뀐 원본(복사로 덮음)에 옛 임시 PDF 를 다시 썼다 → 바뀐 시각(ctime)·파일 번호도 본다
+const workName = (path: string, st: Stats) => `${createHash('sha1').update(`${path}\0${st.size}\0${st.mtimeMs}\0${st.ctimeMs}\0${st.ino}`).digest('hex').slice(0, 20)}.pdf`;
 /** 임시 PDF 이름 → 원래 파일. 엔진이 다시 켜져도 알게 사본 옆 <이름>.src 에도 적어 둔다 */
 const origins = new Map<string, string>();
 const originNote = (pdf: string) => pdf.replace(/\.pdf$/, '.src');
@@ -121,9 +122,19 @@ async function checkSource(path: string): Promise<void> {
 
 export async function pdfOpen(p: { path: string }, signal?: AbortSignal): Promise<PdfWorkSource> {
   const converted = formatOf(p.path) !== 'pdf';
-  const source = converted ? await convertedPdf(p.path, signal) : p.path;
+  let source = converted ? await convertedPdf(p.path, signal) : p.path;
   // 임시 사본(바꾼 PDF)은 restoreWorkCopy 가 원래 파일과 견준다
-  if (!converted) { const st = statSync(source); seenSources.set(resolve(source), { size: st.size, mtimeMs: st.mtimeMs }); }
+  if (!converted) {
+    const st = statSync(source);
+    const seen = seenSources.get(resolve(source));
+    if (seen && (seen.size !== st.size || Math.abs(seen.mtimeMs - st.mtimeMs) >= 2)) {
+      // 넣은 뒤 바뀐 파일을 다시 넣었다: 처음 본 판은 그대로 두고(그 판의 쪽은 저장 때 SOURCE_CHANGED 로 멈춘다) 이 판은 임시 사본으로 떠서
+      // 그 사본을 쓴다. 기억을 새 판으로 덮으면 앞서 넣은 쪽이 새 판의 같은 번호 쪽으로 저장됐다(표지를 넣은 판에서 "A2" 칩이 A1)
+      const snap = join(WORK_DIR, workName(resolve(source), st));
+      if (!existsSync(snap)) { mkdirSync(WORK_DIR, { recursive: true }); await atomicWriteFile(snap, await readFile(source)); }
+      source = snap;
+    } else seenSources.set(resolve(source), { size: st.size, mtimeMs: st.mtimeMs });
+  }
   const bytes = new Uint8Array(await readFile(source));
   let doc: PDFDocument | null = null;
   try {
@@ -160,7 +171,9 @@ export async function pdfOpen(p: { path: string }, signal?: AbortSignal): Promis
     check.destroy();
   }
   const notice = converted ? workNotes.get(basename(source))?.join(' ') : undefined;
-  return { source, converted, secured: !doc, page_count: count, pages, ...(notice ? { notice } : {}) };
+  // 쪽 수는 쪽 목록(pages)과 같은 것으로: /Count 가 실제 쪽 수와 다른 PDF 면 PDFium 은 /Count 를, pdf-lib 은 쪽 나무를 세어
+  // 일괄 나누기·쪽 그림에서 쪽이 말없이 빠졌다(3쪽인데 /Count 2)
+  return { source, converted, secured: !doc, page_count: doc ? pages.length : count, pages, ...(notice ? { notice } : {}) };
 }
 
 // ── 쪽 그림 ──
@@ -280,38 +293,132 @@ async function buildPdf(pages: PdfComposePage[], src: ReturnType<typeof sources>
     order.set(it.path, [...(order.get(it.path) ?? []), it.page - 1]);
   }
   if (fitA4) return buildFitted(out, pages, src, order, annots);
-  // 같은 쪽을 두 번 넣으면(복제) 한 copyPages 안에서 /Contents 배열을 같이 써서 쪽 번호·워터마크가 두 쪽에 겹쳐 찍힌다
-  // → 같은 쪽의 n 번째는 n 회차 copyPages 로 (회차 안에서는 원본마다 한 번)
-  const seen = new Map<string, number>();
-  const round = (it: { path: string; page: number }) => {
-    const k = `${it.path}\u0000${it.page}`;
-    const n = seen.get(k) ?? 0;
-    seen.set(k, n + 1);
-    return n;
-  };
-  const rounds: Array<Map<string, number[]>> = [];
-  const nth = pages.map((it) => ('blank' in it ? -1 : round(it)));
-  pages.forEach((it, i) => {
-    if ('blank' in it) return;
-    const r = (rounds[nth[i]] ??= new Map());
-    r.set(it.path, [...(r.get(it.path) ?? []), it.page - 1]);
-  });
-  const copied: Array<Map<string, PDFPage[]>> = [];
-  for (const r of rounds) {
-    const m = new Map<string, PDFPage[]>();
-    for (const [path, idx] of r) m.set(path, await out.copyPages(await src.open(path), idx));
-    copied.push(m);
+  // 원본마다 한 번에, 같은 쪽은 한 번만 옮긴다. 같은 쪽을 또 넣으면(복제) 옮긴 쪽 사전만 복사하고 내용·주석 배열을 새로 만든다:
+  // 회차마다 다시 옮기면 그 쪽의 그림·글꼴이 회차마다 실려 1MB 그림 쪽 3장이 3.27MB 였다. 내용 배열을 쪽마다 따로 두어 쪽 번호·워터마크도 겹치지 않는다
+  const uniq = new Map<string, number[]>();
+  for (const it of pages) {
+    if ('blank' in it) continue;
+    const a = uniq.get(it.path) ?? [];
+    if (!a.includes(it.page - 1)) a.push(it.page - 1);
+    uniq.set(it.path, a);
   }
-  pages.forEach((it, i) => {
+  const copied = new Map<string, Map<number, PDFPage>>();
+  for (const [path, idx] of uniq) {
+    const doc = await src.open(path);
+    markLinkTargets(doc);
+    const got = await out.copyPages(doc, idx);
+    copied.set(path, new Map(idx.map((x, k) => [x, got[k]])));
+  }
+  const used = new Set<PDFPage>();
+  const placed: Array<{ page: PDFPage; path: string }> = [];
+  pages.forEach((it) => {
     if ('blank' in it) {
       out.addPage([Math.max(72, it.blank.width), Math.max(72, it.blank.height)]);
       return;
     }
-    const page = copied[nth[i]].get(it.path)!.shift()!;
+    let page = copied.get(it.path)!.get(it.page - 1)!;
+    if (used.has(page)) page = clonePage(out, page);
+    used.add(page);
     if (it.rotate) page.setRotation(degrees(norm(page.getRotation().angle + it.rotate)));
     out.addPage(page);
+    placed.push({ page, path: it.path });
   });
+  const where = new Map<string, PDFRef>();
+  for (const [path, m] of copied) for (const [i, pg] of m) where.set(`${path}\u0000${i}`, pg.ref);
+  for (const { page, path } of placed) relink(out, page, path, where, annots);
   return out;
+}
+
+// ── 문서 안 링크(목차 링크) ──
+// 쪽을 옮기면 링크 대상 쪽(쪽 참조)이 쪽 나무 밖 사본으로 따라와 저장할 때 버려져, 문서 안 링크가 모두 죽었다(123쪽 표준안 105개 → 0, 알림 없음).
+// 옮기기 전에 원본 쪽 링크의 대상(이름 붙은 대상은 풀어서)을 쪽 번호 표지로 바꿔 두고, 결과에서 그 쪽이 있으면 결과 쪽으로 다시 잇는다.
+// 결과에 없는 쪽을 가리키는 링크는 빼고 그 수를 알린다
+const LINK_MARK = 'kordoc-page:';
+const marked = new WeakSet<PDFDocument>();
+
+/** 이름 붙은 대상 → 대상 배열 (옛 /Dests 사전, /Names /Dests 이름 나무) */
+function namedDest(doc: PDFDocument, name: string): PDFArray | undefined {
+  const asArray = (v: PDFObject | undefined): PDFArray | undefined => {
+    const o = v instanceof PDFRef ? doc.context.lookup(v) : v;
+    if (o instanceof PDFArray) return o;
+    if (o instanceof PDFDict) { const d = o.get(PDFName.of('D')); const r = d instanceof PDFRef ? doc.context.lookup(d) : d; return r instanceof PDFArray ? r : undefined; }
+    return undefined;
+  };
+  const old = doc.catalog.lookupMaybe(PDFName.of('Dests'), PDFDict);
+  const hit = old?.get(PDFName.of(name));
+  if (hit) return asArray(hit);
+  const tree = doc.catalog.lookupMaybe(PDFName.of('Names'), PDFDict)?.lookupMaybe(PDFName.of('Dests'), PDFDict);
+  const walk = (node: PDFDict | undefined, depth: number): PDFArray | undefined => {
+    if (!node || depth > 32) return undefined;
+    const names = node.lookupMaybe(PDFName.of('Names'), PDFArray);
+    if (names) for (let i = 0; i + 1 < names.size(); i += 2) {
+      const k = names.lookup(i);
+      if ((k instanceof PDFString || k instanceof PDFHexString) && k.decodeText() === name) return asArray(names.get(i + 1));
+    }
+    const kids = node.lookupMaybe(PDFName.of('Kids'), PDFArray);
+    for (let i = 0; kids && i < kids.size(); i++) { const r = walk(kids.lookupMaybe(i, PDFDict), depth + 1); if (r) return r; }
+    return undefined;
+  };
+  return walk(tree, 0);
+}
+
+/** 링크 주석의 대상 자리: /Dest 또는 /A(GoTo) 의 /D */
+function destSlot(a: PDFDict): { holder: PDFDict; key: PDFName } | undefined {
+  if (a.get(PDFName.of('Dest'))) return { holder: a, key: PDFName.of('Dest') };
+  const act = a.lookupMaybe(PDFName.of('A'), PDFDict);
+  if (act && act.get(PDFName.of('S'))?.toString() === '/GoTo' && act.get(PDFName.of('D'))) return { holder: act, key: PDFName.of('D') };
+  return undefined;
+}
+
+function markLinkTargets(doc: PDFDocument): void {
+  if (marked.has(doc)) return;
+  marked.add(doc);
+  const index = new Map(doc.getPages().map((p, i) => [p.ref.toString(), i]));
+  for (const page of doc.getPages()) {
+    const annots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+    for (let k = 0; annots && k < annots.size(); k++) {
+      const a = annots.lookupMaybe(k, PDFDict);
+      const slot = a && destSlot(a);
+      if (!slot) continue;
+      const v = slot.holder.get(slot.key);
+      const o = v instanceof PDFRef ? doc.context.lookup(v) : v;
+      const arr = o instanceof PDFArray ? o : o instanceof PDFString || o instanceof PDFHexString ? namedDest(doc, o.decodeText()) : o instanceof PDFName ? namedDest(doc, o.decodeText()) : undefined;
+      const first = arr?.get(0);
+      const at = first instanceof PDFRef ? index.get(first.toString()) : undefined;
+      if (!arr || at === undefined) continue;
+      // 대상 배열은 여러 링크·이름이 같이 쓸 수 있어 새 배열로
+      slot.holder.set(slot.key, doc.context.obj([PDFString.of(`${LINK_MARK}${at}`), ...arr.asArray().slice(1)]));
+    }
+  }
+}
+
+/** 결과 쪽의 표지 링크를 결과 쪽으로 다시 잇는다. 결과에 없는 쪽을 가리키면 링크를 빼고 센다 */
+function relink(out: PDFDocument, page: PDFPage, path: string, where: Map<string, PDFRef>, count?: AnnotCount): void {
+  const annots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+  if (!annots) return;
+  const keep: PDFObject[] = [];
+  for (let k = 0; k < annots.size(); k++) {
+    const a = annots.lookupMaybe(k, PDFDict);
+    const slot = a && destSlot(a);
+    const arr = slot?.holder.lookupMaybe(slot.key, PDFArray);
+    const first = arr?.get(0);
+    const m = first instanceof PDFString ? first.decodeText() : '';
+    if (!arr || !m.startsWith(LINK_MARK)) { keep.push(annots.get(k)); continue; }
+    const target = where.get(`${path}\u0000${Number(m.slice(LINK_MARK.length))}`);
+    if (target) { arr.set(0, target); keep.push(annots.get(k)); } else if (count) count.links++;
+  }
+  if (keep.length !== annots.size()) page.node.set(PDFName.of('Annots'), out.context.obj(keep));
+}
+
+/** 이미 옮긴 쪽의 사본 쪽: 쪽 사전을 복사하고(자원·그림·글꼴은 같이 쓴다) 내용·주석 배열만 새로 만든다 */
+function clonePage(out: PDFDocument, page: PDFPage): PDFPage {
+  const node = page.node.clone(out.context);
+  for (const name of ['Contents', 'Annots']) {
+    const v = node.get(PDFName.of(name));
+    const arr = v instanceof PDFRef ? out.context.lookup(v) : v;
+    if (arr instanceof PDFArray) node.set(PDFName.of(name), out.context.obj(arr.asArray()));
+  }
+  return PDFPage.of(node, out.context.register(node), out);
 }
 
 export interface AnnotCount { drawn: number; dropped: number; links: number }
@@ -454,26 +561,31 @@ export async function pdfCompose(p: PdfComposeParams, signal: AbortSignal): Prom
   try {
     for (const [i, o] of p.outputs.entries()) {
       signal.throwIfAborted();
-      if (p.outputs.length > 1) sendProgress({ current: i + 1, total: p.outputs.length, message: `PDF 만드는 중 (${i + 1}/${p.outputs.length})` });
-      const annots: AnnotCount = { drawn: 0, dropped: 0, links: 0 };
-      const out = await buildPdf(o.pages, src, p.fit_a4, annots);
-      if (p.watermark?.trim() || p.page_numbers) await stampPdf(out, p);
-      let bytes = await saveCopied(out);
-      if (p.shrink) {
-        const r = await shrinkImages(bytes, p.shrink, signal);
-        if (r.bytes.length < bytes.length) bytes = r.bytes;
-      }
-      const name = `${safeFileName(o.name?.replace(/\.pdf$/i, '') ?? '', p.source ? stemOf(p.source) : 'PDF')}.pdf`;
-      // 앞 결과를 이미 써 두었으니 같은 이름은 outputFile 이 (2) 로 피한다
-      const path = o.output_path
-        ? outputFile({ output_path: o.output_path, name, overwrite: p.overwrite })
-        : outputFile({ output_dir: group?.path ?? dir, source: p.source, name });
-      const fresh = !existsSync(path);
-      signal.throwIfAborted();
-      await atomicWriteFile(path, bytes);
-      if (fresh) created.push(path);
-      const notice = [annotNotice(annots), await bookmarkNote(o.pages, src)].filter(Boolean).join(' ');
-      results.push({ output_path: path, page_count: out.getPageCount(), bytes: bytes.length, ...(notice ? { notice } : {}) });
+      const step = { current: i + 1, total: p.outputs.length, message: `PDF 만드는 중 (${i + 1}/${p.outputs.length})` };
+      if (p.outputs.length > 1) sendProgress(step);
+      // 파일 안 진행(보안 PDF 쪽을 그림으로 10/12)은 파일 수를 그대로 두고 글만 덧붙인다: 섞이면 막대가 1/12 → 10/12 → 2/12 로 오갔다
+      const one = async () => {
+        const annots: AnnotCount = { drawn: 0, dropped: 0, links: 0 };
+        const out = await buildPdf(o.pages, src, p.fit_a4, annots);
+        if (p.watermark?.trim() || p.page_numbers) await stampPdf(out, p);
+        let bytes = await saveCopied(out);
+        if (p.shrink) {
+          const r = await shrinkImages(bytes, p.shrink, signal);
+          if (r.bytes.length < bytes.length) bytes = r.bytes;
+        }
+        const name = `${safeFileName(o.name?.replace(/\.pdf$/i, '') ?? '', p.source ? stemOf(p.source) : 'PDF')}.pdf`;
+        // 앞 결과를 이미 써 두었으니 같은 이름은 outputFile 이 (2) 로 피한다
+        const path = o.output_path
+          ? outputFile({ output_path: o.output_path, name, overwrite: p.overwrite })
+          : outputFile({ output_dir: group?.path ?? dir, source: p.source, name });
+        const fresh = !existsSync(path);
+        signal.throwIfAborted();
+        await atomicWriteFile(path, bytes);
+        if (fresh) created.push(path);
+        const notice = [annotNotice(annots), await bookmarkNote(o.pages, src)].filter(Boolean).join(' ');
+        results.push({ output_path: path, page_count: out.getPageCount(), bytes: bytes.length, ...(notice ? { notice } : {}) });
+      };
+      await (p.outputs.length > 1 ? progressScope.run(step, one) : one());
     }
   } catch (err) {
     // 여러 파일로 나눠 저장하다 멈추거나 실패하면 이번에 쓴 파일을 지운다 (화면은 응답을 못 받아 모르고, 다시 하면 "_01 (2)" 가 섞였다).

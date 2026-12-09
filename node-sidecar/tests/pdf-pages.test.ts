@@ -1,7 +1,6 @@
 /** PDF 작업 화면 엔진 (pdf_open·pdf_thumbs·pdf_compose·pdf_to_images) — 쪽 조립 하나로 합치기·뽑기·순서·돌리기·빈 쪽·나누기 */
 
 import { describe, it, expect, beforeAll, vi } from 'vitest';
-import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import sharp from 'sharp';
@@ -9,6 +8,7 @@ import {
   PDFArray, PDFDocument, PDFName, PDFRawStream, StandardFonts, concatTransformationMatrix, decodePDFRawStream, degrees, fill, rectangle, setFillingGrayscaleColor,
 } from 'pdf-lib';
 import { call, corpus, hasCorpus, makePng, setupEnv } from './doc-helpers.js';
+import { securedPdf } from './fixtures/secured-pdf.js';
 import { pdfCompose } from '../src/core/pdf-pages/index.js';
 import { capScale, MAX_PIXELS, rasterPdfPage } from '../src/core/render/pdfium.js';
 
@@ -210,10 +210,16 @@ describe('pdf_compose', () => {
     await pdf('바뀔원본.pdf', ['COVER', 'X1', 'SECRET2', 'X3']);
     await expect(call('pdf_compose', { source: src, outputs: [{ name: '1·3쪽', pages: [{ path: src, page: 1 }, { path: src, page: 3 }] }] }))
       .rejects.toThrow(/원본 파일이 바뀌었습니다/);
-    // 다시 넣으면 된다
-    await call('pdf_open', { path: src });
-    const r = await call('pdf_compose', { source: src, outputs: [{ name: '1·3쪽', pages: [{ path: src, page: 1 }, { path: src, page: 3 }] }] });
+    // 다시 넣으면 새 칩은 그 판의 사본(source)을 쓴다. 앞서 넣은 칩(옛 판)은 여전히 막는다: 기억을 새 판으로 덮으면 옛 칩의 "X1" 이
+    // 새 판 1쪽(COVER)으로 저장됐다 (41차 리뷰)
+    const again = await call('pdf_open', { path: src });
+    expect(again.source).not.toBe(src);
+    expect(again.page_count).toBe(4);
+    await expect(call('pdf_compose', { source: src, outputs: [{ name: '옛 칩', pages: [{ path: src, page: 2 }] }] })).rejects.toThrow(/원본 파일이 바뀌었습니다/);
+    const r = await call('pdf_compose', { source: src, outputs: [{ name: '1·3쪽', pages: [{ path: again.source, page: 1 }, { path: again.source, page: 3 }] }] });
     expect(r.outputs[0].page_count).toBe(2);
+    const { PDFDocument: Doc } = await import('pdf-lib');
+    expect((await Doc.load(readFileSync(r.outputs[0].output_path))).getPageCount()).toBe(2);
   });
 
   it('없는 쪽·빈 목록은 알아들을 말로 거절', async () => {
@@ -303,48 +309,6 @@ describe('A4 에 맞추기 — 입력 칸·체크·메모 (8차 M8)', () => {
   });
 });
 
-/** 열기 암호 없이 보안(RC4 40비트, 표준 보안 R2)만 건 PDF — 쪽마다 "Pn". pdf-lib 은 못 열고 PDFium 은 연다 */
-function securedPdf(pages: number): Buffer {
-  const PAD = Buffer.from('28BF4E5E4E758A4164004E56FFFA01082E2E00B6D0683E802F0CA9FE6453697A', 'hex');
-  const md5 = (...b: Buffer[]) => createHash('md5').update(Buffer.concat(b)).digest();
-  const rc4 = (key: Buffer, data: Buffer) => {
-    const s = Array.from({ length: 256 }, (_, i) => i);
-    for (let i = 0, j = 0; i < 256; i++) { j = (j + s[i] + key[i % key.length]) & 255; [s[i], s[j]] = [s[j], s[i]]; }
-    const out = Buffer.alloc(data.length);
-    for (let k = 0, i = 0, j = 0; k < data.length; k++) { i = (i + 1) & 255; j = (j + s[i]) & 255; [s[i], s[j]] = [s[j], s[i]]; out[k] = data[k] ^ s[(s[i] + s[j]) & 255]; }
-    return out;
-  };
-  const id = Buffer.from('0123456789abcdef0123456789abcdef', 'hex');
-  const P = -3904;
-  const O = rc4(md5(PAD).subarray(0, 5), PAD);
-  const p4 = Buffer.alloc(4);
-  p4.writeInt32LE(P);
-  const key = md5(PAD, O, p4, id).subarray(0, 5);
-  const parts: Buffer[] = [Buffer.from('%PDF-1.4\n')];
-  const offsets: number[] = [];
-  let len = parts[0].length;
-  const add = (num: number, body: string | Buffer) => {
-    offsets[num] = len;
-    const b = Buffer.concat([Buffer.from(`${num} 0 obj\n`), Buffer.isBuffer(body) ? body : Buffer.from(body, 'latin1'), Buffer.from('\nendobj\n')]);
-    parts.push(b);
-    len += b.length;
-  };
-  add(1, '<< /Type /Catalog /Pages 2 0 R >>');
-  add(2, `<< /Type /Pages /Kids [${Array.from({ length: pages }, (_, i) => `${5 + 2 * i} 0 R`).join(' ')}] /Count ${pages} >>`);
-  add(3, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
-  add(4, `<< /Filter /Standard /V 1 /R 2 /O <${O.toString('hex')}> /U <${rc4(key, PAD).toString('hex')}> /P ${P} >>`);
-  for (let i = 0; i < pages; i++) {
-    const n = 6 + 2 * i;
-    const enc = rc4(md5(key, Buffer.from([n & 255, (n >> 8) & 255, (n >> 16) & 255, 0, 0])).subarray(0, 10), Buffer.from(`BT /F1 40 Tf 60 700 Td (P${i + 1}) Tj ET`));
-    add(5 + 2 * i, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${n} 0 R >>`);
-    add(n, Buffer.concat([Buffer.from(`<< /Length ${enc.length} >>\nstream\n`), enc, Buffer.from('\nendstream')]));
-  }
-  const size = 5 + 2 * pages;
-  let tail = `xref\n0 ${size}\n0000000000 65535 f \n`;
-  for (let k = 1; k < size; k++) tail += `${String(offsets[k]).padStart(10, '0')} 00000 n \n`;
-  tail += `trailer\n<< /Size ${size} /Root 1 0 R /Encrypt 4 0 R /ID [<${id.toString('hex')}> <${id.toString('hex')}>] >>\nstartxref\n${len}\n%%EOF\n`;
-  return Buffer.concat([...parts, Buffer.from(tail, 'latin1')]);
-}
 
 describe('보안 설정 PDF — 쓰는 쪽만 그리고 취소가 먹는다 (8차 M9)', () => {
   const raster = vi.mocked(rasterPdfPage);
