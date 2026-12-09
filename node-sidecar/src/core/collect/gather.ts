@@ -67,7 +67,8 @@ export function fileKeys(labels: string[], splitSame: boolean): Array<{ key: str
 }
 
 interface DocSub { kind: 'doc'; path: string; fields: Array<{ label: string; value: string }>; text: string; title: string }
-interface ExcelSub { kind: 'excel'; path: string; header: string[]; rows: string[][]; text?: string }
+/** dropped: 자료가 있는데 넣지 않은 시트 이름 (머리 줄이 다르거나 총괄·집계 시트) */
+interface ExcelSub { kind: 'excel'; path: string; header: string[]; rows: string[][]; text?: string; dropped?: string[] }
 
 /** 한글 제출물 속 명단형 표(머리 줄 + 자료 줄 둘 이상, 첫 칸이 연번·번호): 엑셀 제출물처럼 줄마다 한 행으로 읽는다.
  *  "이름: 값" 서식으로 읽으면 첫 줄만, 그것도 머리 칸끼리 짝을 지어("연번 → 성명") 엉뚱한 열·값이 나왔다 */
@@ -132,7 +133,7 @@ function sheetRows(grid: string[][], merges: NonNullable<ReturnType<typeof table
   return { header, rows };
 }
 
-async function readExcel(path: string, signal: AbortSignal): Promise<{ header: string[]; rows: string[][] }> {
+async function readExcel(path: string, signal: AbortSignal): Promise<{ header: string[]; rows: string[][]; dropped?: string[] }> {
   if (formatOf(path) === 'csv') return sheetRows(parseCsv(await readTextFile(path)), []);
   const r = await parseDoc(path, { images: false, ocr: 'off', signal });
   // 시트마다(쪽 번호) 이름과 첫 표 — 첫 시트만 읽으면 팀별로 나눠 낸 둘째 시트가 말없이 빠졌다
@@ -158,14 +159,38 @@ async function readExcel(path: string, signal: AbortSignal): Promise<{ header: s
   const first = read[bestAt]!;
   // 머리 줄이 같은 시트는 이어 붙인다 (머리가 다른 시트는 다른 자료라 섞지 않는다)
   const key = (h: string[]) => h.map((c) => norm(c)).join('\u0000');
-  read.forEach((more, i) => { if (i !== bestAt && more && key(more.header) === key(first.header)) first.rows.push(...more.rows); });
-  return first;
+  // 넣지 않은 시트는 이름을 돌려 확인 사항에 적는다 (코드 목록·머리가 다른 시트를 말없이 버려 그 자료가 사라진 줄 몰랐다)
+  const dropped: string[] = sheets.filter((x) => SUMMARY_SHEET.test(x.name) && use.length).map((x) => x.name);
+  read.forEach((more, i) => {
+    if (i === bestAt || !more) return;
+    if (key(more.header) === key(first.header)) first.rows.push(...more.rows);
+    else if (more.rows.length) dropped.push(picked[i].name || `${i + 1}번째 시트`);
+  });
+  return dropped.length ? { ...first, dropped } : first;
 }
 
 export async function collectRoster(p: { text?: string; path?: string }, signal?: AbortSignal): Promise<{ names: string[] }> {
   const names = p.path ? await rosterFromFile(p.path, signal) : rosterFromText(p.text ?? '');
   if (!names.length) throw new Error(p.path ? '명단 파일에서 부서 이름을 찾지 못했습니다. 첫 열이나 "부서" 열에 부서 이름을 한 줄에 하나씩 적어 주세요.' : '부서 이름을 한 줄에 하나씩 적어 주세요.');
   return { names };
+}
+
+const droppedNote = (names: string[]) => `넣지 않은 시트: ${names.map((n) => `"${n}"`).join(', ')} (머리 줄이 다르거나 총괄 시트)`;
+
+/** 앞 결과로 다시 만들기(output_path)가 쓰지 못했을 때: "다른 이름으로 저장"·"설정 › 저장 위치" 안내는 이 일에서 할 수 없다 */
+function againError(err: unknown, overwrite: boolean): unknown {
+  const e = err as NodeJS.ErrnoException;
+  const msg = err instanceof Error ? err.message : String(err);
+  const locked = e?.code === 'EBUSY' || ((e?.code === 'EPERM' || e?.code === 'EACCES') && (e.syscall === 'rename' || e.syscall === 'unlink'));
+  const why = msg === READ_ONLY ? '읽기 전용 파일입니다'
+    : /백업\(\.bak\)/.test(msg) ? '덮기 전 백업을 만들지 못했습니다'
+      : e?.code === 'ENOSPC' ? '디스크 공간이 모자랍니다'
+        : locked ? '엑셀 등 다른 프로그램에서 열려 있습니다'
+          : e?.code === 'EPERM' || e?.code === 'EACCES' || e?.code === 'EROFS' ? '그 폴더에 쓸 권한이 없습니다' : '';
+  if (!why) return err;
+  return new Error(overwrite
+    ? `앞 결과 엑셀을 바꾸지 못했습니다: ${why}. 엑셀을 닫거나 읽기 전용을 끈 뒤 다시 하거나, "새 파일로 만들기"를 누르세요.`
+    : `앞 결과가 있는 폴더에 새 엑셀을 만들지 못했습니다: ${why}. 저장할 폴더를 골라 새로 모으세요.`);
 }
 
 /** 이름의 판 표시 순위 (최최종 > 최종·확정·완료 > 수정·변경·보완 > 날짜·번호 > 없음) */
@@ -321,7 +346,7 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
       keys.forEach((k, i) => { if ((r[i] ?? '').trim()) cells.set(k.key, r[i].trim()); });
       const own = deptCol >= 0 && r[deptCol]?.trim() ? matchDept(roster, { path: '', values: [r[deptCol]], text: '' }) : null;
       const m = own?.in_roster ? own : fileM.dept ? fileM : own ?? fileM;
-      const row: GatherRow = { file, dept: m.dept, cells };
+      const row: GatherRow = { file, dept: m.dept, cells, ...(x.dropped?.length && !mine.length ? { note: droppedNote(x.dropped) } : {}) };
       rows.push(row);
       mine.push(row);
       depts.set(m.dept, m.in_roster);
@@ -353,7 +378,9 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
           continue;
         }
         const got = r.rows[j++] ?? {};
-        pushDoc(d, new Map(required.map((c) => [c.key, (got[c.label] ?? '').trim()])), 'AI로 뽑음 (원문과 대조 필요)');
+        // 가린 꼴(●)이 남았거나 길어서 일부만 읽었으면 그렇게 적는다 ("AI로 뽑음"만으로는 빈칸·● 를 문서 값으로 읽었다)
+        const how = r.masked?.includes(d.path) ? 'AI로 뽑음, 가린 개인정보 ● 남음 (원문에서 고칠 것)' : r.partial?.includes(d.path) ? 'AI로 뽑음, 길어서 일부만 읽음 (빈칸은 원문 확인)' : 'AI로 뽑음 (원문과 대조 필요)';
+        pushDoc(d, new Map(required.map((c) => [c.key, (got[c.label] ?? '').trim()])), how);
         aiCount++;
       }
     } catch (err) {
@@ -427,10 +454,15 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   // "같은 파일 바꾸기"(overwrite)는 앞서 만든 엑셀을 덮는다: 그 뒤 엑셀에서 고쳐 저장했으면(크기·수정 시각이 우리가 쓴 것과 다름) 백업을 남긴다
   // 결과는 엑셀 이름에만, 제출 원본 자리에는 쓰지 않는다 (output_path 에 제출 원본을 주면 원본 한글 파일을 엑셀 바이트로 덮었다)
   if (formatOf(outPath) !== 'xlsx' || p.paths.some((x) => resolve(x) === resolve(outPath))) throw new Error('수합 결과는 .xlsx 이름으로, 제출 파일과 다른 자리에 저장하세요.');
-  // 읽기 전용으로 잠가 둔 앞 결과는 덮지 않는다 (옆에 쓰고 바꿔 넣으면 권한과 상관없이 덮였다)
-  await access(outPath, constants.W_OK).catch((err: NodeJS.ErrnoException) => { if (err.code === 'EACCES' || err.code === 'EPERM') throw new Error(READ_ONLY); });
   const xlsx = await buildXlsx(book.sheets);
-  const backup = await writeWithBackup(outPath, xlsx, () => atomicWriteFile(outPath, xlsx));
+  let backup: string | null | undefined;
+  try {
+    // 읽기 전용으로 잠가 둔 앞 결과는 덮지 않는다 (옆에 쓰고 바꿔 넣으면 권한과 상관없이 덮였다)
+    await access(outPath, constants.W_OK).catch((err: NodeJS.ErrnoException) => { if (err.code === 'EACCES' || err.code === 'EPERM') throw new Error(READ_ONLY); });
+    backup = await writeWithBackup(outPath, xlsx, () => atomicWriteFile(outPath, xlsx));
+  } catch (err) {
+    throw p.output_path ? againError(err, !!p.overwrite) : err;
+  }
   sendProgress({ current: total, total, message: `${rows.length}줄을 모았습니다` });
 
   const missing = status.filter((s) => s.in_roster && !s.submitted).map((s) => s.dept);
