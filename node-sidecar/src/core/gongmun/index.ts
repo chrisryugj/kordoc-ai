@@ -59,11 +59,15 @@ export function guessPreset(markdown: string): GongmunPreset | undefined {
   // 수신 줄 + (제목 줄·시행 번호·"1. 관련:") = 시행문·기안문. 옛 서식은 "수 신"·"제 목".
   // 보도자료를 보고하는 내부결재 공문("제목 언론보도 자료 보고")이 보도자료로 잡히지 않게 보도자료보다 먼저 본다 (실공문 210건 모두 기안문)
   if (has(/^\s*수\s?신\s*[:：]?\s*\S/m) && (has(/^\s*제\s?목\s*[:：]?\s*\S/m) || has(/시\s?행\s+\S+-\d+/) || has(/^\s*1\.\s*관련\s*[:：]/m))) return 'official';
-  if (has(/보도\s*자료|보도\s*일시|배포\s*일시|엠바고/)) return 'press';
-  if (/회의록|회의\s*결과/.test(title) || (has(/참석자?\s*[:：]/) && has(/안건/))) return 'minutes';
+  // 보도자료는 앞머리(첫 여섯 줄) 줄머리의 "보도자료" 표지나 보도시점·배포 일시로만: 계획서 본문의 "보도자료 배포" 로 보도자료가 됐다
+  const top = head.split('\n').filter((l) => l.trim()).slice(0, 6).join('\n');
+  if (/^\s*(?:#+\s*)?(?:\|\s*)*[[(【<]?\s*보도\s*(?:참고\s*)?자료/m.test(top) || has(/보도\s*(?:시점|일시)|배포\s*(?:일시|시점)|엠바고/)) return 'press';
+  // 회의록은 제목으로("… 회의 결과 보고" 는 보고서). 참석자·안건 낱말은 제목이 보고·계획이 아닐 때만
+  if (/회의록/.test(title) || /회의\s*결과$/.test(title) || (has(/참석자?\s*[:：]/) && has(/안건/) && !/보고|계획/.test(title))) return 'minutes';
+  // 안내·알림 제목이 항목 수보다 먼저 (ㅇ 항목 넷인 교육 안내가 보고서가 됐다)
+  if (/공고|안내|알림|통지/.test(title) && !/계획|보고|결과/.test(title)) return 'notice';
   const items = (head.match(/^\s*[□■○◦ㅇ❍]\s/gm) ?? []).length;
   if (items >= 4) return /계획/.test(title) ? 'plan' : 'report';
-  if (/공고|안내|알림|통지/.test(title)) return 'notice';
   return undefined;
 }
 

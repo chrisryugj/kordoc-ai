@@ -229,10 +229,10 @@ export function titleText(doc: HwpxDoc | null): string | undefined {
 }
 
 /** markdown = 갈래 짐작에 쓴 kordoc 글 (읽지 못했으면 본문 문단 글) */
-export async function extractStyle(path: string, signal?: AbortSignal): Promise<{ format: StyleFormat; warnings: string[]; bytes: Uint8Array; markdown: string }> {
+export async function extractStyle(path: string, signal?: AbortSignal): Promise<{ format: StyleFormat; warnings: string[]; bytes: Uint8Array; markdown: string; titleText?: string }> {
   const bytes = await sampleBytes(path, signal);
   const doc = await readHwpx(bytes);
-  const { body, front, title, headTable, frameTables, frontTables, warnings } = analyzeFrame(doc);
+  const { body, front, title, titleText: bigTitle, headTable, frameTables, frontTables, warnings } = analyzeFrame(doc);
   if (!body.length) throw new Error('견본에서 본문 글을 찾지 못했습니다. 본문이 있는 문서를 고르세요.');
   const roughBody = modeOf(body.flatMap((p) => contentShapes(p, 0)), shapeKey) ?? { pt: 10, font: '', bold: false };
 
@@ -347,5 +347,5 @@ export async function extractStyle(path: string, signal?: AbortSignal): Promise<
   };
   format.summary = styleSummary(format);
   if (!markers.length) warnings.push('항목 기호(□ ○ 1. 가. 등)를 찾지 못했습니다. 문단 글꼴과 여백만 맞춥니다.');
-  return { format, warnings, bytes, markdown: md };
+  return { format, warnings, bytes, markdown: md, ...(bigTitle ? { titleText: bigTitle } : {}) };
 }

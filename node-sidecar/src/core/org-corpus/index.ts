@@ -20,6 +20,8 @@ import { atomicWriteFile } from '../files/io.js';
 import { levelsFrom, PRESETS } from '../gongmun/index.js';
 import { tooBigForRhwp } from '../render/rhwp.js';
 import { extractStyle } from '../style/extract.js';
+import { headerFlags, isHwp5 } from '../hwp-save/hwp5.js';
+import JSZip from 'jszip';
 
 interface OrgDoc {
   id: string;
@@ -34,6 +36,8 @@ interface OrgDoc {
   sha1: string;
   /** 줄 지문 (같은 문서의 HWP·HWPX 를 둘 다 넣지 않게) */
   prints?: string[];
+  /** 글 전체 지문 (줄 지문이 셋도 안 되는 짧은 문서의 HWP·HWPX 를 가른다) */
+  whole?: string;
   /** 서식 한 줄 요약 (용지·글꼴·기호) */
   summary: string;
   /** 구성 뼈대: 제목·장·항목부호 줄 (글은 줄임) */
@@ -96,7 +100,11 @@ async function load(): Promise<OrgCorpus> {
   try {
     const c = JSON.parse(raw) as Partial<OrgCorpus>;
     if (!c || !Array.isArray(c.docs)) throw new Error('docs 가 없음');
-    const docs = c.docs.filter((d) => d && typeof d.id === 'string' && ID_RE.test(d.id) && typeof d.kind === 'string' && knownKind(d.kind));
+    const strs = (x: unknown) => (Array.isArray(x) ? x.filter((v): v is string => typeof v === 'string') : []);
+    const str = (x: unknown) => (typeof x === 'string' ? x : '');
+    // 손으로 고친 목록의 빠지거나 꼴이 다른 칸은 기본값으로: 원문 오류("Cannot read properties of undefined")로 목록·AI 초안이 함께 실패했다
+    const docs = c.docs.filter((d) => d && typeof d.id === 'string' && ID_RE.test(d.id) && typeof d.kind === 'string' && knownKind(d.kind))
+      .map((d) => ({ ...d, name: str(d.name) || `${d.id}.hwpx`, title: str(d.title) || str(d.name) || d.id, path: str(d.path), summary: str(d.summary), sha1: str(d.sha1), added_at: str(d.added_at), skeleton: strs(d.skeleton), lines: strs(d.lines), ...(d.prints ? { prints: strs(d.prints) } : {}) }));
     const exemplars = Object.fromEntries(Object.entries(c.exemplars ?? {}).filter(([k, id]) => knownKind(k) && docs.some((d) => d.id === id)));
     return { version: 1, docs, exemplars };
   } catch (err) {
@@ -129,11 +137,43 @@ const NAME_ROW = /^(?:[가-힣]{3}\s+)+[가-힣]{3}$/;
 const NAME_HEAD = /(?<![가-힣])[가-힣]{3}\s+[가-힣]{1,6}(?:시장|구청장|군수|도지사|교육감|청장|원장|총장)(?:은|는|이|가|을|를|의)?(?![가-힣])/;
 /** kordoc 이 HTML 로 낸 표 줄 */
 const HTML_LINE = /<\/?(?:table|tr|td|th|tbody|thead|br)\b/i;
+/** 흔한 성씨 + 한두 글자 = 이름 꼴 (직위가 없는 이름을 가린다) */
+const SURNAME = '(?:남궁|선우|제갈|황보|독고|사공|서문|[김이박최정강조윤장임한오서신권황안송류유홍전고문양손배백허남심노하곽성차주우구민진나지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용예봉])';
+const NAME = `${SURNAME}[가-힣○◯]{1,2}`;
+/** 소방·경찰 계급과 기관장·학교·단체 직함 (TITLES 에 없던 것: "조사자 : 소방위 김가온 외 2명" 이 실렸다). 낱말로 흔한 것이 많아 이름 꼴과 붙을 때만 */
+const RANKS = '소방(?:위|장|교|사|령|정|경|감|준감|정감)|경위|경사|경장|순경|경감|경정|총경|경무관|대장|반장|조장|관장|회장|이사장|대표|총장|부시장|부구청장|부군수|부지사|동장|면장|읍장|청장|교감|교장|교사|간호사|간사|박사';
+const RANK_NAME = new RegExp(`(?:${RANKS})\\s*${NAME}(?![가-힣])|(?<![가-힣])${NAME}\\s*(?:${RANKS})(?![가-힣])`);
+/** 이름 꼴: "김가온 외 3명" · "홍길동님" · "홍길동(주무관)" · "팀장(김가온)" · "홍길동 (인)" · 영문 "John Smith" · 결재 줄 "검토 이가온" ·
+ *  늘어선 이름 "김가온, 이가온, 박가온" · 사람 이름표("대상자:"·"수상자:"·"예금주 홍길동") */
+const NAME_FORMS = new RegExp([
+  `(?<![가-힣])${NAME}\\s*외\\s*[\\d○]+\\s*(?:명|인)`,
+  `(?<![가-힣])${NAME}님`,
+  `(?<![가-힣])${NAME}\\s*\\(\\s*(?:${TITLES}|${RANKS})\\s*\\)`,
+  `(?:${TITLES}|${RANKS})\\s*\\(\\s*${NAME}\\s*\\)`,
+  '\\(\\s*인\\s*\\)',
+  '\\b[A-Z][a-z]+ [A-Z][a-z]+\\b',
+  `(?:기안|검토|결재|협조|전결|대결)\\s+${NAME}(?![가-힣])`,
+  `(?<![가-힣])${SURNAME}[가-힣]{2}(?:\\s*[,·]\\s*${SURNAME}[가-힣]{2}(?![가-힣])){2,}`,
+  '(?:대상자|수상자|피해자|가해자|발표자|발제자|토론자|연사|조사자|추천자|당선자|응시자|지원자|후보자|예금주|소유자|입금자|신고인|신고자|청구인|진정인|보호자|수령인|수취인|생년월일)\\s*[:：]',
+  `(?:피해자|가해자|소유자|예금주|대상자|수상자|추천자)\\s*\\(?\\s*${NAME}(?![가-힣])`,
+  // 이름으로 시작하는 인사 제목("홍길동 표창 추천"), 하이픈 없는 휴대폰 번호, 이름표 없는 주소("행복로 12, 101동 202호")
+  `(?<![가-힣])${SURNAME}[가-힣]{2}\\s*(?:표창|포상|퇴임|정년|추천|임용|승진|전보|징계|부고)`,
+  '01[016789]\\d{7,8}',
+  '[가-힣](?:로|길)\\s*\\d+(?:-\\d+)?\\s*,|\\d+\\s*동\\s*\\d+\\s*호',
+].join('|'));
+/** 부호 없이 이름만 늘어선 서명 줄: 세 명 이상("김솔 이준 박하") 또는 두 글자 성 이름 둘 이상("남궁가온 선우가람") */
+const SIGN_ROW = new RegExp(`^(?:${SURNAME}[가-힣]{1,2}\\s+){2,}${SURNAME}[가-힣]{1,2}$|^(?:(?:남궁|선우|제갈|황보|독고|사공|서문)[가-힣]{1,2}\\s*){2,}$`);
 /** 부호를 뗀 줄로도 본다 ("□ 감사관 홍길동" · "ㅇ 김가온 이가온") */
 const personal = (line: string) => {
   const bare = line.replace(MARK, '').trim();
-  return CONTACT.test(line) || TITLE_NAME.test(line) || NAME_HEAD.test(line) || NAME_ROW.test(bare);
+  return CONTACT.test(line) || TITLE_NAME.test(line) || NAME_HEAD.test(line) || NAME_ROW.test(bare) || RANK_NAME.test(line) || NAME_FORMS.test(line)
+    || (bare === line.trim() && SIGN_ROW.test(bare));
 };
+/** 하위 항목 부호: 이 아래 글은 사람·값이 많아 부호와 이름표(쌍점 앞)만 남긴다 */
+const SUB_MARK = /^(?:[○◦ㅇ❍▪•·※-]|[가-하]\.|\d{1,2}\)|[가-하]\)|\(\d{1,2}\)|\([가-하]\))$/;
+/** 기안문 두문·결문 줄 (수신·경유·제목·시행·접수·주소·공개 구분·붙임): 자주 쓰는 표현에서 뺀다. 앱이 서식대로 넣는 줄이라
+ *  AI 가 본문에 옮겨 쓰면 시행·접수·표어가 두 번 나왔다 */
+const FRAME_LINE = /^(?:수\s?신|\(?\s*경\s?유\s*\)?|제\s?목|시\s?행|접\s?수|발\s?신|우(?:\s|[\d○])|우편|홈페이지|https?:|www\.|공개\s*구분|비\s?공\s?개|부분\s?공개|붙\s?임(?:\s|$))/;
 
 /** 마크다운 → 구성 뼈대 (제목·장·항목부호 줄만, 글은 28자까지, 40줄까지). 사람·연락처가 든 줄은 "□ 문의:" 처럼 이름표만 */
 export function skeletonOf(markdown: string): string[] {
@@ -148,11 +188,14 @@ export function skeletonOf(markdown: string): string[] {
     // 사람·연락처는 숫자를 바꾸기 전 글로 본다: ○ 로 바꾼 뒤에는 "홍길동 010-1234-5678" 의 번호를 못 알아봐 이름이 남았다
     const said = line.slice(m[0].length).trim();
     let rest = said.replace(/\d/g, '○');
+    const tag = /^([^:：]{1,12})[:：]/.exec(rest)?.[1];
     if (personal(said)) {
       // 이름표("문의처:"·"담당:")는 구성으로 남기고 값은 뺀다. 이름표에 사람 이름이 들었으면 줄째 뺀다
-      const tag = /^([^:：]{1,12})[:：]/.exec(rest)?.[1];
-      if (!tag || TITLE_NAME.test(tag) || NAME_HEAD.test(tag) || NAME_ROW.test(tag.trim())) continue;
+      if (!tag || TITLE_NAME.test(tag) || NAME_HEAD.test(tag) || NAME_ROW.test(tag.trim()) || RANK_NAME.test(tag) || NAME_FORMS.test(tag)) continue;
       rest = `${tag.trim()}:`;
+    } else if (SUB_MARK.test(m[0].trim())) {
+      // 하위 항목은 부호와 이름표만: 사람 이름 꼴을 다 알아볼 수 없어(직함 없는 이름·별명) 값을 AI 지시문에 싣지 않는다
+      rest = tag ? `${tag.trim()}:` : '…';
     }
     out.push(`${' '.repeat(Math.min(indent, 8))}${m[0].trim()} ${rest.length > 28 ? rest.slice(0, 28).trimEnd() : rest}`.trimEnd());
     if (out.length >= 40) break;
@@ -166,12 +209,15 @@ export function phraseLines(markdown: string): string[] {
   for (const raw of markdown.split('\n')) {
     const line = raw.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
     // 그림 줄·숫자만 있는 줄("○. ○.")은 표현이 아니다
-    if (line.length < 4 || line.length > 60 || line.startsWith('|') || line.startsWith('#') || line.startsWith('![') || !/[가-힣]{2}/.test(line) || HTML_LINE.test(line) || personal(line)) continue;
+    if (line.length < 4 || line.length > 60 || line.startsWith('|') || line.startsWith('#') || line.startsWith('![') || !/[가-힣]{2}/.test(line) || HTML_LINE.test(line) || personal(line) || FRAME_LINE.test(line)) continue;
     seen.add(line.replace(/\d+/g, '○'));
     if (seen.size >= 400) break;
   }
   return [...seen];
 }
+
+/** 글 전체 지문: 꾸밈 표지·역슬래시·빈칸을 걷은 글 */
+const wholeOf = (markdown: string) => createHash('sha1').update(markdown.replace(/\*\*|<[^>]{1,40}>|\\/g, '').replace(/\s+/g, '')).digest('hex').slice(0, 16);
 
 /** 같은 문서인지 가를 줄 지문: 숫자는 그대로(표 줄 포함, 칸 나눔은 걷음), 제목·인용 표시·장 번호·항목부호·빈칸은 걷고 4자 넘는 줄만.
  *  줄 앞 역슬래시도 걷는다: kordoc 4.24.81~ HWPX 파서는 문단 첫 「- 」를 `\-` 로 쓰고 HWP 파서는 그대로라, 남기면 같은 문서의 HWP·HWPX 가 갈린다 */
@@ -188,7 +234,9 @@ function fingerprint(markdown: string): string[] {
 
 /** 줄 지문이 95% 넘게 겹치면 같은 문서 (같은 문서의 HWP·HWPX 는 0.99 넘게 겹친다. 틀이 같은 정기 보고는 표·본문의 숫자가 갈린다.
  *  제목으로는 가르지 않는다: HWP·HWPX 를 다시 읽은 첫 줄이 서로 다를 때가 있다) */
-function sameDoc(d: OrgDoc, prints: string[]): boolean {
+function sameDoc(d: OrgDoc, prints: string[], whole: string): boolean {
+  // 짧은 문서(줄 지문 셋 미만)는 글 전체 지문으로: 같은 문서의 HWP·HWPX 가 둘 다 들어가 그 줄이 "자주 쓰는 표현"으로 올라갔다
+  if (d.whole && d.whole === whole) return true;
   if (!d.prints) return false;
   const n = Math.min(d.prints.length, prints.length);
   if (n < 3) return false;
@@ -196,12 +244,17 @@ function sameDoc(d: OrgDoc, prints: string[]): boolean {
   return prints.filter((x) => set.has(x)).length / n >= 0.95;
 }
 
-/** 제목: 맨 앞 "# " 줄, 없으면 글이 있는 첫 줄 (표 줄·HTML 표 줄은 건너뛰고 글 속 꾸밈 표지는 걷음) */
-function titleOf(markdown: string, name: string): string {
-  const clean = (l: string) => l.replace(/<[^>]{1,40}>/g, '').replace(/\*\*/g, '').replace(/^#+\s*/, '').trim();
-  const h = /^#\s+(.+)$/m.exec(markdown)?.[1]
-    ?? markdown.split('\n').find((l) => l.trim() && !l.trimStart().startsWith('|') && !HTML_LINE.test(l) && clean(l));
-  return (h ? clean(h) : '').slice(0, 80) || name.replace(/\.[^.]+$/, '');
+/** 제목: 기안문 "제목" 줄 → 서식 읽기가 글자 크기·상자로 찾은 제목 → 맨 앞 "# " 줄 → 글이 있는 첫 줄.
+ *  표·그림·표어·기관 이름·날짜·보도시점·"1. 관련" 줄은 제목이 아니다(실문서 276건 중 111건이 그런 줄을 제목으로 보였다) */
+function titleOf(markdown: string, name: string, big?: string, head?: OrgDoc['head']): string {
+  const clean = (l: string) => l.replace(/<[^>]{1,40}>/g, '').replace(/\*\*/g, '').replace(/^#+\s*/, '').replace(/\\(.)/g, '$1').replace(/\s+/g, ' ').trim();
+  const junk = (t: string) => !t || t.length < 4 || /^!\[|^\|/.test(t) || HTML_LINE.test(t) || FRAME_LINE.test(t)
+    || /^[\d\s.,:~()년월일시분요화수목금토-]+$/.test(t) || /보도\s*(?:시점|일시)|배포\s*일시|엠바고/.test(t) || /^\d{1,2}\.\s*관련/.test(t)
+    || [head?.slogan, head?.org].some((x) => x && squash(x) === squash(t));
+  const subject = /^\s*제\s?목\s*[:：]?\s*(\S.*)$/m.exec(markdown)?.[1];
+  const candidates = [subject, big, ...markdown.split('\n').filter((l) => /^#\s/.test(l)), ...markdown.split('\n')];
+  const pick = candidates.map((l) => clean(l ?? '')).find((t) => !junk(t));
+  return (pick ?? '').slice(0, 80) || name.replace(/\.[^.]+$/, '');
 }
 
 function view(c: OrgCorpus): OrgCorpusView {
@@ -223,7 +276,9 @@ function view(c: OrgCorpus): OrgCorpusView {
 /** settle: 돌고 있는 넣기가 끝날 때까지 기다린 뒤 (멈춘 넣기가 진행분을 다 넣은 목록을 보려고) */
 export async function orgCorpusList(settle = false): Promise<OrgCorpusView> {
   if (settle) await Promise.allSettled([...running]);
-  return view(await load());
+  const c = await load();
+  await dropOrphans(c);
+  return view(c);
 }
 
 /** 문서·폴더 넣기 (HWP·HWPX 만). 갈래마다 처음 들어온 문서가 대표 견본. 멈추면 그때까지 읽은 것은 넣고 멈춘다 */
@@ -249,6 +304,8 @@ async function addDocs(paths: string[], signal?: AbortSignal): Promise<{ added: 
   });
   const fresh: OrgDoc[] = [];
   let stopped: unknown = null;
+  let committed = 0;
+  let added = 0;
   for (const [i, f] of files.entries()) {
     if (signal?.aborted) { stopped = signal.reason ?? new Error('멈췄습니다'); break; }
     sendProgress({ current: i + 1, total: files.length, message: `${f.name} 읽는 중 (${i + 1}/${files.length})` });
@@ -256,43 +313,109 @@ async function addDocs(paths: string[], signal?: AbortSignal): Promise<{ added: 
       const raw = new Uint8Array(await readFile(f.path));
       const sha1 = createHash('sha1').update(raw).digest('hex');
       if ([...known.docs, ...fresh].some((d) => d.sha1 === sha1)) { skipped.push({ path: f.path, reason: '이미 넣은 문서입니다.' }); continue; }
+      const shut = await lockedDoc(raw);
+      if (shut) { skipped.push({ path: f.path, reason: shut }); continue; }
       if (f.format === 'hwp') {
         const big = await tooBigForRhwp(raw);
         if (big) { skipped.push({ path: f.path, reason: `문서가 너무 깁니다(약 ${big}쪽). 견본은 짧은 문서로 넣으세요.` }); continue; }
       }
-      const { format, bytes, markdown } = await extractStyle(f.path, signal);
+      const { format, bytes, markdown, titleText } = await extractStyle(f.path, signal);
       const prints = fingerprint(markdown);
-      const title = titleOf(markdown, f.name);
-      const same = [...known.docs, ...fresh].find((d) => sameDoc(d, prints));
+      const whole = wholeOf(markdown);
+      const title = titleOf(markdown, f.name, titleText, format.head);
+      const same = [...known.docs, ...fresh].find((d) => sameDoc(d, prints, whole));
       if (same) { skipped.push({ path: f.path, reason: `이미 넣은 문서입니다(같은 내용: ${same.name}).` }); continue; }
       const id = sha1.slice(0, 12);
       mkdirSync(join(root(), 'files'), { recursive: true });
-      await writeFile(sampleFile(id), bytes);
+      // 사본 자리가 심볼릭 링크면 링크만 지우고 새로 쓴다 (따라가면 앱 데이터 밖 파일을 덮었다)
+      await rm(sampleFile(id), { force: true });
+      // 같은 파일을 동시에 두 번 넣으면 다른 넣기가 그새 같은 사본(같은 해시)을 썼다: 그대로 둔다
+      await writeFile(sampleFile(id), bytes, { flag: 'wx' }).catch((err: NodeJS.ErrnoException) => { if (err.code !== 'EEXIST') throw err; });
       fresh.push({
-        id, path: f.path, name: f.name, title, kind: format.preset, added_at: new Date().toISOString(), sha1, prints,
+        id, path: f.path, name: f.name, title, kind: format.preset, added_at: new Date().toISOString(), sha1, prints, whole,
         summary: format.summary, skeleton: skeletonOf(markdown), lines: phraseLines(markdown),
         ...(format.head ? { head: format.head } : {}),
       });
+      // 열 건마다 목록에 넣는다: 끝에 한 번만 저장하면 넣는 도중 엔진이 꺼질 때 목록은 비고 사본만 남았다
+      if (fresh.length - committed >= COMMIT_EVERY) {
+        const r = await commit(fresh.slice(committed));
+        added += r.added;
+        for (const d of r.dups) skipped.push({ path: d.path, reason: '이미 넣은 문서입니다.' });
+        committed = fresh.length;
+      }
     } catch (err) {
       if (signal?.aborted) { stopped = err; break; }
-      skipped.push({ path: f.path, reason: errorText(err) });
+      skipped.push({ path: f.path, reason: addFailure(err) });
     }
   }
   // 읽은 것까지는 목록에 (멈춰도 사본과 목록이 어긋나지 않게)
-  const done = await locked(async () => {
+  const done = await commit(fresh.slice(committed));
+  added += done.added;
+  // 다른 넣기가 그새 넣은 문서도 까닭을 알린다 (까닭 없이 "새로 넣은 문서가 없습니다"만 나왔다)
+  for (const d of done.dups) skipped.push({ path: d.path, reason: '이미 넣은 문서입니다.' });
+  if (stopped) throw stopped;
+  return { added, skipped, corpus: view(done.c), ...(scan.truncated ? { notice: TOO_MANY_FILES } : {}) };
+}
+
+const COMMIT_EVERY = 10;
+/** 새 문서를 잠금 안에서 목록에 합쳐 저장한다 (이미 있는 파일은 건너뜀) */
+function commit(docs: OrgDoc[]): Promise<{ c: OrgCorpus; added: number; dups: OrgDoc[] }> {
+  return locked(async () => {
     const c = await load();
     let added = 0;
-    for (const d of fresh) {
-      if (c.docs.some((x) => x.sha1 === d.sha1)) continue;
+    const dups: OrgDoc[] = [];
+    for (const d of docs) {
+      if (c.docs.some((x) => x.sha1 === d.sha1)) { dups.push(d); continue; }
       c.docs.push(d);
       added++;
       if (!c.exemplars[d.kind]) c.exemplars[d.kind] = d.id;
     }
     if (added) await save(c);
-    return { c, added };
+    return { c, added, dups };
   });
-  if (stopped) throw stopped;
-  return { added: done.added, skipped, corpus: view(done.c), ...(scan.truncated ? { notice: TOO_MANY_FILES } : {}) };
+}
+
+const LOCKED_PW = '암호가 걸린 문서는 넣을 수 없습니다. 한글에서 암호를 풀어 저장한 사본을 넣으세요.';
+const LOCKED_DIST = '배포용(또는 보안 설정된) 문서는 넣을 수 없습니다. 한글에서 일반 문서로 저장한 사본을 넣으세요.';
+/** 암호·배포용·DRM 문서인가: 서식을 읽기 전에 가려 "파일이 손상됐거나"·영문 XML 오류 대신 할 일을 알린다.
+ *  HWP 는 파일 머리 속성(암호 0x02·배포용 0x04·DRM 0x10, HWP 5.0 공개 문서), HWPX 는 목록 파일(META-INF/manifest.xml)의 암호 표시 */
+async function lockedDoc(raw: Uint8Array): Promise<string | undefined> {
+  if (isHwp5(raw)) {
+    let f = 0;
+    try { f = headerFlags(raw); } catch { return undefined; } // 잘린 파일은 서식 읽기가 까닭을 낸다
+    return f & 0x02 ? LOCKED_PW : f & (0x04 | 0x10) ? LOCKED_DIST : undefined;
+  }
+  if (raw[0] !== 0x50 || raw[1] !== 0x4b) return undefined;
+  try {
+    const manifest = await (await JSZip.loadAsync(raw)).file('META-INF/manifest.xml')?.async('string');
+    return manifest && /encryption-data/.test(manifest) ? LOCKED_PW : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 넣지 못한 까닭: 암호·배포용·영문 원문 오류는 할 일을 말하는 문장으로 */
+function addFailure(err: unknown): string {
+  const t = errorText(err);
+  if (/암호|password|encrypt/i.test(t)) return '암호가 걸린 문서는 넣을 수 없습니다. 한글에서 암호를 풀어 저장한 사본을 넣으세요.';
+  if (/배포용|distribut|DRM/i.test(t)) return '배포용 문서는 넣을 수 없습니다. 한글에서 일반 문서로 저장한 사본을 넣으세요.';
+  if (!/[가-힣]/.test(t) || /유효하지 않은 파일|FileHeader|PDF_PARSE/.test(t)) return '이 문서를 읽지 못했습니다. 한글에서 열어 HWPX로 다시 저장한 뒤 넣으세요.';
+  return t;
+}
+
+/** 목록에 없는 사본 파일 정리 (넣는 도중 엔진이 꺼져 남은 것). 넣기가 돌지 않을 때만, 한 시간 넘은 것만 */
+async function dropOrphans(c: OrgCorpus): Promise<void> {
+  if (running.size) return;
+  const ids = new Set(c.docs.map((d) => d.id));
+  const dir = join(root(), 'files');
+  let names: string[] = [];
+  try { names = readdirSync(dir); } catch { return; }
+  for (const n of names) {
+    const id = n.replace(/\.hwpx$/, '');
+    if (!ID_RE.test(id) || ids.has(id)) continue;
+    const st = statSync(join(dir, n), { throwIfNoEntry: false });
+    if (st && Date.now() - st.mtimeMs > 60 * 60 * 1000) await rm(join(dir, n), { force: true }).catch(() => undefined);
+  }
 }
 
 /** 갈래 바꾸기·대표로 */
@@ -345,7 +468,11 @@ export async function orgCorpusReference(kind: string, signal?: AbortSignal): Pr
   if (!docs.length) return null;
   const ex = docs.find((d) => d.id === c.exemplars[kind]) ?? docs[0];
   const counts = new Map<string, number>();
-  for (const d of docs) for (const l of new Set(d.lines)) counts.set(l, (counts.get(l) ?? 0) + 1);
+  // 저장된 줄도 지금 규칙으로 다시 거른다 (옛 판이 넣은 목록의 이름·두문 줄이 그대로 실렸다)
+  const frame = new Set(docs.flatMap((d) => [d.head?.slogan, d.head?.org]).filter((x): x is string => !!x).map(squash));
+  for (const d of docs) {
+    for (const l of new Set(d.lines)) if (!personal(l) && !FRAME_LINE.test(l) && !frame.has(squash(l))) counts.set(l, (counts.get(l) ?? 0) + 1);
+  }
   const phrases = [...counts].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([l]) => l);
   const path = sampleFile(ex.id);
   let apply: OrgReference['apply'] = { template_path: path };
@@ -360,7 +487,7 @@ export async function orgCorpusReference(kind: string, signal?: AbortSignal): Pr
   const ref = {
     kind, label: labelOf(kind), count: docs.length,
     exemplar: { id: ex.id, title: ex.title, name: ex.name, template_path: path },
-    skeleton: ex.skeleton, phrases, apply,
+    skeleton: skeletonOf(ex.skeleton.join('\n')), phrases, apply,
   };
   return { ...ref, text: referenceText(ref) };
 }
@@ -370,8 +497,10 @@ function referenceText(r: Omit<OrgReference, 'text'>): string {
   const parts = [
     `우리 기관 ${r.label} ${r.count}건에서 뽑은 구성과 표현입니다. 내용은 지시와 참고 문서대로 쓰되, 장·항목의 차례와 항목부호, 맺음 표현은 이 구성을 따르세요.`,
     // 제목에 사람이 들면("… 결과 보고(홍길동 팀장 외 2명)") 제목은 빼고 구성만: 뼈대 줄은 거르는데 이 줄만 그대로 실렸다
-    personal(r.exemplar.title) ? '대표 문서의 구성:' : `대표 문서 "${r.exemplar.title}" 의 구성:`, ...r.skeleton.map((l) => `  ${l}`),
+    personal(r.exemplar.title) ? '대표 문서의 구성:' : `대표 문서 "${r.exemplar.title.replace(/\d/g, '○')}" 의 구성:`, ...r.skeleton.map((l) => `  ${l}`),
   ];
+  // 기안문·통지문의 두문·결문은 앱이 공문 규격대로 넣는다: 본문에 옮겨 쓰면 시행·접수·표어가 두 번 나왔다
+  if (r.kind === 'official' || r.kind === 'notice') parts.push('두문(수신·경유·제목)과 결문(발신명의·시행·접수·주소·표어)은 앱이 서식대로 넣으니 본문에 쓰지 마세요.');
   if (r.phrases.length) parts.push('자주 쓰는 표현(○ 는 숫자, 값은 지시대로 바꿔 씀):', ...r.phrases.map((l) => `  - ${l}`));
   return parts.join('\n');
 }
