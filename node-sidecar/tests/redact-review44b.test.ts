@@ -1,0 +1,36 @@
+/** 44차 리뷰 남은 것: 외부 AI 가림 대응표·되돌리기 속도 (명부 1만 줄에서 대응표 2.3초·되돌리기 3.5초 동안 엔진이 멈췄다) */
+
+import { describe, it, expect } from 'vitest';
+import { maskForCloud, maskTable, restoreWith } from '../src/infra/llm/index.js';
+
+const pad = (n: number, w: number) => String(n).padStart(w, '0');
+function roster(n: number): string {
+  const rows = ['| 번호 | 성명 | 연락처 | 주소 |', '| --- | --- | --- | --- |'];
+  for (let i = 0; i < n; i++) rows.push(`| ${i + 1} | 주민${i} | 010-${pad(2000 + (i % 7000), 4)}-${pad(i % 10000, 4)} | 가온시 한빛로 ${i % 900 + 1} ${i % 30 + 100}동 ${pad(i % 2000, 4)}호 |`);
+  return rows.join('\n');
+}
+
+describe('44차 남은 것: 가림 대응표·되돌리기', () => {
+  it('명부 1만 줄: 대응표·답 되돌리기·칸 500개 되돌리기가 엔진을 오래 멈추지 않고, 되돌린 값이 맞다', () => {
+    const doc = roster(10_000);
+    const masked = maskForCloud(doc);
+    let t = performance.now();
+    const table = maskTable(doc);
+    const tTable = performance.now() - t;
+    t = performance.now();
+    const back = restoreWith(table, masked);
+    const tBack = performance.now() - t;
+    const cells = masked.split('\n').slice(2, 502).map((l) => l.split('|')[3].trim());
+    t = performance.now();
+    const restored = cells.map((c) => restoreWith(table, c));
+    const tCells = performance.now() - t;
+    expect(tTable).toBeLessThan(1_000);
+    expect(tBack).toBeLessThan(300);
+    expect(tCells).toBeLessThan(300);
+    // 하나뿐인 모양은 원래 값으로 (첫 줄 전화)
+    expect(restored[0]).toBe(doc.split('\n')[2].split('|')[3].trim());
+    // 주소는 여러 줄이 같은 가림 모양이라 원래도 되돌리지 않는다: 전화만 본다
+    expect(back.split('\n')[2]).toContain('010-2000-0000');
+    expect(back.split('\n')[2]).not.toContain('010-●');
+  }, 60_000);
+});

@@ -20,6 +20,7 @@ import { atomicWriteFile } from '../files/io.js';
 import { levelsFrom, PRESETS } from '../gongmun/index.js';
 import { tooBigForRhwp } from '../render/rhwp.js';
 import { extractStyle } from '../style/extract.js';
+import { registerJob, runJob } from '../../infra/worker.js';
 import { headerFlags, isHwp5 } from '../hwp-save/hwp5.js';
 import JSZip from 'jszip';
 
@@ -46,6 +47,8 @@ interface OrgDoc {
   lines: string[];
   /** 기안문 두문의 기관 이름·표어 */
   head?: { org?: string; slogan?: string };
+  /** 견본으로 쓸 서식이 얼마나 든 문서인가 (읽어 낸 단계 서식 수 + 표 서식): 대표 견본 고르기 */
+  rich?: number;
 }
 
 interface OrgCorpus {
@@ -53,6 +56,8 @@ interface OrgCorpus {
   docs: OrgDoc[];
   /** 갈래 → 대표 견본 문서 id */
   exemplars: Record<string, string>;
+  /** 사용자가 대표를 직접 고른 갈래 (그 밖의 갈래는 서식이 가장 많이 든 문서를 대표로) */
+  picked?: string[];
 }
 
 const root = () => join(dataDir(), 'org-corpus');
@@ -104,9 +109,10 @@ async function load(): Promise<OrgCorpus> {
     const str = (x: unknown) => (typeof x === 'string' ? x : '');
     // 손으로 고친 목록의 빠지거나 꼴이 다른 칸은 기본값으로: 원문 오류("Cannot read properties of undefined")로 목록·AI 초안이 함께 실패했다
     const docs = c.docs.filter((d) => d && typeof d.id === 'string' && ID_RE.test(d.id) && typeof d.kind === 'string' && knownKind(d.kind))
-      .map((d) => ({ ...d, name: str(d.name) || `${d.id}.hwpx`, title: str(d.title) || str(d.name) || d.id, path: str(d.path), summary: str(d.summary), sha1: str(d.sha1), added_at: str(d.added_at), skeleton: strs(d.skeleton), lines: strs(d.lines), ...(d.prints ? { prints: strs(d.prints) } : {}) }));
+      .map((d) => ({ ...d, name: str(d.name) || `${d.id}.hwpx`, title: str(d.title) || str(d.name) || d.id, path: str(d.path), summary: str(d.summary), sha1: str(d.sha1), added_at: str(d.added_at), skeleton: strs(d.skeleton), lines: strs(d.lines), ...(d.prints ? { prints: strs(d.prints) } : {}), rich: typeof d.rich === 'number' ? d.rich : undefined }));
     const exemplars = Object.fromEntries(Object.entries(c.exemplars ?? {}).filter(([k, id]) => knownKind(k) && docs.some((d) => d.id === id)));
-    return { version: 1, docs, exemplars };
+    const picked = strs(c.picked).filter((k) => exemplars[k]);
+    return { version: 1, docs, exemplars, ...(picked.length ? { picked } : {}) };
   } catch (err) {
     // 깨진 목록은 지우지 않고 옆에 남긴 뒤 빈 목록으로 (다음 저장이 덮어쓰지 않게)
     const keep = `${indexPath()}.broken-${Date.now()}`;
@@ -306,48 +312,52 @@ async function addDocs(paths: string[], signal?: AbortSignal): Promise<{ added: 
   let stopped: unknown = null;
   let committed = 0;
   let added = 0;
-  for (const [i, f] of files.entries()) {
-    if (signal?.aborted) { stopped = signal.reason ?? new Error('멈췄습니다'); break; }
-    sendProgress({ current: i + 1, total: files.length, message: `${f.name} 읽는 중 (${i + 1}/${files.length})` });
-    try {
-      const raw = new Uint8Array(await readFile(f.path));
-      const sha1 = createHash('sha1').update(raw).digest('hex');
-      if ([...known.docs, ...fresh].some((d) => d.sha1 === sha1)) { skipped.push({ path: f.path, reason: '이미 넣은 문서입니다.' }); continue; }
-      const shut = await lockedDoc(raw);
-      if (shut) { skipped.push({ path: f.path, reason: shut }); continue; }
-      if (f.format === 'hwp') {
-        const big = await tooBigForRhwp(raw);
-        if (big) { skipped.push({ path: f.path, reason: `문서가 너무 깁니다(약 ${big}쪽). 견본은 짧은 문서로 넣으세요.` }); continue; }
-      }
-      const { format, bytes, markdown, titleText } = await extractStyle(f.path, signal);
-      const prints = fingerprint(markdown);
-      const whole = wholeOf(markdown);
-      const title = titleOf(markdown, f.name, titleText, format.head);
-      const same = [...known.docs, ...fresh].find((d) => sameDoc(d, prints, whole));
-      if (same) { skipped.push({ path: f.path, reason: `이미 넣은 문서입니다(같은 내용: ${same.name}).` }); continue; }
-      const id = sha1.slice(0, 12);
-      mkdirSync(join(root(), 'files'), { recursive: true });
-      // 사본 자리가 심볼릭 링크면 링크만 지우고 새로 쓴다 (따라가면 앱 데이터 밖 파일을 덮었다)
-      await rm(sampleFile(id), { force: true });
-      // 같은 파일을 동시에 두 번 넣으면 다른 넣기가 그새 같은 사본(같은 해시)을 썼다: 그대로 둔다
-      await writeFile(sampleFile(id), bytes, { flag: 'wx' }).catch((err: NodeJS.ErrnoException) => { if (err.code !== 'EEXIST') throw err; });
-      fresh.push({
-        id, path: f.path, name: f.name, title, kind: format.preset, added_at: new Date().toISOString(), sha1, prints, whole,
-        summary: format.summary, skeleton: skeletonOf(markdown), lines: phraseLines(markdown),
-        ...(format.head ? { head: format.head } : {}),
-      });
-      // 열 건마다 목록에 넣는다: 끝에 한 번만 저장하면 넣는 도중 엔진이 꺼질 때 목록은 비고 사본만 남았다
-      if (fresh.length - committed >= COMMIT_EVERY) {
-        const r = await commit(fresh.slice(committed));
-        added += r.added;
-        for (const d of r.dups) skipped.push({ path: d.path, reason: '이미 넣은 문서입니다.' });
-        committed = fresh.length;
-      }
-    } catch (err) {
-      if (signal?.aborted) { stopped = err; break; }
-      skipped.push({ path: f.path, reason: addFailure(err) });
+  // 문서 읽기·서식 재기는 작업자 하나에서 차례로 (주 스레드에서 큰 HWPX 를 풀면 328건 넣은 뒤에도 엔진 메모리가 770MB 로 남았다.
+  // 작업자는 끝나면 메모리와 함께 사라진다). 읽은 문서는 하나씩 돌아와 여기서 견주고 사본·목록에 넣는다
+  const seen = new Set(known.docs.map((d) => d.sha1));
+  let chain: Promise<void> = Promise.resolve();
+  const take = async (m: OrgRead) => {
+    // 멈춘 뒤에 온 것은 넣지 않는다 (작업자를 끝내기 전에 보낸 결과가 늦게 닿는다)
+    if (signal?.aborted) return;
+    const f = files[m.i];
+    if ('start' in m) { sendProgress({ current: m.i + 1, total: files.length, message: `${f.name} 읽는 중 (${m.i + 1}/${files.length})` }); return; }
+    if ('skip' in m) { skipped.push({ path: f.path, reason: m.skip }); return; }
+    const prints = fingerprint(m.markdown);
+    const whole = wholeOf(m.markdown);
+    const same = [...known.docs, ...fresh].find((d) => sameDoc(d, prints, whole));
+    if (same) { skipped.push({ path: f.path, reason: `이미 넣은 문서입니다(같은 내용: ${same.name}).` }); return; }
+    const id = m.sha1.slice(0, 12);
+    mkdirSync(join(root(), 'files'), { recursive: true });
+    // 사본 자리가 심볼릭 링크면 링크만 지우고 새로 쓴다 (따라가면 앱 데이터 밖 파일을 덮었다)
+    await rm(sampleFile(id), { force: true });
+    // 같은 파일을 동시에 두 번 넣으면 다른 넣기가 그새 같은 사본(같은 해시)을 썼다: 그대로 둔다
+    await writeFile(sampleFile(id), m.bytes, { flag: 'wx' }).catch((err: NodeJS.ErrnoException) => { if (err.code !== 'EEXIST') throw err; });
+    fresh.push({
+      id, path: f.path, name: f.name, title: titleOf(m.markdown, f.name, m.titleText, m.head), kind: m.preset, added_at: new Date().toISOString(), sha1: m.sha1, prints, whole,
+      summary: m.summary, skeleton: skeletonOf(m.markdown), lines: phraseLines(m.markdown),
+      ...(m.head ? { head: m.head } : {}),
+      rich: m.rich,
+    });
+    // 열 건마다 목록에 넣는다: 끝에 한 번만 저장하면 넣는 도중 엔진이 꺼질 때 목록은 비고 사본만 남았다
+    if (fresh.length - committed >= COMMIT_EVERY) {
+      const r = await commit(fresh.slice(committed));
+      added += r.added;
+      for (const d of r.dups) skipped.push({ path: d.path, reason: '이미 넣은 문서입니다.' });
+      committed = fresh.length;
     }
+  };
+  const job = runJob<void>('org-read', { files: files.map((f) => ({ path: f.path, format: f.format })), seen: [...seen] }, {
+    signal,
+    // 사본·목록 쓰기가 실패한 문서는 까닭과 함께 건너뜀으로 (다음 문서는 계속 넣는다)
+    onMessage: (m: OrgRead) => { chain = chain.then(() => take(m)).catch((err) => { skipped.push({ path: files[m.i].path, reason: addFailure(err) }); }); },
+  });
+  try {
+    await job.result;
+  } catch (err) {
+    if (!signal?.aborted) throw err;
   }
+  await chain;
+  if (signal?.aborted) stopped = signal.reason ?? new Error('멈췄습니다');
   // 읽은 것까지는 목록에 (멈춰도 사본과 목록이 어긋나지 않게)
   const done = await commit(fresh.slice(committed));
   added += done.added;
@@ -356,6 +366,33 @@ async function addDocs(paths: string[], signal?: AbortSignal): Promise<{ added: 
   if (stopped) throw stopped;
   return { added, skipped, corpus: view(done.c), ...(scan.truncated ? { notice: TOO_MANY_FILES } : {}) };
 }
+
+/** 작업자가 돌려주는 것: 읽기 시작(start) · 건너뜀(skip, 까닭) · 읽은 문서 */
+type OrgRead = { i: number; start: true } | { i: number; skip: string }
+  | { i: number; sha1: string; bytes: Uint8Array; markdown: string; titleText?: string; preset: string; summary: string; head?: OrgDoc['head']; rich: number };
+
+registerJob('org-read', async ({ files, seen }: { files: Array<{ path: string; format: string }>; seen: string[] }, port) => {
+  const known = new Set(seen);
+  for (const [i, f] of files.entries()) {
+    port.send({ i, start: true });
+    try {
+      const raw = new Uint8Array(await readFile(f.path));
+      const sha1 = createHash('sha1').update(raw).digest('hex');
+      if (known.has(sha1)) { port.send({ i, skip: '이미 넣은 문서입니다.' }); continue; }
+      const shut = await lockedDoc(raw);
+      if (shut) { port.send({ i, skip: shut }); continue; }
+      if (f.format === 'hwp') {
+        const big = await tooBigForRhwp(raw);
+        if (big) { port.send({ i, skip: `문서가 너무 깁니다(약 ${big}쪽). 견본은 짧은 문서로 넣으세요.` }); continue; }
+      }
+      const { format, bytes, markdown, titleText } = await extractStyle(f.path);
+      known.add(sha1);
+      port.send({ i, sha1, bytes, markdown, ...(titleText ? { titleText } : {}), preset: format.preset, summary: format.summary, ...(format.head ? { head: format.head } : {}), rich: format.levels.length + (format.table ? 1 : 0) });
+    } catch (err) {
+      port.send({ i, skip: addFailure(err) });
+    }
+  }
+});
 
 const COMMIT_EVERY = 10;
 /** 새 문서를 잠금 안에서 목록에 합쳐 저장한다 (이미 있는 파일은 건너뜀) */
@@ -368,11 +405,23 @@ function commit(docs: OrgDoc[]): Promise<{ c: OrgCorpus; added: number; dups: Or
       if (c.docs.some((x) => x.sha1 === d.sha1)) { dups.push(d); continue; }
       c.docs.push(d);
       added++;
-      if (!c.exemplars[d.kind]) c.exemplars[d.kind] = d.id;
     }
+    for (const kind of new Set(docs.map((d) => d.kind))) autoExemplar(c, kind);
     if (added) await save(c);
     return { c, added, dups };
   });
+}
+
+/** 사용자가 고르지 않은 갈래의 대표 견본: 서식(단계 서식·표 서식)이 가장 많이 든 문서, 같으면 지금 대표·먼저 넣은 것.
+ *  처음 넣은 문서를 대표로 하면 단계 서식이 없는 빈약한 문서가 대표가 되어 초안이 "가까운 서식으로 대신" 했다(실문서 276건 중 69건) */
+function autoExemplar(c: OrgCorpus, kind: string): void {
+  if (c.picked?.includes(kind) && c.docs.some((d) => d.id === c.exemplars[kind] && d.kind === kind)) return;
+  c.picked = c.picked?.filter((k) => k !== kind);
+  const docs = c.docs.filter((d) => d.kind === kind);
+  if (!docs.length) { delete c.exemplars[kind]; return; }
+  const cur = docs.find((d) => d.id === c.exemplars[kind]);
+  const best = docs.reduce((b, d) => ((d.rich ?? 0) > (b.rich ?? 0) ? d : b), cur ?? docs[0]);
+  c.exemplars[kind] = best.id;
 }
 
 const LOCKED_PW = '암호가 걸린 문서는 넣을 수 없습니다. 한글에서 암호를 풀어 저장한 사본을 넣으세요.';
@@ -428,14 +477,14 @@ export function orgCorpusSet(p: { id: string; kind?: string; exemplar?: boolean 
       if (!knownKind(p.kind)) throw new Error(`모르는 갈래입니다: ${p.kind}`);
       const from = doc.kind;
       doc.kind = p.kind;
-      if (c.exemplars[from] === doc.id) {
-        const next = c.docs.find((d) => d.kind === from);
-        if (next) c.exemplars[from] = next.id;
-        else delete c.exemplars[from];
-      }
-      if (!c.exemplars[p.kind]) c.exemplars[p.kind] = doc.id;
+      if (c.exemplars[from] === doc.id) c.picked = c.picked?.filter((k) => k !== from);
+      autoExemplar(c, from);
+      autoExemplar(c, p.kind);
     }
-    if (p.exemplar) c.exemplars[doc.kind] = doc.id;
+    if (p.exemplar) {
+      c.exemplars[doc.kind] = doc.id;
+      c.picked = [...new Set([...(c.picked ?? []), doc.kind])];
+    }
     await save(c);
     return view(c);
   });
@@ -447,11 +496,8 @@ export function orgCorpusRemove(id: string): Promise<OrgCorpusView> {
     const doc = c.docs.find((d) => d.id === id);
     if (!doc) throw new Error('목록에 없는 문서입니다. 목록을 새로 고친 뒤 다시 하세요.');
     c.docs = c.docs.filter((d) => d.id !== id);
-    if (c.exemplars[doc.kind] === id) {
-      const next = c.docs.find((d) => d.kind === doc.kind);
-      if (next) c.exemplars[doc.kind] = next.id;
-      else delete c.exemplars[doc.kind];
-    }
+    if (c.exemplars[doc.kind] === id) c.picked = c.picked?.filter((k) => k !== doc.kind);
+    autoExemplar(c, doc.kind);
     await save(c);
     await rm(sampleFile(id), { force: true });
     return view(c);

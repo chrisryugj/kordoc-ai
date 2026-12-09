@@ -5,6 +5,7 @@
  */
 
 import { existsSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
 import { stat, readFile, writeFile } from 'node:fs/promises';
 import { rhwpCompat } from './rhwp-compat.js';
 import { rhwpConvert } from '../render/rhwp.js';
@@ -21,7 +22,7 @@ import { parseCliJson, runKordocCli } from '../kordoc-cli.js';
 import { outputFile, safeFileName } from '../output/index.js';
 import { lintText } from './lint.js';
 import { KIND_PRESET } from '../ai/draft-guides.js';
-import { getSettings } from '../../infra/config.js';
+import { dataDir, getSettings } from '../../infra/config.js';
 import { orgDocFoot } from '../template/org.js';
 
 type GongmunLevelStyle = NonNullable<GongmunOptions['levels']>[string];
@@ -195,7 +196,9 @@ async function fromTemplate(md: string, path: string, warnings: string[], signal
   signal?.throwIfAborted();
   const genWarnings: string[] = [];
   const buf = await markdownToHwpx(md, { template, warnings: genWarnings });
-  warnings.push(...genWarnings.map((w) => w.replace(/^template:\s*/, '')));
+  // 우리 기관 문서 모음의 대표 견본이면 바꿀 길을 덧붙인다 ("가까운 서식으로 대신했습니다" 만으로는 할 일을 몰랐다)
+  const org = resolve(path).startsWith(join(dataDir(), 'org-corpus') + sep);
+  warnings.push(...genWarnings.map((w) => w.replace(/^template:\s*/, '')).map((w) => (org && /가까운 서식으로 대신했습니다/.test(w) ? `${w}. 설정 › 우리 기관 문서 모음에서 그 서식이 든 문서를 대표로 고르세요.` : w)));
   return buf;
 }
 

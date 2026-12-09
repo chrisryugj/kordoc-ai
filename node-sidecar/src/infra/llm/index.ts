@@ -118,26 +118,64 @@ function masksOf(source: string): Map<string, Set<string>> {
 
 /** 서로 다른 값이 같은 모양으로 가려져 되돌릴 수 없는 가림 모양 (같은 구·같은 길이 주소 둘, 끝 4자리가 같은 전화 둘) */
 export function ambiguousMasks(source: string, literal = source): string[] {
-  return [...masksOf(source)].filter(([masked, originals]) => originals.size > 1 && !literal.includes(masked)).map(([m]) => m);
+  const dots = literal.includes('●');
+  return [...masksOf(source)].filter(([masked, originals]) => originals.size > 1 && !(dots && literal.includes(masked))).map(([m]) => m);
 }
 
 export function maskTable(source: string, literal = source): Array<[string, string]> {
   const byMask = masksOf(source);
+  // 가린 모양에는 늘 ● 가 든다: 글에 ● 가 없으면 모양마다 글 전체를 훑지 않는다 (명부 1만 줄에서 2초 넘게 걸렸다)
+  const dots = literal.includes('●');
   return [...byMask]
-    .filter(([masked, originals]) => originals.size === 1 && !literal.includes(masked))
+    .filter(([masked, originals]) => originals.size === 1 && !(dots && literal.includes(masked)))
     .map(([masked, originals]): [string, string] => [masked, [...originals][0]])
     .sort((a, b) => b[0].length - a[0].length);
 }
 
+type Shape = { off: number; len: number; m: Map<string, string> };
+const shapeCache = new WeakMap<Array<[string, string]>, Shape[]>();
+/** 대응표를 (첫 ● 앞 글자 수, 모양 길이) 묶음으로 (표마다 한 번: 편집기 AI 는 칸마다 되돌린다) */
+function shapesOf(table: Array<[string, string]>): Shape[] {
+  const hit = shapeCache.get(table);
+  if (hit) return hit;
+  const byShape = new Map<string, Shape>();
+  for (const [masked, original] of table) {
+    const off = masked.indexOf('●');
+    const k = `${off}:${masked.length}`;
+    if (!byShape.has(k)) byShape.set(k, { off, len: masked.length, m: new Map() });
+    byShape.get(k)!.m.set(masked, original);
+  }
+  const shapes = [...byShape.values()].sort((a, b) => b.len - a.len);
+  shapeCache.set(table, shapes);
+  return shapes;
+}
+
 /** 대응표로 답의 가린 값을 되돌린다 */
 export function restoreWith(table: Array<[string, string]>, answer: string): string {
-  if (!answer.includes('●')) return answer;
-  let out = answer;
-  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (!answer.includes('●') || !table.length) return answer;
   // 더 긴 가림 모양의 일부로 든 것은 바꾸지 않는다("●●● ●●●" 안의 "●●● ●●"): 앞뒤가 가림 글자가 아닌 자리만.
-  // 빈칸·쉼표·괄호를 사이에 둔 ● 도 같은 덩이다: 주소 "●●● ●● ●●●● ●●●●●" 의 앞부분을 다른 사람 주소 "●●● ●●" 로 되돌렸다
-  for (const [masked, original] of table) out = out.replace(new RegExp(`(?<!●[\\s,()]*)${esc(masked)}(?![\\s,()]*●)`, 'g'), () => original);
-  return out;
+  // 빈칸·쉼표·괄호를 사이에 둔 ● 도 같은 덩이다: 주소 "●●● ●● ●●●● ●●●●●" 의 앞부분을 다른 사람 주소 "●●● ●●" 로 되돌렸다.
+  // 모양마다 답 전체를 정규식으로 훑으면 명부 1만 줄에서 3초 넘게 엔진이 멈췄다 → 답의 ● 덩이가 시작하는 자리마다
+  // (첫 ● 앞 글자 수, 모양 길이) 묶음으로 그 자리 글을 잘라 표에서 바로 찾는다 (긴 모양부터)
+  const shapes = shapesOf(table);
+  const joined = /[\s,()]/;
+  const dotBefore = (i: number) => { for (let j = i - 1; j >= 0; j--) { if (answer[j] === '●') return true; if (!joined.test(answer[j])) return false; } return false; };
+  const dotAfter = (i: number) => { for (let j = i; j < answer.length; j++) { if (answer[j] === '●') return true; if (!joined.test(answer[j])) return false; } return false; };
+  let out = '';
+  let at = 0;
+  for (const run of answer.matchAll(/●+(?:[\s,()]*●+)*/g)) {
+    const p = run.index;
+    for (const s of shapes) {
+      const start = p - s.off;
+      if (start < at) continue;
+      const original = s.m.get(answer.slice(start, start + s.len));
+      if (original === undefined || dotBefore(start) || dotAfter(start + s.len)) continue;
+      out += answer.slice(at, start) + original;
+      at = start + s.len;
+      break;
+    }
+  }
+  return out + answer.slice(at);
 }
 
 export function restoreMasked(source: string, answer: string): string {
