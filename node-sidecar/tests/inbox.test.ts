@@ -358,6 +358,9 @@ describe('기한 날짜 읽기', () => {
     const { untilDates, labeledDue } = await import('../src/core/inbox/dates.js');
     expect(untilDates('25.10.23.까지 제출', '2025-10-01')).toEqual(['2025-10-23']);
     expect(labeledDue('제출기한: 25.10.23.', '2025-10-01')?.due).toBe('2025-10-23');
+    expect(labeledDue('제출 기한: 26. 10. 30.', '2026-10-01')?.due).toBe('2026-10-30');
+    // 첫 마디가 달일 수 있으면 연도로 읽지 않는다
+    expect(untilDates('10. 11. 12.까지 제출하여 주시기 바랍니다', '2026-10-01')).not.toContain('2010-11-12');
     expect(untilDates("'25.10.23.까지 제출", '2025-10-01')).toEqual(['2025-10-23']);
     expect(untilDates('평점 4.5까지 인정', '2025-10-01')).toEqual([]);
     expect(untilDates('최대 1.5까지 가산', '2025-10-01')).toEqual([]);
