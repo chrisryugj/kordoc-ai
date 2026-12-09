@@ -101,7 +101,8 @@ function lastAmount(line: ReceiptLine, from = 0): number | undefined {
   const text = (from > 0 && line.cells.length <= from
     ? line.text.replace(/\([^)]*\)/g, ' ').replace(/^[^\d]*/, '')
     : /\d/.test(bare) ? bare : cells).replace(/(\d),\s+(\d{3})(?!\d)/g, '$1,$2');
-  const withComma = [...text.matchAll(/(?<![\d,.])\d{1,3}(?:[,.]\d{3})+(?!\d)/g)].map((m) => Number(m[0].replace(/[,.]/g, '')));
+  // 앞에 찍힌 빼기 표시("-45,000"·"△12,000", 취소·반품 전표)는 지킨다: 부호를 버려 지출 합계에 그만큼 더해졌다
+  const withComma = [...text.matchAll(/(?<![\d,.])(?:(?<![\d\w])([-−△▲])\s?)?(\d{1,3}(?:[,.]\d{3})+)(?!\d)/g)].map((m) => (m[1] ? -1 : 1) * Number(m[2].replace(/[,.]/g, '')));
   if (withComma.length) return withComma[withComma.length - 1];
   const all = amountsIn(text).filter((n) => n > 0 && n < 1e9);
   return all.length ? all[all.length - 1] : undefined;
@@ -254,7 +255,7 @@ function findTotal(lines: ReceiptLine[], hints: number[], paid: number[] = []): 
       shaky = !aligned && amountsIn(next.text).filter((n) => n >= 100).length > 1;
       src = next;
     }
-    if (amount !== undefined && amount > 0) cands.push({ tier, amount, line: src, i, shaky });
+    if (amount !== undefined && amount !== 0) cands.push({ tier, amount, line: src, i, shaky });
   });
   if (cands.length) {
     // 나눠 낸 영수증(현금 15,000 + 카드 30,000)은 결제 합이 합계다: 등급만 보면 "승인금액 30,000"(카드 몫)이 "합계금액 45,000"을 이겼다.

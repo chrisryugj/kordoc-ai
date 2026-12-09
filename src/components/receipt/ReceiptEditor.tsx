@@ -42,8 +42,9 @@ interface Line {
   touched: Set<EditKey>;
 }
 
-const digits = (s: string) => s.replace(/[^\d]/g, "");
-const comma = (s: string) => (digits(s) ? Number(digits(s)).toLocaleString("en-US") : "");
+// 맨 앞 빼기 표시(취소·반품 전표 "-45,000"·"△12,000")는 지킨다: 숫자만 남기면 화면과 고친 값에서 부호가 사라졌다
+const digits = (s: string) => { const d = s.replace(/[^\d]/g, ""); return /^\s*[-−△▲]/.test(s) ? `-${d}` : d; };
+const comma = (s: string) => { const d = digits(s); return d === "-" ? "-" : d ? Number(d).toLocaleString("en-US") : ""; };
 
 function lineOf(r: ReceiptRead, i: number): Line {
   const f = r.fields;
