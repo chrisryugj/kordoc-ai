@@ -209,3 +209,10 @@ describe('compare_visual', () => {
     expect(t.changes.filter((c) => c.type !== 'removed').every((c) => c.new_page)).toBe(true);
   }, 60_000);
 });
+
+describe('쪽 글 맞추기 글 (35차)', () => {
+  it('첨자·밑줄 표지와 사설 영역 글머리는 빼고, 원문 글자 "<sub>" 은 남긴다', () => {
+    expect(alignText({ type: 'paragraph', text: 'H<sub>2</sub>O <u>밑줄</u> \u{F0081}항목 \uE020둘 \\<sub>' } as never)).toBe('H2O 밑줄 항목 둘 <sub>');
+  });
+});
+

@@ -203,15 +203,19 @@ export async function layoutOf(path: string, signal?: AbortSignal): Promise<Layo
 /** 맞추기용 블록 글 — 표는 칸 글을 차례대로(칸 사이는 \u0001), 목록은 항목 글. 화면 대조표 글(blockText)과 달리 구분 기호를 넣지 않는다 */
 export function alignText(b?: IRBlock): string {
   if (!b) return '';
-  if (b.type === 'paragraph' || b.type === 'heading') return unescapeMd(b.text ?? '');
+  if (b.type === 'paragraph' || b.type === 'heading') return pageText(b.text ?? '');
   if (b.type === 'image' || b.type === 'separator') return '';
   if (b.type === 'table' && b.table) {
-    return b.table.cells.map((row) => row.map((c) => (c.blocks?.length ? c.blocks.map(alignText).join('\n') : c.text)).join(' \u0001 ')).join('\n');
+    return b.table.cells.map((row) => row.map((c) => (c.blocks?.length ? c.blocks.map(alignText).join('\n') : pageText(c.text))).join(' \u0001 ')).join('\n');
   }
   if (b.children?.length) return b.children.map(alignText).join('\n');
   // 줄 머리의 목록 기호·번호만 뺀다 (본문의 "2026. 11. 5." 같은 날짜는 이스케이프돼 있어 남는다), 그다음 이스케이프를 푼다
-  return unescapeMd(blocksToMarkdown([b]).replace(/^[\s>#*\-+]*(?:\d+\.\s+)?/gm, ''));
+  return pageText(blocksToMarkdown([b]).replace(/^[\s>#*\-+]*(?:\d+\.\s+)?/gm, ''));
 }
+
+/** 블록 글 → 쪽에 찍힌 글: 첨자·밑줄 표지(<sup>·<sub>·<u>, 원문 글자 "\<sub>" 는 남김)와 사설 영역 글머리 글자는 쪽 글에 없어
+ *  그 문단은 바뀐 자리 상자와 쪽을 못 찾았다(코퍼스 40문서 중 9문서 12블록) */
+const pageText = (s: string) => unescapeMd(s.replace(/(?<!\\)<\/?(?:su[pb]|u)>/g, '')).replace(/[\u{E000}-\u{F8FF}\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}]/gu, '');
 
 /** 블록 글의 마크다운 이스케이프(\$·\~·\* …)는 쪽에 없는 글자라 뺀다 */
 const unescapeMd = (s: string) => s.replace(/\\([\\`*_{}[\]()#+\-.!|~$<>])/g, '$1');

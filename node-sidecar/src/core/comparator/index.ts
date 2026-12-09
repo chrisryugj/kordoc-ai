@@ -4,6 +4,7 @@
  * (안 바뀐 블록은 바뀐 곳 앞뒤 1개씩만), 바뀐 행은 어절 단위로 다른 곳을 짚는다.
  */
 
+import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { blocksToMarkdown, diffBlocks, markdownToHwpx, parse, type BlockDiff, type DiffResult, type IRBlock } from 'kordoc';
@@ -18,19 +19,31 @@ import { parseFailure } from '../errors.js';
 type Row = CompareResult['rows'][number];
 interface Seg { text: string; changed: boolean }
 
-/** 블록 → 비교용 글 (표는 행마다 한 줄, 칸은 ·) */
+/** 표 칸 속 그림 표지(파일 이름): 이름만 다른 같은 그림이 "바뀜"으로 나왔다 */
+const IMAGE_MARK = /!\[[^\]]*\]\([^)]*\)|!image\s*\([^)]*\)/g;
+
+/** 블록 → 비교용 글 (표는 행마다 한 줄, 칸은 ·). 자소가 갈라진(NFD) 한글은 완성형으로: 같은 글이 다른 글로 보였다 */
 function blockText(b?: IRBlock): string {
   if (!b) return '';
-  if (b.type === 'paragraph' || b.type === 'heading') return b.text ?? '';
+  if (b.type === 'paragraph' || b.type === 'heading') return (b.text ?? '').normalize('NFC');
   if (b.type === 'image') return '[그림]';
   if (b.type === 'separator') return '';
-  if (b.type === 'table' && b.table) return tableGrid(b.table).map((r) => r.map((c) => c.replace(/\s*\n\s*/g, ' ')).join(' · ')).join('\n');
-  return blocksToMarkdown([b]).trim();
+  if (b.type === 'table' && b.table) return tableGrid(b.table).map((r) => r.map((c) => c.replace(IMAGE_MARK, '[그림]').replace(/\s*\n\s*/g, ' ')).join(' · ')).join('\n').normalize('NFC');
+  return blocksToMarkdown([b]).trim().normalize('NFC');
 }
+
+/** 그림 블록의 바이트 지문 (없으면 빈 글) */
+const imageSig = (b?: IRBlock): string => (b?.type === 'image' && b.imageData?.data ? createHash('sha1').update(b.imageData.data).digest('hex').slice(0, 16) : '');
+
+/** 같은지 견주는 글: 그림은 바이트 지문까지(그림만 바꾼 문서를 "두 문서 내용이 같습니다"로 냈다) */
+const sameText = (b?: IRBlock): string => `${blockText(b).replace(/\s+/g, ' ').trim()}${imageSig(b) ? `\u0000${imageSig(b)}` : ''}`;
+
+/** 그림이 바뀐 짝인가 (양쪽 모두 그림이고 바이트가 다르다) */
+const imageChanged = (d: BlockDiff): boolean => d.before?.type === 'image' && d.after?.type === 'image' && imageSig(d.before) !== imageSig(d.after);
 
 export function compareRows(diffs: BlockDiff[]): Row[] {
   const all: Row[] = diffs
-    .map((d) => ({ type: d.type, old: blockText(d.before), new: blockText(d.after) }))
+    .map((d) => ({ type: d.type, old: blockText(d.before), new: imageChanged(d) ? '[그림 바뀜]' : blockText(d.after) }))
     .filter((r) => r.old || r.new);
   const changed = (r?: Row) => !!r && r.type !== 'unchanged';
   return all.filter((r, i) => changed(r) || changed(all[i - 1]) || changed(all[i + 1]));
@@ -42,7 +55,8 @@ export function compareRows(diffs: BlockDiff[]): Row[] {
 const ANCHOR_FROM = 0;
 // 빈칸 묶음은 하나로 (HWP 는 "일    시" 의 여러 빈칸·탭을 지키고 HWPX 는 한 칸으로 줄인다): 그대로 견주면 HWP 와 HWPX 판 사이에
 // 맞는 문단이 없어 옮긴 문단이 모두 "바뀜"으로 셌다
-const blockKey = (b: IRBlock) => `${b.type}\u0000${blockText(b).replace(/\s+/g, ' ').trim()}`;
+// 제목·문단은 같은 갈래로: 한 줄을 제목으로 바꾸면 손대지 않은 앞뒤 조문까지 "뺌 + 새로 넣음"으로 나왔다
+const blockKey = (b: IRBlock) => `${b.type === 'heading' ? 'paragraph' : b.type}\u0000${sameText(b)}`;
 
 /** 양쪽 가운데에 한 번씩만 나오는 같은 블록 짝 중 차례가 어긋나지 않는 가장 긴 줄 (나눠 비교할 기준점) */
 function anchors(ka: string[], kb: string[], i0: number, i1: number, j0: number, j1: number): Array<[number, number]> {
@@ -294,6 +308,25 @@ export function compareError(err: unknown): unknown {
   return new Error(`${which}를 읽지 못했습니다. ${why}`);
 }
 
+/** 엔진 비교 결과를 사람이 보는 기준으로 마무리한다: 글이 한 글자라도 다르면 "변경", 갈래만 다른 같은 글은 "같음",
+ *  글 없는 차이는 빼고 숫자를 다시 센다 */
+export function settleDiff(diff: DiffResult): DiffResult {
+  for (const d of diff.diffs) if (d.type === 'unchanged' && sameText(d.before) !== sameText(d.after)) d.type = 'modified';
+  // 갈래만 다른(제목 ↔ 문단) 같은 글이 바로 붙은 "뺌·새로 넣음"으로 나왔으면 "같음"으로 (엔진은 갈래가 다르면 짝짓지 않는다)
+  const kind = (b?: IRBlock) => (b?.type === 'heading' ? 'paragraph' : b?.type);
+  for (let k = 0; k + 1 < diff.diffs.length; k++) {
+    const x = diff.diffs[k], y = diff.diffs[k + 1];
+    const [del, add] = x.type === 'removed' && y.type === 'added' ? [x, y] : x.type === 'added' && y.type === 'removed' ? [y, x] : [null, null];
+    if (!del || !add || kind(del.before) !== kind(add.after) || sameText(del.before) !== sameText(add.after)) continue;
+    diff.diffs.splice(k, 2, { type: 'unchanged', before: del.before, after: add.after, similarity: 1 });
+  }
+  // 글이 없는 차이(구분선만 넣음)는 목록에 안 나오니 숫자에서도 뺀다 (머리 숫자는 1인데 목록이 비었다)
+  diff.diffs = diff.diffs.filter((d) => blockText(d.before) || blockText(d.after) || imageSig(d.before) || imageSig(d.after));
+  diff.stats = { added: 0, removed: 0, modified: 0, unchanged: 0 };
+  for (const d of diff.diffs) diff.stats[d.type]++;
+  return diff;
+}
+
 export async function diffFiles(oldPath: string, newPath: string, signal?: AbortSignal) {
   sendProgress({ current: 0, total: 2, message: '두 문서 읽는 중' });
   const [a, b] = await Promise.all([readFile(oldPath), readFile(newPath)]);
@@ -304,13 +337,7 @@ export async function diffFiles(oldPath: string, newPath: string, signal?: Abort
   // 엔진은 99% 넘게 닮은 문단·표를 "같음"으로 낸다. 긴 조문에서 금액 한 글자("1,000만원" → "9,000만원")나
   // "할 수 있으며" → "할 수 없으며" 만 바뀐 것이 "바뀐 곳 없음"으로 나가면 안 된다 → 글이 한 글자라도 다르면 "변경"
   // 띄어쓰기·탭만 다른 것은 같다 (HWP 는 고르게 벌린 "일    시"·탭을 그대로, HWPX 는 빈칸 하나로 읽어 같은 문서가 16곳 "변경"으로 나왔다)
-  const flat = (b?: IRBlock) => blockText(b).replace(/\s+/g, ' ').trim();
-  for (const d of diff.diffs) {
-    if (d.type !== 'unchanged' || flat(d.before) === flat(d.after)) continue;
-    d.type = 'modified';
-    diff.stats.unchanged--;
-    diff.stats.modified++;
-  }
+  settleDiff(diff);
   sendProgress({ current: 1, total: 2, message: '비교 결과 정리 중' });
   return diff;
 }
