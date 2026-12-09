@@ -47,6 +47,8 @@ export function systemText(system: string, tools: AgentToolDef[]): string {
   ].join('\n');
 }
 
+const CUT_NOTE = '\n…(문서 문맥이 길어 여기까지만 실었습니다. 나머지는 read_document·list_fields 로 읽으세요)';
+
 /** 대화를 모델 맥락(글자 수 budget)에 맞춘다. 로컬 모델은 맥락이 짧아(8K 토큰이면 만 자 안팎) 문서를 두어 번 읽으면 넘치는데,
  *  넘치면 서버가 앞부분(지시문·도구 목록)을 조용히 잘라 답 형식이 깨진다. 도구 결과 한 건의 상한을 맥락에 맞춰 줄이고,
  *  그래도 넘치면 오래된 도구 결과부터 내용을 걷어 낸다 (가장 최근 결과는 모델이 지금 보고 답해야 하니 둔다) */
@@ -59,8 +61,24 @@ export function fitMessages(events: AgentEvent[], budget: number): ChatMessage[]
     if (size() <= budget) break;
     msgs[i] = { role: 'user', content: '도구 결과: (앞서 받은 결과는 길어서 뺐습니다. 다시 필요하면 도구를 다시 부르세요)' };
   }
+  // 그래도 넘치면 요청에 붙인 문서 문맥을 줄인다(요청 글은 그대로): 문맥만으로 창을 넘으면 서버가 지시문을 잘라 답 형식이 깨졌다
+  for (const [i, e] of events.entries()) {
+    const over = size() - budget;
+    if (over <= 0) break;
+    if (e.role !== 'user' || !e.context) continue;
+    const keep = Math.max(0, e.context.length - over - CUT_NOTE.length);
+    const ctx = keep ? `${e.context.slice(0, keep)}${CUT_NOTE}` : CUT_NOTE.trim();
+    msgs[i] = { role: 'user', content: `${ctx}\n\n---\n요청: ${e.text}` };
+  }
   return msgs;
 }
+
+/** 잘린 결과를 나눠 읽는 법 (도구마다 받는 인자가 달라서: read_table 에 없는 pages·from 을 안내했다) */
+const SPLIT_HINT: Record<string, string> = {
+  read_table: 'from_row·row_count 로 줄 범위를 나눠',
+  read_document: 'from 으로 이어',
+  find_text: '찾을 글을 더 길게 주어',
+};
 
 /** 대화 → 모델 메시지 (대화 한 건이 메시지 하나). 도구 결과는 사용자 차례의 글로 싣는다 */
 export function toMessages(events: AgentEvent[], resultChars = RESULT_CHARS, latestChars = resultChars): ChatMessage[] {
@@ -83,7 +101,7 @@ export function toMessages(events: AgentEvent[], resultChars = RESULT_CHARS, lat
         while (r.output.length > cap && end > cap - 40 && glued(r.output[end - 1]) && glued(r.output[end])) end--;
         if (end <= cap - 40) end = cap;
         const body = r.output.length > cap
-          ? `${r.output.slice(0, end)}\n(결과가 길어 전체 ${r.output.length.toLocaleString('ko-KR')}자 가운데 앞 ${end.toLocaleString('ko-KR')}자만 실었습니다. 뒤는 쪽 범위(pages)나 from 으로 나눠 다시 읽으세요. 일부만 보고 문서 전체를 고쳐 쓰거나 저장하지 마세요)`
+          ? `${r.output.slice(0, end)}\n(결과가 길어 전체 ${r.output.length.toLocaleString('ko-KR')}자 가운데 앞 ${end.toLocaleString('ko-KR')}자만 실었습니다. 뒤는 ${SPLIT_HINT[r.name] ?? '쪽 범위(pages)나 from 으로 나눠'} 다시 읽으세요. 일부만 보고 문서 전체를 고쳐 쓰거나 저장하지 마세요)`
           : r.output;
         return `### ${r.name}${r.isError ? ' (실패)' : ''}\n${body}`;
       });
@@ -96,7 +114,7 @@ export function toMessages(events: AgentEvent[], resultChars = RESULT_CHARS, lat
 /** 인자 확인: 객체인지, 필수 항목이 있는지, 기본 형이 맞는지 */
 export function checkArgs(tool: AgentToolDef, args: unknown): string | undefined {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return `${tool.name} 의 args 는 객체여야 합니다.`;
-  const schema = tool.inputSchema as { required?: string[]; properties?: Record<string, { type?: string }> };
+  const schema = tool.inputSchema as { required?: string[]; properties?: Record<string, { type?: string; items?: { type?: string; required?: string[] } }> };
   const a = args as Record<string, unknown>;
   const missing = (schema.required ?? []).filter((k) => a[k] === undefined || a[k] === null);
   if (missing.length) return `${tool.name} 에 꼭 필요한 인자가 빠졌습니다: ${missing.join(', ')}`;
@@ -106,6 +124,17 @@ export function checkArgs(tool: AgentToolDef, args: unknown): string | undefined
     if (!want || v === undefined || v === null) continue;
     const ok = want === 'array' ? Array.isArray(v) : want === 'integer' ? Number.isInteger(v) : want === 'object' ? typeof v === 'object' && !Array.isArray(v) : typeof v === want;
     if (!ok) return `${tool.name} 의 ${k} 는 ${want} 여야 합니다.`;
+    // 배열 항목 형도 (문단 자리 배열에 숫자 0.10 이 와서 0.1 문단을 지웠다)
+    const item = schema.properties?.[k]?.items?.type;
+    if (want === 'array' && (item === 'string' || item === 'number' || item === 'integer') && (v as unknown[]).some((x) => (item === 'integer' ? !Number.isInteger(x) : typeof x !== item))) {
+      return `${tool.name} 의 ${k} 항목은 ${item === 'string' ? '따옴표 친 글' : item} 이어야 합니다.`;
+    }
+    // 객체 항목의 필수 값 (칸 채우기 항목에 text 가 빠지면 칸 글이 말없이 지워졌다)
+    const need = schema.properties?.[k]?.items?.required;
+    if (want === 'array' && item === 'object' && need?.length) {
+      const bad = (v as unknown[]).findIndex((x) => !x || typeof x !== 'object' || need.some((r) => (x as Record<string, unknown>)[r] === undefined || (x as Record<string, unknown>)[r] === null));
+      if (bad >= 0) return `${tool.name} 의 ${k} ${bad + 1}번째 항목에 ${need.join('·')} 가 모두 있어야 합니다.`;
+    }
   }
   return undefined;
 }

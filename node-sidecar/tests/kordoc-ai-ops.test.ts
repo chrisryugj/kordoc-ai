@@ -233,7 +233,7 @@ describe('고치기', () => {
       expect(again.cells[0][1], fmt).toBe('바꾼 이름');
     }
     // 안쪽 표가 든 바깥 칸은 채우지 않고, 안쪽 표의 줄은 넣지 않는다
-    expect(() => ops.fillCells(doc, { table: outerId, cells: [{ row: inner.row, col: inner.col, text: 'x' }] })).toThrow(/표나 그림/);
+    expect(() => ops.fillCells(doc, { table: outerId, cells: [{ row: inner.row, col: inner.col, text: 'x' }] })).toThrow(/표·그림/);
     expect(() => ops.addRows(doc, { table: inner.table, after_row: 0 })).toThrow(/칸 안의 표라 줄을/);
     expect(() => ops.readTable(doc, { table: `${outerId}>0.0.9` })).toThrow(/없습니다/);
   });

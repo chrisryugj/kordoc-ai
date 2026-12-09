@@ -30,6 +30,8 @@ export interface AgentBridge {
   fillField(a: Record<string, unknown>): Out<{ name: string; filled?: number }>;
   insertFootnote(a: Record<string, unknown>): Out<{ id: Place; number: number }>;
   foreignChanges(): Promise<number>;
+  /** 지금까지 마친 AI 고치기 수 (요청 앞뒤 차이 = 그 요청이 쌓은 실행 취소 단계) */
+  aiSteps(): Promise<number>;
   undo(count: number, since: number): Promise<{ ok: boolean; reason?: string }>;
   reveal(place: Place): Promise<boolean>;
 }

@@ -29,7 +29,7 @@ const AGENT_METHODS = new Set([
   'outline', 'readTable', 'find', 'styles', 'readStyle', 'fields',
   'replace', 'setParagraph', 'insertParagraphs', 'deleteParagraphs', 'fillCells', 'addRows', 'removeRows', 'insertTable',
   'formatText', 'formatParagraphs', 'applyStyle', 'createStyle', 'editStyle', 'fillField', 'insertFootnote',
-  'foreignChanges', 'undo', 'reveal',
+  'foreignChanges', 'aiSteps', 'undo', 'reveal',
 ]);
 let agentLoaded = null;
 const enc = new TextEncoder();

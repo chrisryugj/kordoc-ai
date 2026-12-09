@@ -25,7 +25,9 @@ const isIndex = (v) => Number.isInteger(v) && v >= 0;
 // ── 자리 ──
 
 export function parsePara(id) {
-  const m = /^(\d+)\.(\d+)$/.exec(String(id ?? '').trim());
+  // 숫자로 온 자리는 받지 않는다: JSON 숫자 0.10 은 0.1 이 되어 다른 문단을 지웠다
+  if (typeof id !== 'string') fail(`문단 자리 ${JSON.stringify(id)} 는 "0.12" 처럼 따옴표 친 글로 주세요 (숫자 0.10 은 0.1 이 됩니다).`);
+  const m = /^(\d+)\.(\d+)$/.exec(id.trim());
   if (!m) fail(`문단 자리 "${id}" 를 읽지 못했습니다. read_document 가 준 "구역.문단" 꼴(예: 0.12)로 주세요.`);
   return { sec: Number(m[1]), para: Number(m[2]) };
 }
@@ -63,7 +65,7 @@ function cellApi(doc, t) {
     const a = (c) => [t.sec, t.para, t.ctrl, c];
     return {
       dims: () => j(doc.getTableDimensions(t.sec, t.para, t.ctrl)),
-      boxes: () => j(doc.getTableCellBboxes(t.sec, t.para, t.ctrl)),
+      info: (c) => j(doc.getCellInfo(t.sec, t.para, t.ctrl, c)),
       paras: (c) => doc.getCellParagraphCount(...a(c)),
       len: (c, cp) => doc.getCellParagraphLength(...a(c), cp),
       text: (c, cp, n) => doc.getTextInCell(...a(c), cp, 0, n),
@@ -77,7 +79,7 @@ function cellApi(doc, t) {
   const p = (c, cp) => cellPath(t, c, cp);
   return {
     dims: () => j(doc.getTableDimensionsByPath(t.sec, t.para, p(0, 0))),
-    boxes: () => j(doc.getTableCellBboxesByPath(t.sec, t.para, p(0, 0))),
+    info: (c) => j(doc.getCellInfoByPath(t.sec, t.para, p(c, 0))),
     paras: (c) => doc.getCellParagraphCountByPath(t.sec, t.para, p(c, 0)),
     len: (c, cp) => doc.getCellParagraphLengthByPath(t.sec, t.para, p(c, cp)),
     text: (c, cp, n) => doc.getTextInCellByPath(t.sec, t.para, p(c, cp), 0, n),
@@ -100,11 +102,32 @@ function cellObjects(doc, t, api, c) {
         out.push({ cellPara: cp, ctrl: k, rows: d.rowCount, cols: d.colCount });
       } catch (e) {
         if (/범위 초과/.test(String(e))) break; // 이 문단엔 더 없다
+        // 단·구역 정의(cold·secd)는 글자 자리를 차지하지 않는 정의라 개체가 아니다: "표나 그림이 있어" 로 거절해 결재 점검표의
+        // "□" 칸 30곳을 못 채웠다(코퍼스 250문서 2,099칸). 도형·그림이 아니고 문단에 글자 아닌 자리가 없으면 정의로 본다.
+        // 수식처럼 글자 자리를 차지하는 개체는 종전대로 개체
+        // 누름틀도 글자 자리를 차지하지 않으니 누름틀이 든 칸은 그대로 개체(누름틀 채우기로 안내). 칸 안의 표는 누름틀을 알 수 없어 종전대로
+        if (!t.inner?.length && !isDrawing(doc, t, api, c, cp, k) && plainPara(api, c, cp) && !cellFieldNames(doc, t, c).length) continue;
         out.push({ cellPara: cp, ctrl: k, kind: 'object' }); // 표가 아닌 개체 (그림 등)
       }
     }
   }
   return out;
+}
+
+/** 칸 문단의 k 번째 컨트롤이 도형·그림인가 */
+function isDrawing(doc, t, api, c, cp, k) {
+  const path = JSON.stringify(api.prefix(c, cp));
+  for (const ask of [() => doc.getCellShapePropertiesByPath(t.sec, t.para, path, k), () => doc.getCellPicturePropertiesByPath(t.sec, t.para, path, k)]) {
+    try { ask(); return true; } catch { /* 그 갈래가 아니다 */ }
+  }
+  return false;
+}
+
+/** 칸 문단이 글자만으로 된다 (길이 = 글자 수, 제어 글자 없음) */
+function plainPara(api, c, cp) {
+  const len = api.len(c, cp);
+  const txt = len ? api.text(c, cp, len) : '';
+  return [...txt].length === len && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(txt);
 }
 
 function checkPara(doc, { sec, para }) {
@@ -160,20 +183,25 @@ export function outline(doc, { from = 0, count = 120, maxChars = 400 } = {}) {
 }
 
 /** 표 한 개: 행·열 격자 (병합 칸은 왼쪽 위 자리에 글, 나머지 자리는 null) */
-export function readTable(doc, { table }) {
+/** 표 읽기. from_row·row_count 로 줄 범위만 (긴 표를 나눠 읽게: 193줄 표 2만 4천 자가 작은 모델 몫 1천여 자로 잘렸다) */
+export function readTable(doc, { table, from_row = 0, row_count }) {
   const t = parseTable(table);
   const d = dims(doc, t, table);
   const api = cellApi(doc, t);
+  const from = Math.max(0, Math.min(Number(from_row) || 0, d.rowCount));
+  const to = row_count === undefined || row_count === null ? d.rowCount : Math.min(d.rowCount, from + Math.max(0, Number(row_count) || 0));
   const grid = Array.from({ length: d.rowCount }, () => Array(d.colCount).fill(null));
   const nested = [];
   for (const c of cells(doc, t)) {
+    if (c.row < from || c.row >= to) continue;
     grid[c.row][c.col] = cellText(doc, t, c.cellIdx);
     // 칸 안의 표: 자리를 알려 read_table·fill_cells 로 이어 갈 수 있게
     for (const o of cellObjects(doc, t, api, c.cellIdx)) {
       if (!o.kind) nested.push({ row: c.row, col: c.col, table: `${tableId(t)}>${c.cellIdx}.${o.cellPara}.${o.ctrl}`, rows: o.rows, cols: o.cols });
     }
   }
-  return { table: tableId(t), rows: d.rowCount, cols: d.colCount, cells: grid, ...(nested.length ? { nested } : {}) };
+  const part = from > 0 || to < d.rowCount;
+  return { table: tableId(t), rows: d.rowCount, cols: d.colCount, ...(part ? { from_row: from, to_row: to - 1 } : {}), cells: part ? grid.slice(from, to) : grid, ...(nested.length ? { nested } : {}) };
 }
 
 function dims(doc, t, table) {
@@ -191,11 +219,32 @@ const cellFieldNames = (doc, t, cellIdx) => (t.inner.length ? [] : j(doc.getFiel
     && f.location.path?.length === 1 && f.location.path[0].controlIndex === t.ctrl && f.location.path[0].cellIndex === cellIdx)
   .map((f) => f.name));
 
+/** 표의 칸 목록: 칸 수와 칸마다 행·열·합침. 그려진 칸 상자(getTableCellBboxes)로 만들면 쪽에 걸친 표·1×1 상자 표에서 칸이 빠지거나
+ *  다른 칸 글을 그 자리에 보였고, 그 자리를 채우면 엉뚱한 칸이 지워졌다(실태조사서 (0,6) ↔ (1,0)) */
 function cells(doc, t) {
-  const boxes = cellApi(doc, t).boxes();
-  const seen = new Map();
-  for (const b of boxes) if (!seen.has(b.cellIdx)) seen.set(b.cellIdx, { cellIdx: b.cellIdx, row: b.row, col: b.col, rowSpan: b.rowSpan ?? 1, colSpan: b.colSpan ?? 1 });
-  return [...seen.values()];
+  const api = cellApi(doc, t);
+  const n = api.dims().cellCount;
+  const out = [];
+  for (let c = 0; c < n; c++) {
+    const i = api.info(c);
+    out.push({ cellIdx: c, row: i.row, col: i.col, rowSpan: i.rowSpan ?? 1, colSpan: i.colSpan ?? 1 });
+  }
+  return out;
+}
+
+const batchDepth = new WeakMap();
+/** 엔진 묶음 모드: 고치기마다 쪽을 다시 나누지 않고 끝에 한 번. 5천 문단 문서 모두 바꾸기 265곳이 19초, 표 200×20 넣기가 240초 걸렸다
+ *  (트랜잭션의 쪽 나누기 미루기로는 줄지 않았다). 안에서 또 불러도 한 번만 연다 */
+export function inBatch(doc, fn) {
+  const d = batchDepth.get(doc) ?? 0;
+  if (d === 0 && typeof doc.beginBatch === 'function') doc.beginBatch();
+  batchDepth.set(doc, d + 1);
+  try {
+    return fn();
+  } finally {
+    batchDepth.set(doc, d);
+    if (d === 0 && typeof doc.endBatch === 'function') doc.endBatch();
+  }
 }
 
 function cellText(doc, t, cellIdx) {
@@ -226,12 +275,13 @@ export function find(doc, { text }) {
   const shown = hits.slice(0, 30);
   // 글상자 안 글도 칸 자리(cellContext)로 온다: 표 칸처럼 알리면 그 자리로 표 읽기·칸 채우기를 불러 실패했다
   const isTable = (sec, para, ctrl) => { try { doc.getTableDimensions(sec, para, ctrl); return true; } catch { return false; } };
+  const isPathTable = (h) => { try { doc.getTableDimensionsByPath(h.sec, h.para, JSON.stringify(h.cellPath)); return true; } catch { return false; } };
   return {
     count: hits.length,
     ...(hits.length > shown.length ? { note: `앞 ${shown.length}곳만 보입니다. 더 길게 적어 찾으면 좁혀집니다.` } : {}),
     matches: shown.map((h, i) => ({ n: i + 1, ...(h.cellPath
-      // 칸 안의 표: 그 안쪽 표 자리와 칸 번호
-      ? { at: nestedTableId(h), cell: h.cellPath.at(-1).cellIndex, offset: h.charOffset }
+      // 칸 안의 표: 그 안쪽 표 자리와 칸 번호. 칸 안의 글상자도 경로로 와서, 표가 아니면 글상자로 알린다(안쪽 표 자리로 알려 read_table 이 실패했다)
+      ? (isPathTable(h) ? { at: nestedTableId(h), cell: h.cellPath.at(-1).cellIndex, offset: h.charOffset } : { at: `${h.sec}.${h.para}`, textbox: true, offset: h.charOffset })
       : h.cellContext && !isTable(h.sec, h.cellContext.parentPara, h.cellContext.ctrlIdx)
         // 글상자: 글상자가 놓인 본문 문단 자리 (고치기는 replace 로)
         ? { at: `${h.sec}.${h.cellContext.parentPara}`, textbox: true, offset: h.charOffset }
@@ -243,12 +293,16 @@ export function find(doc, { text }) {
   };
 }
 
-/** 찾은 자리 앞뒤 글 (모델이 몇 번째인지 고를 수 있게). 칸 안의 표는 앞뒤 글 없이 */
+/** 찾은 자리 앞뒤 글 (모델이 몇 번째인지 고를 수 있게) */
 function around(doc, h) {
   let text;
   try {
-    if (h.cellPath) return {};
-    if (h.cellContext) {
+    if (h.cellPath) {
+      // 칸 안의 표도 앞뒤 글을 준다: 없으면 같은 글이 여럿일 때 몇 번째인지 고를 수 없었다
+      const path = JSON.stringify(h.cellPath);
+      const n = doc.getCellParagraphLengthByPath(h.sec, h.para, path);
+      text = n ? doc.getTextInCellByPath(h.sec, h.para, path, 0, n) : '';
+    } else if (h.cellContext) {
       const c = h.cellContext;
       const api = cellApi(doc, { sec: h.sec, para: c.parentPara, ctrl: c.ctrlIdx, inner: [] });
       text = api.text(c.cellIdx, c.cellPara, api.len(c.cellIdx, c.cellPara));
@@ -326,11 +380,11 @@ export function fields(doc) {
 // ── 고치기 (부른 쪽이 트랜잭션 하나로 감싼다) ──
 
 /** 찾아 바꾸기: occurrence 번째 하나(1부터) 또는 all. 본문·표 칸 모두 */
-export function replace(doc, { find: text, replace: by = '', occurrence, all = false }) {
+function replaceOp(doc, { find: text, replace: by = '', occurrence, all = false }) {
   if (!text) fail('바꿀 글이 비었습니다.');
   if (/\n/.test(by)) fail('바꿀 글에 줄바꿈을 넣지 마세요. 새 문단은 insert_paragraphs 로 넣습니다.');
   const hits = textHits(doc, text);
-  if (!hits.length) fail(`"${text}" 를 찾지 못했습니다.`);
+  if (!hits.length) fail(`"${text}" 를 찾지 못했습니다. 본문과 표 칸만 찾습니다(머리말·꼬리말·각주 글은 편집기에서 직접 고치세요). read_document 로 글을 확인하세요.`);
   let targets;
   if (all) targets = hits;
   else if (occurrence !== undefined && occurrence !== null) {
@@ -369,14 +423,15 @@ export function replace(doc, { find: text, replace: by = '', occurrence, all = f
   }
   const after = fieldValues();
   if (after.length !== before.length || after.some((v, i) => v !== before[i] && !before[i].includes(text))) fail(`"${text}" 가 누름틀(입력 칸) 바로 앞이나 뒤에 붙어 있어 바꾸면 그 글이 누름틀 값으로 들어갑니다. 누름틀과 떨어진 글까지 넓혀 찾거나, 누름틀 값은 fill_field 로 바꾸세요.`);
-  return { replaced: targets.length };
+  // 바꿀 글에 찾을 글이 들었으면 다시 바꾸면 겹친다("광진" → "광진구" 를 또 하면 "광진구구")
+  return { replaced: targets.length, ...(by.includes(text) ? { note: `바꾼 글에 "${text}" 가 들어 있어 같은 바꾸기를 다시 하면 겹칩니다. 다시 부르지 마세요.` } : {}) };
 }
 
 /** 문단 글 통째로 바꾸기 (서식은 문단 첫 글자 것을 따른다). 표·그림이 든 문단은 거절 */
 export function setParagraph(doc, { id, text }) {
   const p = parsePara(id);
   checkPara(doc, p);
-  if (hasObjects(doc, p.sec, p.para)) fail(`문단 ${id} 에는 표나 그림이 있어 통째로 바꿀 수 없습니다. replace_text 로 글만 바꾸세요.`);
+  if (hasObjects(doc, p.sec, p.para)) fail(`문단 ${id} 에는 표·그림·각주·누름틀·책갈피 같은 개체가 있어 통째로 바꿀 수 없습니다. replace_text 로 글만 바꾸세요.`);
   if (/\n/.test(text)) fail('문단 하나에 줄바꿈을 넣을 수 없습니다. 여러 문단은 insert_paragraphs 로 넣으세요.');
   const len = doc.getParagraphLength(p.sec, p.para);
   // 긴 문단(400자 넘음)은 문맥·read_document 에 앞부분만 실린다: 본 만큼으로 통째로 고쳐 쓰면 뒷문장이 말없이 사라졌다(770자 → 399자)
@@ -423,16 +478,22 @@ function paraEnd(doc, sec, para) {
 
 /** 문단 끝에서 갈라 빈 새 문단을 만든다. 새 문단에 무엇이 넘어왔으면 거절(트랜잭션째 되돌린다): 지우면 앞 문단의 글·개체를 잃는다 */
 function splitAtEnd(doc, sec, para) {
-  doc.splitParagraph(sec, para, paraEnd(doc, sec, para));
   const next = para + 1;
+  // 빈 누름틀로 끝나는 문단("신청인: [  ]")은 끝에서 가르면 엔진이 누름틀을 새 문단으로 옮긴다 → 다음 문단 앞에서 가른다
+  const len = doc.getParagraphLength(sec, para);
+  const fieldAtEnd = j(doc.getFieldList()).some((f) => f.location?.sectionIndex === sec && f.location.paraIndex === para && !f.location.path?.length && f.endCharIdx >= len);
+  if (fieldAtEnd && next < doc.getParagraphCount(sec)) doc.splitParagraph(sec, next, 0);
+  else doc.splitParagraph(sec, para, paraEnd(doc, sec, para));
   let moved = 0;
   try { moved = j(doc.getControlTextPositions(sec, next))?.length ?? 0; } catch { /* 없음 */ }
   if (doc.getParagraphLength(sec, next) || moved) fail('문단 끝을 찾지 못해 넣지 않았습니다. 그 문단 끝에 커서를 두고 Enter 로 새 문단을 만든 뒤 다시 시도하세요.');
+  // "문단 앞에서 쪽 나눔" 은 새 문단에 잇지 않는다: 그런 제목 뒤에 두 문단을 넣으면 문단마다 새 쪽이 됐다(2쪽 → 4쪽)
+  try { if (j(doc.getParaPropertiesAt(sec, next))?.pageBreakBefore) doc.applyParaFormat(sec, next, JSON.stringify({ pageBreakBefore: false })); } catch { /* 모양을 못 읽으면 그대로 */ }
   return next;
 }
 
 /** 문단 뒤에 새 문단들 (앞 문단 모양을 이어받는다) */
-export function insertParagraphs(doc, { after, texts }) {
+function insertParagraphsOp(doc, { after, texts }) {
   const p = parsePara(after);
   checkPara(doc, p);
   if (!Array.isArray(texts) || !texts.length) fail('넣을 문단 글이 없습니다.');
@@ -446,13 +507,13 @@ export function insertParagraphs(doc, { after, texts }) {
 }
 
 /** 문단 지우기 (뒤에서부터). 표·그림이 든 문단은 거절 */
-export function deleteParagraphs(doc, { ids }) {
+function deleteParagraphsOp(doc, { ids }) {
   const ps = uniqueParas(ids);
   if (!ps.length) fail('지울 문단이 없습니다.');
   const ctl = bodyControls(doc);
   for (const p of ps) {
     checkPara(doc, p);
-    if (hasObjects(doc, p.sec, p.para, ctl)) fail(`문단 ${p.sec}.${p.para} 에는 표나 그림이 있어 지우지 않았습니다.`);
+    if (hasObjects(doc, p.sec, p.para, ctl)) fail(`문단 ${p.sec}.${p.para} 에는 표·그림·각주·누름틀·책갈피 같은 개체가 있어 지우지 않았습니다. 편집기에서 직접 지우세요.`);
     if (p.para === 0) fail(`문단 ${p.sec}.0 은 구역의 첫 문단이라 지우지 않았습니다. 글만 비우려면 rewrite_paragraph 로 빈 글을 주세요.`);
     // 글을 고칠 땐 괜찮은 조판 설정(머리말·꼬리말·새 쪽 번호·단 정의)도 문단째 지우면 함께 사라져 뒤쪽 쪽 번호·머리말·단이 조용히 바뀐다
     if ((ctl.get(`${p.sec}.${p.para}`) ?? []).length) fail(`문단 ${p.sec}.${p.para} 에는 머리말·쪽 번호 같은 조판 설정이 있어 지우지 않았습니다. 글만 비우려면 rewrite_paragraph 로 빈 글을 주세요.`);
@@ -466,12 +527,17 @@ export function deleteParagraphs(doc, { ids }) {
 }
 
 /** 칸 채우기: 글을 바꾼다(줄바꿈은 칸 안 문단으로) */
-export function fillCells(doc, { table, cells: wanted }) {
+function fillCellsOp(doc, { table, cells: wanted }) {
   const t = parseTable(table);
   const d = dims(doc, t, table);
   const all = cells(doc, t);
   const at = (row, col) => all.find((c) => row >= c.row && row < c.row + c.rowSpan && col >= c.col && col < c.col + c.colSpan);
-  const plan = (wanted ?? []).map((w) => {
+  const plan = (wanted ?? []).map((raw) => {
+    // 행·열은 숫자로 (문자열 "1" 이 오면 "(1, 0) 칸은 (1, 0) 에서 시작하는 합친 칸에 덮여" 같은 앞뒤 안 맞는 거절이 났다),
+    // 글이 빠진 항목은 거절 (칸 글을 말없이 지웠다)
+    const w = { ...raw, row: Number(raw?.row), col: Number(raw?.col) };
+    if (!Number.isInteger(w.row) || !Number.isInteger(w.col)) fail(`표 ${table} 의 칸 자리(row·col)는 0부터 세는 숫자로 주세요.`);
+    if (typeof raw.text !== 'string') fail(`표 ${table} 의 (${w.row}, ${w.col}) 칸에 넣을 글(text)이 없습니다. 비우려면 text 를 "" 로 주세요.`);
     const c = at(w.row, w.col);
     if (!c) fail(`표 ${table} 에 (${w.row}, ${w.col}) 칸이 없습니다. 표는 ${d.rowCount}행 ${d.colCount}열입니다.`);
     // 합친 칸에 덮인 자리(read_table 의 null)를 받으면 그 합친 칸 글을 말없이 덮었다(줄 넣기 뒤 새 줄 채우기에서 "인건비" 가 지워짐)
@@ -482,7 +548,7 @@ export function fillCells(doc, { table, cells: wanted }) {
       if (names.length && names.length === cellObjects(doc, t, cellApi(doc, t), c.cellIdx).length) {
         fail(`표 ${table} 의 (${w.row}, ${w.col}) 칸에는 누름틀 ${names.map((n) => `"${n}"`).join('·')} 이(가) 있어 칸 글을 통째로 바꾸지 않았습니다. fill_field 로 그 이름에 값을 넣으세요.`);
       }
-      fail(`표 ${table} 의 (${w.row}, ${w.col}) 칸에는 표나 그림이 들어 있어 채우지 않았습니다. 편집기에서 직접 고치세요.`);
+      fail(`표 ${table} 의 (${w.row}, ${w.col}) 칸에는 표·그림·수식 같은 개체가 들어 있어 채우지 않았습니다. 편집기에서 직접 고치세요.`);
     }
     return { cellIdx: c.cellIdx, text: String(w.text ?? '') };
   });
@@ -492,21 +558,30 @@ export function fillCells(doc, { table, cells: wanted }) {
 
 function setCell(doc, t, cellIdx, text) {
   const api = cellApi(doc, t);
-  // 칸 문단을 하나로 합치고 비운 뒤 줄마다 문단을 나눠 넣는다
-  for (let n = api.paras(cellIdx); n > 1; n--) api.merge(cellIdx, n - 1);
-  const len = api.len(cellIdx, 0);
-  if (len) api.del(cellIdx, 0, 0, len);
   const lines = text.split('\n');
-  lines.forEach((line, i) => {
-    if (i > 0) api.split(cellIdx, i - 1, api.len(cellIdx, i - 1));
-    if (line) api.ins(cellIdx, i, 0, line);
-  });
+  // 있는 칸 문단은 글만 바꾸고(줄마다 글자 모양 그대로), 남는 문단은 비워 합치고, 모자라는 줄만 나눠 넣는다.
+  // 칸 문단을 하나로 합쳤다 다시 나누면 둘째 줄부터 첫 줄 글자 모양(굵게 14pt)이 됐다
+  for (let n = api.paras(cellIdx); n > lines.length; n--) {
+    const len = api.len(cellIdx, n - 1);
+    if (len) api.del(cellIdx, n - 1, 0, len);
+    api.merge(cellIdx, n - 1);
+  }
+  const have = api.paras(cellIdx);
+  for (let i = 0; i < Math.min(have, lines.length); i++) {
+    const len = api.len(cellIdx, i);
+    if (len) api.del(cellIdx, i, 0, len);
+    if (lines[i]) api.ins(cellIdx, i, 0, lines[i]);
+  }
+  for (let i = have; i < lines.length; i++) {
+    api.split(cellIdx, i - 1, api.len(cellIdx, i - 1));
+    if (lines[i]) api.ins(cellIdx, i, 0, lines[i]);
+  }
 }
 
 /** 줄(행) 넣기·지우기 */
 const noNestedRows = (t, table) => { if (t.inner.length) fail(`표 ${table} 은 칸 안의 표라 줄을 넣거나 지울 수 없습니다. 편집기에서 직접 고치세요.`); };
 
-export function addRows(doc, { table, after_row, count = 1 }) {
+function addRowsOp(doc, { table, after_row, count = 1 }) {
   const t = parseTable(table);
   const d = dims(doc, t, table);
   noNestedRows(t, table);
@@ -519,7 +594,7 @@ export function addRows(doc, { table, after_row, count = 1 }) {
   return { rows: d.rowCount + count };
 }
 
-export function removeRows(doc, { table, rows }) {
+function removeRowsOp(doc, { table, rows }) {
   const t = parseTable(table);
   const d = dims(doc, t, table);
   noNestedRows(t, table);
@@ -533,7 +608,7 @@ export function removeRows(doc, { table, rows }) {
 }
 
 /** 문단 뒤에 표 (첫 줄은 머리줄로 진하게) */
-export function insertTable(doc, { after, rows }) {
+function insertTableOp(doc, { after, rows }) {
   const p = parsePara(after);
   checkPara(doc, p);
   if (!Array.isArray(rows) || !rows.length || !rows.every(Array.isArray)) fail('rows 는 줄마다 칸 글 배열입니다. 예: [["항목","금액"],["인건비","100"]]');
@@ -628,7 +703,7 @@ export function formatText(doc, { id, find: text, ...f }) {
   return { id };
 }
 
-export function formatParagraphs(doc, { ids, ...f }) {
+function formatParagraphsOp(doc, { ids, ...f }) {
   const ps = uniqueParas(ids);
   if (!ps.length) fail('서식을 바꿀 문단이 없습니다.');
   ps.forEach((p) => checkPara(doc, p));
@@ -639,7 +714,7 @@ export function formatParagraphs(doc, { ids, ...f }) {
 
 // ── 스타일 ──
 
-export function applyStyle(doc, { ids, style }) {
+function applyStyleOp(doc, { ids, style }) {
   const s = styleByName(doc, style);
   if (s.kind !== 'para') fail(`"${style}" 는 글자 스타일입니다. 문단에는 문단 스타일만 걸 수 있습니다.`);
   const ps = uniqueParas(ids);
@@ -711,3 +786,14 @@ export function fillField(doc, { name, value }) {
   }
   return { name, ...(same.length > 1 ? { filled: same.length } : {}) };
 }
+
+// 여러 번 고치는 연산은 엔진 묶음 모드로 (inBatch)
+export const replace = (doc, args) => inBatch(doc, () => replaceOp(doc, args));
+export const fillCells = (doc, args) => inBatch(doc, () => fillCellsOp(doc, args));
+export const addRows = (doc, args) => inBatch(doc, () => addRowsOp(doc, args));
+export const removeRows = (doc, args) => inBatch(doc, () => removeRowsOp(doc, args));
+export const insertTable = (doc, args) => inBatch(doc, () => insertTableOp(doc, args));
+export const insertParagraphs = (doc, args) => inBatch(doc, () => insertParagraphsOp(doc, args));
+export const deleteParagraphs = (doc, args) => inBatch(doc, () => deleteParagraphsOp(doc, args));
+export const formatParagraphs = (doc, args) => inBatch(doc, () => formatParagraphsOp(doc, args));
+export const applyStyle = (doc, args) => inBatch(doc, () => applyStyleOp(doc, args));

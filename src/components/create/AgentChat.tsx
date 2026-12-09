@@ -108,6 +108,7 @@ export function AgentChat() {
     ctrl.current = ac;
     runChanges.current = 0;
     let foreign = -1;
+    let stepsBefore = -1;
     try {
       // 편집기에서 글을 골라 두고 보냈으면 그 커서가 있는 본문 문단 (스튜디오 선택 정보에는 범위가 없다)
       const sel = await call("selection_text", {}).catch(() => null);
@@ -115,8 +116,9 @@ export function AgentChat() {
       skill.setSelection(scope ? { text: scope.text, ...(scope.target ? { at: `${scope.target.section}.${scope.target.paragraph}` } : {}) } : null);
       const excerpt = scope ? scope.text.replace(/\s+/g, " ").trim().slice(0, 120) : undefined;
       setChat((prev) => [...prev, { role: "user", text: label ?? request, ...(excerpt ? { scope: excerpt } : {}) }, { role: "assistant", text: "", tools: [] }]);
-      const [f] = await Promise.all([bridge.foreignChanges().catch(() => -1), skill.refreshContext()]);
+      const [f, s] = await Promise.all([bridge.foreignChanges().catch(() => -1), bridge.aiSteps().catch(() => -1), skill.refreshContext()]);
       foreign = f;
+      stepsBefore = s;
       const r = await runAgent({
         skill: skill.skill,
         events: events.current,
@@ -134,7 +136,9 @@ export function AgentChat() {
       const aborted = isAbort(e);
       patchLast((x) => ({ ...x, text: aborted ? "멈췄습니다." : errorText(e), error: !aborted }));
     } finally {
-      const count = runChanges.current;
+      // 되돌릴 단계 수는 플러그인이 센 것으로: 시간 초과로 실패 처리한 호출도 편집기에서는 적용됐을 수 있다
+      const stepsAfter = stepsBefore < 0 ? -1 : await bridge.aiSteps().catch(() => -1);
+      const count = stepsAfter >= 0 ? stepsAfter - stepsBefore : runChanges.current;
       if (count) patchLast((e) => ({ ...e, changes: { count, foreign, state: foreign < 0 ? "refused" : "applied" } }));
       setBusy(false);
       ctrl.current = null;

@@ -77,6 +77,9 @@ export async function runAgent(opts: {
   const mark = events.length;
   events.push({ role: "user", text: opts.request, ...(context ? { context } : {}) });
   const executed: ExecutedToolCall[] = [];
+  /** 이 요청에서 이미 한 모두 바꾸기(찾을 글·바꿀 글): 바꿀 글에 찾을 글이 들면 다시 할 때마다 겹쳐 "광진구구구…" 가 됐다
+   *  (차례마다 보내도, find_text 와 번갈아 보내도 결과가 달라 되풀이로 세지 못했다) */
+  const replacedAll = new Set<string>();
   let corrected = false;
   let text = "";
   let redacted = 0;
@@ -138,6 +141,14 @@ export async function runAgent(opts: {
           hooks.onTool({ name: call.name, summary: "AI가 보낸 값이 맞지 않음", isError: true });
           continue;
         }
+        const inp = (call.input ?? {}) as { all?: unknown; find?: unknown; replace?: unknown };
+        const allKey = call.name === "replace_text" && inp.all === true ? JSON.stringify([inp.find, inp.replace ?? ""]) : "";
+        if (allKey && replacedAll.has(allKey)) {
+          blocked = true;
+          results.push({ id: call.id, name: call.name, output: "이 요청에서 같은 모두 바꾸기를 이미 했습니다. 다시 하면 바꾼 글이 또 바뀝니다. 다시 부르지 마세요.", isError: true });
+          hooks.onTool({ name: call.name, summary: "같은 모두 바꾸기를 또 하려 해 건너뜀", isError: true });
+          continue;
+        }
         let out;
         try {
           out = await skill.executeTool({ id: call.id, name: call.name, input: call.input }, signal);
@@ -147,6 +158,7 @@ export async function runAgent(opts: {
           out = { output: e instanceof Error ? e.message : String(e), isError: true, summary: failSummary(e) };
         }
         executed.push({ name: call.name, ok: !out.isError });
+        if (allKey && !out.isError) replacedAll.add(allKey);
         if (out.mutated) changed = true;
         if (!out.isError && skill.reshapes?.has(call.name)) shiftedBy = call.name;
         if (!out.isError && out.adds) additive = true;

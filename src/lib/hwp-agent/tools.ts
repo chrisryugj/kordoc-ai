@@ -9,6 +9,8 @@ import type { AgentSkill, AgentToolCall, AgentToolDef, ExecutedToolCall, ToolExe
 /** 문맥에 싣는 문단 수와 문단 글 길이 (로컬 모델의 짧은 맥락을 넘지 않게) */
 const CONTEXT_PARAS = 80;
 const CONTEXT_CHARS = 160;
+/** 문맥에 싣는 누름틀 수 (규제영향분석서 누름틀 879개가 문맥 2만 자로 8K 로컬 모델 창의 2.6배였다) */
+const CONTEXT_FIELDS = 40;
 
 const SYSTEM = [
   "당신은 한글 문서(HWP·HWPX) 편집기 안의 도우미입니다. 사용자는 공공기관 직원이고 문서는 주로 공문·보고서·서식입니다.",
@@ -17,7 +19,7 @@ const SYSTEM = [
   "자리 표기:",
   "- 문단은 \"구역.문단\" (예: 0.12). 문서 문맥과 read_document 결과의 [ ] 안 값을 그대로 씁니다.",
   "- 표는 \"구역.문단.번호\" (예: 0.5.0). 칸 안의 표는 read_table 이 알려 주는 \"0.5.0>3.0.0\" 꼴. 칸은 행·열 번호(0부터)로 가리킵니다.",
-  "- 문단·표·줄을 넣거나 지우면 그 뒤 번호가 바뀝니다. 그런 호출(insert_paragraphs·delete_paragraphs·insert_table·add_rows·remove_rows) 뒤에는 같은 차례에 다른 자리 호출을 넣지 말고, 다음 차례에 read_document·read_table 로 자리를 다시 확인합니다.",
+  "- 문단·표·줄을 넣거나 지우면 그 뒤 번호가 바뀝니다. 그런 호출(insert_paragraphs·delete_paragraphs·insert_table·add_rows·remove_rows·insert_footnote) 뒤에는 같은 차례에 다른 자리 호출을 넣지 말고, 다음 차례에 read_document·read_table 로 자리를 다시 확인합니다.",
   "",
   "일하는 순서:",
   "1. 고칠 곳이 문맥에 없으면 read_document·find_text·read_table 로 먼저 확인합니다.",
@@ -54,13 +56,14 @@ const paraFmt = {
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required });
 
 /** 성공하면 문단·줄 번호가 바뀌는 도구 (loop.ts 가 같은 차례의 뒤 호출을 막는다) */
-const RESHAPES: ReadonlySet<string> = new Set(["insert_paragraphs", "delete_paragraphs", "insert_table", "add_rows", "remove_rows"]);
+// 각주 넣기도: 같은 문단의 표 번호가 하나씩 밀려(0.0.2 → 0.0.3) 같은 차례에 옛 번호로 둘째 표를 채우면 첫째 표가 바뀌었다
+const RESHAPES: ReadonlySet<string> = new Set(["insert_paragraphs", "delete_paragraphs", "insert_table", "add_rows", "remove_rows", "insert_footnote"]);
 /** 같은 값으로 또 부르면 또 더해지는 도구 (루프가 되풀이로 센다). 지우기는 뺀다: 같은 번호로 한 줄씩 지우는 것은 정상(뒤 줄이 당겨 온다) */
 const ADDS: ReadonlySet<string> = new Set(["insert_paragraphs", "insert_table", "add_rows", "insert_footnote"]);
 
 export const TOOLS: AgentToolDef[] = [
   { name: "read_document", description: "문서의 본문 문단(자리와 글)과 표 목록을 읽습니다. 긴 문서는 from 으로 이어 읽습니다.", inputSchema: obj({ from: { type: "integer", description: "몇 번째 문단부터(0부터)" } }) },
-  { name: "read_table", description: "표 하나의 칸 글을 행·열 격자로 읽습니다. 병합 칸은 왼쪽 위 자리에 글, 나머지 자리는 null. 칸 안에 표가 있으면 그 표 자리도 알려 줍니다.", inputSchema: obj({ table }, ["table"]) },
+  { name: "read_table", description: "표 하나의 칸 글을 행·열 격자로 읽습니다. 병합 칸은 왼쪽 위 자리에 글, 나머지 자리는 null. 칸 안에 표가 있으면 그 표 자리도 알려 줍니다. 긴 표는 from_row(0부터)·row_count 로 줄 범위만 읽습니다(그때 cells 첫 줄이 from_row 줄).", inputSchema: obj({ table, from_row: { type: "integer" }, row_count: { type: "integer" } }, ["table"]) },
   { name: "find_text", description: "본문과 표 칸에서 글을 찾아 자리를 돌려줍니다(대소문자 구분, 머리말·꼬리말·각주는 찾지 않음). n 은 replace_text 의 occurrence 로 쓰는 순번, context 는 앞뒤 글([ ] 안이 찾은 글). 표 칸이면 at 은 표 자리(칸 안의 표 포함), cell 은 칸 번호(행·열이 아님: 행·열은 read_table 로 확인).", inputSchema: obj({ text: { type: "string" } }, ["text"]) },
   { name: "list_styles", description: "문서의 스타일 목록 (문단 스타일·글자 스타일).", inputSchema: obj({}) },
   { name: "read_style", description: "스타일 하나의 모양(글꼴·크기·정렬 등).", inputSchema: obj({ name: { type: "string" } }, ["name"]) },
@@ -250,7 +253,10 @@ export function createHwpSkill(deps: { bridge: AgentBridge; onChange?: (change: 
         const chars = st.filter((s) => s.kind === "char").map((s) => s.name);
         if (chars.length) parts.push(`글자 스타일: ${chars.join(", ")}`);
       }
-      if (fl && !isErr(fl) && fl.length) parts.push(`빈칸(누름틀): ${fl.map((f) => `${oneLine(f.name)}${f.value ? `="${oneLine(f.value)}"` : ""}`).join(", ")}`);
+      if (fl && !isErr(fl) && fl.length) {
+        const shown = fl.slice(0, CONTEXT_FIELDS).map((f) => `${oneLine(f.name)}${f.value ? `="${oneLine(f.value)}"` : ""}`).join(", ");
+        parts.push(`빈칸(누름틀${fl.length > CONTEXT_FIELDS ? ` ${fl.length}개 가운데 앞 ${CONTEXT_FIELDS}개만. 나머지는 list_fields` : ""}): ${shown}`);
+      }
       if (kinds) parts.push(`우리 기관 문서 모음: ${kinds} (갈래의 구성과 표현은 org_format)`);
       if (selection) parts.push(`사용자의 커서가 있는 문단${selection.at ? ` ${selection.at}` : ""}: "${oneLine(selection.text)}"\n요청이 어디를 가리키는지 분명하지 않으면 이 문단으로 봅니다.`);
       context = parts.join("\n\n");

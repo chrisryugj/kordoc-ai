@@ -30,6 +30,9 @@ export const aiPlugin = {
   activate(host) {
     let own = false;
     let foreign = 0;
+    /** 마친 AI 고치기 트랜잭션 수(= 쌓인 실행 취소 단계). 화면이 도구 응답으로 세면 시간 초과로 끊긴 호출이 실제로는 적용돼
+     *  되돌리기 셈이 모자랐다(넣기를 남기고 바꾸기만 되돌린 채 "되돌림") */
+    let aiSteps = 0;
     // 남의 변경 세기. 편집기는 내용이 바뀌면 document-mutated 를 바로 낸다(짧게 친 글은 document-changed 가
     // 늦게 오거나 안 온다). 쪽 나누기를 뒤늦게 마칠 때 내는 것은 내용 변경이 아니라 거른다(큰 문서에서
     // 우리 변경 뒤에 와서 AI 되돌리기를 막지 않게). 같은지 다른지만 보니 한 변경을 여러 번 세어도 된다
@@ -62,6 +65,7 @@ export const aiPlugin = {
     };
     const surface = {
       foreignChanges: () => foreign,
+      aiSteps: () => aiSteps,
       /** count 번 실행 취소. 사용자가 그 사이 고쳤으면(foreign 이 달라짐) 하지 않는다 */
       undo(count, since) {
         if (since !== foreign) return { ok: false, reason: '이 요청 뒤에 문서를 직접 고쳐서 한 번에 되돌릴 수 없습니다. 편집기의 되돌리기(Ctrl+Z)를 쓰세요.' };
@@ -84,10 +88,13 @@ export const aiPlugin = {
       surface[name] = (args) => guard(() => {
         own = true;
         try {
-          return host.transaction(`AI: ${label}`, (tx) => {
+          const out = host.transaction(`AI: ${label}`, (tx) => {
             tx.deferPagination();
-            return ops[name](tx.doc(), args ?? {});
+            const doc = tx.doc();
+            return ops.inBatch(doc, () => ops[name](doc, args ?? {}));
           });
+          aiSteps += 1;
+          return out;
         } finally { own = false; }
       });
     }
