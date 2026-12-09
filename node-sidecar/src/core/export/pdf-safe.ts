@@ -1,0 +1,108 @@
+/**
+ * pdf-lib 으로 쪽을 옮겨(copyPages) 새 PDF 를 만들 때의 안전장치.
+ *
+ * 1. 지운 쪽이 숨은 채 남지 않게(pruneForeignPages): copyPages 는 링크(/Dest·/A)·입력 칸(/Parent·/Kids·/P)·글 흐름(/B) 참조를
+ *    따라 가리킨 쪽을 글꼴·그림째 결과에 복사한다. 쪽 목록에는 없어 뷰어엔 안 보여도 파일 안에 남았다
+ *    (3쪽 중 3쪽을 지운 PDF 에 3쪽 글, 채용공고 7쪽만 저장한 파일에 1쪽 전체).
+ * 2. 그대로 옮길 수 없는 객체(unreadablePages): pdf-lib 이 읽지 못한 객체(이름에 빈칸이 든 글꼴 "/BaseFont /G마켓 산스 Bold")는
+ *    날 바이트로 남아, 옮길 때 그 안의 참조 번호를 새 번호로 바꾸지 못해 결과의 글자가 엉뚱한 글자로 깨졌다.
+ *    문서를 통째로 다시 쓰는 길(용량 줄이기·쪽번호)은 번호가 그대로라 괜찮다 → 쪽을 옮기는 길에서 그 객체를 쓰는 쪽만 쪽 그림으로 넣는다.
+ */
+
+import { PDFArray, PDFDict, PDFDocument, PDFInvalidObject, PDFName, PDFNull, PDFRef, PDFStream, type PDFObject } from 'pdf-lib';
+
+/** pdf-lib 이 읽지 못해 날 바이트로 든 객체를 쓰는 쪽(0부터). 쪽 사전·물려받은 자원에서 닿는 객체만 본다
+ *  (다른 쪽으로 가는 /Parent·/P 는 따라가지 않는다: 그 쪽은 그 쪽대로 본다) */
+export function unreadablePages(doc: PDFDocument): Set<number> {
+  const ctx = doc.context;
+  const bad = new Set<number>();
+  if (!ctx.enumerateIndirectObjects().some(([, o]) => o instanceof PDFInvalidObject)) return bad;
+  const skip = new Set([PDFName.of('Parent'), PDFName.of('P')]);
+  doc.getPages().forEach((page, i) => {
+    const seen = new Set<string>();
+    const stack: PDFObject[] = [];
+    for (const [k, v] of page.node.entries()) if (!skip.has(k)) stack.push(v);
+    const inherited = page.node.Resources();
+    if (inherited) stack.push(inherited);
+    while (stack.length) {
+      const o = stack.pop()!;
+      if (o instanceof PDFRef) {
+        const key = o.toString();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const v = ctx.lookup(o);
+        if (v instanceof PDFInvalidObject) { bad.add(i); return; }
+        if (v) stack.push(v);
+      } else if (o instanceof PDFInvalidObject) { bad.add(i); return; }
+      else if (o instanceof PDFStream) stack.push(o.dict);
+      else if (o instanceof PDFDict) { for (const [k, v] of o.entries()) if (!skip.has(k)) stack.push(v); }
+      else if (o instanceof PDFArray) stack.push(...o.asArray());
+    }
+  });
+  return bad;
+}
+
+/** 쪽 목록에 없는 쪽 객체를 가리키는 참조를 끊고(사전 항목은 빼고 배열 칸은 null), 문서 뿌리에서 닿지 않는 객체를 버린다.
+ *  버린 객체 수를 돌려준다 */
+export function pruneForeignPages(doc: PDFDocument): number {
+  const ctx = doc.context;
+  const kept = new Set(doc.getPages().map((p) => p.ref.toString()));
+  const PAGE = PDFName.of('Page');
+  const TYPE = PDFName.of('Type');
+  const foreign = (v: PDFObject | undefined): boolean => {
+    if (!(v instanceof PDFRef) || kept.has(v.toString())) return false;
+    const o = ctx.lookup(v);
+    return o instanceof PDFDict && o.get(TYPE) === PAGE;
+  };
+  const cut = (o: PDFObject | undefined, seen: Set<PDFObject>): void => {
+    if (!o || seen.has(o)) return;
+    seen.add(o);
+    if (o instanceof PDFStream) return cut(o.dict, seen);
+    if (o instanceof PDFDict) {
+      for (const [k, v] of [...o.entries()]) {
+        if (foreign(v)) o.delete(k);
+        else if (!(v instanceof PDFRef)) cut(v, seen);
+      }
+    } else if (o instanceof PDFArray) {
+      for (let i = 0; i < o.size(); i++) {
+        const v = o.get(i);
+        if (foreign(v)) o.set(i, PDFNull);
+        else if (!(v instanceof PDFRef)) cut(v, seen);
+      }
+    }
+  };
+  const seen = new Set<PDFObject>();
+  for (const [, o] of ctx.enumerateIndirectObjects()) cut(o, seen);
+
+  // 뿌리(카탈로그·문서 정보)에서 닿는 객체만 남긴다
+  const reach = new Set<string>();
+  const stack: PDFObject[] = [];
+  const { Root, Info, Encrypt } = ctx.trailerInfo;
+  for (const r of [Root, Info, Encrypt]) if (r) stack.push(r);
+  while (stack.length) {
+    const o = stack.pop()!;
+    if (o instanceof PDFRef) {
+      const k = o.toString();
+      if (reach.has(k)) continue;
+      reach.add(k);
+      const v = ctx.lookup(o);
+      if (v) stack.push(v);
+    } else if (o instanceof PDFStream) stack.push(o.dict);
+    else if (o instanceof PDFDict) for (const [, v] of o.entries()) stack.push(v);
+    else if (o instanceof PDFArray) stack.push(...o.asArray());
+  }
+  let dropped = 0;
+  for (const [ref] of ctx.enumerateIndirectObjects()) {
+    if (reach.has(ref.toString())) continue;
+    ctx.delete(ref);
+    dropped++;
+  }
+  return dropped;
+}
+
+/** 쪽을 옮겨 만든 문서를 저장한다: 글꼴·그림을 먼저 실은 뒤(그래야 뿌리에서 닿는 것으로 보인다) 쪽 밖 객체를 버린다 */
+export async function saveCopied(doc: PDFDocument): Promise<Uint8Array> {
+  await doc.flush();
+  pruneForeignPages(doc);
+  return doc.save();
+}

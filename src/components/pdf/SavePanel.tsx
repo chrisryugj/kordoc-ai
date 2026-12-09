@@ -167,7 +167,7 @@ export function SavePanel({ board, sel, opts, set, names, defaultDir, configured
       </section>
 
       {secured.length > 0 && (
-        <Note tone="warn">보안 설정 PDF({secured.map((f) => f.name).join(", ")})는 쪽을 그림으로 넣습니다. 그 쪽은 글자 복사·검색이 되지 않습니다.</Note>
+        <Note tone="warn">보안 설정 PDF·그대로 옮길 수 없는 내용이 든 PDF({secured.map((f) => f.name).join(", ")})는 쪽을 그림으로 넣습니다. 그 쪽은 글자 복사·검색이 되지 않습니다.</Note>
       )}
       {busy && <Working label="저장하는 중" progress={progress} onCancel={onCancel} />}
       <ErrorLine message={error} />

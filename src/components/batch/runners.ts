@@ -57,7 +57,7 @@ async function splitPdf(env: RunEnv, f: FileEntry) {
     outputs: groups.map((g, i) => ({ name: `${stem(f.name)}_${String(i + 1).padStart(digits, "0")}`, pages: g.map((page) => ({ path: src.source, page })) })),
   }, { signal });
   // 다른 방식으로 그린·다시 짠 원본(src.notice), 쪽 그림으로 나눈 보안 PDF 는 "완료"에 묻히지 않게 경고 줄로
-  const warns = [src.notice, r.secured.length ? "보안 설정 PDF라 쪽을 그림으로 나눠 글자 찾기·복사가 되지 않습니다" : ""].filter((x): x is string => !!x);
+  const warns = [src.notice, r.secured.length ? "보안 설정이 걸렸거나 그대로 옮길 수 없는 내용이 든 PDF라 쪽을 그림으로 나눠 글자 찾기·복사가 되지 않습니다" : ""].filter((x): x is string => !!x);
   return { output: dirName(r.outputs[0].output_path), note: [`${r.outputs.length}개로 나눔`, ...warns].join(". "), ...(warns.length ? { warn: true } : {}) };
 }
 

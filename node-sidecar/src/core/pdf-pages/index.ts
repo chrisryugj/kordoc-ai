@@ -5,6 +5,7 @@
  * 보안 설정 PDF 는 pdf-lib 이 쪽을 옮기지 못해 합본 PDF 와 같이 쪽 그림으로 넣는다(secured 로 화면에 알린다).
  */
 
+import { saveCopied, unreadablePages } from '../export/pdf-safe.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync, type Stats } from 'node:fs';
 import { readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -116,6 +117,8 @@ export async function pdfOpen(p: { path: string }, signal?: AbortSignal): Promis
   } catch (err) {
     if (!isEncrypted(err)) throw new Error('PDF가 손상되어 열 수 없습니다. 원본을 다시 받아 시도하세요.');
   }
+  // 그대로 옮길 수 없는 객체를 쓰는 쪽은 쪽 조립에서 쪽 그림으로 넣는다(sources): 화면에도 보안 PDF 처럼 알린다
+  if (doc && unreadablePages(doc).size) doc = null;
   // 보안 PDF 도 PDFium 은 열린다 (열기 암호가 없으면). 쪽 크기를 여기서 다 읽으려고 쪽마다 불러오면 내용까지 다 풀어서, 열리는지만 본다
   const check = await openPdf(bytes).catch((err: unknown) => {
     if (err instanceof Error && /암호/.test(err.message)) throw new Error('열기 암호가 걸린 PDF는 PDF 작업에서 열 수 없습니다. 암호를 푼 사본을 저장해 넣으세요.');
@@ -240,13 +243,7 @@ function sources(signal?: AbortSignal, need?: Map<string, Set<number>>) {
     if (!d) {
       d = restoreWorkCopy(path, signal).then(() => readFile(path)).then(async (buf) => {
         const bytes = new Uint8Array(buf);
-        try {
-          return await PDFDocument.load(bytes, { updateMetadata: false });
-        } catch (err) {
-          if (!isEncrypted(err)) throw err;
-          secured.push(path);
-          return loadPdf(bytes, { pages: need?.get(path), signal });
-        }
+        return loadPdf(bytes, { pages: need?.get(path), signal, copy: true, onSecured: () => secured.push(path) });
       });
       docs.set(path, d);
     }
@@ -437,7 +434,7 @@ export async function pdfCompose(p: PdfComposeParams, signal: AbortSignal): Prom
       const annots: AnnotCount = { drawn: 0, dropped: 0, links: 0 };
       const out = await buildPdf(o.pages, src, p.fit_a4, annots);
       if (p.watermark?.trim() || p.page_numbers) await stampPdf(out, p);
-      let bytes = await out.save();
+      let bytes = await saveCopied(out);
       if (p.shrink) {
         const r = await shrinkImages(bytes, p.shrink, signal);
         if (r.bytes.length < bytes.length) bytes = r.bytes;

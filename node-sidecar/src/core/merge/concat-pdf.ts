@@ -10,6 +10,7 @@ import type { MergeFilesParams, MergeFilesResult } from './types.js';
 import { atomicWriteFile } from '../files/io.js';
 import { dropPartial, resultDir, stemOf } from '../output/index.js';
 import { loadPdf, securedNote } from '../export/index.js';
+import { saveCopied } from '../export/pdf-safe.js';
 
 /** 여러 PDF를 하나로 병합 */
 export async function concatPdf(
@@ -18,6 +19,7 @@ export async function concatPdf(
 ): Promise<MergeFilesResult> {
   const { files, output_path } = params;
   const failedFiles: string[] = [];
+  const secured: string[] = [];
   const merged = await PDFDocument.create();
 
   logger.info(`[concat-pdf] ${files.length}개 PDF 병합 시작`);
@@ -33,7 +35,7 @@ export async function concatPdf(
 
     try {
       const buffer = await readFile(files[i]);
-      const doc = await PDFDocument.load(buffer);
+      const doc = await loadPdf(buffer, { signal, copy: true, onSecured: () => secured.push(basename(files[i])) });
       const pages = await merged.copyPages(doc, doc.getPageIndices());
       for (const page of pages) merged.addPage(page);
     } catch (err) {
@@ -45,7 +47,7 @@ export async function concatPdf(
   if (merged.getPageCount() === 0) throw new Error('합칠 수 있는 PDF 파일이 없습니다');
 
   await mkdir(dirname(output_path), { recursive: true });
-  const outputBytes = await merged.save();
+  const outputBytes = await saveCopied(merged);
   await writeFile(output_path, outputBytes);
 
   logger.info(`[concat-pdf] done → ${output_path} (${outputBytes.length} bytes, ${merged.getPageCount()} pages, ${failedFiles.length}개 실패)`);
@@ -56,6 +58,7 @@ export async function concatPdf(
     file_count: files.length,
     total_length: outputBytes.length,
     failed_files: failedFiles,
+    ...(secured.length ? { warnings: [securedNote(secured)] } : {}),
   };
 }
 
@@ -121,7 +124,7 @@ export async function extractPdfPages(
 ): Promise<ExtractPdfPagesResult> {
   const { file, output_path, pages, mode = 'include' } = params;
   const buffer = await readFile(file);
-  const srcDoc = await PDFDocument.load(buffer);
+  const srcDoc = await loadPdf(buffer, { signal, copy: true });
   const totalPages = srcDoc.getPageCount();
 
   // 지정된 페이지 인덱스 파싱 (0-based)
@@ -160,7 +163,7 @@ export async function extractPdfPages(
     finalPath = join(dir, `${stem}(${n})${ext}`);
   }
 
-  const outputBytes = await doc.save();
+  const outputBytes = await saveCopied(doc);
   await writeFile(finalPath, outputBytes);
 
   logger.info(`[extract-pdf] ${file} → ${finalPath} (${targetIndices.length}/${totalPages}p, ${mode})`);
@@ -181,7 +184,7 @@ export async function splitPdf(
   const buffer = await readFile(file);
   // 보안 설정만 걸린 PDF(발급 서류)는 쪽 그림으로 바꿔 나눈다 — 합본·PDF 작업 화면과 같게
   let notice: string | undefined;
-  const srcDoc = await loadPdf(buffer, { signal, onSecured: () => { notice = securedNote([basename(file)]); } });
+  const srcDoc = await loadPdf(buffer, { signal, copy: true, onSecured: () => { notice = securedNote([basename(file)]); } });
   const totalPages = srcDoc.getPageCount();
   const outputFiles: string[] = [];
   // 맥 경로의 자소 갈라진 이름은 완성형으로, 대문자 .PDF 도 뺀다
@@ -202,7 +205,7 @@ export async function splitPdf(
         const pages = await doc.copyPages(srcDoc, groups[gi]);
         for (const page of pages) doc.addPage(page);
         const outPath = join(output_dir, `${baseName}_${gi + 1}.pdf`);
-        await atomicWriteFile(outPath, await doc.save(), false);
+        await atomicWriteFile(outPath, await saveCopied(doc), false);
         outputFiles.push(outPath);
       }
     } else {
@@ -219,7 +222,7 @@ export async function splitPdf(
         const [page] = await doc.copyPages(srcDoc, [i]);
         doc.addPage(page);
         const outPath = join(output_dir, `${baseName}_p${String(i + 1).padStart(3, '0')}.pdf`);
-        await atomicWriteFile(outPath, await doc.save(), false);
+        await atomicWriteFile(outPath, await saveCopied(doc), false);
         outputFiles.push(outPath);
       }
     }

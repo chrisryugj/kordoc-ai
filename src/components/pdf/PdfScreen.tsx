@@ -477,7 +477,7 @@ export function PdfScreen({ active }: { active: boolean }) {
                       <span className="kd-pdf-chip-name">{f.name}</span>
                       <span className="kd-pdf-chip-n">{n === f.sizes.length ? `${num(n)}쪽` : `${num(n)}/${num(f.sizes.length)}쪽`}</span>
                       {f.converted && <span className="kd-pdf-chip-tag">PDF로 바꿈</span>}
-                      {f.secured && <span className="kd-pdf-chip-tag" data-tone="warn">보안 PDF</span>}
+                      {f.secured && <span className="kd-pdf-chip-tag" data-tone="warn" data-tip="보안 설정이 걸렸거나 그대로 옮길 수 없는 내용이 든 PDF라 쪽을 그림으로 넣습니다">쪽 그림으로</span>}
                     </button>
                     <button type="button" className="kd-icon-btn" aria-label={`${f.name} 빼기`} onClick={(e) => { e.stopPropagation(); commit(removeFile(boardRef.current, f.id)); }}><X size={13} /></button>
                   </div>

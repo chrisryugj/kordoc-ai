@@ -343,7 +343,7 @@ describe('보안 설정 PDF — 쓰는 쪽만 그리고 취소가 먹는다 (8�
 
   it('합본·쪽 번호·나누기도 쪽 그림으로 넣은 보안 PDF 를 알린다 (PDF 작업 화면만 알리던 것), 워드 붙임은 다시 짠 PDF 라고 알린다', async () => {
     const b = await call('bundle_pdf', { paths: [A, SEC], output_path: join(env.base, 'sec-bundle.pdf') });
-    expect(b.warnings?.join(' ')).toMatch(/보안 설정이 걸린 PDF.*secured12\.pdf/);
+    expect(b.warnings?.join(' ')).toMatch(/보안 설정이 걸렸거나.*secured12\.pdf/);
     const st = await call('pdf_stamp', { path: SEC, page_numbers: true, output_path: join(env.base, 'sec-stamp.pdf') });
     expect(st.warnings?.join(' ')).toMatch(/보안 설정/);
     const sp = await call('split_pdf', { input_path: SEC, output_dir: join(env.base, 'sec-split'), mode: 'range', ranges: '1-2' });

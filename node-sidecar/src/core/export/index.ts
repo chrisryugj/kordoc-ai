@@ -5,6 +5,7 @@
  * 보안(암호) 설정 때문에 pdf-lib 이 못 여는 PDF 는 PDFium 으로 쪽을 그림으로 바꿔 합친다.
  */
 
+import { saveCopied, unreadablePages } from './pdf-safe.js';
 import { readFile } from 'node:fs/promises';
 import { atomicWriteFile } from '../files/io.js';
 import { basename } from 'node:path';
@@ -75,7 +76,7 @@ export const FALLBACK_NOTE = '쪽을 원본대로 그리지 못해 다른 방식
 /** 워드·엑셀·파워포인트·옛 한글 형식은 쪽 모양 그대로가 아니라 글·표·그림을 뽑아 A4 로 다시 짠다 (화면은 "인쇄 모양 그대로"라고 적혀 있다) */
 export const OFFICE_NOTE = '이 형식(워드·엑셀·파워포인트·옛 한글 HWP 3.0·HML 등)은 쪽 모양 그대로가 아니라 글·표·그림만 옮겨 A4 쪽으로 다시 짠 PDF입니다. 쪽 나눔·배치가 원본과 다를 수 있습니다.';
 /** 보안 설정 PDF 를 쪽 그림으로 넣었다는 알림 */
-export const securedNote = (names: string[]) => `보안 설정이 걸린 PDF는 쪽을 그림으로 넣어 글자 찾기·복사가 되지 않습니다: ${[...new Set(names)].join(', ')}`;
+export const securedNote = (names: string[]) => `보안 설정이 걸렸거나 쪽을 그대로 옮길 수 없는 PDF는 쪽을 그림으로 넣어 글자 찾기·복사가 되지 않습니다: ${[...new Set(names)].join(', ')}`;
 
 /** 비워 둔 누름틀의 안내 글자("붙임을 입력하세요")를 공백으로 채운 사본. 한/글은 인쇄에 안내 글자를 찍지 않는데 rhwp 는 찍어서
  *  명부로 만든 공문 100장이 빨간 안내 글자째 인쇄됐다. 못 읽으면 받은 그대로 */
@@ -128,32 +129,41 @@ const SECURED_MAX_PAGES = 500;
 /** pdf-lib 으로 열기 — 보안 설정 PDF 는 쪽 그림(약 150dpi JPEG)으로 다시 만든다.
  *  pages(0부터): 그 쪽만 그리고 나머지 쪽은 쪽 번호만 맞추는 빈 자리로 둔다 (한 쪽만 쓰는데 수백 쪽을 다 그리지 않게).
  *  signal: 쪽마다 취소를 본다. onSecured: 쪽 그림으로 바꿀 때 부른다 (결과에 알리게) */
-export async function loadPdf(bytes: Uint8Array, opt: { pages?: ReadonlySet<number>; signal?: AbortSignal; onSecured?: () => void } = {}): Promise<PDFDocument> {
+export async function loadPdf(bytes: Uint8Array, opt: { pages?: ReadonlySet<number>; signal?: AbortSignal; onSecured?: () => void; copy?: boolean } = {}): Promise<PDFDocument> {
+  let doc: PDFDocument | null = null;
   try {
-    return await PDFDocument.load(bytes, { updateMetadata: false });
+    doc = await PDFDocument.load(bytes, { updateMetadata: false });
   } catch (err) {
     if (!/encrypt/i.test(err instanceof Error ? `${err.name} ${err.message}` : String(err))) throw err;
-    logger.info('[pdf] 보안 설정 PDF → 쪽 그림으로 합침');
-    opt.onSecured?.();
-    const src = await openPdf(bytes);
-    try {
-      const out = await PDFDocument.create();
-      const count = src.getPageCount();
-      const total = opt.pages ? [...opt.pages].filter((i) => i >= 0 && i < count).length : count;
-      if (total > SECURED_MAX_PAGES) throw new Error(`보안 설정이 걸린 PDF는 쪽을 그림으로 바꿔 넣는데, ${total.toLocaleString('ko-KR')}쪽은 너무 많습니다(${SECURED_MAX_PAGES}쪽까지). 보안을 푼 사본을 저장하거나 쪽을 나눠 넣으세요.`);
-      let done = 0;
-      for (let n = 1; n <= count; n++) {
-        opt.signal?.throwIfAborted();
-        if (opt.pages && !opt.pages.has(n - 1)) { out.addPage([1, 1]); continue; }
-        const r = await rasterPdfPage(src, n, 1300, 'jpeg');
-        const pic = await out.embedJpg(r.data);
-        out.addPage([r.width, r.height]).drawImage(pic, { x: 0, y: 0, width: r.width, height: r.height });
-        if (++done % 10 === 0) sendProgress({ current: done, total, message: `보안 설정 PDF 쪽을 그림으로 (${done}/${total})` });
-      }
-      return out;
-    } finally {
-      src.destroy();
+  }
+  if (doc && !opt.copy) return doc;
+  // copy: 쪽을 옮겨 새 PDF 를 만든다. 그대로 옮길 수 없는 객체를 쓰는 쪽은 보안 PDF 처럼 쪽 그림으로 (옮기면 글자가 깨진다, pdf-safe.ts).
+  // 나머지 쪽은 그대로 옮긴다(글자 복사·찾기가 되게)
+  const bad = doc ? unreadablePages(doc) : null;
+  if (doc && !bad!.size) return doc;
+  const raster = (i: number) => !bad || bad.has(i);
+  logger.info(`[pdf] ${doc ? `그대로 옮길 수 없는 객체를 쓰는 ${bad!.size}쪽` : '보안 설정 PDF'} → 쪽 그림으로`);
+  opt.onSecured?.();
+  const src = await openPdf(bytes);
+  try {
+    const out = await PDFDocument.create();
+    const count = src.getPageCount();
+    const total = [...Array(count).keys()].filter((i) => raster(i) && (!opt.pages || opt.pages.has(i))).length;
+    const kept = doc ? await out.copyPages(doc, doc.getPageIndices().filter((i) => !raster(i))) : [];
+    if (total > SECURED_MAX_PAGES) throw new Error(`${doc ? '그대로 옮길 수 없는 객체가 든' : '보안 설정이 걸린'} PDF는 쪽을 그림으로 바꿔 넣는데, ${total.toLocaleString('ko-KR')}쪽은 너무 많습니다(${SECURED_MAX_PAGES}쪽까지). ${doc ? 'PDF 프로그램에서 다시 저장한' : '보안을 푼'} 사본을 넣거나 쪽을 나눠 넣으세요.`);
+    let done = 0;
+    for (let n = 1; n <= count; n++) {
+      opt.signal?.throwIfAborted();
+      if (!raster(n - 1)) { out.addPage(kept.shift()!); continue; }
+      if (opt.pages && !opt.pages.has(n - 1)) { out.addPage([1, 1]); continue; }
+      const r = await rasterPdfPage(src, n, 1300, 'jpeg');
+      const pic = await out.embedJpg(r.data);
+      out.addPage([r.width, r.height]).drawImage(pic, { x: 0, y: 0, width: r.width, height: r.height });
+      if (++done % 10 === 0) sendProgress({ current: done, total, message: `PDF 쪽을 그림으로 (${done}/${total})` });
     }
+    return out;
+  } finally {
+    src.destroy();
   }
 }
 
@@ -186,7 +196,7 @@ export async function bundlePdf(
       // 알림은 이 문서를 넣은 뒤에만 싣는다 (못 넣은 문서에 "다시 짠 PDF" 알림이 붙지 않게)
       const notes: string[] = [];
       let isSecured = false;
-      const src = await loadPdf(await docToPdf(path, signal, (w) => notes.push(`${basename(path)}: ${w}`)), { signal, onSecured: () => { isSecured = true; } });
+      const src = await loadPdf(await docToPdf(path, signal, (w) => notes.push(`${basename(path)}: ${w}`)), { signal, copy: true, onSecured: () => { isSecured = true; } });
       for (const page of await merged.copyPages(src, src.getPageIndices())) merged.addPage(page);
       warnings.push(...notes);
       if (isSecured) secured.push(basename(path));
@@ -201,7 +211,7 @@ export async function bundlePdf(
   // overwrite: 화면이 덮어쓰기를 확인한 경로. 합칠 원본 자리면 덮어쓰지 않는다
   const overwrite = !!p.overwrite && !!p.output_path && !p.paths.some((x) => sameFile(x, p.output_path!));
   // 저장(save)은 쉬어 가며 돌아 그사이 멈춤이 올 수 있다 → 바이트를 다 만든 뒤 한 번 더 보고 쓴다 (멈췄는데 파일을 쓰고 성공으로 끝났다)
-  const bytes = await merged.save();
+  const bytes = await saveCopied(merged);
   signal.throwIfAborted();
   const outPath = outputFile({ output_path: p.output_path, source: p.paths[0], name: `${stemOf(p.paths[0])}${p.paths.length > 1 ? `_외${p.paths.length - 1}건` : ''}_합본.pdf`, overwrite });
   await atomicWriteFile(outPath, bytes);
