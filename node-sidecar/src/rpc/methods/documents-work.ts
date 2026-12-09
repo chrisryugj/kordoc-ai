@@ -5,7 +5,7 @@
 
 import type { RpcRouter } from '../router.js';
 import { generateHwpx, gongmunMeta } from '../../core/gongmun/index.js';
-import { mailMerge, mailMergePlan, templateFields, templateFill } from '../../core/template/index.js';
+import { mailMerge, mailMergePlan, rosterRead, templateFields, templateFill } from '../../core/template/index.js';
 import { workingPath } from '../../core/output/working.js';
 import { templateAdd, templateAnalyze, templateLibrary, templateRemove, templateStarter } from '../../core/template/library.js';
 import { orgAutofill } from '../../core/template/org.js';
@@ -69,6 +69,7 @@ export function registerDocumentWork(router: RpcRouter): void {
     data_path: reqPath(p.data_path),
     org: bool(p.org),
   }), { heavy: true });
+  reg('roster_read', (p) => rosterRead({ path: reqPath(p.path) }), { heavy: true });
   reg('working_path', (p) => workingPath(String(p.name ?? '')));
 
   // ── 직장인 문서 작업 묶음 ──

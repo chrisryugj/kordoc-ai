@@ -20,9 +20,10 @@ import { formatOf } from '../files/format.js';
 import { dropPartial, outputDir, outputFile, safeFileName, stemOf, uniquePath } from '../output/index.js';
 import { fillGuarded, isHeaderField } from '../fill/index.js';
 import { orgAutofill } from './org.js';
-import { readSheetView } from './xlsx-view.js';
+import { hiddenSheetNames, readSheetView } from './xlsx-view.js';
 import { GUIDE_SHEET } from '../collect/gather.js';
 import type { MailMergePlan } from '../../types/rpc-contract.js';
+import { redactText } from '../redact/rules.js';
 
 export interface LoadedTemplate {
   buf: ArrayBuffer;
@@ -49,7 +50,8 @@ export async function loadTemplate(template?: string, path?: string): Promise<Lo
 
 const MULTILINE = /본문|내용|요약|설명|사유|의견/;
 
-export async function templateFields(p: { template?: string; path?: string }): Promise<{ fields: Array<{ name: string; label?: string; multiline?: boolean }> }> {
+/** value: 양식에 지금 적힌 값 (값이 든 문서를 양식으로 쓰면 앞 사람 값). body_pii: 칸 밖 본문 문단의 개인정보로 보이는 글 */
+export async function templateFields(p: { template?: string; path?: string }): Promise<{ fields: Array<{ name: string; label?: string; multiline?: boolean; value?: string }>; body_pii?: string[] }> {
   const t = await loadTemplate(p.template, p.path);
   const click = await extractClickHereFields(t.buf);
   if (click.length) {
@@ -60,13 +62,25 @@ export async function templateFields(p: { template?: string; path?: string }): P
         ...(f.placeholder?.trim() ? { label: f.placeholder.trim() } : {}),
         // 누름틀 이름은 받은 문서가 정한다: constructor·toString 같은 이름이면 객체의 기본 속성(함수)이 나온다 → 제 것만
         ...((Object.hasOwn(t.sample, f.name) ? t.sample[f.name] : '').includes('\n') || MULTILINE.test(f.name) ? { multiline: true } : {}),
+        ...((f.value ?? '').trim() ? { value: (f.value ?? '').trim() } : {}),
       })),
     };
   }
   const r = await parseDoc(p.path!, { images: false, ocr: 'off', keepLayout: true });
   // "항목 | 내용" 같은 표 머리 행은 칸이 아니다
-  const labels = [...new Set(extractFormSchema(r.blocks).fields.filter((f) => !isHeaderField(f.label, f.value)).map((f) => f.label.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean))];
-  return { fields: labels.map((name) => ({ name, ...(MULTILINE.test(name) ? { multiline: true } : {}) })) };
+  const value = new Map<string, string>();
+  for (const f of extractFormSchema(r.blocks).fields) {
+    if (isHeaderField(f.label, f.value)) continue;
+    const name = f.label.replace(/\s*\n\s*/g, ' ').trim();
+    if (name && !value.has(name)) value.set(name, (f.value ?? '').trim());
+  }
+  // 칸 밖 본문 문단의 개인정보: 칸이 아니라 지울 수 없으니 알린다(청구서 본문 "청구인 김가온(연락처 010-2345-6789)")
+  const body = r.blocks.filter((b) => b.type === 'paragraph').map((b) => b.text ?? '').join('\n');
+  const pii = [...new Set(redactText(body).hits.map((h) => body.slice(h.index, h.index + h.length)))].slice(0, 5);
+  return {
+    fields: [...value].map(([name, v]) => ({ name, ...(MULTILINE.test(name) ? { multiline: true } : {}), ...(v ? { value: v } : {}) })),
+    ...(pii.length ? { body_pii: pii } : {}),
+  };
 }
 
 const nonEmpty = (values: Record<string, string>) => Object.fromEntries(Object.entries(values ?? {}).filter(([, v]) => typeof v === 'string' && v.trim() !== ''));
@@ -103,13 +117,22 @@ async function readRoster(dataPath: string): Promise<{ header: string[]; rows: A
   else if (fmt === 'xlsx' || fmt === 'xls') {
     const r = await parseDoc(dataPath, { images: false, ocr: 'off' });
     // 시트마다 이름(제목 블록) 뒤에 표가 온다. 작성 예시·요령 시트는 건너뛴다: 첫 시트가 "작성요령"이면 안내 글을 사람 목록으로 읽었다
+    // 숨긴 시트(지난해 명부를 숨겨 둔 것)도 건너뛴다
+    const hiddenSheets = fmt === 'xlsx' ? await hiddenSheetNames(await readFile(dataPath)).catch(() => new Set<string>()) : new Set<string>();
     let sheet = '';
     const tables: Array<{ block: (typeof r.blocks)[number]; guide: boolean }> = [];
     for (const b of r.blocks) {
       if (b.type === 'heading') sheet = (b.text ?? '').trim();
-      else if (b.type === 'table' && b.table) tables.push({ block: b, guide: GUIDE_SHEET.test(sheet) });
+      else if (b.type === 'table' && b.table) tables.push({ block: b, guide: GUIDE_SHEET.test(sheet) || hiddenSheets.has(sheet) });
     }
-    const block = (tables.find((x) => !x.guide) ?? tables[0])?.block;
+    // 머리 줄(칸 둘 이상)과 그 아래 값 줄이 있는 첫 표: 첫 시트가 제목 한 칸짜리 표지면 "채울 줄이 없습니다"로 멈췄다
+    const isRoster = (b: (typeof r.blocks)[number]) => {
+      const g = b.table ? tableGrid(b.table) : [];
+      const hi = g.findIndex((row) => row.filter((c) => c.trim()).length >= 2);
+      return hi >= 0 && g.slice(hi + 1).some((row) => row.some((c) => c.trim()));
+    };
+    const usable = tables.filter((x) => !x.guide);
+    const block = (usable.find((x) => isRoster(x.block)) ?? usable[0] ?? tables[0])?.block;
     const table = block?.table;
     if (!block || !table) throw new Error('명부 시트에서 표를 찾지 못했습니다.');
     grid = tableGrid(table);
@@ -183,7 +206,9 @@ type MergeParams = { template_path?: string; template?: string; data_path: strin
 
 /** 명부 열 ↔ 양식 칸 짝 — 열마다 실제로 채워 보고 어느 칸에 들어가는지 잰다 */
 async function planMerge(p: MergeParams, t: LoadedTemplate, header: string[], rows: Array<{ row: number; cells: string[] }>, hidden = 0): Promise<MailMergePlan> {
-  const names = (await templateFields({ template: p.template, path: p.template_path })).fields.map((f) => f.name);
+  const tf = await templateFields({ template: p.template, path: p.template_path });
+  const names = tf.fields.map((f) => f.name);
+  const valueOf = (name: string) => tf.fields.find((f) => f.name === name)?.value;
   const sample = (c: number) => rows.map((r) => (r.cells[c] ?? '').trim()).find(Boolean);
   const columns: MailMergePlan['columns'] = [];
   for (const [c, name] of header.entries()) {
@@ -201,13 +226,28 @@ async function planMerge(p: MergeParams, t: LoadedTemplate, header: string[], ro
   const auto = (p.org ?? !p.template_path) ? orgAutofill(free).values : {};
   // 칸 이름은 받은 서식이 정한다(constructor 같은 이름이면 객체의 기본 속성이 나온다) → 제 것만
   const org = (name: string) => (Object.hasOwn(auto, name) ? auto[name] : undefined);
+  // 명부·기관 정보로 채우지 않는 칸에 양식 값이 적혀 있으면(값이 든 문서를 양식으로 씀) 앞 사람 값이 모든 문서에 남는다:
+  // 개인정보로 보이는 값은 빈칸으로 채우고(clears), 그 밖의 값(처리기간 "20일" 같은 인쇄 글일 수 있다)은 남기고 알린다
+  const unfilled = (name: string) => !fieldOf(name) && !org(name);
+  const looksPersonal = (v: string) => redactText(v).hits.length > 0;
   return {
     rows: rows.length,
     columns,
-    fields: names.map((name) => ({ name, ...(fieldOf(name) ? { column: fieldOf(name) } : org(name) ? { org: org(name) } : {}) })),
+    fields: names.map((name) => {
+      const v = unfilled(name) ? valueOf(name) : undefined;
+      return { name, ...(fieldOf(name) ? { column: fieldOf(name) } : org(name) ? { org: org(name) } : {}), ...(v ? (looksPersonal(v) ? { clears: true } : { value: v }) : {}) };
+    }),
     rejected,
     ...(hidden ? { hidden_rows: hidden } : {}),
+    ...(tf.body_pii?.length ? { body_pii: tf.body_pii } : {}),
   };
+}
+
+/** 명부 읽기 (roster_read): 여러 장 만들기와 같은 읽기(엑셀 표시 형식·머리 줄 찾기·작성요령·숨긴 시트 건너뛰기)에 날짜·전화 모양 맞춤.
+ *  서식 채우기의 "명부에서 가져오기"가 엑셀 원래 값(1012345678·0.5)을 넣고 제목 줄이 있는 명부를 못 읽었다 */
+export async function rosterRead(p: { path: string }): Promise<{ header: string[]; rows: Array<{ row: number; cells: string[] }> }> {
+  const { header, rows } = await readRoster(p.path);
+  return { header, rows: rows.map((r) => ({ row: r.row, cells: header.map((h, c) => formatCell(h, r.cells[c] ?? '')) })) };
 }
 
 /** 명부와 양식을 보고 어느 열이 어느 칸에 들어가는지 미리 (mail_merge_plan) */
@@ -234,6 +274,8 @@ export async function mailMerge(
     throw new Error(`명부 열 이름이 양식 칸과 하나도 맞지 않습니다. 명부 첫 줄을 양식 칸 이름${want.length ? `(${want.join(', ')})` : ''}으로 고친 뒤 다시 하세요.`);
   }
   const org = Object.fromEntries(plan.fields.filter((f) => f.org).map((f) => [f.name, f.org!]));
+  // 양식에 남은 앞 사람의 개인정보 칸은 빈칸으로 (planMerge clears)
+  const clear = Object.fromEntries(plan.fields.filter((f) => f.clears).map((f) => [f.name, ' ']));
 
   // 폴더는 첫 장을 만들 때 만든다 (하나도 못 만들면 빈 폴더를 남기지 않는다)
   const dir = p.output_dir ?? uniquePath(join(outputDir({ source: p.data_path }), safeFileName(`${t.name}_${stemOf(p.data_path)}`)));
@@ -251,7 +293,7 @@ export async function mailMerge(
         // 명부에서 비어 있는 칸은 빈칸으로 채운다(공백 한 칸). 값이 적힌 문서를 양식으로 쓰면, 건너뛴 칸에 양식에 있던 앞 사람 값이
         // 그대로 남아 다른 사람의 연락처·비고가 든 문서가 나간다
         const fromRoster = Object.fromEntries(Object.entries(cells).map(([h, v]) => [h, v.trim() === '' ? ' ' : v]));
-        const res = await fillGuarded(t.buf, { ...org, ...fromRoster });
+        const res = await fillGuarded(t.buf, { ...clear, ...org, ...fromRoster });
         res.rejected.forEach((x) => rejected.add(x));
         if (!res.filled.length) {
           throw new Error('이 줄의 값이 양식 칸에 하나도 들어가지 않았습니다. 명부 첫 줄의 열 이름을 양식 칸 이름에 맞추세요.');
@@ -265,6 +307,8 @@ export async function mailMerge(
         failed.push({ row: r.row, error: errorText(err) });
       }
     }
+    // 마지막 줄을 쓰는 동안 멈췄으면 끝난 것으로 내지 않는다: 화면은 멈춤으로 보는데 만든 문서가 남아 다시 하면 "(2)" 가 섞였다
+    signal.throwIfAborted();
   } catch (err) {
     // 멈추면 이번에 만든 문서와 (비었으면) 폴더를 지운다: 응답이 오지 않아 화면은 0개로 알고, 다시 하면 이름에 (2) 가 붙은 문서가 섞였다
     // 원래 있던 폴더는 비어도 남긴다. 이번에 만든 폴더만 비었을 때 지운다

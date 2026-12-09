@@ -55,7 +55,11 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
 
   const used = plan?.fields.filter((f) => f.column) ?? [];
   const fromOrg = plan?.fields.filter((f) => !f.column && f.org) ?? [];
-  const blank = plan?.fields.filter((f) => !f.column && !f.org) ?? [];
+  // 양식에 값이 적힌 칸: 개인정보로 보이면 엔진이 비우고(clears), 아니면 그대로 남는다(value)
+  const blank = plan?.fields.filter((f) => !f.column && !f.org && !f.value) ?? [];
+  const kept = plan?.fields.filter((f) => !f.column && !f.org && f.value) ?? [];
+  const cleared = blank.filter((f) => f.clears);
+  const short = (v: string) => (v.length > 20 ? `${v.slice(0, 20)}…` : v);
   const extra = plan?.columns.filter((c) => !c.fields.length) ?? [];
   const sampleOf = (col: string) => plan?.columns.find((c) => c.name === col)?.sample;
 
@@ -113,7 +117,9 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
               {orgOpen ? "내 기관 정보로 채우는 칸 접기" : `내 기관 정보로 채우는 칸 ${fromOrg.length}개 보기 (${fromOrg.slice(0, 3).map((f) => f.name).join(", ")} 등)`}
             </button>
           )}
-          {blank.length > 0 && <p className="kd-small kd-muted">비워 두는 칸 {blank.length}개: {blank.map((f) => f.name).join(", ")}</p>}
+          {blank.length > 0 && <p className="kd-small kd-muted">비워 두는 칸 {blank.length}개: {blank.map((f) => f.name).join(", ")}{cleared.length > 0 && ` (양식에 적혀 있던 개인정보 ${cleared.length}칸은 지웁니다)`}</p>}
+          {kept.length > 0 && <Note tone="warn">양식에 적힌 값이 모든 문서에 그대로 남는 칸: {kept.map((f) => `${f.name}(${short(f.value!)})`).join(", ")}. 사람마다 다른 값이면 명부에 그 칸 이름의 열을 더하세요.</Note>}
+          {(plan.body_pii?.length ?? 0) > 0 && <Note tone="warn">양식 본문 문장에 개인정보로 보이는 글이 있어 모든 문서에 그대로 들어갑니다: {plan.body_pii!.map(short).join(", ")}. 양식에서 지운 뒤 다시 고르세요.</Note>}
           {extra.length > 0 && <Note tone="warn">양식에 같은 이름 칸이 없어 쓰지 않는 명부 열: {extra.map((c) => `'${c.name}'`).join(", ")}. 넣으려면 명부 첫 줄을 양식 칸 이름으로 고치세요.</Note>}
           {plan.rejected.length > 0 && <Note tone="warn">양식 여러 곳에 같은 이름 칸이 있어 다른 칸을 덮지 않으려고 넣지 않는 열: {plan.rejected.map((c) => `'${c}'`).join(", ")}</Note>}
         </section>

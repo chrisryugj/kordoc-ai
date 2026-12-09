@@ -146,6 +146,16 @@ export function formatNumber(v: number, code: string): string | null {
 /** 날짜·시각 서식인가 (kordoc 이 이미 날짜 글로 바꾼다) */
 const isDateCode = (code: string) => /[ymdhs]/i.test(code.replace(/"[^"]*"/g, '').replace(/\[[^\]]*\]/g, '').replace(/\\./g, ''));
 
+/** 숨긴 시트 이름 (workbook.xml state hidden·veryHidden): 지난해 명부를 숨겨 둔 첫 시트로 문서를 만들었다 */
+export async function hiddenSheetNames(buf: Uint8Array): Promise<Set<string>> {
+  const workbook = await entryText(await JSZip.loadAsync(buf), 'xl/workbook.xml');
+  const out = new Set<string>();
+  for (const m of (workbook ?? '').matchAll(/<(?:\w+:)?sheet\b([^>]*)\/?>/g)) {
+    if (/^(hidden|veryHidden)$/.test(attr(m[1], 'state') ?? '')) out.add(unescapeXml(attr(m[1], 'name') ?? '').trim());
+  }
+  return out;
+}
+
 /** 통합 문서의 n 번째 시트(0부터)의 표시 글·숨긴 행 */
 export async function readSheetView(buf: Uint8Array, sheetIndex: number): Promise<SheetView> {
   const view: SheetView = { display: new Map(), hiddenRows: new Set() };

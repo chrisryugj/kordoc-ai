@@ -139,7 +139,7 @@ export interface RpcMethods {
   /** 공문서 작성 메타 — 프리셋·기관·내장 서식 */
   gongmun_meta: [Record<string, never>, GongmunMeta];
   generate_hwpx: [GenerateParams, { output_path?: string; warnings: string[]; lint: LintFinding[]; preview?: PagePreview[]; preview_hwpx_b64?: string }];
-  template_fields: [{ template?: string; path?: string }, { fields: Array<{ name: string; label?: string; multiline?: boolean }> }];
+  template_fields: [{ template?: string; path?: string }, { fields: Array<{ name: string; label?: string; multiline?: boolean; value?: string }>; body_pii?: string[] }];
   /** rejected: 같은 이름 칸이 사용자 서식 여러 곳에 있어 넣지 않은 이름 */
   template_fill: [{ template?: string; path?: string; values: Record<string, string>; output_path?: string }, { output_path: string; filled: string[]; unmatched: string[]; rejected?: string[] }];
   /** 명부(xlsx·csv) 한 줄 = 문서 한 장 */
@@ -148,6 +148,8 @@ export interface RpcMethods {
   mail_merge: [{ template_path?: string; template?: string; data_path: string; name_column?: string; output_dir?: string; org?: boolean }, { outputs: string[]; failed: Array<{ row: number; error: string }>; output_dir: string; rejected?: string[] }];
   /** 명부를 돌리기 전에 짝 보기 — 명부 열마다 들어갈 양식 칸, 양식 칸마다 채울 열(없으면 내 기관 정보 값) */
   mail_merge_plan: [{ template_path?: string; template?: string; data_path: string; org?: boolean }, MailMergePlan];
+  /** 명부(엑셀·CSV) 읽기: 머리 줄과 값 줄(엑셀 줄 번호, 보이는 글·날짜·전화 모양 맞춤) */
+  roster_read: [{ path: string }, { header: string[]; rows: Array<{ row: number; cells: string[] }> }];
   /** 새로 쓰기 작업 사본 경로 — 앱 데이터 폴더의 '작업 사본'(문서 폴더에 초안이 쌓이지 않게). 같은 이름이 있으면 (2) */
   working_path: [{ name: string }, { path: string; dir: string }];
   /** 공문서 표기법 검사 (kordoc 표기 규칙) — text 또는 path */
@@ -920,10 +922,13 @@ export interface ReviewIssue {
 export interface MailMergePlan {
   rows: number;
   columns: Array<{ name: string; fields: string[]; sample?: string }>;
-  fields: Array<{ name: string; column?: string; org?: string }>;
+  /** 명부·기관 정보로 채우지 않는 칸: clears 는 양식에 적힌 개인정보로 보이는 값을 빈칸으로 지움, value 는 그대로 남는 양식 값 */
+  fields: Array<{ name: string; column?: string; org?: string; clears?: boolean; value?: string }>;
   rejected: string[];
   /** 엑셀에서 숨긴 행이라 건너뛴 줄 수 (없으면 빠짐) */
   hidden_rows?: number;
+  /** 칸 밖 본문 문단에 남은 개인정보로 보이는 글 (지우지 않는다: 양식에서 고치라고 알린다) */
+  body_pii?: string[];
 }
 
 export interface TemplateEntry {

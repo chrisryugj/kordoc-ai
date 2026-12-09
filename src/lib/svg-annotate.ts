@@ -78,7 +78,40 @@ export function annotateLabels(svg: string, labels: string[]): string {
 
 /** 채운 값의 문자 시퀀스에 data-kd-value="라벨" 부착 — 값이 들어간 칸을 미리보기에서 짚을 때 */
 export function annotateValues(svg: string, items: Array<{ label: string; value: string }>): string {
-  return annotateSequences(svg, items.map((i) => ({ text: i.value, key: i.label })), "data-kd-value");
+  const chars = collectChars(svg);
+  // 같은 줄에서 바로 붙어 이어지는 글자인가 (앞 글자 끝 ≈ 뒤 글자 시작)
+  const glued = (a?: CharEl, b?: CharEl) => !!a && !!b && Math.abs(a.y - b.y) <= 1 && b.x > a.x && b.x - (a.x + a.w) < a.w * 0.6;
+  const occurrences = (text: string): number[][] => {
+    const seq = [...text.replace(/\s/g, "")];
+    const out: number[][] = [];
+    if (!seq.length) return out;
+    for (let i = 0; i < chars.length; i++) {
+      if (chars[i].ch !== seq[0]) continue;
+      const hit = [i];
+      for (let k = 1; k < seq.length; k++) {
+        const prev = chars[i + k - 1], next = chars[i + k];
+        if (!next || next.ch !== seq[k] || Math.abs(next.y - prev.y) > 1 || next.x <= prev.x) break;
+        hit.push(i + k);
+      }
+      if (hit.length === seq.length) { out.push(hit); i += seq.length - 1; }
+    }
+    return out;
+  };
+  // 값마다 한 곳만: 앞뒤 글자와 붙지 않고 홀로 선 곳(칸에 든 값)을 먼저, 같은 값의 칸이 여럿이면 문서 차례로 하나씩 나눈다.
+  // 전엔 값이 나오는 곳마다 앞 칸 이름을 붙여 "홍길동"이 신청인·수령인 둘 다 신청인으로 표시되고, "1" 이 "1. 신청 내용" 까지 잡았다
+  const tagged = new Map<number, string>();
+  const groups = new Map<string, string[]>();
+  for (const it of items) {
+    const key = it.value.replace(/\s/g, "");
+    if (key) groups.set(key, [...(groups.get(key) ?? []), it.label]);
+  }
+  for (const [text, labels] of groups) {
+    const occ = occurrences(text).filter((h) => !h.some((i) => tagged.has(i)));
+    const alone = occ.filter((h) => !glued(chars[h[0] - 1], chars[h[0]]) && !glued(chars[h[h.length - 1]], chars[h[h.length - 1] + 1]));
+    const pool = alone.length ? alone : occ;
+    labels.forEach((label, k) => { for (const i of pool[k] ?? []) tagged.set(i, `data-kd-value="${escapeAttr(label)}"`); });
+  }
+  return injectAttrs(svg, chars, tagged);
 }
 
 /** 같은 줄(y±1)에서 x 가 늘어나는 글자 시퀀스를 찾아 attr="key" 부착 (문서에 여러 번 나오면 모두) */

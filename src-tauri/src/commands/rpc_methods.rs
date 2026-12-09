@@ -119,6 +119,7 @@ pub const ALLOWED_METHODS: &[&str] = &[
     "render_pages",
     "render_preview",
     "reveal_file",
+    "roster_read",
     "samples_list",
     "scan_paths",
     "seal",

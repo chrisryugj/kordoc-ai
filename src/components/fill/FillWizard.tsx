@@ -99,21 +99,6 @@ function colLetter(c: number): string {
 
 const norm = (s: string) => s.replace(/[\s:：()（）·*※★]/g, "");
 
-type RosterTable = { rows: number; cols: number; cells: Array<Array<{ text: string }>> };
-
-/** 파싱 결과 JSON 에서 처음 나오는 표 (블록 구조가 감싸져 있어도 찾아 들어간다) */
-function findFirstTable(node: unknown): RosterTable | null {
-  if (!node || typeof node !== "object") return null;
-  const o = node as Record<string, unknown>;
-  const t = o.table as RosterTable | undefined;
-  if (o.type === "table" && t && Array.isArray(t.cells)) return t;
-  for (const v of Object.values(o)) {
-    const found = Array.isArray(v) ? v.map(findFirstTable).find(Boolean) : findFirstTable(v);
-    if (found) return found;
-  }
-  return null;
-}
-
 /** 값이 들어간 곳을 사람 말로 — 표 칸은 1부터 */
 function placeText(f: FormFillRes["filled"][number]): string {
   if (f.target) return `${f.target.table + 1}번 표 ${f.target.row + 1}행 ${f.target.col + 1}열 칸`;
@@ -339,23 +324,17 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       if (!selected) return;
       const rosterPath = Array.isArray(selected) ? selected[0] : selected;
       const rosterName = rosterPath.split(/[/\\]/).pop() ?? rosterPath;
-      // v2: convert(json) 로 읽어 첫 표를 찾는다 (extract_tables 는 계약에서 빠짐)
-      // 읽기만 한다: save:false (안 주면 명부 옆에 .json 사본이 생기고 효과 집계에 변환으로 잡힌다)
-      const res = await sidecarCall("convert", { path: rosterPath, format: "json", save: false }) as { content: string };
-      const t = findFirstTable(JSON.parse(res.content));
-      if (!t) {
-        showToast("명부에서 표를 찾지 못했습니다. 첫 줄이 항목 이름인 엑셀·CSV 명부를 고르세요.", "error");
-        return;
-      }
-      if (t.rows < 2) { showToast("명부에 값이 든 행이 없습니다(제목 행 아래 1행 이상 필요)", "error"); return; }
+      // 여러 장 만들기와 같은 명부 읽기(roster_read): 엑셀에 보이는 글(010-1234-5678·50%)·제목 줄 아래 머리 줄·작성요령·숨긴 시트 건너뛰기.
+      // 예전엔 convert(json) 의 첫 표 원래 값을 넣어 1012345678·0.5 가 들어갔고 제목 줄이 있으면 "같은 열이 없습니다"로 끝났다
+      const roster = await sidecarCall("roster_read", { path: rosterPath }) as { header: string[]; rows: Array<{ row: number; cells: string[] }> };
+      if (!roster.rows.length) { showToast("명부에 값이 든 행이 없습니다(칸 이름 줄 아래 1행 이상 필요)", "error"); return; }
 
       // 헤더 → 필드 라벨 매핑, 첫 데이터 행 값 사용
       // 이름이 꼭 맞는 짝을 먼저 정하고, 앞부분만 맞는 짝은 남은 칸·남은 열끼리만. 처음 맞는 칸을 바로 잡으면
       // 성명(한자) 열이 성명 칸을 덮고 주소 열이 주소지 칸에 들어갔다. 손으로 넣은 값은 덮지 않는다
       let mapped = 0;
-      const header = t.cells[0];
-      const dataRow = t.cells[1];
-      const heads = header.map((cell) => norm(cell?.text ?? ""));
+      const first = roster.rows[0];
+      const heads = roster.header.map((h) => norm(h));
       const typed = (label: string) => sources[label]?.kind === "manual" && !!values[label]?.trim();
       const pairs = new Map<number, (typeof fields)[number]>();
       const taken = new Set<string>();
@@ -369,11 +348,11 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         if (f) { pairs.set(c, f); taken.add(f.label); }
       });
       for (const [c, field] of pairs) {
-        const val = dataRow[c]?.text?.trim();
+        const val = first.cells[c]?.trim();
         if (!val || typed(field.label)) continue;
         setValue(field.label, val, {
           kind: "roster",
-          detail: `${rosterName} ${colLetter(c)}2`,
+          detail: `${rosterName} ${colLetter(c)}${first.row}`,
         });
         mapped++;
       }

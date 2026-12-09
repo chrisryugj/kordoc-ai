@@ -38,4 +38,17 @@ describe("annotateValues", () => {
   it("값이 든 글 조각에 data-kd-value 를 붙인다", () => {
     expect(annotateValues(KORDOC, [{ label: "행사", value: "행사를" }])).toContain('data-kd-value="행사"');
   });
+
+  it("같은 값이 두 칸에 있으면 칸마다 하나씩, 짧은 값은 홀로 선 칸 글에만 붙인다", () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 595 842">`
+      + `<text x="40" y="80" font-size="10" textLength="70">1. 신청 내용</text>`
+      + `<text x="200" y="120" font-size="10" textLength="30">홍길동</text>`
+      + `<text x="200" y="160" font-size="10" textLength="30">홍길동</text>`
+      + `<text x="300" y="200" font-size="10" textLength="6">1</text></svg>`;
+    const out = annotateValues(svg, [{ label: "신청인", value: "홍길동" }, { label: "수령인", value: "홍길동" }, { label: "수량", value: "1" }]);
+    expect(out).toMatch(/data-kd-value="신청인" x="200" y="120"/);
+    expect(out).toMatch(/data-kd-value="수령인" x="200" y="160"/);
+    expect(out).toMatch(/data-kd-value="수량" x="300" y="200"/);
+    expect(out).not.toMatch(/data-kd-value="[^"]*" x="40"/);
+  });
 });

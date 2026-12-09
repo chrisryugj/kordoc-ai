@@ -13,6 +13,7 @@ import { basename } from 'node:path';
 import {
   parse, extractFormSchema, fillHwpx, fillWithUniqueGuard, patchHwpxBlocks, compare, diffBlocks,
   type FormFieldSchema, type BlockEdit, type DiffResult,
+  type IRBlock,
 } from 'kordoc';
 import { outputFile, sameFile, stemOf } from '../output/index.js';
 import { kordocPages } from '../render/index.js';
@@ -162,13 +163,25 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   // 재파싱 검증 — 채움 결과가 파싱 가능하고 변경이 채움 범위 안인지 기계 증명
   sendProgress({ current: 2, total: 3, message: '다시 읽어 확인하는 중' });
   let verification = { reparse_ok: false, changed_blocks: -1 };
+  /** 채운 문서·원본을 다시 읽은 글 (덮였는지 볼 때 쓴다) */
+  let texts: { before: string; after: string } | null = null;
   try {
     // 칸 찾기와 같은 기준(원본 표 구조)으로 견준다
     const [a, b] = await Promise.all([parse(toArrayBuffer(buffer), { layoutTables: 'keep' }), parse(toArrayBuffer(filledBuf), { layoutTables: 'keep' })]);
+    if (a.success && b.success) texts = { before: a.markdown, after: b.markdown };
     const diff: DiffResult = a.success && b.success ? diffBlocks(a.blocks, b.blocks) : await compare(toArrayBuffer(buffer), toArrayBuffer(filledBuf));
+    // 긴 값(800자 넘게)을 넣은 표는 비슷함이 문턱 아래라 "지웠다·새로 넣었다"로 셈된다: 같은 크기 표 짝은 바뀐 것으로 본다
+    // (그대로 두면 정상 채움에 "다시 읽어 확인하지 못했습니다"가 떴다)
+    const shape = (blk?: IRBlock) => (blk?.type === 'table' && blk.table ? `${blk.table.rows}x${blk.table.cols}` : '');
+    const pool = diff.diffs.filter((d) => d.type === 'added').map((d) => shape(d.after));
+    let paired = 0;
+    for (const d of diff.diffs.filter((x) => x.type === 'removed')) {
+      const j = shape(d.before) ? pool.indexOf(shape(d.before)) : -1;
+      if (j >= 0) { pool[j] = ''; paired++; }
+    }
     verification = {
-      reparse_ok: diff.stats.added === 0 && diff.stats.removed === 0,
-      changed_blocks: diff.stats.modified,
+      reparse_ok: diff.stats.added === paired && diff.stats.removed === paired,
+      changed_blocks: diff.stats.modified + paired,
     };
   } catch (e) {
     logger.warn(`[form_fill] 검증 diff 실패: ${e instanceof Error ? e.message : e}`);
@@ -187,13 +200,17 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   // 앞 값도 "채움"으로 알려 사람이 덮인 줄 몰랐다 → 마지막 것만 채움, 앞 것은 덮였다고 따로
   const at = (f: { target?: FillTarget }) => (f.target ? `${f.target.table}:${f.target.row}:${f.target.col}` : '');
   const lastAt = new Map(fill.filled.map((f, i) => [at(f), i]));
-  const overwritten = fill.filled.filter((f, i) => at(f) && lastAt.get(at(f)) !== i).map((f) => f.label);
+  // 같은 칸을 가리켜도 둘 다 들어가는 칸이 있다("주소 | (전화번호: )" 칸에 주소와 전화번호): 다시 읽은 글에 그 값이 원본보다 늘었으면 덮인 것이 아니다
+  const squashed = (t: string) => t.replace(/\s+/g, '');
+  const countIn = (t: string, v: string) => (v ? squashed(t).split(squashed(v)).length - 1 : 0);
+  const kept = (f: { value: string }) => !!texts && !!squashed(f.value) && countIn(texts.after, f.value) > countIn(texts.before, f.value);
+  const overwritten = fill.filled.filter((f, i) => at(f) && lastAt.get(at(f)) !== i && !kept(f)).map((f) => f.label);
   sendProgress({ current: 3, total: 3, message: `칸 ${fill.filled.length - overwritten.length}개를 채웠습니다${outPath ? ` → ${basename(outPath)}` : ''}` });
   logger.info(`[form_fill] filled=${fill.filled.length} unmatched=${fill.unmatched.length} verify=${JSON.stringify(verification)}`);
 
   return {
     success: true,
-    filled: fill.filled.filter((f, i) => !at(f) || lastAt.get(at(f)) === i).map((f) => ({ label: f.label, value: f.value, ...(f.target ? { target: f.target } : {}), ...(f.source ? { source: f.source } : {}) })),
+    filled: fill.filled.filter((f, i) => !at(f) || lastAt.get(at(f)) === i || kept(f)).map((f) => ({ label: f.label, value: f.value, ...(f.target ? { target: f.target } : {}), ...(f.source ? { source: f.source } : {}) })),
     unmatched: fill.unmatched,
     ...(overwritten.length ? { overwritten } : {}),
     rejected: fill.rejected,
