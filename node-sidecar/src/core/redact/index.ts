@@ -10,7 +10,7 @@ import { copyFile, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { DEFAULT_REDACT_RULES, parse, type RedactHit } from 'kordoc';
 import type { BatchItemResult, RedactResult, RedactRule } from '../../types/rpc-contract.js';
-import { sendProgress } from '../../infra/progress.js';
+import { progressScope, sendProgress } from '../../infra/progress.js';
 import { renameRetry } from '../../infra/rename.js';
 import { errorText } from '../errors.js';
 import { parseDoc } from '../converter/index.js';
@@ -415,7 +415,7 @@ export async function redactBatch(
     const step = { current: i + 1, total: p.paths.length, message: `${i + 1}/${p.paths.length} 가리는 중` };
     sendProgress(step);
     try {
-      const r = await redact({ path, rules: p.rules, mask_char: p.mask_char, output_dir: p.output_dir, keep: p.keep }, signal);
+      const r = await progressScope.run(step, () => redact({ path, rules: p.rules, mask_char: p.mask_char, output_dir: p.output_dir, keep: p.keep }, signal));
       results.push({ path, ok: true, output_path: r.output_path, total: r.total, residual: r.residual });
     } catch (err) {
       if (signal.aborted) throw err;

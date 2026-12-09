@@ -25,8 +25,14 @@ function currentId(explicit?: number | string): number | string | null | undefin
   return explicit ?? requestContext.getStore()?.id;
 }
 
-/** progress notification — request_id 로 동시 요청 구분 */
+/** 일괄 작업 안의 바깥 단계(파일 i/N). 이 범위 안에서 나오는 안쪽 진행(쪽 1/3)은 바깥 수를 그대로 두고 글만 덧붙인다:
+ *  둘이 같은 요청으로 섞여 진행 막대가 1/2 → 1/3쪽 → 2/2 로 왔다 갔다 했다 */
+export const progressScope = new AsyncLocalStorage<ProgressData>();
+
+/** progress notification: request_id 로 동시 요청 구분 */
 export function sendProgress(data: ProgressData, requestId?: number | string): void {
+  const outer = data.item ? undefined : progressScope.getStore();
+  if (outer && outer !== data) data = { ...outer, message: `${outer.message} · ${data.message}` };
   const id = currentId(requestId);
   const stream = requestContext.getStore()?.stream;
   sendNotification('progress', {
