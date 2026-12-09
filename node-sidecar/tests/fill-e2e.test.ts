@@ -182,6 +182,13 @@ describe('표 머리 행·넣은 곳·같은 이름 칸 (예제 서식)', () => 
     expect(pairs).toContain('선택=① 예 ② 아니오'); // 선택지 값은 머리 칸이 아니다
   });
 
+  it('표 오른쪽 끝 열이 모두 빈 입력 칸인 양식도 칸으로 읽는다 (끝 빈 열이 잘려 칸이 0개로 나오던 것)', async () => {
+    const p = join(tmpDir, 'trailing-empty.hwpx');
+    await writeFile(p, Buffer.from(await markdownToHwpx('| 성명 | |\n| --- | --- |\n| 주소 | |\n| 연락처 | |\n')));
+    const r = await formSchema({ input_path: p });
+    expect(r.fields.map((f) => f.label)).toEqual(expect.arrayContaining(['성명', '주소', '연락처']));
+  });
+
   it('대괄호로 싼 제목 줄 "[부서명: 스마트정보과]" 도 칸이다', async () => {
     // 예산편성 요구 서식. 앱 우회 없이 kordoc 4.25.41 이 잡고, 값에서 닫는 대괄호를 뺀다
     const p = join(tmpDir, 'bracket-head.hwpx');

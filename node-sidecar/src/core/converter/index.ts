@@ -113,6 +113,8 @@ export async function parseDoc(path: string, opts: ParseDocOptions = {}): Promis
     plain: opts.plain,
     htmlTables: opts.htmlTables,
     layoutTables: opts.keepLayout ? 'keep' : undefined,
+    // 서식 경로(keepLayout)는 표 오른쪽 끝의 빈 입력 칸도 지킨다: 잘리면 "성명 | (빈칸)" 양식의 칸이 칸 목록에서 빠졌다(결재문서 206건 중 54건 94칸)
+    ...(opts.keepLayout ? { keepTrailingEmptyCols: true } : {}),
     imagePlacement: opts.imagePlacement,
   };
   const r = await parseBytes(buf, base, (current, total) => {

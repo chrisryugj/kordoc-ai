@@ -82,7 +82,8 @@ export async function formSchema(params: FormSchemaParams, signal?: AbortSignal)
   signal?.throwIfAborted();
 
   // 양식 칸은 원본 표 구조로 읽는다 (다른 양식 경로의 keepLayout 과 같다). 보이지 않는 틀 표를 풀면 "성명·작성일자" 칸을 못 찾았다(kordoc 4.25.35)
-  const result = await parse(toArrayBuffer(buffer), { pages: pages?.trim() ? kordocPages(pages) : undefined, layoutTables: 'keep' });
+  // 표 오른쪽 끝의 빈 입력 칸도 지킨다(keepTrailingEmptyCols): 잘리면 "성명 | (빈칸) / 주소 | (빈칸)" 양식의 칸이 0개로 나왔다
+  const result = await parse(toArrayBuffer(buffer), { pages: pages?.trim() ? kordocPages(pages) : undefined, layoutTables: 'keep', keepTrailingEmptyCols: true });
   if (!result.success) {
     return { success: false, fields: [], confidence: 0, fillable: false, error: result.error };
   }
