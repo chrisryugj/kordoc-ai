@@ -21,7 +21,7 @@ const colName = (i: number) => String.fromCharCode(65 + i);
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
 /** 손으로 짠 XLSX — 스타일 1=0##-####-####, 2=000000-0000000, 3=0%(9), 4=#,##0(3), 5=000000 */
-async function rawXlsx(rows: Array<{ cells: Cell[]; hidden?: boolean }>, merges: string[] = []): Promise<Buffer> {
+async function rawXlsx(rows: Array<{ cells: Cell[]; hidden?: boolean }>, merges: string[] = [], guide?: string[]): Promise<Buffer> {
   const zip = new JSZip();
   const sst: string[] = [];
   const rowsXml = rows.map((row, r) => `<row r="${r + 1}"${row.hidden ? ' hidden="1"' : ''}>${row.cells.map((c, ci) => {
@@ -32,12 +32,15 @@ async function rawXlsx(rows: Array<{ cells: Cell[]; hidden?: boolean }>, merges:
     return `<c r="${ref}" s="${c.s}"><v>${c.v}</v></c>`;
   }).join('')}</row>`).join('');
   const mergeXml = merges.length ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : '';
-  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
   zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
-  zip.file('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="명부" sheetId="1" r:id="rId1"/></sheets></workbook>');
-  zip.file('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>');
+  zip.file('xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${guide ? '<sheet name="작성요령" sheetId="2" r:id="rId4"/>' : ''}<sheet name="명부" sheetId="1" r:id="rId1"/></sheets></workbook>`);
+  zip.file('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/><Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>');
   zip.file('xl/styles.xml', '<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="3"><numFmt numFmtId="164" formatCode="0##-####-####"/><numFmt numFmtId="165" formatCode="000000-0000000"/><numFmt numFmtId="166" formatCode="000000"/></numFmts><cellXfs count="6"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="165" applyNumberFormat="1"/><xf numFmtId="9" applyNumberFormat="1"/><xf numFmtId="3" applyNumberFormat="1"/><xf numFmtId="166" applyNumberFormat="1"/></cellXfs></styleSheet>');
   zip.file('xl/worksheets/sheet1.xml', `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rowsXml}</sheetData>${mergeXml}</worksheet>`);
+  // 작성 요령 시트(안내 글 줄들, 첫 칸만): 명부 시트 앞에 둔다
+  const guideRows = (guide ?? []).map((t, r) => { sst.push(t); return `<row r="${r + 1}"><c r="A${r + 1}" t="s"><v>${sst.length - 1}</v></c>${r === 0 ? '' : `<c r="B${r + 1}" t="s"><v>${sst.length - 1}</v></c>`}</row>`; }).join('');
+  zip.file('xl/worksheets/sheet2.xml', `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${guideRows}</sheetData></worksheet>`);
   zip.file('xl/sharedStrings.xml', `<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${sst.map((s) => `<si><t>${esc(s)}</t></si>`).join('')}</sst>`);
   return zip.generateAsync({ type: 'nodebuffer' });
 }
@@ -91,6 +94,20 @@ describe('mail_merge 명부 읽기', () => {
     const md = await tableOf(r.outputs[0]);
     for (const v of ['010-1234-5678', '010101-3234567', '50%', '1,234,000', '004321']) expect(md).toContain(v);
   }, 30_000);
+
+  it('첫 시트가 작성 요령이면 건너뛰고 명부 시트를 읽는다', async () => {
+    const xlsx = join(env.work, 'guide-first.xlsx');
+    writeFileSync(xlsx, await rawXlsx([
+      { cells: ['제목', '비고'] },
+      { cells: ['첫 공문', 'a'] },
+      { cells: ['둘째 공문', 'b'] },
+    ], [], ['작성 요령', '제목 칸에 공문 제목을 적습니다', '비고 칸은 비워도 됩니다']));
+    const plan = await call('mail_merge_plan', { template: 'gian', data_path: xlsx });
+    expect(plan.rows).toBe(2);
+    const r = await call('mail_merge', { template: 'gian', data_path: xlsx, output_dir: join(env.out, 'guide') });
+    expect(r.outputs).toHaveLength(2);
+    for (const o of r.outputs) expect(await tableOf(o)).not.toContain('공문 제목을 적습니다');
+  });
 
   it('숨긴 행은 건너뛰고 계획에 몇 줄인지 알린다 · 실패 줄 번호는 엑셀 줄 번호', async () => {
     const xlsx = join(env.work, 'hidden.xlsx');

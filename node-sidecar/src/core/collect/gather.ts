@@ -77,7 +77,7 @@ function docTitle(md: string): string {
 }
 
 /** 작성 예시·작성 요령 시트 (기관 서식에 흔하다: 예시 값이 합계에 들어갔다) */
-const GUIDE_SHEET = /예시|작성\s*(?:요령|방법|안내)|기재\s*요령|sample|example/i;
+export const GUIDE_SHEET = /예시|작성\s*(?:요령|방법|안내)|기재\s*요령|sample|example/i;
 
 /** 칸 격자 → 머리(열 이름)·자료 줄 */
 function sheetRows(grid: string[][], merges: NonNullable<ReturnType<typeof tableMerges>>): { header: string[]; rows: string[][] } {

@@ -21,6 +21,7 @@ import { dropPartial, outputDir, outputFile, safeFileName, stemOf, uniquePath } 
 import { fillGuarded, isHeaderField } from '../fill/index.js';
 import { orgAutofill } from './org.js';
 import { readSheetView } from './xlsx-view.js';
+import { GUIDE_SHEET } from '../collect/gather.js';
 import type { MailMergePlan } from '../../types/rpc-contract.js';
 
 export interface LoadedTemplate {
@@ -101,9 +102,16 @@ async function readRoster(dataPath: string): Promise<{ header: string[]; rows: A
   if (fmt === 'csv' || fmt === 'txt') grid = parseCsv(await readTextFile(dataPath));
   else if (fmt === 'xlsx' || fmt === 'xls') {
     const r = await parseDoc(dataPath, { images: false, ocr: 'off' });
-    const block = r.blocks.find((b) => b.type === 'table' && b.table);
+    // 시트마다 이름(제목 블록) 뒤에 표가 온다. 작성 예시·요령 시트는 건너뛴다: 첫 시트가 "작성요령"이면 안내 글을 사람 목록으로 읽었다
+    let sheet = '';
+    const tables: Array<{ block: (typeof r.blocks)[number]; guide: boolean }> = [];
+    for (const b of r.blocks) {
+      if (b.type === 'heading') sheet = (b.text ?? '').trim();
+      else if (b.type === 'table' && b.table) tables.push({ block: b, guide: GUIDE_SHEET.test(sheet) });
+    }
+    const block = (tables.find((x) => !x.guide) ?? tables[0])?.block;
     const table = block?.table;
-    if (!table) throw new Error('명부 첫 시트에서 표를 찾지 못했습니다.');
+    if (!block || !table) throw new Error('명부 시트에서 표를 찾지 못했습니다.');
     grid = tableGrid(table);
     const { sourceRows, sourceCols } = table;
     if (sourceRows) rowNo = (i) => sourceRows[i] + 1;
