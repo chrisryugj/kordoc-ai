@@ -4,6 +4,7 @@ import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import JSZip from 'jszip';
 import { markdownToHwpx, parse, redactMarkdown } from 'kordoc';
 import { call, makePng, sample, setupEnv, SAMPLES } from './doc-helpers.js';
 
@@ -94,6 +95,24 @@ describe('redact', () => {
     if (!back.success) throw new Error(back.error);
     for (const v of raw) expect(back.markdown).not.toContain(v);
     expect(redactMarkdown(back.markdown).hits).toHaveLength(0);
+  });
+
+  it('HWP: 강제 줄바꿈으로 끊긴 주민번호가 남으면 남은 곳으로 센다 ("남은 곳 0" 으로 나가던 것)', async () => {
+    const { hwpxToHwp } = await import('kordoc');
+    const zip = await JSZip.loadAsync(await markdownToHwpx('# 확인서\n\nBODYLINE\n\n연락처 010-1234-5678\n'));
+    const sec = (await zip.file('Contents/section0.xml')!.async('string')).replace('<hp:t>BODYLINE</hp:t>', '<hp:t>신청인 주민등록번호 900101-<hp:lineBreak/>1234567</hp:t>');
+    zip.file('Contents/section0.xml', sec);
+    const conv = await hwpxToHwp(await zip.generateAsync({ type: 'nodebuffer' }));
+    const dir = join(env.work, 'hwp-break');
+    mkdirSync(dir, { recursive: true });
+    const src = join(dir, '확인서.hwp');
+    writeFileSync(src, Buffer.from((conv as { data?: Uint8Array }).data ?? (conv as unknown as Uint8Array)));
+    const r = await call('redact', { path: src, rules: ['rrn', 'phone'] });
+    const back = await parse(readFileSync(r.output_path));
+    if (!back.success) throw new Error(back.error);
+    // 끊긴 번호가 사본에 남아 있으면(엔진이 못 가림) 남은 곳이 0 이 아니어야 한다
+    if (/900101-?\s*(?:<br\s*\/?>)?\s*1234567/.test(back.markdown.replace(/\n/g, ' '))) expect(r.residual).toBeGreaterThan(0);
+    expect(back.markdown).not.toContain('010-1234-5678');
   });
 
   it('미리보기(dry_run) — 파일 없음, 마스크 문자', async () => {

@@ -55,6 +55,7 @@ interface PdfiumModule {
   _FPDFPage_GetObject(page: number, i: number): number;
   _FPDFPageObj_GetType(obj: number): number;
   _FPDFPageObj_GetBounds(obj: number, l: number, b: number, r: number, t: number): number;
+  _FPDFPath_CountSegments(path: number): number;
   _FPDFFormObj_CountObjects(obj: number): number;
   _FPDFFormObj_GetObject(obj: number, i: number): number;
   _FPDFPage_GetAnnotCount(page: number): number;
@@ -65,7 +66,8 @@ interface PdfiumModule {
 
 const internals = (page: PDFiumPage) => page as unknown as { module: PdfiumModule; pageIdx: number };
 
-/** PDFium 개체 종류 — 그림 3, 묶음(안에 그림이 들 수 있다) 5 */
+/** PDFium 개체 종류: 선·면 2, 그림 3, 묶음(안에 그림이 들 수 있다) 5 */
+const OBJ_PATH = 2;
 const OBJ_IMAGE = 3;
 const OBJ_FORM = 5;
 /** 쪽 그림에 글이 찍혀 나오는 주석 — 글상자 3, 도장 13, 양식 칸 20 */
@@ -79,7 +81,11 @@ const LINE_H = 8;
 
 /** 글자층이 있어도 글자층 밖에 글이 있을 만한 쪽인가 — 큰 그림(붙여 넣은 신분증·통장 사본)이나 글이 찍히는 주석.
  *  글자층만 보면 그 글은 검사도 못 하고 쪽 그림에는 그대로 찍혀 나간다 */
-function textOutsideLayer(page: PDFiumPage, pageArea: number): 'image' | 'annot' | null {
+/** 글자 크기 윤곽선(곡선이 여럿인 작은 면)이 이만큼 있으면 글자를 곡선으로 그린 줄이 있다고 본다. 표 칸 테두리·글머리 기호는 조각이 적다 */
+const GLYPH_PATHS = 8;
+const GLYPH_SEGMENTS = 8;
+
+function textOutsideLayer(page: PDFiumPage, pageArea: number): 'image' | 'annot' | 'curves' | null {
   const { module: M, pageIdx } = internals(page);
   const p = M.wasmExports.malloc(16);
   try {
@@ -97,6 +103,16 @@ function textOutsideLayer(page: PDFiumPage, pageArea: number): 'image' | 'annot'
       const [l, b, r, t] = new Float32Array(M.HEAPU8.buffer, p, 4);
       if ((r - l) * (t - b) >= pageArea * BIG_IMAGE || (r - l >= LINE_W && t - b >= LINE_H)) return 'image';
     }
+    // 글자층이 멀쩡한 쪽 안에 글자를 곡선으로 그린 줄("Applicant phone 010-…", 글꼴을 못 싣는 PDF 인쇄): 글자층에서는 안 보이는데
+    // 쪽 그림에는 그대로 찍혀 나갔다. 글자 크기(가로 30pt·세로 3~40pt)에 곡선 조각이 많은 면이 여럿이면 쪽 글자를 읽는다
+    let glyphs = 0;
+    for (let i = 0, n = M._FPDFPage_CountObjects(pageIdx); i < n && glyphs < GLYPH_PATHS; i++) {
+      const obj = M._FPDFPage_GetObject(pageIdx, i);
+      if (M._FPDFPageObj_GetType(obj) !== OBJ_PATH || !M._FPDFPageObj_GetBounds(obj, p, p + 4, p + 8, p + 12)) continue;
+      const [l, b, r, t] = new Float32Array(M.HEAPU8.buffer, p, 4);
+      if (r - l <= 30 && t - b >= 3 && t - b <= 40 && M._FPDFPath_CountSegments(obj) >= GLYPH_SEGMENTS) glyphs++;
+    }
+    if (glyphs >= GLYPH_PATHS) return 'curves';
     for (let i = 0, n = M._FPDFPage_GetAnnotCount(pageIdx); i < n; i++) {
       const annot = M._FPDFPage_GetAnnot(pageIdx, i);
       if (!annot) continue;
@@ -365,7 +381,8 @@ export async function redactPdf(
         const blocks = ocr?.get(pn);
         const layer = mixed.get(pn);
         // 글자 읽기가 그 쪽을 못 읽었으면(모델 없음·그 쪽만 실패) 그림 속 글자를 본 것이 아니다. 읽었는데 글이 없으면 그림에 글이 없는 것
-        if (layer !== undefined ? !blocks : !blocks?.length) { (layer !== undefined ? blind : unscanned).push(pn); continue; }
+        // 빈 쪽은 읽었는데 글이 없는 것(빈 목록)이다: 읽지 못한 쪽으로 세어 "남은 의심 1곳 확인 필요" 가 떴다
+        if (!blocks) { (layer !== undefined ? blind : unscanned).push(pn); continue; }
         ocrPages.add(pn);
         if (!blocks?.length) continue;
         // 글자층에서 이미 정확한 자리로 가린 글은 건너뛴다 (어림 상자로 넓게 덧칠하지 않게). 그림에만 있는 글이 여기서 걸린다.

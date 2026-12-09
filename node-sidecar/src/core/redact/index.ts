@@ -23,7 +23,7 @@ import { exportPdf } from '../export/index.js';
 import { imageToPdf, redactPdf } from './pdf.js';
 import { pictureNotes, scanPictures, type PictureScan } from './pictures.js';
 import { clearAuthors, clearHwpAuthors, leftInHwpx, sealPreview } from './preview.js';
-import { missedAddressHits, redactMarkdown, redactMarkdownCells, redactText } from './rules.js';
+import { joinBroken, missedAddressHits, redactMarkdown, redactMarkdownCells, redactText } from './rules.js';
 
 export const ALL_RULES: readonly RedactRule[] = ['rrn', 'phone', 'email', 'card', 'account', 'passport', 'driver', 'brn', 'crn', 'ip', 'name', 'address'];
 export const RULE_LABELS: Record<RedactRule, string> = {
@@ -156,6 +156,12 @@ async function patchInPlace(path: string, markdown: string, format: 'hwp' | 'hwp
   }
 }
 
+/** 한글 파일의 실제 형식: ZIP(PK) 이면 HWPX, 아니면 HWP. 못 읽으면 확장자대로 */
+async function sniffHangul(path: string, fallback: 'hwp' | 'hwpx'): Promise<'hwp' | 'hwpx'> {
+  const head = await readFile(path).then((b) => b.subarray(0, 2).toString('latin1'), () => '');
+  return head === 'PK' ? 'hwpx' : head ? 'hwp' : fallback;
+}
+
 async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskChar: string, stem: string, signal?: AbortSignal): Promise<RedactResult> {
   const format = formatOf(p.path) as 'hwp' | 'hwpx';
   const keep = keepMatcher(p.keep);
@@ -251,11 +257,16 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
   // 가린 사본을 마지막으로 다시 훑어 아직 남은 개인정보 모양을 센다 (표 칸에 나눠 적은 번호·메모·문서 정보 등).
   // 엔진·주소 규칙이 이미 남았다고 센 것보다 많으면 그만큼 더한다: 남은 곳이 있는데 "남은 곳이 없습니다"로 나가지 않게
   // HWP 요약 정보의 지은이·마지막 저장한 사람도 이름만 홀로 적힌 칸이다 (HWPX 는 아래 clearAuthors)
-  if (report.output && !p.dry_run && format === 'hwp' && rules.includes('name')) await clearHwpAuthors(report.output);
-  if (report.output && !p.dry_run && format === 'hwpx') {
-    if (rules.includes('name')) await clearAuthors(report.output);
+  // 형식은 확장자가 아니라 사본 첫 바이트로 (HWPX 를 .hwp 이름으로 저장한 파일은 작성자 지우기·남은 곳 검사를 건너뛰어 lastsaveby 가 남았다)
+  const outFormat = report.output && !p.dry_run && /\.hwpx?$/i.test(report.output) ? await sniffHangul(report.output, format) : format;
+  if (report.output && !p.dry_run && outFormat === 'hwp' && rules.includes('name')) await clearHwpAuthors(report.output);
+  if (report.output && !p.dry_run && (outFormat === 'hwpx' || outFormat === 'hwp')) {
+    if (outFormat === 'hwpx' && rules.includes('name')) await clearAuthors(report.output);
     const find = (text: string) => redactText(text, { rules, maskChar }).hits.map((h) => text.slice(h.index, h.index + h.length)).filter((o) => !keep(o));
-    const found = await leftInHwpx(report.output, find).catch(() => 0);
+    // HWP 는 사본을 다시 읽은 글과 줄이 바뀌어 끊긴 번호를 이은 글로 센다: 엔진이 강제 줄바꿈·칸 안 두 문단으로 끊긴 주민번호를
+    // 못 가렸는데 HWP 는 이 검사가 없어 "남은 곳 0" 으로 나갔다
+    const found = outFormat === 'hwpx' ? await leftInHwpx(report.output, find).catch(() => 0)
+      : await parse(await readFile(report.output), { layoutTables: 'keep' }).then((r) => (r.success ? new Set([...find(r.markdown), ...find(joinBroken(r.markdown))]).size : 0), () => 0);
     const known = report.residual.length + leftover;
     if (found > known) {
       leftover += found - known;
@@ -263,7 +274,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
     }
   }
   // 예전 판으로 만든 문서에는 version.xml 이 없다 → 가린 사본에는 넣어 둔다 (엄격한 판독기가 거부하지 않게)
-  if (report.output && !p.dry_run && format === 'hwpx') {
+  if (report.output && !p.dry_run && outFormat === 'hwpx') {
     const bytes = new Uint8Array(await readFile(report.output));
     const fixed = await withVersionXml(bytes);
     if (fixed !== bytes) await writeFile(report.output, fixed);
@@ -365,7 +376,12 @@ export async function redact(p: RedactParams, signal?: AbortSignal): Promise<Red
  *  "신청인" 같은 말이 없다) → 원문에서 가린 글을 모아 같은 글이 이름에 있으면 가리고 사본(·PDF) 이름을 바꾼다 */
 async function maskOutputNames(p: RedactParams, r: RedactResult, rules: readonly RedactRule[], maskChar: string, signal?: AbortSignal): Promise<RedactResult> {
   if (p.dry_run || !r.output_path || p.output_path) return r;
-  const doc = await parseDoc(p.path, { images: false, ocr: 'off', signal }).catch(() => null);
+  const doc = await parseDoc(p.path, { images: false, ocr: 'off', signal }).catch(async (err) => {
+    // 멈춤은 삼키지 않는다: 삼키면 그 파일을 다 된 것으로 알리고, 이름의 개인정보("홍길동_민원_가림.hwpx")도 가리지 못한 사본이 남았다
+    if (!signal?.aborted) return null;
+    await Promise.all([r.output_path, r.pdf_path].filter((x): x is string => !!x).map((x) => rm(x, { force: true })));
+    throw err;
+  });
   if (!doc?.markdown) return r;
   const keep = keepMatcher(p.keep);
   const mark = /[*?\\/:"<>|]/.test(maskChar) ? '●' : maskChar;

@@ -131,7 +131,11 @@ export async function clearAuthors(path: string): Promise<void> {
   await fix('Contents/content.hpf', /(<opf:meta name="(?:creator|lastsaveby)"[^>]*>)[^<]*(<\/opf:meta>)/g);
   // 변경 추적 작성자(header.xml)도 이름만 홀로 적힌 칸이다
   await fix('Contents/header.xml', /(<hh:trackChangeAuthor\b[^>]*\bname=")[^"]*(")/g);
-  for (const sec of zip.file(/^Contents\/section\d+\.xml$/i)) await fix(sec.name, /(<hp:stringParam name="Author">)[^<]*(<\/hp:stringParam>)/g);
+  for (const sec of zip.file(/^Contents\/section\d+\.xml$/i)) {
+    await fix(sec.name, /(<hp:stringParam name="Author">)[^<]*(<\/hp:stringParam>)/g);
+    // 메모 필드 명령 "MEMO/65535/1/…/…/작성자/" 의 다섯째 칸도 작성자다 (Author 만 비워 이름이 여기 남았다)
+    await fix(sec.name, /(<hp:stringParam name="Command">MEMO\/(?:[^/<]*\/){4})[^/<]*(\/)/g);
+  }
   if (!changed) return;
   const mimetype = await zip.file('mimetype')?.async('uint8array');
   if (mimetype) zip.file('mimetype', mimetype, { compression: 'STORE' });
