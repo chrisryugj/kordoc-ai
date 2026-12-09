@@ -23,7 +23,7 @@
     "cfb": "^1.2.2",
     "iconv-lite": "^0.7.3",
     "jszip": "^3.10.1",
-    "kordoc": "4.25.60",
+    "kordoc": "4.25.61",
     "node-llama-cpp": "3.22.1",
     "pdf-lib": "^1.17.1",
     "puppeteer-core": "^25.16.0",
@@ -41,6 +41,7 @@
   "overrides": {
     "zod": "^4.6.7",
     "simple-git": "^4.0.2",
-    "body-parser": "^2.4.0"
+    "body-parser": "^2.4.0",
+    "cmake-js": "^9.0.0"
   }
 }
