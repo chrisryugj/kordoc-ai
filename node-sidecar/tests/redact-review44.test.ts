@@ -11,7 +11,7 @@ vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof imp
 
 import { startFakeOpenAi, type ChatBody, type FakeServer } from './ai-fake-server.js';
 import { reload, updateSettings } from '../src/infra/config.js';
-import { ask, maskTable, restoreWith } from '../src/infra/llm/index.js';
+import { ANSWER_TOO_LONG, ask, maskTable, restoreWith } from '../src/infra/llm/index.js';
 import { rewriteText } from '../src/core/ai/rewrite.js';
 import { asksToMaskText } from '../src/core/ai/agent-step.js';
 import { redactForCloud } from '../src/core/redact/rules.js';
@@ -116,5 +116,13 @@ describe('44차: 미리보기 글 바꾸기', () => {
     const out = swapper(pairs)(text);
     expect(Date.now() - t0).toBeLessThan(2000);
     expect(out).not.toMatch(/행복로/);
+  });
+});
+
+describe('44차: 받는 글자 상한', () => {
+  it('answerChars 를 주면 기본 상한(4.9만 자)을 넘는 긴 답도 받는다 (편집기 AI 큰 칸 채우기)', async () => {
+    reply = () => '가'.repeat(60_000);
+    await expect(ask({ messages: [{ role: 'user', content: '채워 줘' }], signal: sig(), stream: false })).rejects.toThrow(ANSWER_TOO_LONG);
+    expect((await ask({ messages: [{ role: 'user', content: '채워 줘' }], signal: sig(), stream: false, answerChars: 240_000 })).text.length).toBe(60_000);
   });
 });

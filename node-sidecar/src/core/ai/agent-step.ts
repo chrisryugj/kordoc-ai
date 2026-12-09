@@ -147,6 +147,9 @@ const READS = /^(?:find|read|list|search|get|check)_/;
 // 글 어디든 {"say" / {"calls" 로 여는 덩이가 있으면 JSON 을 쓰려던 답이다 (앞에 "[확인] …" 같은 글이 붙어도)
 const looksLikeJson = (text: string) => /\{\s*"(say|calls)"/.test(text);
 
+/** 편집기 AI 한 차례 답 글자 상한 */
+const AGENT_ANSWER_CHARS = 240_000;
+
 export async function agentStep(p: { system: string; tools: AgentToolDef[]; events: AgentEvent[] }, signal: AbortSignal): Promise<{ text: string; calls: AgentCall[]; redacted: number }> {
   const system = systemText(p.system, p.tools);
   // 맥락 크기를 못 알아내면(공급자 설정 오류 등) 줄이지 않고 보낸다: 오류는 ask 가 제대로 알린다
@@ -155,7 +158,8 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
   const cost = budgetCost(system);
   if (room < cost) throw new Error('지금 AI 모델은 한 번에 읽는 길이가 짧아 문서 일을 맡길 수 없습니다. 설정 › AI 연결에서 한 번에 읽는 길이를 8192 이상으로 올리거나 더 큰 모델을 고르세요.');
   const messages = fitMessages(p.events, Math.max(2_000, room - cost));
-  let r = await ask({ system, messages, schema: REPLY, signal, stream: false });
+  // 도구 인자에 칸 수천 개가 실릴 수 있다(칸 채우기 2천 칸): 받는 글자 상한을 넉넉히
+  let r = await ask({ system, messages, schema: REPLY, signal, stream: false, answerChars: AGENT_ANSWER_CHARS });
   let reply: { say?: unknown; calls?: unknown };
   try {
     reply = parseJsonLoose(r.text);
@@ -166,7 +170,7 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
     r = await ask({
       system,
       messages: [...messages, { role: 'assistant', content: r.text.slice(0, 2_000) }, { role: 'user', content: '방금 답은 JSON 형식이 깨져 읽지 못했습니다. 같은 내용을 {"say": "...", "calls": [...]} JSON 한 덩이로만 다시 답하세요.' }],
-      schema: REPLY, signal, stream: false,
+      schema: REPLY, signal, stream: false, answerChars: AGENT_ANSWER_CHARS,
     });
     r = { ...r, redacted: r.redacted + first };
     try {

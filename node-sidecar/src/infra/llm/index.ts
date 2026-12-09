@@ -154,6 +154,9 @@ export interface AskOptions {
   signal: AbortSignal;
   /** 토큰을 프론트로 흘려보낼지 (기본 켬) */
   stream?: boolean;
+  /** 받는 글자 수 상한만 따로 (공급자에 보내는 maxTokens 는 그대로). 편집기 AI 의 큰 칸 채우기 답이 기본 상한에 걸려
+   *  "같은 말을 되풀이" 오류로 끝났다 */
+  answerChars?: number;
 }
 
 /** 공급자 호출 — 클라우드면 설정에 따라 개인정보를 가린 뒤 보낸다.
@@ -182,7 +185,7 @@ export async function ask(opts: AskOptions): Promise<{ text: string; redacted: n
   }
   // 답 길이 상한: 서버가 max_tokens 를 무시하거나 모델이 같은 말을 끝없이 되풀이하면 수십만 자가 온다.
   // 그 글이 미리보기·검사로 넘어가면 엔진이 몇 분씩 멈춰 다른 일(문서 열기·편집기)까지 못 한다 → 넘으면 그 자리에서 끊는다
-  const cap = answerCharCap(opts.maxTokens);
+  const cap = Math.max(answerCharCap(opts.maxTokens), opts.answerChars ?? 0);
   const guard = new AbortController();
   let got = 0;
   let over = false;
