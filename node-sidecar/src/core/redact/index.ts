@@ -213,6 +213,8 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
   }
   let listed = report.fileHits.length ? report.fileHits : report.hits;
   let keptCount = 0;
+  // 단계마다 알리고 멈춤을 본다: 큰 문서는 단계 하나가 수십 초라 멈추기가 늦게 먹혀 사본이 그대로 저장됐다(44차)
+  const stage = (message: string) => { signal?.throwIfAborted(); sendProgress({ current: 0, total: 0, message }); };
   const more: string[] = [];
   let leftover = 0;
   let pdfPath: string | undefined;
@@ -220,6 +222,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
   let pics: PictureScan | null = null;
   try {
   if (p.keep?.length) {
+    stage('남길 글 되살리는 중');
     // 되살리기 패치는 keep 출력으로 (틀 표 문서에서 기본 출력은 엔진이 거부). 원본·사본을 같은 출력으로 맞춘다.
     // 같은 가린 모양을 남의 글도 가졌는지는 엔진이 가릴 곳을 찾은 기본 출력에서도 본다
     const buf = await readFile(p.path);
@@ -262,6 +265,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
   }
   // kordoc 주소 규칙이 놓친 도로명·지번 주소(rules.ts): 가린 사본에서 마저 가리고(미리 찾아보기면 원본에서 세기만) 목록에 더한다
   if (rules.includes('address')) {
+    stage('놓친 주소 찾는 중');
     const target = report.output ?? p.path;
     const isMd = target.toLowerCase().endsWith('.md');
     const md = isMd ? await readFile(target, 'utf-8') : await parse(await readFile(target), { layoutTables: 'keep' }).then((r) => (r.success ? r.markdown : ''), () => '');
@@ -276,6 +280,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
         for (const h of extra) out = out.slice(0, h.index) + h.masked + out.slice(h.index + h.length);
         if (isMd) await writeFile(report.output, out, 'utf-8');
         else {
+          stage('놓친 주소 가리는 중');
           await patchInPlace(report.output, out, format);
           // 본문 패치는 첫 쪽 미리보기 글·그림을 건드리지 않는다 → 거기 남은 주소를 마저 가린다
           const pairs = extra.map((h) => [md.slice(h.index, h.index + h.length), h.masked] as const);
@@ -315,6 +320,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
     if (fixed !== bytes) await writeFile(report.output, fixed);
   }
   // 손질이 다 끝났다: 숨긴 임시 사본을 최종 이름으로 (잡아 둔 빈 파일을 덮는다)
+  signal?.throwIfAborted();
   if (work && outPath && report.output === work) {
     await renameRetry(work, outPath);
     report.output = outPath;
