@@ -51,7 +51,14 @@ export function depthOffset(f: StyleFormat): number {
 }
 
 /** 서식 → kordoc 공문서 옵션 (내용 쪽 값: 기안문 수신·제목) */
-export function gongmunOptions(f: StyleFormat, content: { title?: string; to?: string; keptEndMark?: boolean } = {}): GongmunOptions {
+/** 원문 앞쪽(글 줄 15줄 안)의 날짜 "2026. 6. 9." → 표지 날짜. 없으면 undefined (생성기가 오늘 날짜) */
+export function leadDate(md: string): string | undefined {
+  const head = md.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 15).join('\n');
+  const m = /(20\d{2})\s*\.\s*(\d{1,2})\s*\.\s*(\d{1,2})\s*\./.exec(head);
+  return m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31 ? `${m[1]}. ${+m[2]}. ${+m[3]}.` : undefined;
+}
+
+export function gongmunOptions(f: StyleFormat, content: { title?: string; to?: string; keptEndMark?: boolean; date?: string } = {}): GongmunOptions {
   const preset = renderPreset(f);
   const m = f.margins;
   const hf = PRESET_HF[preset] ?? 0;
@@ -88,7 +95,10 @@ export function gongmunOptions(f: StyleFormat, content: { title?: string; to?: s
   if (f.chapters && preset !== 'official' && preset !== 'gaejosik') g.h2Marker = f.chapters.style === 'band' ? 'band' : 'roman';
   if (preset === 'gaejosik') {
     // 개조식: 표지(기관 이름)·목차는 견본에 있을 때만, 본문 첫 쪽 제목 상자는 견본 제목이 상자일 때만
-    g.cover = f.front?.cover ? (f.front.org ? { org: f.front.org } : true) : false;
+    // 표지 기관·부서는 내 기관 정보가 먼저, 날짜는 원문 앞쪽 날짜 (견본 기관 이름·오늘 날짜로 남의 문서 표지를 만들었다)
+    const org = getSettings().org;
+    const own = org.name?.trim();
+    g.cover = f.front?.cover ? (compact({ org: own || f.front.org, dept: own ? org.dept?.trim() : undefined, date: content.date }) ?? true) : false;
     g.toc = !!f.front?.toc;
     g.bodyTitleBox = f.title.kind === 'box';
   }
@@ -198,7 +208,9 @@ export async function restyle(path: string, f: StyleFormat, signal?: AbortSignal
     const bytes = fmt === 'hwp' ? await rhwpConvert(raw, 'hwpx', signal).catch(() => null) : raw;
     if (bytes) titleHint = titleText(await readHwpx(bytes).catch(() => null));
   }
-  const r2 = await generateStyled(f, r.markdown, { titleHint, textSource: TEXT_FORMATS.has(fmt) || fmt === 'docx', images: Object.fromEntries((r.images ?? []).map((i) => [i.filename, i.data])) });
+  // 글 파일은 줄마다 한 문단 (마크다운으로 읽으면 빈 줄 없는 줄들이 한 문단으로 붙었다). 항목 기호는 그대로 두어 정리 단계가 읽는다
+  const md = fmt === 'txt' ? r.markdown.replace(/\r?\n/g, '\n\n') : r.markdown;
+  const r2 = await generateStyled(f, md, { titleHint, textSource: TEXT_FORMATS.has(fmt) || fmt === 'docx', images: Object.fromEntries((r.images ?? []).map((i) => [i.filename, i.data])) });
   return r2;
 }
 
@@ -210,7 +222,7 @@ export async function generateStyled(
 ): Promise<{ bytes: Uint8Array; content: NormalizedContent; warnings: string[] }> {
   const keepEndMark = renderPreset(f) === 'official';
   const content = normalizeContent(markdown, { titleHint: opts.titleHint, textSource: opts.textSource, headingsAsItems: !f.chapters, depthOffset: keepEndMark ? 0 : depthOffset(f), keepEndMark, legalDepth: keepEndMark });
-  const gongmun = gongmunOptions(f, { ...content, keptEndMark: keepEndMark });
+  const gongmun = gongmunOptions(f, { ...content, keptEndMark: keepEndMark, date: leadDate(markdown) });
   // 기안문 두문에 제목을 넣으면 본문 제목 줄은 뺀다
   let md = content.markdown;
   if (gongmun.docHead?.title) md = md.replace(/^# .*\n+/, '');

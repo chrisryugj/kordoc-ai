@@ -7,15 +7,21 @@
 
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { markdownToHwpx } from 'kordoc';
+import { blocksToMarkdown, markdownToHwpx, type IRBlock } from 'kordoc';
 import { rhwpConvert, tooBigForRhwp } from '../render/rhwp.js';
 import type { BatchItemResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
 import { cleanMessage, errorText } from '../errors.js';
-import { parseDoc, parseWarnings, type OcrMode } from '../converter/index.js';
+import { parseBytes, parseDoc, parseWarnings, textAsMarkdown, type OcrMode } from '../converter/index.js';
 import { formatOf } from '../files/format.js';
 import { AUTO_FIT, guessPreset, PRESETS, presetOf } from '../gongmun/index.js';
 import { outputDir, outputFile, stemOf } from '../output/index.js';
+
+/** 표 칸 수 상한: 넘으면 한글 문서로 열 때 몇 분씩 걸리거나 열리지 않는다(엑셀 873KB·칸 20만 → HWPX XML 115MB, 다시 읽기 240초에 실패) */
+const MAX_TABLE_CELLS = 100_000;
+const cellsOf = (blocks: IRBlock[] | undefined): number => (blocks ?? []).reduce((n, b) => n + (b.type === 'table' && b.table ? b.table.rows * b.table.cols : 0) + cellsOf(b.children), 0);
+/** 글자(한글·영문·숫자)만 이은 것: 띄어쓰기·기호·그림 자리·태그는 보지 않는다 */
+const letters = (md: string) => md.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/<[^>]+>/g, '').replace(/[^가-힣A-Za-z0-9]/g, '');
 
 export async function toHwpx(
   p: { path: string; preset?: string; ocr?: OcrMode; output_path?: string; output_dir?: string },
@@ -54,16 +60,36 @@ export async function toHwpx(
   // PDF 그림은 쪽 끝에 몰지 않고 읽는 차례 제자리에
   const r = await parseDoc(p.path, { ocr: p.ocr, images: true, imagePlacement: 'flow', progressLabel: quiet ? undefined : `${basename(p.path)} 읽는 중`, signal });
   if (!r.markdown.trim()) throw new Error('문서에서 글자를 찾지 못했습니다. 스캔본이면 글자 읽기(OCR)를 켜고 다시 시도하세요.');
+  const cells = cellsOf(r.blocks);
+  if (cells > MAX_TABLE_CELLS) throw new Error(`표 칸이 너무 많아(약 ${Math.round(cells / 10_000)}만 칸) 한글 문서로 바꾸면 열 때 몇 분씩 걸리거나 열리지 않습니다. 필요한 시트나 범위만 따로 저장해 바꾸거나 엑셀로 두세요.`);
+  // 글 파일은 줄마다 한 문단·기호는 글자로, CSV 는 표로 (그대로 넘기면 마크다운으로 읽혀 "# …" 이 제목이 되고 CSV 는 쉼표 글로 남았다)
+  const fmtText = formatOf(p.path);
+  const md = fmtText === 'txt' ? textAsMarkdown(r.markdown) : fmtText === 'csv' && r.blocks.length ? blocksToMarkdown(r.blocks) : r.markdown;
   // 'auto': 문서 모양(수신·시행 줄, □○ 항목, 회의록·보도자료 등)을 보고 갈래를 고른다
-  const preset = p.preset === 'auto' ? guessPreset(r.markdown) : p.preset ? presetOf(p.preset) : undefined;
+  let preset = p.preset === 'auto' ? guessPreset(md) : p.preset ? presetOf(p.preset) : undefined;
   const images = Object.fromEntries((r.images ?? []).map((i) => [i.filename, i.data]));
-  const genWarnings: string[] = [];
-  const buf = await markdownToHwpx(r.markdown, {
+  let genWarnings: string[] = [];
+  const gen = (withPreset: typeof preset) => markdownToHwpx(md, {
     // 원본 글에 끝 표시가 이미 있으므로 엔진이 "끝." 을 또 붙이지 않게
-    ...(preset ? { gongmun: { preset, endMark: false, autoFit: { ...AUTO_FIT } } } : {}),
+    ...(withPreset ? { gongmun: { preset: withPreset, endMark: false, autoFit: { ...AUTO_FIT } } } : {}),
     ...(Object.keys(images).length ? { images } : {}),
     warnings: genWarnings,
   });
+  let buf = await gen(preset);
+  if (preset) {
+    // 공문서 서식은 항목 번호를 서식 기호로 다시 매긴다: 원문 번호가 사라지거나("1. 사업명" → "□ 사업명") 날짜가 번호로 읽히고
+    // ("2016. . ." → "ㅇ ..") 보도자료 띠·제목이 더해졌다. 다시 읽어 글자가 원문과 다르면 자동으로 고른 서식은 빼고, 고른 서식이면 알린다
+    signal?.throwIfAborted();
+    const back = await parseBytes(Buffer.from(buf), {}, undefined, signal).catch(() => null);
+    if (!back?.success || letters(back.markdown) !== letters(md)) {
+      if (p.preset === 'auto') {
+        preset = undefined;
+        genWarnings = [];
+        buf = await gen(undefined);
+        if (!quiet) warnings.push('공문서 서식을 입히면 원문의 번호·날짜·제목이 바뀌어 서식 없이 바꿨습니다. 서식이 필요하면 서식 입히기를 쓰세요.');
+      } else warnings.push('공문서 서식을 입히면서 원문의 번호·날짜·제목 일부가 바뀌었습니다. 결과를 원문과 견줘 확인하세요.');
+    }
+  }
   // 일괄(quiet)에서는 "N개 페이지에 OCR 적용" 안내를 뺀다: 확인할 일이 아니라서, 결과 줄에 실으면 경고 줄·빠른 동작 "확인 필요"가 된다
   const parsed = quiet ? { ...r, warnings: r.warnings?.filter((w) => w.code !== 'OCR_APPLIED') } : r;
   warnings.push(...parseWarnings(parsed), ...genWarnings.map(cleanMessage));

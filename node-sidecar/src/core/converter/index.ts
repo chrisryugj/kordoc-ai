@@ -66,6 +66,12 @@ export async function readTextFile(path: string): Promise<string> {
   return decodeText(await readFile(path));
 }
 
+/** 글 파일(.txt) → 마크다운: 줄마다 한 문단, 마크다운 기호는 글자로.
+ *  그대로 넘기면 "# 3층 회의실" 이 제목, "*중요*" 가 기울임(별표가 사라짐), "| 칸 | 나눔 |" 이 표가 되고 줄이 한 문단으로 붙었다 */
+export function textAsMarkdown(text: string): string {
+  return text.split(/\r?\n/).map((l) => l.trimEnd().replace(/[\\`*_{}[\]()#+\-.!|<>~$]/g, '\\$&')).join('\n\n');
+}
+
 /** CSV 는 글은 그대로 두고 표 블록도 만든다 (명부 고르기·표 뽑기가 blocks 의 표를 찾는다) */
 function csvBlocks(text: string): IRBlock[] {
   const grid = parseCsv(text).filter((r) => r.some((c) => c.trim()));

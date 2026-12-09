@@ -106,7 +106,16 @@ export function StyleCopy({ active }: { active: boolean }) {
   const run = () => void apply.run(async ({ signal, onProgress }) => {
     if (!chosen) return;
     setResults(null);
-    const r = await rpc("style_apply", { source_paths: files, ...(chosen.kind === "saved" ? { style_id: chosen.id } : { sample_path: chosen.path }) }, { signal, onProgress });
+    // 끝난 파일마다 결과 줄을 채운다: 멈추면 응답이 오지 않아 이미 만든 사본이 화면에 안 보였다(다시 하면 "(2)" 사본이 생겼다)
+    const done: BatchItemResult[] = [];
+    const r = await rpc("style_apply", { source_paths: files, ...(chosen.kind === "saved" ? { style_id: chosen.id } : { sample_path: chosen.path }) }, {
+      signal,
+      onProgress: (p) => {
+        onProgress?.(p);
+        const it = p.item as BatchItemResult | undefined;
+        if (it && typeof it.path === "string") { done.push(it); setResults([...done]); }
+      },
+    });
     setResults(r.results);
     requestAnimationFrame(() => document.getElementById("style-step3")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   });

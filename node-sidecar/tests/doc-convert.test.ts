@@ -7,6 +7,7 @@ import { markdownToHwpx, parse, validateHwpx } from 'kordoc';
 import { call, corpus, hasCorpus, makePng, sample, setupEnv, SAMPLES } from './doc-helpers.js';
 import { estimatePages } from '../src/core/render/rhwp.js';
 import { guessPreset } from '../src/core/gongmun/index.js';
+import { parseDoc } from '../src/core/converter/index.js';
 import { sendProgress } from '../src/infra/progress.js';
 
 vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof import('../src/infra/progress.js')>()), sendProgress: vi.fn(), sendNotification: vi.fn() }));
@@ -280,7 +281,9 @@ describe('to_hwpx', () => {
     writeFileSync(report, '# 민원 응대 개선 결과\n\n□ 추진 배경\n\n○ 민원이 늘었음\n\n□ 추진 결과\n\n○ 응대 시간이 줄었음\n');
     const plain = join(env.work, '메모2.md');
     writeFileSync(plain, '# 장보기\n\n우유, 달걀, 두부\n');
-    expect((await call('to_hwpx', { path: LETTER_PDF, preset: 'auto' })).style).toBe('기안문 서식');
+    // 받은 공문 PDF 는 기안문으로 보지만 기안문 서식이 결문 줄에 번호를 매겨("5.붙임"·"6.수신자") 원문 글자가 바뀌므로 서식 없이 (40차 리뷰)
+    expect((await call('to_hwpx', { path: LETTER_PDF, preset: 'auto' })).style).toBe('꾸밈 없이');
+    expect(guessPreset((await parseDoc(LETTER_PDF, {})).markdown)).toBe('official');
     expect((await call('to_hwpx', { path: report, preset: 'auto' })).style).toBe('보고서 서식');
     expect((await call('to_hwpx', { path: plain, preset: 'auto' })).style).toBe('꾸밈 없이');
     const b = await call('to_hwpx_batch', { paths: [report, plain], preset: 'auto' });
