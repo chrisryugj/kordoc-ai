@@ -9,7 +9,7 @@
 
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { assertProgramEgress } from '../net-guard.js';
+import { assertProgramEgress, assertStillOnline } from '../net-guard.js';
 import { SubscriptionError, type FailKind } from './subscription/errors.js';
 import { requireSubscription } from './subscription/login.js';
 import { findProgram, removeDir, runProgram, workDir, type Program, type SpawnFn } from './subscription/program.js';
@@ -107,6 +107,7 @@ async function ask(program: Program, cfg: ClaudeCodeConfig, req: ChatRequest, ti
     let sawInit = false;
     /** 답이 출력 한도(max_tokens)에서 끊겼다: 공식 스트림의 stop_reason */
     let cut = false;
+    assertStillOnline('api.anthropic.com');
     const r = await runProgram(program, args, {
       signal: req.signal,
       idleMs: timeoutMs,

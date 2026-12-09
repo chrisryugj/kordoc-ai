@@ -14,7 +14,7 @@
 import { statSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { assertProgramEgress } from '../net-guard.js';
+import { assertProgramEgress, assertStillOnline } from '../net-guard.js';
 import { SUBSCRIPTION_CONTEXT_TOKENS, MODEL_NAME, type CliModel, type SubscriptionDeps } from './claude-code.js';
 import { abortError, SubscriptionError, type FailKind } from './subscription/errors.js';
 import { requireSubscription } from './subscription/login.js';
@@ -173,6 +173,7 @@ async function ask(program: Program, cfg: CodexConfig, req: ChatRequest, timeout
     let done = false;
     let failed: string | null = null;
     let lastError = '';
+    assertStillOnline('chatgpt.com');
     const r = await runProgram(program, codexArgs({ dir, model: cfg.model, disable, images, schemaFile }), {
       signal: req.signal,
       idleMs: timeoutMs * 2,

@@ -92,14 +92,19 @@ const slotOf = (o: Obj, parent: string[], create = false): Obj | undefined => {
 };
 
 /** 읽은 사용자 값의 암호문을 푼다. 평문 값이 남아 있고 암호화할 수 있으면 true(다시 저장해 암호화) */
+/** 파일에 암호문(enc:v1)이 있었다: 이 PC 는 비밀 값을 암호화해 쓰는 곳이다 */
+let sealedOnDisk = false;
+
 function openSecrets(o: Obj): boolean {
   unreadable.clear();
+  sealedOnDisk = false;
   let plain = false;
   for (const slot of SECRET_SLOTS) {
     const sec = slotOf(o, slot.parent);
     const v = sec?.[slot.field];
     if (!sec || typeof v !== 'string' || !v) continue;
     if (!isSealed(v)) { plain = true; continue; }
+    sealedOnDisk = true;
     const opened = unseal(v);
     if (opened === null) {
       unreadable.set(slot.name, v);
@@ -116,7 +121,13 @@ function sealedForFile(o: Obj): Obj {
   for (const slot of SECRET_SLOTS) {
     const sec = slotOf(out, slot.parent);
     const v = sec?.[slot.field];
-    if (sec && typeof v === 'string' && v) { sec[slot.field] = seal(v); unreadable.delete(slot.name); }
+    if (sec && typeof v === 'string' && v) {
+      // 암호화해 쓰던 PC 에서 이번에 키를 못 받았으면(자격 증명 관리자를 잠깐 못 읽음) 새로 넣은 키를 평문으로 쓰지 않는다:
+      // 알림 없이 평문으로 남았다
+      if (sealedOnDisk && !isSealed(v) && !hasSecretKey()) throw new Error(`이 PC 의 암호 키를 읽지 못해 ${slot.label}를 안전하게 저장할 수 없습니다. 앱을 다시 켠 뒤 다시 넣으세요.`);
+      sec[slot.field] = seal(v);
+      unreadable.delete(slot.name);
+    }
     else if (unreadable.has(slot.name)) slotOf(out, slot.parent, true)![slot.field] = unreadable.get(slot.name);
   }
   return out;

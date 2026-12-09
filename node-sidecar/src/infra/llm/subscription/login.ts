@@ -59,7 +59,9 @@ export function forgetLogins(): void { cache.clear(); last.clear(); }
 
 const limits = (provider: SubscriptionProviderId, o: CheckOptions) => {
   const ms = STATUS_TIMEOUT_MS[provider];
-  return { signal: AbortSignal.any([o.signal ?? new AbortController().signal, AbortSignal.timeout(ms)]), idleMs: ms, baseEnv: o.baseEnv, spawn: o.spawn };
+  // 상태 확인 실행도 질문 실행처럼 자동 업데이트·부가 통신을 끈다 (질문 실행에만 넣어 확인 실행에는 없었다)
+  const extraEnv = provider === 'claude-code' ? { DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' } : undefined;
+  return { signal: AbortSignal.any([o.signal ?? new AbortController().signal, AbortSignal.timeout(ms)]), idleMs: ms, baseEnv: o.baseEnv, spawn: o.spawn, extraEnv };
 };
 
 async function ask(program: Program, args: string[], o: CheckOptions) {

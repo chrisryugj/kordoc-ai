@@ -157,10 +157,17 @@ const PASS = new Set([
   'HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
 ]);
 
-export function childEnv(base: NodeJS.ProcessEnv = process.env, extra: Record<string, string> = {}): Record<string, string> {
+/** 한 프로그램에만 넘기는 것: Claude 구독 토큰이 Codex·Antigravity 자식 환경에도 넘어갔다 */
+const OWN: Record<string, SubscriptionProviderId> = {
+  CLAUDE_CONFIG_DIR: 'claude-code', CLAUDE_CODE_OAUTH_TOKEN: 'claude-code', CLAUDE_CODE_GIT_BASH_PATH: 'claude-code', CODEX_HOME: 'codex',
+};
+
+/** provider 를 주면 다른 프로그램 몫(OWN)은 빼고 넘긴다 */
+export function childEnv(base: NodeJS.ProcessEnv = process.env, extra: Record<string, string> = {}, provider?: SubscriptionProviderId): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(base)) {
     const K = k.toUpperCase();
+    if (provider && OWN[K] && OWN[K] !== provider) continue;
     if (v !== undefined && (PASS.has(K) || K.startsWith('LC_'))) out[k] = v;
   }
   return { ...out, ...extra };
@@ -230,7 +237,7 @@ export interface RunResult { code: number | null; stdout: string; stderr: string
 export function runProgram(program: Program, args: string[], o: RunOptions): Promise<RunResult> {
   return new Promise<RunResult>((resolve, reject) => {
     if (o.signal.aborted) return reject(abortError());
-    const child = launch(program, args, { cwd: o.cwd ?? tmpdir(), env: childEnv(o.baseEnv, { ...o.extraEnv, ...program.env }), spawn: o.spawn });
+    const child = launch(program, args, { cwd: o.cwd ?? tmpdir(), env: childEnv(o.baseEnv, { ...o.extraEnv, ...program.env }, program.provider), spawn: o.spawn });
     let stdout = '';
     let stderr = '';
     let pending = '';

@@ -60,10 +60,12 @@ export function getProvider(): LlmProvider {
 }
 
 /** OpenAI 호환 주소가 이름이면 실제 주소를 풀어 둔다 (내부 DNS 이름을 클라우드로 오판하지 않게) */
-export async function primeHost(): Promise<void> {
+/** 공급자 주소를 풀어 둔다. 이름을 끝내 못 풀었으면 false (내부로 짐작한 판정을 믿을 수 없다) */
+export async function primeHost(): Promise<boolean> {
   const { ai } = getSettings();
-  if (ai.provider === 'openai') await resolveOpenAiHost(ai.openai.base_url);
-  if (ai.provider === 'local') await resolveOpenAiHost(ai.local.base_url);
+  if (ai.provider === 'openai') return resolveOpenAiHost(ai.openai.base_url);
+  if (ai.provider === 'local') return resolveOpenAiHost(ai.local.base_url);
+  return true;
 }
 
 export function aiConfigured(): boolean {
@@ -157,13 +159,15 @@ export interface AskOptions {
  *  system 은 가리지 않으니 고정 지시문만 넣고, 문서·기관 정보 같은 내용은 messages 로 보낼 것.
  *  구독 프로그램(Claude Code·Codex)은 system 도 대화와 같은 글로 넘어가므로 system 까지 가린다. */
 export async function ask(opts: AskOptions): Promise<{ text: string; redacted: number; truncated?: boolean; restore: (answer: string) => string; unresolved: (restored: string) => boolean }> {
-  await primeHost();
+  // 이름을 못 풀면 점 없는 이름·내부 도메인을 내부로 짐작한 판정(isCloud=false)을 믿지 않고 가린다: DNS 가 3초를 넘긴 요청에서
+  // 가리기가 꺼진 채 나갔다(같은 이름을 관문은 공인 주소로 풀어 외부로 기록하고 통과시켰다)
+  const resolved = await primeHost();
   const p = getProvider();
   const { ai } = getSettings();
   let redacted = 0;
   let messages = opts.messages;
   let system = opts.system;
-  if (p.isCloud && ai.redact_before_cloud) {
+  if ((p.isCloud || !resolved) && ai.redact_before_cloud) {
     messages = messages.map((m) => {
       const r = redactForCloud(m.content, { rules: CLOUD_RULES });
       redacted += r.hits.length;

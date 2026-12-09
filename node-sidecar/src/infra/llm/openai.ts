@@ -41,11 +41,12 @@ function knownPrivate(host: string): boolean | undefined {
   return undefined;
 }
 
-/** 요청 전에 한 번 — 호스트 이름을 실제 주소로 풀어 내부망인지 기억 (공급자의 isCloud 가 이 값을 쓴다) */
-export async function resolveOpenAiHost(baseUrl: string): Promise<void> {
+/** 요청 전에 한 번: 호스트 이름을 실제 주소로 풀어 내부망인지 기억 (공급자의 isCloud 가 이 값을 쓴다).
+ *  이름을 풀어 판정을 얻었으면(또는 주소·localhost 면) true, 3초 안에 못 풀었으면 false */
+export async function resolveOpenAiHost(baseUrl: string): Promise<boolean> {
   const host = hostOf(baseUrl);
   const known = hostPrivacy.get(host);
-  if (!host || isIP(host) || host === 'localhost' || (known && Date.now() - known.at < HOST_TTL_MS)) return;
+  if (!host || isIP(host) || host === 'localhost' || (known && Date.now() - known.at < HOST_TTL_MS)) return true;
   const addrs = await Promise.race([
     lookup(host, { all: true }).catch(() => []),
     new Promise<[]>((r) => setTimeout(() => r([]), 3000)),
@@ -55,6 +56,7 @@ export async function resolveOpenAiHost(baseUrl: string): Promise<void> {
   if (addrs.length) hostPrivacy.set(host, { priv: addrs.every((a) => isPrivateAddress(a.address) && !isFakeLoopback(a.address)), at: Date.now() });
   // 다시 풀지 못하면(이름이 사라짐) 옛 판정을 버린다: 내부라고 남겨 두면 가리기가 꺼진 채로 간다
   else if (known) hostPrivacy.delete(host);
+  return addrs.length > 0;
 }
 
 /** 넘겨주기 응답이면 따라가지 않고 고칠 방법을 알린다 */

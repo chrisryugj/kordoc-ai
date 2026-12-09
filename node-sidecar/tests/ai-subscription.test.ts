@@ -221,6 +221,33 @@ describe('Claude Code', () => {
   });
 });
 
+describe('상태 확인 실행 환경', () => {
+  it('Claude 로그인 확인 실행도 자동 업데이트·부가 통신을 끈다', async () => {
+    forgetLogins();
+    const log = join(work, `status-${++logN}.jsonl`);
+    await checkLogin('claude-code', program('claude-code', FAKE_CLAUDE, { FAKE_LOG: log, FAKE_CLAUDE_MODE: 'ok' }));
+    const runs = readLog(log).filter((e) => e.kind === 'run');
+    expect(runs.length).toBeGreaterThan(0);
+    for (const r of runs) expect(r.env).toMatchObject({ DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' });
+  });
+});
+
+describe('폐쇄망: 첫 확인 뒤 보내기 전까지', () => {
+  it('로그인 확인 동안 폐쇄망을 켜면 세 프로그램 모두 글을 보내지 않는다 (첫 확인만 하고 그대로 보내던 것)', async () => {
+    for (const [make, script, id] of [[createClaudeCodeProvider, FAKE_CLAUDE, 'claude-code'], [createCodexProvider, FAKE_CODEX, 'codex'], [createGeminiCliProvider, FAKE_AGY, 'gemini-cli']] as const) {
+      const { spawned, deps } = rig(script, id, {});
+      deps.login = async () => { await updateSettings({ privacy: { offline: true } }); };
+      try {
+        await expect(make({ model: '', cli_path: '' }, 5000, deps).chat(req()), id).rejects.toBeInstanceOf(OfflineBlockedError);
+        // 글을 싣는 실행이 없다 (Codex 는 그 전에 문서 없이 기능 확인 features list 만 띄운다)
+        expect(spawned.filter((x) => !(x.args.includes('features') && x.args.includes('list'))), id).toHaveLength(0);
+      } finally {
+        await updateSettings({ privacy: { offline: false } });
+      }
+    }
+  });
+});
+
 describe('Codex', () => {
   const runs = (log: string) => readLog(log).filter((e) => e.kind === 'run');
 
@@ -629,6 +656,11 @@ describe('프로그램 찾기·환경·임시 폴더', () => {
   it('자식 환경: 허용 목록만 (API 키·다른 요금 경로·NODE_OPTIONS·엔진 변수는 빠짐), 더하는 값은 그대로', () => {
     const env = childEnv({ Anthropic_Api_Key: 'a', OPENAI_BASE_URL: 'b', CLAUDE_CODE_USE_BEDROCK: '1', AWS_PROFILE: 'p', NODE_OPTIONS: '--require x', KORDOC_AI_DATA_DIR: 'd', Path: 'C:\\x', TEMP: 'C:\\t', https_proxy: 'http://p', LC_ALL: 'ko_KR', CODEX_HOME: 'C:\\c' }, { DISABLE_AUTOUPDATER: '1' });
     expect(env).toEqual({ Path: 'C:\\x', TEMP: 'C:\\t', https_proxy: 'http://p', LC_ALL: 'ko_KR', CODEX_HOME: 'C:\\c', DISABLE_AUTOUPDATER: '1' });
+    // 프로그램을 주면 다른 프로그램 몫은 빠진다 (Claude 구독 토큰이 Codex·Antigravity 로 넘어가던 것)
+    const tok = { CLAUDE_CODE_OAUTH_TOKEN: 't', CODEX_HOME: 'C:\\c', PATH: '/bin' };
+    expect(childEnv(tok, {}, 'codex')).toEqual({ CODEX_HOME: 'C:\\c', PATH: '/bin' });
+    expect(childEnv(tok, {}, 'gemini-cli')).toEqual({ PATH: '/bin' });
+    expect(childEnv(tok, {}, 'claude-code')).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: 't', PATH: '/bin' });
     expect(win32.delimiter).toBe(';');
   });
 

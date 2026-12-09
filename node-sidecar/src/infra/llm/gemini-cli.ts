@@ -30,7 +30,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { assertProgramEgress } from '../net-guard.js';
+import { assertProgramEgress, assertStillOnline } from '../net-guard.js';
 import { subscriptionSystemText, MODEL_NAME, SUBSCRIPTION_CONTEXT_TOKENS, type CliModel, type SubscriptionDeps } from './claude-code.js';
 import { SubscriptionError, type FailKind } from './subscription/errors.js';
 import { forgetLogins, requireSubscription, type Login } from './subscription/login.js';
@@ -200,6 +200,7 @@ async function ask(program: Program, cfg: GeminiCliConfig, req: ChatRequest, tim
     let answer = '';
     let sawInit = false;
     let result: { ok: boolean; response: string; error: string } | null = null;
+    assertStillOnline(AGY_HOST);
     const r = await runProgram(program, agyArgs({ settings, model: agyModel(cfg.model) }), {
       signal: req.signal,
       idleMs: timeoutMs,

@@ -80,6 +80,12 @@ export function assertProgramEgress(host: string, via: string): void {
   if (!allowed) throw new OfflineBlockedError(host);
 }
 
+/** 구독 프로그램에 글을 보내기 바로 앞에 한 번 더 (기록 없이): 첫 확인 뒤 로그인·기능 확인(최대 수십 초) 사이에 폐쇄망을 켜도
+ *  그대로 문서가 나갔다 */
+export function assertStillOnline(host: string): void {
+  if (getSettings().privacy.offline) throw new OfflineBlockedError(host);
+}
+
 /** 요청 전에 호출 — 기록을 남기고, 폐쇄망 모드에서 외부 주소면 throw */
 export async function assertAllowed(url: string): Promise<void> {
   const host = new URL(url).hostname;
