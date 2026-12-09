@@ -53,20 +53,38 @@ export function FirstRunWizard() {
   const [orgDocs, setOrgDocs] = useState("");
   const [orgBusy, setOrgBusy] = useState(false);
   const [orgError, setOrgError] = useState("");
+  /** 넣는 중 진행 ("12/328") 과 멈추기. 수백 건이면 십수 초 걸리는데 "읽는 중"만 보여 끝날지 알 수 없었다 */
+  const [orgProgress, setOrgProgress] = useState("");
+  const orgAbort = useRef<AbortController | null>(null);
+  /** 마법사를 닫은 뒤 끝나면 결과를 알림으로 (닫으면 볼 곳이 없었다) */
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
   const putOrgDocs = async () => {
     const dir = await pickFolder();
     if (!dir) return;
+    const ac = new AbortController();
+    orgAbort.current = ac;
     setOrgBusy(true);
     setOrgError("");
+    setOrgProgress("");
+    const kinds = (v: { kinds: Array<{ label: string; count: number }> }) => v.kinds.map((k) => `${k.label} ${k.count}건`).join(" · ");
     try {
-      const r = await rpc("org_corpus_add", { paths: [dir] });
-      setOrgDocs(r.corpus.kinds.map((k) => `${k.label} ${k.count}건`).join(" · "));
+      const r = await rpc("org_corpus_add", { paths: [dir] }, { signal: ac.signal, onProgress: (p) => setOrgProgress(p.total ? `${p.current}/${p.total}` : "") });
+      setOrgDocs(kinds(r.corpus));
       if (!r.added) setOrgError(r.skipped.length ? addSummary(r) : "그 폴더에 한글 문서(HWP·HWPX)가 없습니다.");
+      if (!mounted.current) toast(addSummary(r), r.added ? "success" : "info");
       orgCorpusChanged();
     } catch (e) {
-      setOrgError(errorText(e));
+      // 멈춰도 그때까지 읽은 문서는 목록에 있다
+      const v = await rpc("org_corpus_list", { settle: true }).catch(() => null);
+      if (v) setOrgDocs(kinds(v));
+      setOrgError(ac.signal.aborted ? "멈췄습니다. 그때까지 읽은 문서는 넣었습니다." : errorText(e));
+      if (!mounted.current && !ac.signal.aborted) toast(errorText(e), "error");
+      orgCorpusChanged();
     }
+    orgAbort.current = null;
     setOrgBusy(false);
+    setOrgProgress("");
   };
   /** 저장이 실패했다 — 저장하지 않고 닫을 길을 연다 (앱이 마법사에 갇히지 않게) */
   const [saveFailed, setSaveFailed] = useState(false);
@@ -230,7 +248,9 @@ export function FirstRunWizard() {
                   <span className="kd-row-desc block" style={{ textWrap: "balance" }}>{orgDocs ? `모음: ${orgDocs}` : "결재가 끝난 보고서·기안문이 든 폴더를 넣으면 AI 초안과 새 문서가 우리 기관 서식을 따릅니다."}</span>
                   {orgError && <span className="block mt-1"><StatusLine tone="warn">{orgError}</StatusLine></span>}
                 </span>
-                <Button variant="secondary" size="sm" disabled={orgBusy} onClick={() => void putOrgDocs()} data-tip="폴더 안 문서를 이 PC의 앱 데이터에 사본으로 둡니다. 원본은 그대로입니다"><FolderPlus size={13} /> {orgBusy ? "읽는 중" : "폴더 넣기"}</Button>
+                {orgBusy
+                  ? <Button variant="secondary" size="sm" onClick={() => orgAbort.current?.abort()}>멈추기{orgProgress ? ` (${orgProgress})` : ""}</Button>
+                  : <Button variant="secondary" size="sm" onClick={() => void putOrgDocs()} data-tip="폴더 안 문서를 이 PC의 앱 데이터에 사본으로 둡니다. 원본은 그대로입니다"><FolderPlus size={13} /> 폴더 넣기</Button>}
               </div>
               <p className="kd-small kd-muted mt-3">이 PC에만 저장합니다.</p>
             </>

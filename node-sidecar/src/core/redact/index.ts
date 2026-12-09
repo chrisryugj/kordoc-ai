@@ -74,11 +74,12 @@ export function blindSpots(warnings: readonly string[] = []): { count: number; n
   const slack = warnings.some((w) => /미할당 섹터.*비우지 못했/.test(w));
   const unknown = warnings.some((w) => /알 수 없는 바이너리.*검사하지 못했/.test(w));
   const notes: string[] = [];
-  if (objects) notes.push(`문서 안 개체 ${objects}개(다른 프로그램으로 넣은 문서·그림)는 가리지 못했습니다.`);
-  if (history) notes.push('문서 이력이 들어 있습니다. 이전 판의 글은 조각 단위로만 검사했습니다.');
+  // 할 일까지 적는다 (44차: 무엇을 하면 되는지 말하지 않았다)
+  if (objects) notes.push(`문서 안 개체 ${objects}개(다른 프로그램으로 넣은 문서·그림)는 가리지 못했습니다. 한글에서 그 개체를 열어 직접 지우거나 그림으로 바꾼 뒤 다시 가리세요.`);
+  if (history) notes.push('문서 이력이 들어 있습니다. 이전 판의 글은 조각 단위로만 검사했습니다. 한글에서 문서 이력을 지우고 다시 저장한 뒤 가리면 더 확실합니다.');
   if (preview) notes.push('첫 쪽 미리보기 그림을 지우지 못했습니다. 한글에서 다시 저장하면 새로 만들어집니다.');
   if (slack) notes.push('파일 안의 빈 자리를 비우지 못했습니다. 고치기 전 글 조각이 남아 있을 수 있으니, 한글에서 다른 이름으로 저장한 뒤 내보내세요.');
-  if (unknown) notes.push('파일 안에 무엇인지 알 수 없는 부품이 있어 검사하지 못했습니다.');
+  if (unknown) notes.push('파일 안에 무엇인지 알 수 없는 부품이 있어 검사하지 못했습니다. 한글에서 다른 이름으로 저장한 사본을 가리세요.');
   return { count: objects + (history ? 1 : 0) + (preview ? 1 : 0) + (slack ? 1 : 0) + (unknown ? 1 : 0), notes, pictures };
 }
 
