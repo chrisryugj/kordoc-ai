@@ -343,5 +343,6 @@ describe('38차 리뷰: 통지문 견본·이름·문서 표지·폴더 상한',
     const add = await call('org_corpus_add', { paths: [root] });
     expect(add.added).toBe(1);
     expect(add.corpus.docs.some((d: { path: string }) => d.path === r.output_path)).toBe(true);
-  });
+    // 파일 2,001개 만들기가 Windows CI 에서 10초를 넘었다(시험 준비가 느린 것이지 넣기는 아님)
+  }, 60_000);
 });
