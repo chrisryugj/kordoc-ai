@@ -148,6 +148,7 @@ const TOTAL_TIERS: RegExp[] = [
 const NOT_TOTAL = /수량|받은|거스름|잔돈|할인|과세|면세|부가|공급가|포인트|잔액|적립|봉사료|점수/;
 /** 합계 이름표에 붙는 "(부가세포함)"·"(VAT포함)" (붙은 머리 글 기준). 떼고 본다: "부가세(VAT포함)" 는 떼도 부가세라 합계가 아니다 */
 const TAX_INCLUDED = /\((부가세|부가가치세|vat)포함\)/gi;
+const CHANGE = /^(거스름돈?|잔돈)/;
 const SUPPLY = /^(공급가액|공급가|과세물품가액|과세물품|과세매출|과세금액|물품가액)/;
 // "부가세포함 합계"는 합계다(부가세가 아니다): 부가세를 합계 금액으로 읽었다
 const VAT = /^(부가세|부가가치세|세액|vat)(?!.*(포함|합계))/i;
@@ -232,7 +233,7 @@ function findVendor(lines: ReceiptLine[]): ReceiptValue | undefined {
   return val(pick.name, 0.75, pick.line);
 }
 
-/** paid: 결제 수단별 금액(현금·카드 …). 둘 이상이면 그 합이 합계다 */
+/** paid: 낸 금액으로 맞을 수 있는 값(결제 수단 금액의 합, 거스름돈이 있으면 합 − 거스름돈). 없으면 빈 배열 */
 function findTotal(lines: ReceiptLine[], hints: number[], paid: number[] = []): ReceiptValue | undefined {
   const cands: Array<{ tier: number; amount: number; line: ReceiptLine; i: number; shaky: boolean }> = [];
   lines.forEach((line, i) => {
@@ -258,14 +259,12 @@ function findTotal(lines: ReceiptLine[], hints: number[], paid: number[] = []): 
   if (cands.length) {
     // 나눠 낸 영수증(현금 15,000 + 카드 30,000)은 결제 합이 합계다: 등급만 보면 "승인금액 30,000"(카드 몫)이 "합계금액 45,000"을 이겼다.
     // 그 밖에는 결제 금액·공급가액+부가세·품목 합과 맞는 후보를 먼저(같은 등급 "합계"가 할인 전·뒤 둘이면 앞 것을 골랐다)
-    const paidSum = paid.length > 1 ? paid.reduce((s, n) => s + n, 0) : undefined;
-    const pool = paidSum !== undefined && cands.some((c) => c.amount === paidSum) ? cands.filter((c) => c.amount === paidSum)
+    const pool = cands.some((c) => paid.includes(c.amount)) ? cands.filter((c) => paid.includes(c.amount))
       : cands.some((c) => hints.includes(c.amount)) ? cands.filter((c) => hints.includes(c.amount)) : cands;
     const best = pool.reduce((a, b) => (b.tier < a.tier ? b : a));
-    const agree = hints.includes(best.amount) || best.amount === paidSum || cands.some((c) => c !== best && c.amount === best.amount);
-    // 결제 금액이 있는데 고른 합계와 다르면 사람이 보게 낮은 믿음으로
-    const paidOne = paidSum ?? (paid.length === 1 ? paid[0] : undefined);
-    const disagree = paidOne !== undefined && best.amount !== paidOne;
+    const agree = hints.includes(best.amount) || paid.includes(best.amount) || cands.some((c) => c !== best && c.amount === best.amount);
+    // 낸 금액이 있는데 고른 합계와 다르면 사람이 보게 낮은 믿음으로 (현금 50,000·거스름돈 5,000 이면 45,000 도 낸 금액)
+    const disagree = paid.length > 0 && !paid.includes(best.amount);
     return val(String(best.amount), agree && !disagree ? 0.97 : best.shaky || disagree ? 0.7 : 0.88, best.line);
   }
   // 이름표가 없으면 가장 큰 금액 (받은금액·거스름돈 줄은 빼고)
@@ -466,7 +465,11 @@ export function parseReceipt(raw: ReceiptLine[]): { fields: ReceiptFields; items
   set('brn', findBrn(lines, vendor ? lines.findIndex((l) => l.text === vendor.source) : -1));
   set('owner', findOwner(lines));
   set('address', findAddress(lines));
-  const total = findTotal(lines, hints, pay.paid);
+  // 낸 금액: 결제 수단 금액의 합(나눠 낸 영수증), 거스름돈이 있으면 그것을 뺀 값도
+  const paidSum = pay.paid.reduce((s, n) => s + n, 0);
+  const change = findLabeledAmount(lines, CHANGE);
+  const paid = pay.paid.length ? [paidSum, ...(change ? [paidSum - Number(change.value)] : [])] : [];
+  const total = findTotal(lines, hints, paid);
   // 취소·환불 전표의 금액은 부호 없이 읽힌다 → 그대로 더하면 지출 합계가 늘어난다. 사람이 보게 낮은 믿음으로
   set('total', total && looksRefund(lines.map((l) => l.text), total.source) ? { ...total, confidence: Math.min(total.confidence, 0.6) } : total);
   set('supply', supply);
