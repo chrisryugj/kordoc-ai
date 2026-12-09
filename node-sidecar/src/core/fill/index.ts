@@ -21,6 +21,8 @@ import { atomicWriteFile } from '../files/io.js';
 import { withVersionXml } from '../merge/hwpx-merge.js';
 import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
+import { errorText, toUserError } from '../errors.js';
+import JSZip from 'jszip';
 
 /** HWPX = ZIP 매직 (PK\x03\x04) — fillHwpx/patchBlocks가 지원하는 유일한 컨테이너 */
 function isZip(buf: Buffer): boolean {
@@ -70,9 +72,76 @@ export interface FormSchemaRpcResult {
   error?: string;
 }
 
-/** 같은 이름 칸 막이(fillWithUniqueGuard)를 더한 채우기 */
-export const fillGuarded = (buf: ArrayBuffer, values: Parameters<typeof fillHwpx>[1]) =>
-  fillWithUniqueGuard(values, (v, blocked) => fillHwpx(buf, v, blocked));
+/** 같은 이름 칸 막이(fillWithUniqueGuard)를 더한 채우기. extra: 어떤 값으로도 채우지 않을 칸 이름(정규화) */
+export const fillGuarded = (buf: ArrayBuffer, values: Parameters<typeof fillHwpx>[1], extra?: Set<string>) =>
+  fillWithUniqueGuard(values, (v, blocked) => fillHwpx(buf, v, extra?.size ? new Set([...(blocked ?? []), ...extra]) : blocked));
+
+/** kordoc 과 같은 칸 이름 정규화 (filled[].key · 막을 칸 이름의 열쇠) */
+const normLabel = (l: string) => l.trim().replace(/<\/?su[bp]>/g, '').replace(/[:：\s()（）·]/g, '');
+const squashed = (t: string) => t.replace(/\s+/g, '');
+
+/** 다시 읽은 표 칸 글(문서 차례, 칸 안 표는 그 표 바로 뒤: 채우기 결과 target 의 표 번호와 같다)과 빈칸을 뺀 본문 글 */
+async function readBack(buf: ArrayBuffer): Promise<{ tables: string[][][]; text: string }> {
+  const r = await parse(buf, { layoutTables: 'keep', keepTrailingEmptyCols: true });
+  const tables: string[][][] = [];
+  const walk = (blocks: IRBlock[]) => {
+    for (const b of blocks) {
+      if (b.type !== 'table' || !b.table) continue;
+      tables.push(b.table.cells.map((row) => row.map((c) => c?.text ?? '')));
+      for (const row of b.table.cells) for (const c of row) if (c?.blocks?.length) walk(c.blocks);
+    }
+  };
+  if (r.success) walk(r.blocks);
+  return { tables, text: r.success ? squashed(r.markdown) : '' };
+}
+
+type Filled = Awaited<ReturnType<typeof fillGuarded>>['filled'][number];
+const cellAt = (tables: string[][][], t?: FillTarget) => squashed(t ? tables[t.table]?.[t.row]?.[t.col] ?? '' : '');
+
+/** 칸 글 속 빈 괄호에 넣은 것("지하(  )층" 의 "지하" 값): kordoc 은 칸 이름을 괄호 앞뒤를 이은 "지하층" 으로 알려 이름이 달라 보이지만 제자리다 */
+function inParens(f: Filled, before: { tables: string[][][]; text: string }): boolean {
+  const label = normLabel(f.label);
+  if (!f.key || !label.startsWith(f.key)) return false;
+  return (f.target ? cellAt(before.tables, f.target) : before.text).includes(`${f.key}()${label.slice(f.key.length)}`);
+}
+
+/** 보낸 이름과 다른 이름의 칸에 넣은 값이 그 칸에 있던 글을 지웠나 (값만 빼고 원래 글이 남았으면 지운 것이 아니다. 자리를 못 맞추면 지웠다고 하지 않는다) */
+function erased(f: Filled, before: string[][][], after: string[][][]): boolean {
+  if (!f.target) return false;
+  const was = cellAt(before, f.target);
+  const now = cellAt(after, f.target);
+  const v = squashed(f.value);
+  const at = v ? now.indexOf(v) : -1;
+  if (at < 0) return false;
+  return !!was && !`${now.slice(0, at)}${now.slice(at + v.length)}`.includes(was);
+}
+
+/** 채우기 + 다른 이름 칸 막이. kordoc 은 칸 이름이 보낸 이름으로 시작하거나 그 반대여도 맞춰서 "검침시간" 값이 다른 표의 "검침 시간대" 칸
+ *  ("항목 구분" 머리 칸)을, "신고" 값이 "신고인" 칸("주소 (전화번호 )")을 덮었다. 이름이 다른 칸에 넣은 것 가운데 그 칸의 글을 지웠거나
+ *  같은 값이 제 이름 칸에도 들어간 것은 그 칸을 막고 다시 채운다(막은 칸 대신 또 다른 칸이 잡힐 수 있어 몇 번까지). 남은 것은 elsewhere 로 알린다.
+ *  체크 칸("□신고")·빈 괄호("지하(  )층")는 제자리이고, 보낸 다른 이름과 같은 칸은 막지 않는다(막으면 그 이름의 누름틀까지 막힌다) */
+async function fillChecked(src: ArrayBuffer, values: Record<string, string>) {
+  const blocked = new Set<string>();
+  let fill = await fillGuarded(src, values, blocked);
+  const named = () => fill.filled.filter((f) => f.key && f.source !== 'clickhere' && normLabel(f.label) !== f.key
+    && !(f.label.startsWith('□') && normLabel(f.label.slice(1)) === f.key));
+  if (!named().length) return { fill, elsewhere: [] };
+  const before = await readBack(src);
+  const stray = () => named().filter((f) => !inParens(f, before));
+  const sent = new Set(Object.keys(values).map(normLabel));
+  for (let round = 0; round < 5 && stray().length; round++) {
+    const after = (await readBack(fill.buffer)).tables;
+    const own = new Set(fill.filled.filter((g) => g.key && normLabel(g.label) === g.key).map((g) => g.key));
+    const fresh = new Set(stray().filter((f) => !sent.has(normLabel(f.label)) && (own.has(f.key) || erased(f, before.tables, after)))
+      .map((f) => normLabel(f.label)).filter((l) => !blocked.has(l)));
+    // 막아도 그대로인 길(체크 칸 등 막을 칸 이름을 보지 않는 길)이면 같은 채우기를 되풀이하지 않는다
+    if (!fresh.size) break;
+    for (const l of fresh) blocked.add(l);
+    fill = await fillGuarded(src, values, blocked);
+  }
+  const name = (k: string) => Object.keys(values).find((l) => normLabel(l) === k) ?? k;
+  return { fill, elsewhere: stray().map((f) => ({ key: name(f.key!), label: f.label })) };
+}
 
 export async function formSchema(params: FormSchemaParams, signal?: AbortSignal): Promise<FormSchemaRpcResult> {
   const { input_path, pages, include_doc } = params;
@@ -92,6 +161,11 @@ export async function formSchema(params: FormSchemaParams, signal?: AbortSignal)
   const raw = extractFormSchema(result.blocks);
   const schema = { ...raw, fields: raw.fields.filter((f) => !isHeaderField(f.label, f.value)) };
   const hwpx = isZip(buffer) && result.fileType === 'hwpx';
+  if (hwpx) {
+    // 끝이 잘린 HWPX(메일 첨부가 덜 받아짐)도 본문은 읽혀 칸을 찾지만, 채우기는 묶음 목록을 읽다 늘 손상 오류였다: 칸 찾기에서 같은 오류로 알린다
+    const broken = await JSZip.loadAsync(buffer).then(() => '', (e: unknown) => errorText(toUserError(e)));
+    if (broken) return { success: false, fields: [], confidence: 0, fillable: false, error: broken };
+  }
   const out: FormSchemaRpcResult = {
     success: true,
     fields: schema.fields,
@@ -131,6 +205,8 @@ export interface FormFillRpcResult {
   rejected: string[];
   /** 다른 이름이 같은 표 칸을 가리켜 뒤 값에 덮인 이름 (filled 에서 뺀다) */
   overwritten?: string[];
+  /** 보낸 이름(key)과 다른 이름의 칸(label)에 넣은 값: 그 칸의 글을 지우지 않았고 제 이름 칸이 없을 때만 남긴다 (화면이 자리를 확인하라고 알린다) */
+  elsewhere?: Array<{ key: string; label: string }>;
   output_path: string;
   /** 재파싱 검증: 채움 전→후 diff에서 modified 수 (changes ≥ filled 수 미만이면 정상 범위) */
   verification: { reparse_ok: boolean; changed_blocks: number };
@@ -156,7 +232,7 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   sendProgress({ current: 1, total: 3, message: '원본 서식 그대로 값을 채우는 중' });
   // 같은 이름이 여러 곳에 있는 칸은 넣지 않고 알린다 (대표자 칸에 다른 사람 값이 들어가는 일을 막는다)
   const src = toArrayBuffer(buffer);
-  const fill = await fillGuarded(src, values);
+  const { fill, elsewhere } = await fillChecked(src, values);
   // 예전 판으로 만든 양식에는 version.xml 이 없다 → 채운 문서에는 넣어 둔다
   const filledBuf = Buffer.from(await withVersionXml(new Uint8Array(fill.buffer)));
 
@@ -201,7 +277,6 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   const at = (f: { target?: FillTarget }) => (f.target ? `${f.target.table}:${f.target.row}:${f.target.col}` : '');
   const lastAt = new Map(fill.filled.map((f, i) => [at(f), i]));
   // 같은 칸을 가리켜도 둘 다 들어가는 칸이 있다("주소 | (전화번호: )" 칸에 주소와 전화번호): 다시 읽은 글에 그 값이 원본보다 늘었으면 덮인 것이 아니다
-  const squashed = (t: string) => t.replace(/\s+/g, '');
   const countIn = (t: string, v: string) => (v ? squashed(t).split(squashed(v)).length - 1 : 0);
   const kept = (f: { value: string }) => !!texts && !!squashed(f.value) && countIn(texts.after, f.value) > countIn(texts.before, f.value);
   const overwritten = fill.filled.filter((f, i) => at(f) && lastAt.get(at(f)) !== i && !kept(f)).map((f) => f.label);
@@ -221,6 +296,7 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
     filled: filledKept.map((f) => ({ label: f.label, value: f.value, ...(f.target ? { target: f.target } : {}), ...(f.source ? { source: f.source } : {}) })),
     unmatched,
     ...(overwritten.length ? { overwritten } : {}),
+    ...(elsewhere.length ? { elsewhere } : {}),
     rejected: fill.rejected,
     output_path: outPath,
     verification,

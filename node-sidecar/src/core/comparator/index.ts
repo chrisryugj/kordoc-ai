@@ -50,7 +50,7 @@ const imageSig = (b?: IRBlock): string => (b?.type === 'image' && b.imageData?.d
 const sameText = (b?: IRBlock): string => `${blockText(b).replace(/\s+/g, ' ').trim()}${imageSig(b) ? `\u0000${imageSig(b)}` : ''}`;
 
 /** 그림이 바뀐 짝인가 (양쪽 모두 그림이고 바이트가 다르다) */
-const imageChanged = (d: BlockDiff): boolean => d.before?.type === 'image' && d.after?.type === 'image' && imageSig(d.before) !== imageSig(d.after);
+export const imageChanged = (d: BlockDiff): boolean => d.before?.type === 'image' && d.after?.type === 'image' && imageSig(d.before) !== imageSig(d.after);
 
 export function compareRows(diffs: BlockDiff[]): Row[] {
   const all: Row[] = diffs
@@ -406,6 +406,18 @@ export async function diffFiles(oldPath: string, newPath: string, signal?: Abort
 
 const statLine = (s: CompareResult['stats']) => `변경 ${s.modified} · 신설 ${s.added} · 삭제 ${s.removed} · 같음 ${s.unchanged}`;
 
+/** 엑셀 한 칸에 넣을 수 있는 글자 수 */
+const XLSX_CELL_MAX = 32767;
+const XLSX_CUT_NOTE = '\n(엑셀 한 칸에 넣을 수 있는 32,767자를 넘어 뒤를 잘랐습니다. 전체 글은 한글·HTML로 저장한 대조표나 나란히 보기에서 보세요)';
+/** 대조표 칸 글을 엑셀 한 칸 한도 안으로 자르고 잘랐다고 적는다: 1,000줄 표 하나가 바뀌면 칸 글이 36,696자로 한도를 넘었다 */
+function xlsxCell(s: string): string {
+  if (s.length <= XLSX_CELL_MAX) return s;
+  let cut = XLSX_CELL_MAX - XLSX_CUT_NOTE.length;
+  // 두 칸짜리 글자(그림 문자 등)를 반으로 자르지 않는다
+  if (/[\uD800-\uDBFF]/.test(s[cut - 1])) cut--;
+  return `${s.slice(0, cut)}${XLSX_CUT_NOTE}`;
+}
+
 export async function compareDocs(
   p: { old_path: string; new_path: string; export?: 'html' | 'md' | 'xlsx'; output_path?: string },
   signal?: AbortSignal,
@@ -423,7 +435,7 @@ export async function compareDocs(
     data = await buildXlsx([{
       name: title,
       header: true,
-      rows: [['구분', '현 행', '개 정 안'], ...rows.map((r) => [TYPE_LABEL[r.type], r.old, r.new])],
+      rows: [['구분', '현 행', '개 정 안'], ...rows.map((r) => [TYPE_LABEL[r.type], xlsxCell(r.old), xlsxCell(r.new)])],
     }]);
   }
   signal?.throwIfAborted();

@@ -60,6 +60,8 @@ interface FormFillRes {
   rejected?: string[];
   /** 다른 이름과 같은 칸을 가리켜 덮인 이름 */
   overwritten?: string[];
+  /** 보낸 이름(key)과 다른 이름의 칸(label)에 넣은 값 */
+  elsewhere?: Array<{ key: string; label: string }>;
   output_path: string;
   verification: { reparse_ok: boolean; changed_blocks: number };
   doc_b64?: string;
@@ -98,6 +100,9 @@ function colLetter(c: number): string {
 }
 
 const norm = (s: string) => s.replace(/[\s:：()（）·*※★]/g, "");
+
+/** 다시 읽어 확인했고 모든 값이 제 이름 칸에 들어갔다 (이름이 다른 칸에 넣은 값이 있으면 "다시 읽어 확인함"을 붙이지 않는다) */
+const verified = (r: FormFillRes) => r.verification.reparse_ok && !r.elsewhere?.length;
 
 /** 값이 들어간 곳을 사람 말로 — 표 칸은 1부터 */
 function placeText(f: FormFillRes["filled"][number]): string {
@@ -212,10 +217,10 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         if (!res.fillable) { setLoadError(`${(res.fillable_reason || "채우기를 지원하지 않는 형식입니다").replace(/[.\s]+$/, "")}. 한글 편집기로 열어 직접 채우세요.`); return; }
         // 같은 이름 칸이 여러 곳이면(위임인·수임인 줄의 "성명") 값 하나를 같이 쓰므로 입력 칸도 하나로 (둘이면 React 열쇠가 겹쳐 입력이 엉켰다)
         setFields(res.fields.filter((f, i) => res.fields.findIndex((g) => g.label === f.label) === i));
-        // 기존 값은 초기값 + 출처 '양식 기존 값'
+        // 기존 값은 초기값 + 출처 '양식 기존 값'. 같은 이름 칸이 둘이면 입력 칸이 가리키는 앞 칸의 값만 (뒤 칸 값이 앞 칸 입력에 보였다)
         const init: Record<string, string> = {};
         const src: Record<string, ValueSource> = {};
-        for (const f of res.fields) {
+        for (const f of res.fields.filter((f, i) => res.fields.findIndex((g) => g.label === f.label) === i)) {
           if (!f.empty && f.value.trim()) {
             init[f.label] = f.value.trim();
             src[f.label] = { kind: "existing" };
@@ -429,7 +434,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         // 저장하는 사이(경로 고른 뒤 채우기·다시 읽기 1~2초) 또 고친 값은 파일에 없다: 저장 전으로 남겨 닫을 때 묻게 한다
         if (edits.current === startedAt) setUnsaved(false);
         setAskClose(false);
-        showToast(`저장했습니다${res.output_path ? ` (${res.output_path.split(/[\\/]/).pop()})` : ""}: 칸 ${res.filled.length}개 채움${res.verification.reparse_ok ? " · 다시 읽어 확인함" : ""}`, "success");
+        showToast(`저장했습니다${res.output_path ? ` (${res.output_path.split(/[\\/]/).pop()})` : ""}: 칸 ${res.filled.length}개 채움${verified(res) ? " · 다시 읽어 확인함" : res.elsewhere?.length ? " · 이름이 다른 칸에 넣은 값은 자리를 확인하세요" : ""}`, "success");
       }
     } catch (e) {
       showToast(`저장하지 못했습니다: ${errorText(e)}`, "error");
@@ -621,12 +626,19 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
               {/* 채움 결과 리포트 */}
               {fillResult && (
                 <div className="rounded-md px-3 py-2.5 space-y-1.5" style={{ backgroundColor: "var(--color-bg-secondary)", border: "1px solid var(--color-border)" }}>
-                  <div className="kd-label flex items-center gap-1.5" style={{ color: fillResult.verification.reparse_ok ? "var(--color-success)" : "var(--color-warning)" }}>
+                  <div className="kd-label flex items-center gap-1.5" style={{ color: verified(fillResult) ? "var(--color-success)" : "var(--color-warning)" }}>
                     <ShieldCheck size={13} />
-                    {fillResult.verification.reparse_ok
+                    {verified(fillResult)
                       ? `다시 읽어 확인함 · 칸 ${fillResult.filled.length}개 채움 · 바뀐 곳 ${fillResult.verification.changed_blocks}곳`
-                      : "다시 읽어 확인하지 못했습니다. 저장한 파일을 열어 확인하세요"}
+                      : fillResult.verification.reparse_ok
+                        ? `칸 ${fillResult.filled.length}개 채움 · 이름이 다른 칸에 넣은 값이 있어 아래 자리를 미리보기에서 확인하세요`
+                        : "다시 읽어 확인하지 못했습니다. 저장한 파일을 열어 확인하세요"}
                   </div>
+                  {(fillResult.elsewhere?.length ?? 0) > 0 && (
+                    <p className="kd-small" style={{ color: "var(--color-warning)" }}>
+                      이름이 다른 칸에 넣었습니다: {fillResult.elsewhere!.map((e) => `${e.key} → ${e.label} 칸`).join(", ")}. 자리가 틀렸으면 그 값을 지우고 편집기에서 직접 넣으세요.
+                    </p>
+                  )}
                   {fillResult.unmatched.length > 0 && (
                     <p className="kd-small" style={{ color: "var(--color-warning)" }}>
                       들어갈 칸을 못 찾음: {fillResult.unmatched.join(", ")}

@@ -93,6 +93,11 @@ function brokenNotice(): string {
 /** 돌고 있는 넣기 (멈춘 뒤 목록을 새로 읽는 쪽이 넣기가 진행분을 다 넣을 때까지 기다리게) */
 const running = new Set<Promise<unknown>>();
 
+/** 읽은 목록에서 load 가 뺀 것: 사본 정리(dropOrphans)가 목록에서 빠진 문서의 사본을 지우지 않게.
+ *  dropped: 깨진 목록을 옮겼거나 id 가 틀린 문서를 버렸다 · ids: 목록 파일에 적힌 모든 id ·
+ *  hidden: 이 판이 모르는 갈래의 문서와 그 갈래의 대표 견본·고른 표시(저장할 때 그대로 다시 쓴다) */
+const loaded = new WeakMap<OrgCorpus, { dropped: boolean; ids: Set<string>; hidden: OrgDoc[]; hiddenExemplars: Record<string, string>; hiddenPicked: string[] }>();
+
 async function load(): Promise<OrgCorpus> {
   let raw: string;
   try {
@@ -107,24 +112,44 @@ async function load(): Promise<OrgCorpus> {
     if (!c || !Array.isArray(c.docs)) throw new Error('docs 가 없음');
     const strs = (x: unknown) => (Array.isArray(x) ? x.filter((v): v is string => typeof v === 'string') : []);
     const str = (x: unknown) => (typeof x === 'string' ? x : '');
+    const validId = (d: Partial<OrgDoc> | null) => !!d && typeof d.id === 'string' && ID_RE.test(d.id);
     // 손으로 고친 목록의 빠지거나 꼴이 다른 칸은 기본값으로: 원문 오류("Cannot read properties of undefined")로 목록·AI 초안이 함께 실패했다
-    const docs = c.docs.filter((d) => d && typeof d.id === 'string' && ID_RE.test(d.id) && typeof d.kind === 'string' && knownKind(d.kind))
+    const docs = c.docs.filter((d) => validId(d) && typeof d.kind === 'string' && knownKind(d.kind))
       .map((d) => ({ ...d, name: str(d.name) || `${d.id}.hwpx`, title: str(d.title) || str(d.name) || d.id, path: str(d.path), summary: str(d.summary), sha1: str(d.sha1), added_at: str(d.added_at), skeleton: strs(d.skeleton), lines: strs(d.lines), ...(d.prints ? { prints: strs(d.prints) } : {}), rich: typeof d.rich === 'number' ? d.rich : undefined }));
     const exemplars = Object.fromEntries(Object.entries(c.exemplars ?? {}).filter(([k, id]) => knownKind(k) && docs.some((d) => d.id === id)));
     const picked = strs(c.picked).filter((k) => exemplars[k]);
-    return { version: 1, docs, exemplars, ...(picked.length ? { picked } : {}) };
+    const out: OrgCorpus = { version: 1, docs, exemplars, ...(picked.length ? { picked } : {}) };
+    // 새 판에서 생긴 갈래·손으로 고친 갈래의 문서는 목록에 보이지 않아도 저장할 때 그 대표 견본·고른 표시와 함께 그대로 둔다
+    // (빼고 저장하면 다음 읽기가 그 사본을 고아로 지웠다)
+    const hidden = c.docs.filter((d) => validId(d) && !docs.some((x) => x.id === d.id));
+    const hiddenIds = new Set(hidden.map((d) => d.id));
+    const hiddenExemplars = Object.fromEntries(Object.entries(c.exemplars ?? {}).filter(([k, id]) => !knownKind(k) && hiddenIds.has(id)));
+    const hiddenPicked = strs(c.picked).filter((k) => hiddenExemplars[k]);
+    // 버린 것은 id 가 없거나 꼴이 틀린 문서만 (숨긴 문서의 id 는 ids 가 지킨다)
+    loaded.set(out, { dropped: c.docs.some((d) => !validId(d)), ids: new Set(c.docs.filter(validId).map((d) => d.id)), hidden, hiddenExemplars, hiddenPicked });
+    return out;
   } catch (err) {
     // 깨진 목록은 지우지 않고 옆에 남긴 뒤 빈 목록으로 (다음 저장이 덮어쓰지 않게)
     const keep = `${indexPath()}.broken-${Date.now()}`;
     await rename(indexPath(), keep).catch(() => undefined);
     logger.warn(`우리 기관 문서 모음 목록을 읽지 못해 옮겨 두었습니다: ${keep} (${errorText(err)})`);
-    return { version: 1, docs: [], exemplars: {} };
+    const out: OrgCorpus = { version: 1, docs: [], exemplars: {} };
+    loaded.set(out, { dropped: true, ids: new Set(), hidden: [], hiddenExemplars: {}, hiddenPicked: [] });
+    return out;
   }
 }
 
 async function save(c: OrgCorpus): Promise<void> {
   mkdirSync(root(), { recursive: true });
-  await atomicWriteFile(indexPath(), JSON.stringify(c, null, 1));
+  const info = loaded.get(c);
+  // 같은 파일을 다시 넣어 보이는 문서가 된 것은 숨긴 쪽을 뺀다 (같은 id 가 두 번 적혔다)
+  const hidden = (info?.hidden ?? []).filter((h) => !c.docs.some((d) => d.id === h.id));
+  const out = !hidden.length ? c : {
+    ...c, docs: [...c.docs, ...hidden],
+    exemplars: { ...c.exemplars, ...info!.hiddenExemplars },
+    ...(c.picked?.length || info!.hiddenPicked.length ? { picked: [...(c.picked ?? []), ...info!.hiddenPicked] } : {}),
+  };
+  await atomicWriteFile(indexPath(), JSON.stringify(out, null, 1));
 }
 
 /** 제목·장(Ⅰ.)·항목부호 줄 (HWP 를 다시 읽은 글은 # 없이 "Ⅰ 추진 배경", 부호 뒤 탭) */
@@ -137,7 +162,10 @@ const MARK = /^\s*(#{1,6}\s+|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]\.?\s+|[□■○�
 // 사람 이름표(작성: · 강사: · 신청인: …)와 주소 줄도: 빠져 있어 "ㅇ 작성: 기획예산과 홍길동" · "강사: 김가온 교수" · "주소: …" 가 AI 지시문에 실렸다
 const CONTACT = /☎|☏|담당|연락처|전화|휴대|내선|팩스|전송|문의|성명|주민|참석|보고자|작성자|기안자|검토자|결재자|협조자|발신자|(?:작성|보고|강사|신청인|민원인|대표자|주소|소재지|거주지)\s*[:：]|\d{2,4}[-.)]\s?\d{3,4}[-.]\d{4}|\d{2,4}\s\d{3,4}\s\d{4}|@/;
 const TITLES = '교수|위원|의원|씨|귀하|선생님?|주무관|주사보?|서기보?|사무관|서기관|부이사관|이사관|연구사|연구관|지도사|감사관|조사관|전문위원|팀장|과장|국장|실장|부장|차장|계장|소장|센터장|원장|단장|본부장|처장|기획관|담당관|위원장|대리|주임|시장|구청장|군수|도지사';
-const TITLE_NAME = new RegExp(`(?:${TITLES})\\s*[가-힣][가-힣○◯*]{1,3}(?![가-힣])|(?<![가-힣])[가-힣]{2,4}\\s+(?:${TITLES})(?![가-힣])`);
+/** 부서 이름이 붙은 직위 ("자치행정과장" · "총무팀장" · "서울도서관장"). 부서 이름은 두 글자 이상(한 글자면 "새단장"이 걸린다) */
+const DEPT_HEAD = '[가-힣]{2,10}(?:과장|팀장|국장|실장|단장|소장|부장|처장|계장|센터장|본부장|관장|원장|담당관)';
+/** 직위 뒤 조사 ("김가온 과장이 회의를 주재" · "이누리 총무팀장이 맡았다") */
+const JOSA = '(?:은|는|이|가|을|를|의|께서|께|에게|과|와|도|만|님)';
 const NAME_ROW = /^(?:[가-힣]{3}\s+)+[가-힣]{3}$/;
 /** 이름 뒤 기관장 ("홍길동 가온시장은 …") */
 const NAME_HEAD = /(?<![가-힣])[가-힣]{3}\s+[가-힣]{1,6}(?:시장|구청장|군수|도지사|교육감|청장|원장|총장)(?:은|는|이|가|을|를|의)?(?![가-힣])/;
@@ -146,6 +174,10 @@ const HTML_LINE = /<\/?(?:table|tr|td|th|tbody|thead|br)\b/i;
 /** 흔한 성씨 + 한두 글자 = 이름 꼴 (직위가 없는 이름을 가린다) */
 const SURNAME = '(?:남궁|선우|제갈|황보|독고|사공|서문|[김이박최정강조윤장임한오서신권황안송류유홍전고문양손배백허남심노하곽성차주우구민진나지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용예봉])';
 const NAME = `${SURNAME}[가-힣○◯]{1,2}`;
+// 이름 뒤 직위는 부서가 붙은 것·조사가 뒤따르는 것도: 빠져 있어 "김가온 자치행정과장이"·"김가온 과장이" 줄이 AI 지시문에 실렸다.
+// 이 둘은 앞 낱말이 이름 꼴일 때만 (아무 낱말이면 "최근 3년간 봉사단장"·"거대한 시장과" 같은 글도 걸린다)
+const TITLE_NAME = new RegExp(`(?:${TITLES})\\s*[가-힣][가-힣○◯*]{1,3}(?![가-힣])|(?<![가-힣])[가-힣]{2,4}\\s+(?:${TITLES})(?![가-힣])`
+  + `|(?<![가-힣])${NAME}\\s+(?:${TITLES}|${DEPT_HEAD})${JOSA}?(?![가-힣])`);
 /** 소방·경찰 계급과 기관장·학교·단체 직함 (TITLES 에 없던 것: "조사자 : 소방위 김가온 외 2명" 이 실렸다). 낱말로 흔한 것이 많아 이름 꼴과 붙을 때만 */
 const RANKS = '소방(?:위|장|교|사|령|정|경|감|준감|정감)|경위|경사|경장|순경|경감|경정|총경|경무관|대장|반장|조장|관장|회장|이사장|대표|총장|부시장|부구청장|부군수|부지사|동장|면장|읍장|청장|교감|교장|교사|간호사|간사|박사';
 const RANK_NAME = new RegExp(`(?:${RANKS})\\s*${NAME}(?![가-힣])|(?<![가-힣])${NAME}\\s*(?:${RANKS})(?![가-힣])`);
@@ -169,11 +201,36 @@ const NAME_FORMS = new RegExp([
 ].join('|'));
 /** 부호 없이 이름만 늘어선 서명 줄: 세 명 이상("김솔 이준 박하") 또는 두 글자 성 이름 둘 이상("남궁가온 선우가람") */
 const SIGN_ROW = new RegExp(`^(?:${SURNAME}[가-힣]{1,2}\\s+){2,}${SURNAME}[가-힣]{1,2}$|^(?:(?:남궁|선우|제갈|황보|독고|사공|서문)[가-힣]{1,2}\\s*){2,}$`);
+/** 성씨 + 한두 글자 꼴인 이름표 가운데 사람 이름이 아닌 낱말 (실문서 뼈대의 이름표 + 공문에 흔한 이름표). 띄어 쓴 것("장 소")은 붙여 본다 */
+const TAG_WORDS = new Set(`장소 장비 장애 장기 장단점 기간 기한 기준 기관 기타 기능 기금 기술 기대 기본 기록 기안 기획 기일 기여 기초 기존 기재 기수 기념
+  인원 인력 인건비 인증 인계 인수 인가 인솔 인사 인구 조사자 조사 조치 조건 조직 조정 조회 조례 조항 조서 조성 조달
+  주제 주최 주관 주요 주소 주기 주체 주의 주문 주차 주민 주안점 주간 주말 주재 주무 주택 금액 금지 금리 금회 금년 금일
+  위치 위원 위원회 위반 위탁 위험 위임 위촉 위상 용도 용역 용역명 용량 용어 용지 용수 노무비 노선 노력 노후 노동
+  공사 공사명 공고 공고명 공문 공개 공급 공종 공정 공법 공간 공모 공시 공지 공통 공유 공동 공무원 제목 제출 제안 제한 제도 제품 제조 제공 제외 제외일 제재 제원
+  반납 반납자 반영 반기 반려 지급 지급일 지원 지역 지침 지시 지정 지표 지출 지점 지구 지번 지목 지분 지사 성과 성명 성격 성별 성적 성능 성분
+  정책 정원 정도 정보 정산 정의 정비 정기 정족수 정류장 강사 강의 강좌 강화 강평 임무 임기 임대 임차 임금 임원 임시 한도 한계 한정 오류 오전 오후
+  서식 서류 서명 서비스 서약 서면 신청 신청서 신청인 신고 신고인 신규 신설 신축 신분 권한 권고 권역 권장 안건 안내 안전 안정 송부 송금 송달
+  유형 유의 유지 유효 유무 유사 유통 홍보 전망 전략 전화 전체 전년 전결 전공 전형 전문 전달 전환 전기 고려 고지 고시 고객 고용 고장
+  문제 문의 문서 문항 문화 양식 양도 손해 손실 배경 배정 배치 배부 배포 배점 백서 허가 허용 심사 심의 하자 하천 차량 차수 차례 차기 차이 차시
+  우선 우편 구분 구성 구성원 구비 구입 구매 구역 구조 구간 구청 민원 민원인 민간 진행 진단 진도 진정인 채용 채점 채택 원인 원본 원가 원칙 원안 원문 채주 채권 채무
+  방법 방식 방안 방향 방문 방침 방송 현황 현장 현안 현재 현행 변경 변동 여부 여건 여비 추진 추가 추천 추정 추천자 도입 도면 도서 도로 도착
+  소요 소관 소속 소재 소재지 소계 소득 소유 소유자 소방서 소식 선정 선발 선택 선거 설명 설치 설계 설문 마감 마을 연도 연락 연락처 연번 연계 연장 연구 연사 연령 연간 연혁
+  표준 표시 표지 명칭 명단 명세 명의 모집 국비 국고 국가 은행 편성 예산 예정 예시 예방 예비비 예금주 예외 봉사
+  신청일 제출일 공고일 기준일 변경일 신고일 마감일 정산일 지정일 조사일 신청자 제출자 심사자 공급자 구매자 위탁자 위임자
+  기관명 지역명 제품명 정책명 문서명 서식명 구역명 노선명 지원서 제안서 정산서 신고서`.split(/\s+/));
+/** 알려진 이름표 낱말 + 꼬리 한 글자 ("지급액" · "공사비" · "제출처"). 이름 끝에 흔한 글자(일·자·명·서·수·안 …)는 꼬리로 받지 않는다:
+ *  "정기수"·"조정자" 같은 이름이 이름표로 남는다. 그런 낱말은 TAG_WORDS 에 통째로 적는다 */
+const TAG_TAILS = '액비처표량별품';
+const knownTag = (t: string) => TAG_WORDS.has(t) || (t.length === 3 && TAG_WORDS.has(t.slice(0, 2)) && TAG_TAILS.includes(t[2]));
+/** 이름표 자리에 든 사람 이름 ("ㅇ 김가온: 주민참여예산 확대" · "- 박하늘: 010-…"): 성씨 + 한두 글자 꼴인데 알려진 이름표 낱말이 아니면 */
+const NAME_TAG = new RegExp(`^${NAME}$`);
+const nameTag = (tag: string) => { const t = tag.replace(/\s+/g, ''); return NAME_TAG.test(t) && !knownTag(t); };
 /** 부호를 뗀 줄로도 본다 ("□ 감사관 홍길동" · "ㅇ 김가온 이가온") */
 const personal = (line: string) => {
   const bare = line.replace(MARK, '').trim();
+  const tag = /^([^:：]{1,12})[:：]/.exec(bare)?.[1];
   return CONTACT.test(line) || TITLE_NAME.test(line) || NAME_HEAD.test(line) || NAME_ROW.test(bare) || RANK_NAME.test(line) || NAME_FORMS.test(line)
-    || (bare === line.trim() && SIGN_ROW.test(bare));
+    || (bare === line.trim() && SIGN_ROW.test(bare)) || (!!tag && nameTag(tag));
 };
 /** 하위 항목 부호: 이 아래 글은 사람·값이 많아 부호와 이름표(쌍점 앞)만 남긴다 */
 const SUB_MARK = /^(?:[○◦ㅇ❍▪•·※-]|[가-하]\.|\d{1,2}\)|[가-하]\)|\(\d{1,2}\)|\([가-하]\))$/;
@@ -197,7 +254,8 @@ export function skeletonOf(markdown: string): string[] {
     const tag = /^([^:：]{1,12})[:：]/.exec(rest)?.[1];
     if (personal(said)) {
       // 이름표("문의처:"·"담당:")는 구성으로 남기고 값은 뺀다. 이름표에 사람 이름이 들었으면 줄째 뺀다
-      if (!tag || TITLE_NAME.test(tag) || NAME_HEAD.test(tag) || NAME_ROW.test(tag.trim()) || RANK_NAME.test(tag) || NAME_FORMS.test(tag)) continue;
+      // (이름표가 이름 꼴이면 알려진 이름표 낱말일 때만 남긴다: "ㅇ 김가온: …" 발언자·"- 박하늘: 010-…" 의 이름이 이름표로 실렸다)
+      if (!tag || nameTag(tag) || TITLE_NAME.test(tag) || NAME_HEAD.test(tag) || NAME_ROW.test(tag.trim()) || RANK_NAME.test(tag) || NAME_FORMS.test(tag)) continue;
       rest = `${tag.trim()}:`;
     } else if (SUB_MARK.test(m[0].trim())) {
       // 하위 항목은 부호와 이름표만: 사람 이름 꼴을 다 알아볼 수 없어(직함 없는 이름·별명) 값을 AI 지시문에 싣지 않는다
@@ -250,15 +308,22 @@ function sameDoc(d: OrgDoc, prints: string[], whole: string): boolean {
   return prints.filter((x) => set.has(x)).length / n >= 0.95;
 }
 
+/** 직위 낱말(부서 이름이 붙은 것 포함, "동물복지1과장")만 둘 이상 이어진 글 */
+const SIGN_TITLES = new RegExp(`^(?:[가-힣\\d]{0,10}?(?:${TITLES}|${RANKS})){2,}$`);
+
 /** 제목: 기안문 "제목" 줄 → 서식 읽기가 글자 크기·상자로 찾은 제목 → 맨 앞 "# " 줄 → 글이 있는 첫 줄.
  *  표·그림·표어·기관 이름·날짜·보도시점·"1. 관련" 줄은 제목이 아니다(실문서 276건 중 111건이 그런 줄을 제목으로 보였다) */
 function titleOf(markdown: string, name: string, big?: string, head?: OrgDoc['head']): string {
   const clean = (l: string) => l.replace(/<[^>]{1,40}>/g, '').replace(/\*\*/g, '').replace(/^#+\s*/, '').replace(/\\(.)/g, '$1').replace(/\s+/g, ' ').trim();
-  const junk = (t: string) => !t || t.length < 4 || /^!\[|^\|/.test(t) || HTML_LINE.test(t) || FRAME_LINE.test(t)
+  // 결재란 직위만 이어 붙은 줄("주무관행정지원과장서울도서관장")도 제목이 아니다 (실문서 117건 중 4건이 그 줄을 제목으로 보였다)
+  const junk = (t: string) => !t || t.length < 4 || /^!\[|^\|/.test(t) || HTML_LINE.test(t) || FRAME_LINE.test(t) || SIGN_TITLES.test(squash(t))
     || /^[\d\s.,:~()년월일시분요화수목금토-]+$/.test(t) || /보도\s*(?:시점|일시)|배포\s*일시|엠바고/.test(t) || /^\d{1,2}\.\s*관련/.test(t)
     || [head?.slogan, head?.org].some((x) => x && squash(x) === squash(t));
   const subject = /^\s*제\s?목\s*[:：]?\s*(\S.*)$/m.exec(markdown)?.[1];
-  const candidates = [subject, big, ...markdown.split('\n').filter((l) => /^#\s/.test(l)), ...markdown.split('\n')];
+  // HTML 표 줄은 맨 뒤 후보로(표만 든 문서의 머리 칸 제목): 태그를 걷으면 표 줄인지 몰라 결재란 직위 줄·"서명 날짜" 줄이 앞의 본문 제목보다 먼저 잡혔다
+  const all = markdown.split('\n');
+  const lines = [...all.filter((l) => !HTML_LINE.test(l)), ...all.filter((l) => HTML_LINE.test(l))];
+  const candidates = [subject, big, ...lines.filter((l) => /^#\s/.test(l)), ...lines];
   const pick = candidates.map((l) => clean(l ?? '')).find((t) => !junk(t));
   return (pick ?? '').slice(0, 80) || name.replace(/\.[^.]+$/, '');
 }
@@ -452,10 +517,14 @@ function addFailure(err: unknown): string {
   return t;
 }
 
-/** 목록에 없는 사본 파일 정리 (넣는 도중 엔진이 꺼져 남은 것). 넣기가 돌지 않을 때만, 한 시간 넘은 것만 */
+/** 목록에 없는 사본 파일 정리 (넣는 도중 엔진이 꺼져 남은 것). 넣기가 돌지 않을 때만, 한 시간 넘은 것만.
+ *  이번 읽기가 깨진 목록을 옮겼거나 목록에서 문서를 뺐으면, 그리고 "사본은 그대로 있습니다" 알림이 떠 있는 동안(다시 넣어 저장할 때까지)은 하지 않는다:
+ *  같은 읽기가 그 알림을 내면서 한 시간 넘은 사본을 모두 지웠다. 남길 id 는 목록 파일에 적힌 모든 id */
 async function dropOrphans(c: OrgCorpus): Promise<void> {
   if (running.size) return;
-  const ids = new Set(c.docs.map((d) => d.id));
+  const info = loaded.get(c);
+  if (info?.dropped || brokenNotice()) return;
+  const ids = new Set([...c.docs.map((d) => d.id), ...(info?.ids ?? [])]);
   const dir = join(root(), 'files');
   let names: string[] = [];
   try { names = readdirSync(dir); } catch { return; }

@@ -14,11 +14,13 @@ import { formatOf } from '../files/format.js';
 import { tooBigForRhwp } from '../render/rhwp.js';
 import { kordocPages } from '../render/kordoc-preview.js';
 import { openPdf } from '../render/pdfium.js';
-import { compareRows, diffFiles, wordDiff } from './index.js';
+import { compareRows, diffFiles, imageChanged, wordDiff } from './index.js';
 
 /** 쪽 위 글자 하나 (쪽 단위 좌표: rhwp 는 px, PDF 는 pt) */
 export interface Glyph { c: string; p: number; x: number; y: number; w: number; h: number }
-interface Layout { pages: Array<{ width: number; height: number }>; glyphs: Glyph[] }
+/** 쪽 위 그림 하나 (글자와 같은 단위). seq: 쪽 SVG 에서 이 그림 앞에 나온 글자 수 (어느 글자 뒤의 그림인가) */
+export interface ImageBox { p: number; x: number; y: number; w: number; h: number; seq: number }
+interface Layout { pages: Array<{ width: number; height: number }>; glyphs: Glyph[]; images?: ImageBox[] }
 
 const SPACE = /\s/;
 const ENTITY: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
@@ -48,11 +50,28 @@ function parseTransform(t: string): Mat {
 
 /** 쪽 SVG → 글자 자리. <text> 는 x·y 또는 transform="translate(x,y) scale(sx,…)" 로 놓인다(rhwp 0.8.7).
  *  kordoc 쪽 SVG 는 글 조각마다 <text>(textLength 로 폭 고정)이고 표·도형 안 글은 <g transform> 안에 있어 묶음 변환을 곱한다 */
-export function svgGlyphs(svg: string, page: number): Glyph[] {
+export function svgGlyphs(svg: string, page: number, images?: ImageBox[]): Glyph[] {
   const out: Array<Glyph & { fs: number; sx: number; tl?: number }> = [];
   const stack: Mat[] = [[1, 0, 0, 1, 0, 0]];
-  for (const m of svg.matchAll(/<g\b([^>]*)>|<\/g>|<text\b([^>]*)>([^<]*)<\/text>/g)) {
+  let defs = 0;
+  // 그림(<use>·<image>)도 images 에 모은다: 그림만 바뀐 곳은 글자가 없어 쪽 자리를 못 잡았다. <defs> 안의 그림 정의는 쪽에 그린 것이 아니다
+  for (const m of svg.matchAll(/<g\b([^>]*)>|<\/g>|<text\b([^>]*)>([^<]*)<\/text>|<(?:use|image)\b([^>]*)>|<defs\b[^>]*>|<\/defs>/g)) {
     if (m[0] === '</g>') { if (stack.length > 1) stack.pop(); continue; }
+    if (m[0].startsWith('<defs')) { if (!m[0].endsWith('/>')) defs++; continue; }
+    if (m[0] === '</defs>') { defs = Math.max(0, defs - 1); continue; }
+    if (m[4] !== undefined) {
+      const w = num(m[4], 'width');
+      const h = num(m[4], 'height');
+      if (!images || defs || !w || !h) continue;
+      const t = /\btransform="([^"]*)"/.exec(m[4]);
+      const M = t ? mul(stack[stack.length - 1], parseTransform(t[1])) : stack[stack.length - 1];
+      const x = num(m[4], 'x') ?? 0;
+      const y = num(m[4], 'y') ?? 0;
+      const xs = [x, x + w].flatMap((px) => [y, y + h].map((py) => [M[0] * px + M[2] * py + M[4], M[1] * px + M[3] * py + M[5]]));
+      const x0 = Math.min(...xs.map((v) => v[0])), y0 = Math.min(...xs.map((v) => v[1]));
+      images.push({ p: page, x: x0, y: y0, w: Math.max(...xs.map((v) => v[0])) - x0, h: Math.max(...xs.map((v) => v[1])) - y0, seq: out.length });
+      continue;
+    }
     if (m[1] !== undefined) {
       if (m[1].trimEnd().endsWith('/')) continue;
       const t = /\btransform="([^"]*)"/.exec(m[1]);
@@ -93,18 +112,21 @@ export function svgGlyphs(svg: string, page: number): Glyph[] {
 async function hangulLayout(bytes: Uint8Array, signal?: AbortSignal): Promise<Layout | string> {
   const pages: Layout['pages'] = [];
   const glyphs: Glyph[] = [];
+  const images: ImageBox[] = [];
   for await (const pg of kordocPages(bytes, undefined, signal)) {
     signal?.throwIfAborted();
     // 쪽 SVG 좌표(viewBox: kordoc 은 pt)를 쪽 크기 단위(px)로
     const vb = /viewBox="[\d.\s-]*?\s([\d.]+)\s+[\d.]+"/.exec(pg.svg);
     const k = vb && Number(vb[1]) > 0 ? pg.width / Number(vb[1]) : 1;
-    const g = svgGlyphs(pg.svg, pages.length).map((x) => (k === 1 ? x : { ...x, x: x.x * k, y: x.y * k, w: x.w * k, h: x.h * k }));
+    const imgs: ImageBox[] = [];
+    const g = svgGlyphs(pg.svg, pages.length, imgs).map((x) => (k === 1 ? x : { ...x, x: x.x * k, y: x.y * k, w: x.w * k, h: x.h * k }));
     if (glyphs.length + g.length > MAX_GLYPHS) return TOO_MANY_GLYPHS;
+    for (const b of imgs) images.push({ ...b, x: b.x * k, y: b.y * k, w: b.w * k, h: b.h * k, seq: b.seq + glyphs.length });
     // 펼쳐 넣으면(push(...g)) 글자가 수십만 개인 쪽에서 RangeError
     for (const x of g) glyphs.push(x);
     pages.push({ width: pg.width, height: pg.height });
   }
-  return { pages, glyphs };
+  return { pages, glyphs, images };
 }
 
 /** @hyzyla/pdfium 은 글자 상자 함수를 감싸 두지 않아 모듈 함수를 바로 부른다 (getText 와 같은 방식) */
@@ -279,16 +301,19 @@ function place(t: string[], S: string[], joined: string, from: number): { pairs:
 
 /** 한 쪽 글자 줄에 블록들을 차례로 맞춰, 글자마다 [바뀜 번호 | -1] 과 블록마다 그 앞까지 맞춘 마지막 글자(-1: 아직 없음)를 낸다.
  *  이쪽에 없는 블록은 그 글자 바로 뒤가 들어갈 자리다 (다음 글자 앞으로 잡으면 문서 끝에 넣은 내용이 쪽 번호 옆에 붙는다) */
-export function alignSide(units: Array<Unit | null>, glyphs: Glyph[]): { hit: Int32Array; after: number[] } {
+export function alignSide(units: Array<Unit | null>, glyphs: Glyph[]): { hit: Int32Array; after: number[]; first: number[] } {
   // 아스트랄 글자는 한 칸으로 (indexOf 차례와 글자 차례를 맞추려고)
   const S = glyphs.map((g) => (g.c.length > 1 ? '�' : g.c));
   const joined = S.join('');
   const hit = new Int32Array(S.length).fill(-1);
   const after: number[] = [];
+  /** 블록마다 맞춘 첫 글자 (-1: 못 맞춤) */
+  const first: number[] = [];
   let cur = 0;
   let last = -1;
   units.forEach((u, k) => {
     after.push(last);
+    first.push(-1);
     if (!u || !u.chars.length) return;
     const t = u.chars.map((c) => (c.length > 1 ? '�' : c));
     for (let off = 0; off < t.length; off += CHUNK) {
@@ -296,11 +321,12 @@ export function alignSide(units: Array<Unit | null>, glyphs: Glyph[]): { hit: In
       const r = place(part, S, joined, cur);
       if (!r) continue;
       for (const [ti, si] of r.pairs) if (u.mask[off + ti]) hit[si] = k;
+      if (first[k] < 0) first[k] = r.pairs[0][1];
       last = r.pairs[r.pairs.length - 1][1];
       cur = r.next;
     }
   });
-  return { hit, after };
+  return { hit, after, first };
 }
 
 /** 바뀐 글자 → 줄마다 하나로 묶은 상자 (쪽 비율 좌표) */
@@ -343,7 +369,7 @@ function sideOf(layout: Layout | string, units: Array<Unit | null>, diffs: Block
   if (typeof layout === 'string') return { why: layout };
   // 글자층이 없는 PDF(스캔본)는 쪽은 그려도 칠할 자리를 못 찾는다
   if (!layout.glyphs.length) return { why: '글자 정보가 없는 문서(스캔한 PDF 등)라 바뀐 곳을 쪽 위에 칠할 수 없습니다. 대조표로 보세요.' };
-  const { hit, after: starts } = alignSide(units, layout.glyphs);
+  const { hit, after: starts, first } = alignSide(units, layout.glyphs);
   const own = side === 'old' ? 'del' : 'add';
   const marks = marksOf(hit, layout.glyphs, layout.pages, own);
   const other = side === 'old' ? 'added' : 'removed';
@@ -351,6 +377,22 @@ function sideOf(layout: Layout | string, units: Array<Unit | null>, diffs: Block
     if (d.type !== other) return;
     const m = gapMark(starts[k], layout.glyphs, layout.pages, k);
     if (m) marks.push(m);
+  });
+  // 그림 블록은 글자가 없어 상자·쪽을 못 잡았다(그림만 바뀐 곳이 목록에 쪽 자리 없이 나왔다): 앞 블록의 마지막 글자 뒤, 다음 블록의 첫 글자 앞에
+  // 그린 쪽 그림을 차례로 맞춘다 (같은 글자 뒤에 그림 블록이 여럿이면 n 번째 블록이 n 번째 그림. 그 사이에 없으면 짚지 않는다:
+  // 끝을 두지 않으면 다음 블록의 그림이나 다음 쪽 머리말 그림을 짚었다)
+  const next: number[] = [];
+  for (let k = units.length - 1, bound = Infinity; k >= 0; k--) { next[k] = bound; if (first[k] >= 0) bound = first[k]; }
+  const n = new Map<number, number>();
+  diffs.forEach((d, k) => {
+    if ((side === 'old' ? d.before : d.after)?.type !== 'image') return;
+    const i = n.get(starts[k]) ?? 0;
+    n.set(starts[k], i + 1);
+    if (d.type === 'unchanged') return;
+    const box = layout.images?.filter((b) => b.seq > starts[k] && b.seq <= next[k])[i];
+    if (!box) return;
+    const pg = layout.pages[box.p];
+    marks.push({ page: box.p + 1, change: k, kind: own, x: box.x / pg.width, y: box.y / pg.height, w: box.w / pg.width, h: box.h / pg.height });
   });
   return { pages: layout.pages, marks };
 }
@@ -404,7 +446,8 @@ export async function compareVisual(p: { old_path: string; new_path: string }, s
     const o = firstMark(oldSide, k);
     const n = firstMark(newSide, k);
     const old = rowText(d.before);
-    const neu = rowText(d.after);
+    // 그림만 바뀐 곳은 대조표와 같은 말로 ("[그림] → [그림]" 으로 나와 무엇이 바뀌었는지 안 보였다)
+    const neu = imageChanged(d) ? '[그림 바뀜]' : rowText(d.after);
     if (!old && !neu) return;
     const [so, sn] = d.type === 'modified' ? snippets(old, neu) : [snippets(old, '')[0], snippets('', neu)[1]];
     changes.push({ id: k, type: d.type as VisualChange['type'], old: so, new: sn, ...(o ? { old_page: o.page, old_y: o.y } : {}), ...(n ? { new_page: n.page, new_y: n.y } : {}) });
