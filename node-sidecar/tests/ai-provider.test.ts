@@ -246,3 +246,12 @@ describe('RPC 등록', () => {
     expect((res.result as { provider: string }).provider).toBe('openai');
   });
 });
+
+describe('parseJsonLoose — 답 안 코드 블록·앞 글', () => {
+  it('say 안에 코드 블록이 든 멀쩡한 답을 통째로 읽고, 앞에 대괄호 글이 붙어도 첫 { 부터 읽는다', () => {
+    const body = { say: '예시입니다:\n```\nconst a = 1\n```', calls: [] };
+    expect(parseJsonLoose(JSON.stringify(body))).toEqual(body);
+    expect(parseJsonLoose<{ say: string }>(`[확인] 고칩니다\n${JSON.stringify({ say: '고침', calls: [{ tool: 'replace', args: {} }] })}`).say).toBe('고침');
+    expect(parseJsonLoose('```json\n{"say":"펜스","calls":[],}\n```')).toEqual({ say: '펜스', calls: [] });
+  });
+});

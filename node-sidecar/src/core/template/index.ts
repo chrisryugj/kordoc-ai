@@ -77,6 +77,12 @@ export async function templateFill(p: { template?: string; path?: string; values
   // 사용자 서식(누름틀 없는 표 서식 포함)은 이름 같은 칸이 여러 곳일 수 있다 — 위임인·수임인 줄의 "성명" 두 칸에 같은 값이 들어갔다.
   // 그런 이름은 넣지 않고 알린다(양식 채우기·명부 채우기와 같은 막이). 내장 서식은 누름틀 이름이 계약이라 그대로
   const r = t.source ? await fillGuarded(t.buf, values) : { ...(await fillHwpx(t.buf, values)), rejected: [] as string[] };
+  // 맞는 칸이 하나도 없으면 원본과 같은 "_채움" 파일을 만들고 "빈칸 0개 채움"으로 끝났다 → 쓰지 않고 서식의 칸 이름을 알린다
+  if (!r.filled.length) {
+    const names = (await templateFields({ template: p.template, path: p.path }).catch(() => ({ fields: [] }))).fields.map((f) => (t.source ? f.label || f.name : f.name)).filter(Boolean); // 내장 서식은 누름틀 이름이 채우는 열쇠
+    const why = r.rejected.length ? `같은 이름 칸이 여러 곳이라 넣지 않은 이름: ${r.rejected.join(', ')}. ` : '';
+    throw new Error(`서식에서 맞는 칸을 찾지 못해 채우지 않았습니다. ${why}${names.length ? `서식의 칸 이름: ${names.slice(0, 20).join(', ')}${names.length > 20 ? ' 등' : ''}. 이 이름으로 다시 넣으세요.` : '서식의 칸 이름을 확인해 다시 넣으세요.'}`);
+  }
   const name = t.source ? `${t.name}_채움.hwpx` : `${safeFileName(values['제목'] ?? '', t.name)}.hwpx`;
   const outPath = outputFile({ output_path: p.output_path, source: t.source, name });
   await atomicWriteFile(outPath, Buffer.from(r.buffer));

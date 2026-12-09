@@ -239,3 +239,18 @@ describe("활동 줄의 실패 글", () => {
     expect(lines.some((s) => /replace_text|boom/.test(s))).toBe(false);
   });
 });
+
+describe("runAgent — 한 차례 안 같은 호출", () => {
+  it("같은 이름·값의 호출을 한 차례에 여러 번 보내면 한 번만 하고 나머지는 실패 결과로 돌려준다 (새 파일이 그만큼 생기지 않게)", async () => {
+    const w = { id: "w", name: "write_document", input: { path: "a.hwpx", markdown: "본문" } };
+    step.mockReset()
+      .mockResolvedValueOnce({ text: "", redacted: 0, calls: [w, { ...w, id: "w2" }, { ...w, id: "w3" }] })
+      .mockResolvedValueOnce({ text: "만들었습니다", redacted: 0, calls: [] });
+    const run = vi.fn(async () => ({ output: "저장", summary: "저장함" }));
+    const ev: AgentEvent[] = [];
+    await runAgent({ skill: { systemPrompt: "", tools: [], executeTool: run } as unknown as AgentSkill, events: ev, request: "만들어 줘", signal: new AbortController().signal, hooks: { onText: vi.fn(), onTool: vi.fn() } });
+    expect(run).toHaveBeenCalledTimes(1);
+    const tool = ev.find((e) => e.role === "tool") as Extract<AgentEvent, { role: "tool" }>;
+    expect(tool.results.map((r) => !!r.isError)).toEqual([false, true, true]);
+  });
+});

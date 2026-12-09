@@ -72,7 +72,9 @@ export function toMessages(events: AgentEvent[], resultChars = RESULT_CHARS, lat
     } else if (e.role === 'assistant') {
       out.push({ role: 'assistant', content: JSON.stringify({ say: e.text, calls: e.calls.map((c) => ({ tool: c.name, args: c.input })) }) });
     } else {
-      const cap = at === lastTool ? latestChars : resultChars;
+      // 상한은 한 차례 결과 전체 몫: 결과가 여럿이면 나눠 싣는다(결과 하나에 최소 1,000자). 결과마다 따로 걸면 "세 문서 비교해 줘"가
+      // 상한의 세 배를 실어 8K 로컬 모델 맥락을 128% 넘겼다(서버가 지시문·도구 목록을 조용히 잘라 답 형식이 깨진다)
+      const cap = Math.max(1_000, Math.floor((at === lastTool ? latestChars : resultChars) / Math.max(1, e.results.length)));
       const lines = e.results.map((r) => {
         // 잘렸으면 얼마나 실었는지·이어 읽는 법을 적는다 (전체를 본 것처럼 문서를 다시 써 저장하지 않게)
         const body = r.output.length > cap
@@ -131,7 +133,8 @@ const LOCATES = new Set(['find', 'from', 'keep', 'after', 'name', 'path', 'paths
 const READS = /^(?:find|read|list|search|get|check)_/;
 
 /** 답 형식(JSON)을 쓰려던 글인가 — 그냥 한 말과 가른다 */
-const looksLikeJson = (text: string) => /^\s*(```(?:json)?\s*)?\{/.test(text) && /"(say|calls)"/.test(text);
+// 글 어디든 {"say" / {"calls" 로 여는 덩이가 있으면 JSON 을 쓰려던 답이다 (앞에 "[확인] …" 같은 글이 붙어도)
+const looksLikeJson = (text: string) => /\{\s*"(say|calls)"/.test(text);
 
 export async function agentStep(p: { system: string; tools: AgentToolDef[]; events: AgentEvent[] }, signal: AbortSignal): Promise<{ text: string; calls: AgentCall[]; redacted: number }> {
   const system = systemText(p.system, p.tools);
@@ -169,7 +172,9 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
     : Array.isArray(v) ? v.map((x) => unmask(x, writes, keep))
     : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unmask(x, writes, writes && (WRITES.has(k) || (keep && !LOCATES.has(k))))])) : v;
   const byName = new Map(p.tools.map((t) => [t.name, t]));
-  const calls: AgentCall[] = (Array.isArray(reply.calls) ? reply.calls : []).map((c, i) => {
+  // calls 를 배열 대신 호출 하나(객체)로 준 답도 받는다: 말없이 버리면 "바꾸겠습니다"만 하고 고친 것 없이 끝났다
+  const rawCalls = Array.isArray(reply.calls) ? reply.calls : reply.calls && typeof reply.calls === 'object' ? [reply.calls] : [];
+  const calls: AgentCall[] = rawCalls.map((c, i) => {
     const call = (c ?? {}) as { tool?: unknown; args?: unknown };
     const name = String(call.tool ?? '');
     const id = `c${Date.now().toString(36)}${i}`;

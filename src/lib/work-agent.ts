@@ -69,7 +69,9 @@ export async function createWorkSkill(deps: {
         retry: "첨부 본문이 read_document 결과에 이미 있습니다. 그 본문을 요청대로 고쳐 쓴 뒤 write_document를 호출해 새 HWPX로 저장하세요.",
         failure: "첨부 문서는 읽었지만 수정본 파일을 만들지 못했습니다. 요청을 다시 보내거나 설정에서 다른 AI 모델을 골라 시도하세요.",
       };
-      if (made > 0 || !executed.every((e) => e.ok)) return null;
+      if (made > 0) return null;
+      // 도구가 실패했어도 "만들었습니다"라고 하면 다시 묻는다(실패한 write_document 뒤 그대로 "끝남"이 됐다). 못 했다고 답했으면 둔다
+      if (!executed.every((e) => e.ok) && /못|실패|않았|없었/.test(text)) return null;
       return CLAIMS.test(text) ? "파일을 만드는 도구를 실제로 부르지 않았습니다. 말한 일을 도구로 하거나, 하지 못했다면 하지 못했다고 답하세요." : null;
     },
     async executeTool(call, signal): Promise<ToolExecution> {

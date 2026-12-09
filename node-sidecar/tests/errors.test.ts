@@ -14,6 +14,13 @@ describe('toAiError', () => {
     expect(text(toAiError(new SyntaxError("Expected ',' or ']' after array element in JSON at position 10")))).toMatch(/AI 답을 읽지 못했습니다/);
   });
 
+  it('결제·크레딧 소진은 기다리라고 하지 않고, 400 으로 온 틀린 키·모델 없음도 할 일을 알린다', () => {
+    expect(text(toAiError(new Error('429 {"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}')))).toMatch(/크레딧·결제 한도가 다 됐습니다.*기다려도 풀리지 않습니다/);
+    expect(text(toAiError(new Error('400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low"}}')))).toMatch(/크레딧·결제/);
+    expect(text(toAiError(new Error('Gemini: 오류 400 {"error":{"message":"API key not valid. Please pass a valid API key."}}')))).toMatch(/AI 키가 맞지 않거나/);
+    expect(text(toAiError(new Error('404 {"type":"error","error":{"type":"not_found_error","message":"model: claude-x"}}')))).toMatch(/모델이나 주소를 찾을 수 없습니다/);
+  });
+
   it('파일 이름 속 숫자(제429회·제2026-512호)를 AI 서버 상태 번호로 읽지 않는다', () => {
     expect(text(toAiError(new Error('암호가 걸린 문서입니다. 암호를 넣고 다시 시도하세요. (제429회 회의록.docx)')))).toMatch(/^암호가 걸린 문서입니다/);
     expect(text(toAiError(new Error('문서를 읽지 못했습니다 (공고 제2026-512호.hwpx)')))).toMatch(/^문서를 읽지 못했습니다/);

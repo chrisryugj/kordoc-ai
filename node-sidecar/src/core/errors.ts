@@ -92,7 +92,11 @@ const AI_HINTS: Array<[RegExp, string]> = [
   // 상태 번호는 한글·숫자·줄표에 붙어 있으면 치지 않는다: 파일 이름의 숫자("제429회 회의록.docx"·"제2026-512호.hwpx")가
   // 문서 오류를 "AI 사용량 한도"·"AI 서버 오류"로 바꿔 놓는다
   // (영문에 붙은 수 "512MB"·"0x401" 도 상태 번호가 아니다)
-  [/(?<![가-힣\dA-Za-z-])(?:401|403)(?![가-힣\dA-Za-z-])|authentication_error|invalid[_ ]api[_ ]key|unauthorized|permission_denied/i, 'AI 키가 맞지 않거나 권한이 없습니다. 설정 › AI 연결에서 키를 다시 넣으세요.'],
+  // 결제·크레딧 소진은 기다려도 안 풀린다 (아래 429·quota 보다 먼저: "잠시 뒤 다시"라고 하면 헛걸음)
+  [/insufficient_quota|credit balance is too low|exceeded your current quota|billing/i, 'AI 사용 크레딧·결제 한도가 다 됐습니다. 기다려도 풀리지 않습니다. 그 AI 회사 누리집에서 결제·크레딧을 확인하거나, 설정 › AI 연결에서 다른 AI를 고르세요.'],
+  [/(?<![가-힣\dA-Za-z-])(?:401|403)(?![가-힣\dA-Za-z-])|authentication_error|invalid[_ ]api[_ ]key|API key not valid|API_KEY_INVALID|unauthorized|permission_denied/i, 'AI 키가 맞지 않거나 권한이 없습니다. 설정 › AI 연결에서 키를 다시 넣으세요.'],
+  // 모델 이름이 틀렸거나 그 계정에서 못 쓰는 모델 (Anthropic SDK 는 "404 {…not_found_error…}" 원문을 그대로 던진다)
+  [/not_found_error|model[^.\n]{0,60}(?:not (?:be )?found|does not exist)|(?<![가-힣\dA-Za-z-])404(?![가-힣\dA-Za-z-])/i, 'AI 모델이나 주소를 찾을 수 없습니다. 설정 › AI 연결에서 모델 이름과 주소를 확인하세요.'],
   [/(?<![가-힣\dA-Za-z-])429(?![가-힣\dA-Za-z-])|rate[_ ]limit|quota/i, 'AI 사용량 한도에 걸렸습니다. 잠시 뒤 다시 시도하세요.'],
   [/(?<![가-힣\dA-Za-z-])5\d\d(?![가-힣\dA-Za-z-])|internal server error|bad gateway|service unavailable|overloaded/i, 'AI 서버가 오류를 냈습니다. 잠시 뒤 다시 시도하세요. 계속되면 기관 AI 서버 담당자에게 알리세요.'],
   [/SyntaxError|Unexpected token|in JSON at position|JSON을 찾지 못했습니다/i, 'AI 답을 읽지 못했습니다. 다시 시도하세요. 계속되면 설정에서 다른 모델을 고르세요.'],

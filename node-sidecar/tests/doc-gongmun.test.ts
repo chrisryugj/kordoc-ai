@@ -170,6 +170,10 @@ describe('template_fields·template_fill', () => {
     expect(back.success && back.markdown).toContain('시험 보고');
   });
 
+  it('맞는 칸이 하나도 없으면 원본과 같은 사본을 만들지 않고 서식의 칸 이름을 알린다', async () => {
+    await expect(call('template_fill', { template: 'gian-simple', values: { 없는칸: '값' } })).rejects.toThrow(/맞는 칸을 찾지 못해[\s\S]*제목/);
+  });
+
   it('HWP 서식은 안내', async () => {
     const hwp = join(env.work, '서식.hwp');
     writeFileSync(hwp, 'x');

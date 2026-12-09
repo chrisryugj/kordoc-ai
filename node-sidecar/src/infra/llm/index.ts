@@ -226,19 +226,24 @@ export function answerCharCap(maxTokens?: number): number {
   return Math.max(40_000, (maxTokens ?? 8192) * 6);
 }
 
-/** JSON 응답 파싱 — 코드펜스·앞뒤 잡문·끝 쉼표가 섞여도 첫 객체를 꺼낸다 */
+/** JSON 응답 파싱 — 코드펜스·앞뒤 잡문·끝 쉼표가 섞여도 첫 객체를 꺼낸다.
+ *  통째로 먼저 읽는다: say 글 안에 코드 블록(```)이 든 멀쩡한 답을 그 블록만 꺼내 읽어 "형식이 깨졌다"로 실패했다.
+ *  앞에 "[확인] …" 같은 대괄호 글이 붙으면 첫 { 부터도 읽어 본다 */
 export function parseJsonLoose<T>(text: string): T {
+  const tryParse = (body: string, open: '{' | '[' | null): T | undefined => {
+    const start = open ? body.indexOf(open) : body.search(/[[{]/);
+    if (start < 0) return undefined;
+    const close = body[start] === '{' ? '}' : ']';
+    const slice = body.slice(start, body.lastIndexOf(close) + 1);
+    for (const t of [slice, slice.replace(/,\s*([}\]])/g, '$1')]) { try { return JSON.parse(t) as T; } catch { /* 다음 */ } }
+    return undefined;
+  };
+  try { return JSON.parse(text.trim()) as T; } catch { /* 아래 */ }
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const body = fenced ? fenced[1] : text;
-  const start = body.search(/[[{]/);
-  if (start < 0) throw new Error('AI 응답에서 JSON을 찾지 못했습니다');
-  const open = body[start];
-  const close = open === '{' ? '}' : ']';
-  const end = body.lastIndexOf(close);
-  const slice = body.slice(start, end + 1);
-  try {
-    return JSON.parse(slice) as T;
-  } catch {
-    return JSON.parse(slice.replace(/,\s*([}\]])/g, '$1')) as T;
-  }
+  const found = (fenced ? tryParse(fenced[1], null) : undefined) ?? tryParse(text, null) ?? tryParse(text, '{');
+  if (found !== undefined) return found;
+  if (!/[[{]/.test(text)) throw new Error('AI 응답에서 JSON을 찾지 못했습니다');
+  // 깨진 JSON: 종전처럼 SyntaxError 로 (부른 쪽이 다시 받기·안내를 정한다)
+  const start = text.search(/[[{]/);
+  return JSON.parse(text.slice(start, text.lastIndexOf(text[start] === '{' ? '}' : ']') + 1)) as T;
 }

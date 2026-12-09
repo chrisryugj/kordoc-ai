@@ -111,8 +111,17 @@ export async function runAgent(opts: {
       let blocked = false;
       /** 다시 부르면 또 더해지는 호출을 했다 (문단·표·줄 넣기, 새 파일 만들기: ToolExecution.adds) */
       let additive = false;
+      /** 이 차례에 이미 한 호출(이름 + 값) — 작은 모델이 같은 호출을 배열에 여러 번 넣으면 새 파일이 그만큼 생겼다 */
+      const doneKeys = new Set<string>();
       for (const call of turn.calls) {
         if (signal.aborted) throw new DOMException("멈췄습니다", "AbortError");
+        const key = `${call.name}\u0000${JSON.stringify(call.input ?? {})}`;
+        if (doneKeys.has(key)) {
+          results.push({ id: call.id, name: call.name, output: "같은 호출을 이 차례에 이미 했습니다. 다시 부르지 마세요.", isError: true });
+          hooks.onTool({ name: call.name, summary: "같은 일을 한 번 더 하려 해 건너뜀", isError: true });
+          continue;
+        }
+        doneKeys.add(key);
         if (shiftedBy) {
           // 같은 차례의 뒤 호출을 옛 번호대로 돌리면 엉뚱한 문단·줄을 고친다("0.2 뒤에 두 문단 넣고 0.6 고쳐" → 원래 0.4 를 고침)
           const why = `앞의 ${shiftedBy} 는 이미 했고(다시 부르지 마세요), 그 때문에 문단·줄 번호가 바뀌어 이 호출은 하지 않았습니다. read_document·read_table 로 자리를 다시 확인한 뒤 이 호출만 다음 차례에 부르세요.`;

@@ -545,6 +545,7 @@ export async function runWorkTool(name: string, input: Record<string, unknown>, 
     return await tool.run(input ?? {}, out);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    return { output: msg, summary: `${name} 실패 · ${msg.slice(0, 40)}`, isError: true };
+    // 활동 줄은 사람 말로: 내부 도구 이름(write_document)을 빼고, 할 일까지 보이게 조금 더 길게 (편집기 AI failSummary 와 같은 꼴)
+    return { output: msg, summary: /[가-힣]/.test(msg) ? `하지 못함 · ${msg.slice(0, 60)}` : '하지 못함', isError: true };
   }
 }

@@ -66,11 +66,17 @@ export async function* sseData(res: Response, signal: AbortSignal): AsyncGenerat
 
 /** 하루 단위 한도에 걸린 거절인가 (기다려도 오늘은 안 풀린다) — 서버가 본문에 적는 한도 이름으로 가린다 */
 const dailyQuota = (body: string) => /per[\s_-]?day|daily|free[\s_-]?tier.*(day|limit: 0)|limit: 0\b/i.test(body);
+/** 결제·크레딧이 다 된 거절인가 (기다려도 안 풀린다: OpenAI insufficient_quota, Anthropic credit balance) */
+export const billingQuota = (body: string) => /insufficient_quota|credit balance is too low|exceeded your current quota|billing/i.test(body);
+const BILLING_HINT = '사용 크레딧·결제 한도가 다 됐습니다. 기다려도 풀리지 않습니다. 그 AI 회사 누리집에서 결제·크레딧을 확인하거나, 설정 › AI 연결에서 다른 AI를 고르세요.';
 
 /** HTTP 오류를 사람이 읽을 문장으로 */
 export async function httpError(res: Response, who: string): Promise<Error> {
   const full = await res.text().catch(() => '');
   const body = full.slice(0, 300);
+  if (billingQuota(full)) return new Error(`${who}: ${BILLING_HINT}`);
+  // Gemini 는 틀린 키를 400 으로 돌려준다
+  if (res.status === 400 && /API key not valid|API_KEY_INVALID/i.test(full)) return new Error(`${who}: API 키가 맞지 않습니다. 설정 › AI 연결에서 API 키를 확인하세요.`);
   if (res.status === 401 || res.status === 403) return new Error(`${who}: 인증에 실패했습니다 (${res.status}). 설정 › AI 연결에서 API 키를 확인하세요.`);
   if (res.status === 404) return new Error(`${who}: 모델이나 주소를 찾을 수 없습니다 (404). 설정 › AI 연결에서 주소와 모델 이름을 확인하세요. ${body}`);
   if (res.status === 429 && dailyQuota(full)) return new Error(`${who}: 오늘 쓸 수 있는 사용량을 다 썼습니다. 내일 다시 쓰거나, 설정 › AI 연결에서 다른 모델이나 다른 AI를 고르세요.`);
@@ -93,7 +99,7 @@ export async function sendRetrying(send: () => Promise<Response>, signal: AbortS
   for (let attempt = 0; ; attempt++) {
     const res = await send();
     if (res.ok || !RETRY_STATUS.has(res.status) || attempt >= retryPolicy.waits.length) return res;
-    if (res.status === 429 && dailyQuota(await res.clone().text().catch(() => ''))) return res;
+    if (res.status === 429) { const b = await res.clone().text().catch(() => ''); if (dailyQuota(b) || billingQuota(b)) return res; }
     // 서버가 기다릴 시간을 알려 주면 그만큼 (너무 길면 기다리지 않고 알린다)
     const after = Number(res.headers.get('retry-after'));
     if (Number.isFinite(after) && after > 15) return res;
