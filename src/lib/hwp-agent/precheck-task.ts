@@ -33,8 +33,12 @@ const keyOf = (x: PrecheckPoint) => `${x.message}\u0000${x.excerpt ?? ""}\u0000$
 /** 편집기 AI 가 글만 보고 고칠 수 있는 고칠 것·살필 것, 같은 지적은 한 번 (몇 곳인지는 placesOf) */
 export function actionablePoints<T extends PrecheckPoint>(items: T[]): T[] {
   const seen = new Set<string>();
+  // 바르게 쓸 값이 있는 다른 지적의 원문(from)에 든 값 없는 지적은 뺀다: "2026.11.05." 의 띄어쓰기를 고치면 "0 빼기" 지적의 원문이
+  // 문서에서 사라져 AI 가 "찾지 못한 지적"으로 돌려보냈다
+  const froms = items.filter((x) => x.fix?.from).map((x) => x.fix!.from);
   return items.filter((x) => {
     if (x.severity === "info" || !x.rule || FACT_RULES.test(x.rule)) return false;
+    if (!x.fix && x.excerpt && froms.some((f) => f !== x.excerpt && f.includes(x.excerpt!))) return false;
     // 같은 낱말이라도 자리(앞뒤 글)가 다르면 다른 지적이다: 합치면 모델이 한 곳만 보고 문서 전체를 바꿨다
     const key = keyOf(x);
     if (seen.has(key)) return false;

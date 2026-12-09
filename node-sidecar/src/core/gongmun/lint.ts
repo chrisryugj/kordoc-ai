@@ -146,7 +146,9 @@ const FACT_RULES = /^(MONEY_HANGUL_MISMATCH|WEEKDAY_MISMATCH)$/;
 
 /** 화면용 발췌 — 마크다운 표지(\~ ** | #)를 걷어 낸다 */
 export function plainText(s: string): string {
-  return s.replace(/\\([\\`*_{}[\]()#+\-.!~$>|])/g, '$1').replace(/\*\*|__/g, '').replace(/^\s*(#{1,6}|[-*]|\|)\s+/, '').replace(/\s*\|\s*/g, ' · ').replace(/\s+/g, ' ').trim();
+  // 병합 칸 표는 HTML 표로 온다: 태그를 걷는다(<br> 은 빈칸). 발췌에 "<tr><td>" 가 보이고 그 글로 쪽을 못 찾았다
+  return s.replace(/<br\s*\/?>/gi, ' ').replace(/<\/?(?:table|thead|tbody|tfoot|tr|td|th|colgroup|col|caption|p|span|div|b|i|u|strong|em|sup|sub)\b[^>]*>/gi, '')
+    .replace(/\\([\\`*_{}[\]()#+\-.!~$>|])/g, '$1').replace(/\*\*|__/g, '').replace(/^\s*(#{1,6}|[-*]|\|)\s+/, '').replace(/\s*\|\s*/g, ' · ').replace(/\s+/g, ' ').trim();
 }
 
 /** 걸린 조각을 감싼 낱말들 (앞뒤로 한 낱말씩 더, 40자 안에서) */

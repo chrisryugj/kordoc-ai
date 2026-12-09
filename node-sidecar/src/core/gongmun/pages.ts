@@ -92,8 +92,32 @@ export function findPage(pages: string[] | null, text: string | undefined, nth =
   }
   if (last) return last;
   // 그대로는 없으면 낱말마다: 표 합계 지적의 "줄 이름 + 합계" 는 쪽 글에서 떨어져 있다(구분|국비|시비|계 표). 낱말이 모두 든 첫 쪽
+  // 숫자는 숫자 경계로("12,500" 안의 "2,500" 을 잡아 앞 쪽을 골랐다), 낱말이 차례대로 가까이 나오는 쪽을 먼저.
+  // 쪽 글은 빈칸을 뺀 글이라 이웃 숫자가 붙는다("1,5002,500"): 앞이 숫자여도 쉼표 세 자리 묶음이 끝난 자리면 새 숫자로 본다.
+  // 경계로 찾을 수 없으면(쉼표 없는 숫자가 붙은 "100200350") 종전처럼 낱말이 모두 든 첫 쪽
   const parts = body.split(/[\s·]+/).map((t) => dot(t)).filter((t) => t.length >= 2);
   if (parts.length < 2) return undefined;
+  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const res = parts.map((t) => new RegExp(/\d/.test(t) ? `(?:(?<![\\d,.])|(?<=,\\d{3}))${esc(t)}(?:(?![\\d,])|(?<=,\\d{3}))` : esc(t), 'g'));
+  let best: { page: number; span: number } | undefined;
+  pages.forEach((p, i) => {
+    const t = dot(p);
+    if (!res.every((re) => { re.lastIndex = 0; return re.test(t); })) return;
+    // 차례대로 이어 찾은 거리 (차례대로 못 찾으면 맨 뒤 순위)
+    let from = 0;
+    let first = -1;
+    let span = Number.MAX_SAFE_INTEGER;
+    for (const re of res) {
+      re.lastIndex = from;
+      const m = re.exec(t);
+      if (!m) { first = -1; break; }
+      if (first < 0) first = m.index;
+      from = m.index + m[0].length;
+    }
+    if (first >= 0) span = from - first;
+    if (!best || span < best.span) best = { page: i + 1, span };
+  });
+  if (best) return best.page;
   const i = pages.findIndex((p) => parts.every((t) => dot(p).includes(t)));
   return i >= 0 ? i + 1 : undefined;
 }

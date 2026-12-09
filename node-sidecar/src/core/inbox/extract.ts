@@ -10,7 +10,7 @@
  */
 
 import { receivedDocRef } from '../ai/prompts.js';
-import { dateAtStart, todayIso, UNTIL_SRC, untilDates } from './dates.js';
+import { aroundDay, dateAtStart, todayIso, UNTIL_SRC, untilDates } from './dates.js';
 import { isChore, itemIndex, looseDeadlines, MARKER, mergeDeadlines, requestText, type Found } from './requests.js';
 
 export interface Extracted {
@@ -217,7 +217,8 @@ export function extractInbox(markdown: string, today = todayIso()): Extracted {
   const lines = firstLetter(cleanLines(markdown));
   const head = header(lines, today);
   const title = titleOf(lines, head.sender);
-  const ref = head.sent_date ?? today;
+  // 시행일을 못 읽으면 넣은 날(오늘) 앞뒤로 짐작한다 (aroundDay)
+  const ref = head.sent_date ?? aroundDay(today);
   const { found, general } = findRequests(lines, ref, head.sent_date);
   // 시행일보다 앞선 따로 적힌 날짜(표의 접수일자·신청일 등)는 지난 일이다
   const loose = looseDeadlines(lines, ref, title).filter((d) => !head.sent_date || d.due >= head.sent_date);

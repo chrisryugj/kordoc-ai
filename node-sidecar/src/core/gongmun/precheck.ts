@@ -55,8 +55,10 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
 
   // ── 엔진 검사 (kordoc 이 보지 않는 것) ──
   const extra: LintFinding[] = [];
-  const kordocWeekdays = new Set(lint.findings.filter((f) => f.rule === 'WEEKDAY_MISMATCH').map((f) => f.excerpt));
-  extra.push(...weekdayFindings(markdown).filter((f) => ![...kordocWeekdays].some((k) => k && (k.includes(f.excerpt!) || f.excerpt!.includes(k)))));
+  // kordoc 이 짚은 요일 지적과 같은 줄·겹치는 발췌만 거른다: 글자 포함만 보면 다른 줄의 "1. 15.(월)" 처럼 다른 자리 지적을 버렸다
+  const kordocWeekdays = lint.findings.filter((f) => f.rule === 'WEEKDAY_MISMATCH');
+  extra.push(...weekdayFindings(markdown).filter((f) => !kordocWeekdays.some((k) => (k.line === undefined || k.line === f.line)
+    && !!k.excerpt && !!f.excerpt && (k.excerpt.includes(f.excerpt) || f.excerpt.includes(k.excerpt)))));
   checked.push('날짜와 요일');
   const sums = sumFindings(parsedDoc.blocks ?? [], markdown);
   // 합계 칸 값이 문서에 한 번만 나올 때만 고칠 거리로 (같은 숫자가 다른 곳에 있으면 잘못 바꿀 수 있다)

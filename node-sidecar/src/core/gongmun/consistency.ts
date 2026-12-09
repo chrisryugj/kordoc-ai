@@ -32,7 +32,17 @@ function firstMonth(text: string): number | undefined {
 }
 
 /** 날짜와 요일 — 년·월·일 꼴과 연도 없는 꼴 (점 날짜에 연도가 붙은 꼴은 kordoc 이 본다) */
-export function weekdayFindings(text: string): LintFinding[] {
+/** 점검하는 날 앞뒤 반년 안의 해에서 그 요일이 맞는가 (연도 없는 날짜의 연도를 문서 첫 날짜로만 짐작하면, 3월 관련 문서 날짜 뒤의
+ *  "1. 12.(화)" 를 그해 1월로 보고 틀렸다고 했다: 12월에 쓰는 공문이면 다음 해 1월이다) */
+function nearToday(mo: number, d: number, wd: string, now: Date): boolean {
+  for (const y of [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1]) {
+    const t = Date.UTC(y, mo - 1, d);
+    if (Math.abs(t - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) <= 183 * 86_400_000 && weekdayOf(y, mo, d) === wd) return true;
+  }
+  return false;
+}
+
+export function weekdayFindings(text: string, now = new Date()): LintFinding[] {
   const out: LintFinding[] = [];
   const lines = text.split('\n');
   const year = soleYear(text);
@@ -65,6 +75,7 @@ export function weekdayFindings(text: string): LintFinding[] {
       // 12월에 나가는 공문의 "1. 15.(금)"은 다음 해 날짜다 (문서의 연도로만 보면 맞게 쓴 요일을 틀렸다고 하게 된다)
       if (refMonth !== undefined && mo < refMonth - 5 && weekdayOf(year + 1, mo, d) === m[3]) continue;
       if (refMonth !== undefined && mo > refMonth + 5 && weekdayOf(year - 1, mo, d) === m[3]) continue;
+      if (nearToday(mo, d, m[3], now)) continue;
       // 고칠 값은 싣지 않는다: 짐작한 연도로 요일을 바꿔 쓰면 "모두 고치기"가 맞는 요일을 틀리게 만든다
       out.push({
         rule: 'WEEKDAY_MISMATCH', severity: 'warning', category: '날짜와 요일',
@@ -85,9 +96,15 @@ const GRAND_LABEL = /^(합\s*계|총\s*계|총\s*합\s*계|총\s*액|합)$/;
 /** 2줄 머리의 연도 칸 ("| 계 | 2025 | 2026 |") 은 값이 아니다 */
 const YEAR_CELL = /^(?:19|20)\d{2}(?:년도?)?$/;
 /** 더해서는 안 되는 열 (비율·단가·번호·연도 등) */
-const NON_ADDITIVE = /비율|비중|%|％|단가|률|율|번호|연번|순번|순위|연도|년도|평균|증감|대비|코드|날짜|일자|기간|전화/;
+const NON_ADDITIVE = /비율|비중|%|％|단가|률|율|번호|연번|순번|순위|연도|년도|평균|증감|대비|코드|날짜|일자|기간|전화|누계|누적/;
 
-interface Num { value: number; decimals: number }
+interface Num { value: number; decimals: number; unit?: string }
+
+/** 단위 배수 (같은 갈래끼리만 맞춰 더한다): 5,000만원 + 5,000만원 = 1억원, 500m + 1.5km = 2km */
+const UNIT_SCALE: Record<string, { kind: string; scale: number }> = {
+  원: { kind: 'won', scale: 1 }, 천원: { kind: 'won', scale: 1e3 }, 만원: { kind: 'won', scale: 1e4 }, 백만원: { kind: 'won', scale: 1e6 }, 억원: { kind: 'won', scale: 1e8 },
+  m: { kind: 'len', scale: 1 }, km: { kind: 'len', scale: 1e3 }, '㎞': { kind: 'len', scale: 1e3 },
+};
 
 /** 칸 글 → 숫자 (원·명·건 등 단위, 천 단위 쉼표, △·▲ 음수). 숫자가 아니면 undefined, 비었거나 "-" 면 0 */
 export function cellNumber(raw: string): Num | undefined {
@@ -96,7 +113,7 @@ export function cellNumber(raw: string): Num | undefined {
   const m = /^([-△▲]?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(원|명|건|개|개소|곳|회|대|권|부|천원|백만원|만원|억원|km|㎞|m|㎡|kg|t|톤)?$/.exec(s);
   if (!m) return undefined;
   const value = Number(m[2].replace(/,/g, '') + (m[3] ? `.${m[3]}` : ''));
-  return { value: m[1] ? -value : value, decimals: m[3]?.length ?? 0 };
+  return { value: m[1] ? -value : value, decimals: m[3]?.length ?? 0, ...(m[4] ? { unit: m[4] } : {}) };
 }
 
 const showNum = (v: number, decimals: number, like: string) => {
@@ -169,6 +186,21 @@ function sumCheck(parts: Array<string | null>, total: string, subLike?: boolean[
   const nums = parts.map((p) => (p === null ? undefined : cellNumber(p)));
   const real = parts.filter((p, i) => p !== null && nums[i] && plainText(p).replace(/[\s-–―]/g, '') !== '');
   if (real.length < 2 || nums.some((n, i) => parts[i] !== null && !n)) return null;
+  // 단위가 둘 이상이면 같은 갈래(원·천원·만원… / m·km)끼리 합계 단위로 맞춘다. 맞출 수 없으면 견주지 않는다
+  // (단위를 떼기만 해 5,000만원 + 5,000만원 을 10,000억원으로 셌다)
+  const units = new Set([t, ...nums].map((n) => n?.unit).filter((u): u is string => !!u));
+  if (units.size > 1) {
+    const scale = (u?: string) => (u ? UNIT_SCALE[u]?.scale : undefined);
+    const kinds = new Set([...units].map((u) => UNIT_SCALE[u]?.kind ?? ''));
+    if (kinds.size !== 1 || kinds.has('') || !t.unit) return null;
+    // 단위 없는 칸(0 아닌)은 어느 단위인지 몰라 견주지 않는다
+    if (nums.some((n) => n && n.value !== 0 && !n.unit)) return null;
+    const to = scale(t.unit)!;
+    const sumU = nums.reduce((a, n) => a + (n ? n.value * (scale(n.unit) ?? to) : 0), 0) / to;
+    if (Math.abs(sumU - t.value) <= 1e-6 * Math.max(1, Math.abs(t.value))) return { ok: true };
+    const shown = Number(sumU.toFixed(4));
+    return { ok: false, expected: showNum(shown, (String(shown).split('.')[1] ?? '').length, total), got: plainText(total) };
+  }
   const decimals = Math.max(t.decimals, ...nums.map((n) => n?.decimals ?? 0));
   const sum = nums.reduce((a, n) => a + (n?.value ?? 0), 0);
   const tol = decimals ? (10 ** -decimals) * Math.max(1, real.length) / 2 : 0;
@@ -209,6 +241,8 @@ function compareSum(parts: Array<string | null>, total: string): { expected: str
 export function sumFindings(blocks: IRBlock[], markdown: string): Array<LintFinding & { table: number }> {
   const tables = blocks.length ? tablesOf(blocks).map(grid) : markdownTables(markdown);
   const out: Array<LintFinding & { table: number }> = [];
+  /** 지적마다 칸 자리: 같은 칸을 행·열 두 번 짚은 것만 거르고, 같은 값으로 틀린 다른 칸은 둘 다 남긴다 */
+  const cellOf = new WeakMap<object, string>();
   tables.forEach((g, ti) => {
     if (g.length < 3 || (g[0]?.length ?? 0) < 2) return;
     const cols = g[0].length;
@@ -262,14 +296,34 @@ export function sumFindings(blocks: IRBlock[], markdown: string): Array<LintFind
           message: `표 ${ti + 1}의 ${plainText(g[r][lc] ?? '합계')} 행${head[c] ? `(${plainText(g[0][c] ?? '')})` : ''}이 ${res.got}인데, ${word} 칸을 더하면 ${res.expected}입니다. 합계를 확인하세요.`,
           excerpt: res.got, context: [plainText(g[r][lc] ?? ''), res.got].join(' '),
         });
+        cellOf.set(out[out.length - 1], `${r},${c}`);
       }
       if (sub) prevSub = r;
     }
     // 열 합계: 맨 위 칸이 합계·계인 열 = 같은 줄 왼쪽 숫자 칸의 합
+    const additiveCol = (k: number) => !NON_ADDITIVE.test(head[k]) && g.slice(1).every((row) => row[k] === null || cellNumber(row[k] ?? '') !== undefined);
     head.forEach((h, c) => {
-      if (c < 2 || !TOTAL_LABEL.test(h)) return;
-      const partsCols = Array.from({ length: c }, (_, k) => k).filter((k) => !NON_ADDITIVE.test(head[k]) && g.slice(1).every((row) => row[k] === null || cellNumber(row[k] ?? '') !== undefined));
-      if (partsCols.length < 2) return;
+      if (c < 1 || !TOTAL_LABEL.test(h)) return;
+      const partsCols = c < 2 ? [] : Array.from({ length: c }, (_, k) => k).filter(additiveCol);
+      if (partsCols.length < 2) {
+        // 계 열이 세부 열 앞에 있는 표("구분 | 계 | 남 | 여"): 오른쪽에 이어진 숫자 열(다음 합계 열 앞까지)을 더해 견준다 (보지 않아 틀린 합계를 놓쳤다)
+        const right: number[] = [];
+        for (let k = c + 1; k < cols && !TOTAL_LABEL.test(head[k]) && additiveCol(k); k++) right.push(k);
+        if (right.length < 2) return;
+        for (let r = 1; r < g.length; r++) {
+          const total = g[r][c];
+          if (total === null || total === undefined || !valueCell(total)) continue;
+          const bad = compareSum(right.map((k) => g[r][k]), total);
+          if (!bad) continue;
+          out.push({
+            rule: 'SUM_MISMATCH', severity: 'warning', category: '표 합계', table: ti + 1,
+            message: `표 ${ti + 1}의 ${plainText(g[r][0] ?? '')} 줄 ${plainText(g[0][c] ?? '합계')} 칸이 ${bad.got}인데, 오른쪽 칸을 더하면 ${bad.expected}입니다. 합계를 확인하세요.`,
+            excerpt: bad.got, context: [plainText(g[r][0] ?? ''), bad.got].join(' '),
+          });
+          cellOf.set(out[out.length - 1], `${r},${c}`);
+        }
+        return;
+      }
       for (let r = 1; r < g.length; r++) {
         const total = g[r][c];
         if (total === null || total === undefined) continue;
@@ -287,12 +341,13 @@ export function sumFindings(blocks: IRBlock[], markdown: string): Array<LintFind
           message: `표 ${ti + 1}의 ${plainText(g[r][0] ?? '')} 줄 ${plainText(g[0][c] ?? '합계')} 칸이 ${bad.got}인데, 왼쪽 칸을 더하면 ${bad.expected}입니다. 합계를 확인하세요.`,
           excerpt: bad.got, context: [plainText(g[r][0] ?? ''), bad.got].join(' '),
         });
+        cellOf.set(out[out.length - 1], `${r},${c}`);
       }
     });
   });
   // 같은 칸을 행·열 두 번 짚지 않게
   const seen = new Set<string>();
-  return out.filter((f) => { const k = `${f.table}|${f.context}|${f.excerpt}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  return out.filter((f) => { const k = `${f.table}|${cellOf.get(f) ?? ''}|${f.context}|${f.excerpt}`; if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
 // ── "끝." 표시·붙임 ──
@@ -308,11 +363,23 @@ function officialLike(text: string): boolean {
 
 /** "끝." 표시: 굵게(**끝.**)·전각 마침표(끝．)·마크다운 이스케이프(끝.\)로 읽혀도 있는 것으로 */
 const END_MARK = /(^|[\s.*_(])끝\s*[.．](?=[\s*_)\\|<]|$)/m;
+/** 마침표가 여럿인 끝 표시("끝.."): 있는 것으로 보되 그 줄을 짚어 하나로 고치게 한다 */
+const END_MARK_MANY = /(^|[\s.*_(])끝\s*[.．]{2,}(?=[\s*_)\\|<]|$)/m;
 
 /** 파싱한 글에서 "끝." 표시가 있는가 — 붙임이 있으면 붙임 줄들 끝에, 없으면 본문 어딘가에 */
 export function endMarkFindings(text: string): LintFinding[] {
   if (!officialLike(text)) return [];
   if (END_MARK.test(text)) return [];
+  const many = END_MARK_MANY.exec(text);
+  if (many) {
+    const lineNo = text.slice(0, many.index).split('\n').length;
+    const line = text.split('\n')[lineNo - 1];
+    return [{
+      rule: 'END_MARK_MISSING', severity: 'warning', category: '붙임·끝 표시',
+      message: "'끝.' 표시에 마침표가 여럿입니다. 마침표 하나로 고치세요.",
+      line: lineNo, excerpt: many[0].trim(), context: plainText(line).slice(-40),
+    }];
+  }
   const lines = text.split('\n');
   const bunim = lines.reduce((last, l, i) => (/^\s*(\*\*)?붙\s*임(?=[\s:：*]|$)/.test(l) ? i : last), -1);
   // 붙임 다음에 이어지는 "2. …" 붙임 목록 줄까지
@@ -352,6 +419,8 @@ export function placeholderFindings(text: string): LintFinding[] {
   text.split('\n').forEach((line, i) => {
     for (const m of line.matchAll(/(?<![○◯OＯ□])(?:[○◯]{2,}|[OＯ]{3,}|[□]{2,}|[XＸ]{3,})(?![○◯OＯ□])/g)) {
       if (maskedName(line, m.index!, m[0])) continue;
+      // 옷 치수 "XXXL"·"XXXS" 처럼 앞뒤가 영문자면 자리 표시가 아니다
+      if (/^[XＸ]/.test(m[0]) && (/[A-Za-z]$/.test(line.slice(0, m.index!)) || /^[A-Za-z]/.test(line.slice(m.index! + m[0].length)))) continue;
       out.push({
         rule: 'PLACEHOLDER', severity: 'warning', category: '채우지 않은 자리',
         message: `'${m[0]}'처럼 채우지 않은 자리 표시가 남아 있습니다. 실제 내용으로 바꾸세요.`,

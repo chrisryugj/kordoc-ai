@@ -133,8 +133,9 @@ function lawItems(c: LawCitation, i: number): Item[] {
 const markOf = (x: Item) => x.fix?.from ?? x.find ?? x.context ?? x.excerpt;
 
 /** 설정의 기관 대표번호·팩스·내 이름 — 개인정보로 짚지 않고 가리지도 않는다 */
-export function keepFromSettings(org?: { phone?: string; fax?: string; person?: string } | null): string[] {
-  return [org?.phone, org?.fax, org?.person].map((v) => v?.trim() ?? "").filter((v) => v.length >= 2);
+/** 설정의 기관 정보 가운데 개인정보 지적·가리기에서 남길 것: 대표번호·팩스·내 이름, 기관 전자우편·주소(기안문 결문마다 개인정보로 나왔다) */
+export function keepFromSettings(org?: { phone?: string; fax?: string; person?: string; email?: string; address?: string } | null): string[] {
+  return [org?.phone, org?.fax, org?.person, org?.email, org?.address].map((v) => v?.trim() ?? "").filter((v) => v.length >= 2);
 }
 
 export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { onGoPage?: (page: number, mark?: string) => void; autoRun?: number }) {

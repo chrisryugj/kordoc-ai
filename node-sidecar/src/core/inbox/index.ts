@@ -14,7 +14,7 @@ import { renameRetry } from '../../infra/rename.js';
 import { dataDir } from '../../infra/config.js';
 import { logger } from '../../infra/logger.js';
 import { sendProgress } from '../../infra/progress.js';
-import { parseDoc } from '../converter/index.js';
+import { parseBytes, parseDoc } from '../converter/index.js';
 import { errorText } from '../errors.js';
 import { formatOf } from '../files/format.js';
 import { ocrModelsReady } from '../system/index.js';
@@ -140,12 +140,45 @@ function hasImage(blocks: IRBlock[] | undefined, depth = 0): boolean {
     || (b.table?.cells.some((row) => row.some((c) => hasImage(c.blocks, depth + 1))) ?? false));
 }
 
+const END_LINE = /(?:^|\s)끝\s*[.．]\s*$|^\s*시\s*행\s/m;
+
+/** 공문 끝("끝." 이나 시행 줄)까지의 블록 (끝을 못 찾으면 전부) */
+const beforeEnd = (blocks: IRBlock[]) => {
+  const end = blocks.findIndex((b) => END_LINE.test(b.text ?? ''));
+  return end >= 0 ? blocks.slice(0, end + 1) : blocks;
+};
+
+/** 공문 끝까지의 그림 글자를 그림마다 읽는다: 문서째 다시 읽으면 시행 줄 뒤 붙임 사진까지 읽어(요청·기한을 담지 않는데)
+ *  붙임 사진 60장이면 3초 넘게 걸렸다 */
+async function imageTextsBeforeEnd(path: string, signal?: AbortSignal): Promise<string> {
+  const r = await parseDoc(path, { images: true, plain: true, signal });
+  const names: string[] = [];
+  const collect = (bs: IRBlock[] | undefined, depth = 0) => {
+    if (!bs || depth > 32) return;
+    for (const b of bs) {
+      if (b.type === 'image' && b.text) names.push(b.text);
+      collect(b.children, depth + 1);
+      for (const row of b.table?.cells ?? []) for (const c of row) collect(c.blocks, depth + 1);
+    }
+  };
+  collect(beforeEnd(r.blocks ?? []));
+  const out: string[] = [];
+  for (const name of names) {
+    signal?.throwIfAborted();
+    const img = r.images?.find((x) => x.filename === name);
+    if (!img) continue;
+    const o = await parseBytes(Buffer.from(img.data), { ocr: true }, undefined, signal);
+    if (o.success && o.markdown.trim()) out.push(o.markdown.trim());
+  }
+  return out.join('\n\n');
+}
+
 async function readOne(path: string, signal?: AbortSignal) {
   const format = formatOf(path);
   if (!READABLE.has(format)) throw new Error('받은 공문으로 읽을 수 없는 형식입니다. HWP·HWPX·PDF(스캔본 포함) 파일을 넣으세요.');
   // PDF 는 붙임까지 합친 긴 파일이 있어 앞 10쪽만 (공문 본문·시행 줄은 앞에 있다)
   const r = await parseDoc(path, { images: false, plain: true, pages: format === 'pdf' ? '1-10' : undefined, signal });
-  const hangulPictures = (format === 'hwp' || format === 'hwpx') && hasImage(r.blocks) && ocrModelsReady();
+  const hangulPictures = (format === 'hwp' || format === 'hwpx') && hasImage(beforeEnd(r.blocks ?? [])) && ocrModelsReady();
   if (r.markdown.replace(/\s/g, '').length < 20 && !hangulPictures) {
     throw new Error('글자를 읽지 못했습니다. 스캔한 공문이면 설정 › 저장과 연결에서 스캔한 쪽 글자 읽기를 켜고 다시 넣으세요.');
   }
@@ -154,8 +187,12 @@ async function readOne(path: string, signal?: AbortSignal) {
   // 한글 공문 속 그림(기한 안내·붙임 표를 그림으로 넣은 것)은 OCR 모델이 있을 때만 다시 읽어 요청·기한을 보탠다.
   // 보낸 곳·문서번호·제목은 글로 읽은 값을 그대로 쓴다 (기관 상징·캠페인 그림 글자가 끼어들어 발신명의를 흐린다).
   // 그림 없는 공문은 한 번만 읽는다. 그림이 있으면 그림 수만큼 시간이 든다(예제 그림 1장 0.1~0.4초, 실공문 그림 여러 장 1초 안팎).
-  const o = await parseDoc(path, { images: false, plain: true, ocr: 'force', signal });
-  const more = extractInbox(o.markdown, todayIso());
+  // 그림 글자는 공문 끝 앞 자리에 넣어 읽는다 (끝 뒤 글은 요청으로 보지 않는다)
+  const texts = await imageTextsBeforeEnd(path, signal);
+  const lines = r.markdown.split('\n');
+  const endAt = lines.findIndex((l) => END_LINE.test(l));
+  const withTexts = endAt >= 0 ? [...lines.slice(0, endAt), texts, ...lines.slice(endAt)].join('\n') : `${r.markdown}\n\n${texts}`;
+  const more = extractInbox(withTexts, todayIso());
   const have = new Set(ex.requests.map((q) => q.text));
   const requests = [...ex.requests, ...more.requests.filter((q) => !have.has(q.text) && (q.due || !ex.requests.length))];
   if (!requests.length && r.markdown.replace(/\s/g, '').length < 20) return more;
@@ -173,6 +210,12 @@ export async function inboxAdd(paths: string[], signal?: AbortSignal): Promise<{
       const ex = await readOne(path, signal);
       items.push(await mutate(async () => {
         const list = await load();
+        // 같은 공문(문서번호·제목·보낸 곳·요청 기한이 모두 같음)을 다른 파일(HWPX·PDF 사본)로 또 넣으면 새 줄을 만들지 않고 있는 줄을 그대로 둔다:
+        // 두 줄이 생겨 기한 배지·접수대장에 두 번 셌다
+        const dues = (r: Array<{ due?: string }>) => r.map((q) => q.due ?? '').sort().join(',');
+        const twin = ex.doc_number ? list.find((x) => x.id !== inboxId(path) && x.doc_number === ex.doc_number && (x.title ?? '') === (ex.title ?? '')
+          && (x.sender ?? '') === (ex.sender ?? '') && dues(x.requests) === dues(ex.requests)) : undefined;
+        if (twin) return view(twin);
         const id = inboxId(path);
         const found = list.find((x) => x.id === id);
         // 같은 이름으로 새 공문을 받아 덮어쓴 파일(Downloads\공문.hwpx)은 다른 공문이다: 문서번호(없으면 제목)가 같을 때만
