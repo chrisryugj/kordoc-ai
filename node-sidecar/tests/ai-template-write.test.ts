@@ -42,12 +42,15 @@ async function sample(): Promise<string> {
   return path;
 }
 
+/** Buffer 의 제 바이트만: 작은 파일은 Node 버퍼 풀(8KB)을 같이 써 .buffer 가 다른 바이트까지 담는다(HWPX 가 압축돼 작아지면서 깨졌다) */
+const ab = (b: Buffer): ArrayBuffer => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+
 const sectionXml = async (bytes: Uint8Array) => (await JSZip.loadAsync(bytes)).file('Contents/section0.xml')!.async('string');
 
 describe('writeFromTemplate', () => {
   it('골격을 주고 받은 글을 견본 서식에 넣는다 — 늘린 항목은 같은 부호 문단의 서식을 받는다', async () => {
     const path = await sample();
-    const skeleton = (await parse(readFileSync(path).buffer as ArrayBuffer, { layoutTables: 'keep' }));
+    const skeleton = (await parse(ab(readFileSync(path)), { layoutTables: 'keep' }));
     const sk = skeleton.success ? skeleton.markdown : '';
     let seen = '';
     reply = (b) => {
@@ -64,7 +67,7 @@ describe('writeFromTemplate', () => {
     expect(seen).toContain('산책로 노후 민원');           // 견본 골격을 준다
     expect(seen).toContain('경로당 냉방기 교체 계획을 써줘');
     const out = readFileSync(r.output_path);
-    const md = (await parse(out.buffer as ArrayBuffer)).markdown ?? '';
+    const md = (await parse(ab(out))).markdown ?? '';
     expect(md).toContain('냉방기 고장 민원 14건');
     expect(md).toContain('소요예산');
     expect(md).not.toContain('노후 민원');
@@ -82,7 +85,7 @@ describe('writeFromTemplate', () => {
 
   it('줄로 고칠 수 있는 윤문 error 는 한 번 고쳐 쓰고, 남은 지적은 돌려준다', async () => {
     const path = await sample();
-    const skeleton = (await parse(readFileSync(path).buffer as ArrayBuffer, { layoutTables: 'keep' }));
+    const skeleton = (await parse(ab(readFileSync(path)), { layoutTables: 'keep' }));
     const sk = skeleton.success ? skeleton.markdown : '';
     reply = (_b, n) => {
       if (n === 0) return sk.replace('노면 정비 1.2km', '결론적으로 노면 정비 1.2km');
@@ -92,14 +95,14 @@ describe('writeFromTemplate', () => {
     };
     const r = await writeFromTemplate({ path, instruction: '같은 내용으로 다시', output_path: join(dir, '결과2.hwpx') }, signal());
     expect(r.findings.some((f) => f.rule === 'SLOP_PIVOT')).toBe(false);
-    const md = (await parse(readFileSync(r.output_path).buffer as ArrayBuffer)).markdown ?? '';
+    const md = (await parse(ab(readFileSync(r.output_path)))).markdown ?? '';
     expect(md).not.toContain('결론적으로');
   });
 
   it('답이 길이 한도에서 끊기면 저장하지 않고 알린다 (뒤쪽에 견본의 옛 내용이 남은 문서가 만들어지지 않게)', async () => {
     const { CUT } = await import('./ai-fake-server.js');
     const path = await sample();
-    const skeleton = (await parse(readFileSync(path).buffer as ArrayBuffer, { layoutTables: 'keep' }));
+    const skeleton = (await parse(ab(readFileSync(path)), { layoutTables: 'keep' }));
     reply = () => `${(skeleton.success ? skeleton.markdown : '').slice(0, 60)}${CUT}`;
     await expect(writeFromTemplate({ path, instruction: '경로당 냉방기 교체 계획' }, signal())).rejects.toThrow(/끝까지 쓰지 못했습니다/);
   });
