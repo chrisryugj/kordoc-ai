@@ -25,6 +25,8 @@ export interface RpcOptions {
   onProgress?: (p: Progress) => void;
   onToken?: (text: string) => void;
   signal?: AbortSignal;
+  /** 끊은 뒤에 엔진이 끝내 보낸 결과 (엔진에 잡힌 것을 돌려줄 때: 끊긴 미리보기 열기가 끝나면 그 문서를 닫는다) */
+  onLate?: (result: unknown) => void;
 }
 
 export interface Notify {
@@ -143,7 +145,8 @@ export async function rpc<M extends RpcMethod>(method: M, params: RpcParams<M>, 
   try {
     const call = sidecarInvoke(method, payload);
     if (!signal) return (await call) as RpcResult<M>;
-    call.catch(() => undefined); // 취소 뒤 늦게 오는 오류는 버림
+    // 취소 뒤 늦게 오는 오류는 버리고, 결과는 onLate 로 (엔진이 cancel 을 받기 전에 끝냈으면 결과가 그대로 온다)
+    call.then((r) => { if (signal.aborted) opts.onLate?.(r); }, () => undefined);
     const aborted = new Promise<never>((_, reject) => {
       onAbort = () => {
         void sidecarInvoke("cancel", { stream }).catch(() => undefined);

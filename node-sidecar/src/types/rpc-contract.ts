@@ -852,6 +852,8 @@ export interface PageFitResult {
   changes: PageFitChange[];
   /** 고치지 못한 곳과 까닭 */
   notes: string[];
+  /** 이번에 다 보지 못한 곳이 남았다 (다듬은 사본에서 다시 하면 더 고친다) */
+  more?: boolean;
 }
 
 export interface AiStatus {

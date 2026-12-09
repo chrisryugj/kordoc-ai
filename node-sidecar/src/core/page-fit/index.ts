@@ -193,6 +193,23 @@ function headingLike(w: Work, it: Item, next: Item): boolean {
   return (HEAD.test(t) && !/[:：]\s*\S/.test(t)) || (next.para.tables.length > 0 && CAPTION.test(t));
 }
 
+/** 번호 꼴과 번째 ("가." → 가 0 · "3." → 1 3 · "Ⅱ" → Ⅰ 1). 번호 줄이 아니면 undefined */
+const KO_SEQ = '가나다라마바사아자차카타파하';
+const ROMAN_SEQ = 'ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ';
+function numberOf(t: string): [string, number] | undefined {
+  const d = /^\s*(\d{1,2})\s*[.．](?!\d)/.exec(t);
+  if (d) return ['1', Number(d[1])];
+  const k = /^\s*([가-하])\s*[.．]/.exec(t);
+  if (k && KO_SEQ.includes(k[1])) return ['가', KO_SEQ.indexOf(k[1])];
+  const r = /^\s*([ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ])/.exec(t);
+  return r ? ['Ⅰ', ROMAN_SEQ.indexOf(r[1])] : undefined;
+}
+/** b 가 a 의 바로 다음 번호(같은 꼴)인가: "가. …" 바로 뒤 "나. …" 면 둘 다 목록 항목이지 제목이 아니다 */
+function nextNumber(a: string, b: string): boolean {
+  const x = numberOf(a), y = numberOf(b);
+  return !!x && !!y && x[0] === y[0] && y[1] === x[1] + 1;
+}
+
 const forcedBreak = (w: Work, p: TopPara) => p.pageBreak || !!w.shapes.info(p.paraPr)?.pageBreakBefore;
 
 interface Stranded { s: number; idx: number[]; page: number; text: string }
@@ -212,6 +229,11 @@ function stranded(L: Layout, w: Work): Stranded[] {
     // 그 쪽 맨 위가 제목이면 옮겨도 소용없다
     if (items[k - 1].s !== h.s || items[k - 1].last < page) continue;
     if (w.shapes.info(h.para.paraPr)?.keepWithNext || !headingLike(w, h, next)) continue;
+    // 앞뒤가 같은 번호 체계의 이웃 번호면 목록 항목이다(가.~바. 가운데 "나. 위생검사 후 … 입력 철저" 를 제목으로 보고 다음 문단과 함께를 걸어
+    // 고시 문서는 회차마다 다음 항목으로 이어 옮기다 "② …" 와 그 목록이 다른 쪽으로 갈렸다)
+    let p = k - 1;
+    while (p > 0 && items[p].s === h.s && items[p].para.blank) p--;
+    if (nextNumber(h.para.text, next.para.text) || (items[p].s === h.s && nextNumber(items[p].para.text, h.para.text))) continue;
     // 사이 빈 문단은 조판 결과에 자리가 없어 items 에 없다: 그 문단까지 다음 문단과 함께여야 제목이 옮겨 간다
     out.push({ s: h.s, idx: L.paras[h.s].slice(h.para.index, next.para.index).map((p) => p.index), page, text: h.para.text });
   }
@@ -310,10 +332,10 @@ function restore(w: Work, snap: ReturnType<typeof snapshot>): void {
 const clip = (s: string, n = 30) => (s.length > n ? `${s.slice(0, n)}…` : s);
 const pageRange = (a: number, b: number) => (a === b ? `${a}쪽` : `${a}~${b}쪽`);
 
-/** 쪽 끝 제목을 다음 문단과 함께 둔다 (옮긴 뒤 또 생기면 다시, passes 번까지) */
-async function settleHeadings(w: Work, L: Layout, changes: PageFitChange[], passes = 3): Promise<Layout> {
+/** 쪽 끝 제목을 다음 문단과 함께 둔다 (옮긴 뒤 또 생기면 다시, passes 번까지). only: 이 제목(구역:문단)만 */
+async function settleHeadings(w: Work, L: Layout, changes: PageFitChange[], passes = 3, only?: string): Promise<Layout> {
   for (let pass = 0; pass < passes; pass++) {
-    const found = stranded(L, w);
+    const found = stranded(L, w).filter((f) => !only || `${f.s}:${f.idx[0]}` === only);
     if (!found.length) break;
     const snap = snapshot(w);
     const done = found.filter((f) => setShapes(w, f.s, f.idx, { keepWithNext: true }).length);
@@ -440,13 +462,29 @@ export async function fitBytes(bytes: Uint8Array): Promise<{ bytes?: Uint8Array;
   let moved = await settleHeadings(w, L, changes);
   if (changes.length > kept.changes) moved = await pullSpills(w, moved, changes, notes, failed);
   if (moved.pages > L.pages) {
-    const undone = changes.splice(kept.changes).filter((c) => c.kind === 'heading');
+    const grew = moved.pages - L.pages;
+    changes.splice(kept.changes);
     notes.splice(kept.notes);
     restore(w, snap);
-    for (const c of undone) notes.push(`${c.page}쪽 끝 제목(${clip(c.text)})은 다음 쪽으로 옮기면 쪽이 하나 늘어 그대로 두었습니다.`);
+    // 같이 옮기면 쪽이 늘어도 하나씩은 늘지 않을 수 있다(건설업조사 30쪽: 9쪽 제목은 혼자 옮기면 30쪽 그대로, 17쪽 제목이 2쪽을 늘림).
+    // 하나씩 다시 해 보고 쪽을 늘리지 않는 것만 남긴다 (조판을 제목마다 다시 하므로 6곳까지)
+    const left: string[] = [];
+    for (const f of stranded(L, w).slice(0, 6)) {
+      const one = snapshot(w);
+      const mark = changes.length;
+      const tried = await settleHeadings(w, L, changes, 1, `${f.s}:${f.idx[0]}`);
+      if (changes.length > mark && tried.pages <= L.pages) { L = tried; continue; }
+      if (changes.length > mark) left.push(`${f.page}쪽 ${clip(f.text, 20)}`);
+      changes.splice(mark);
+      restore(w, one);
+    }
+    if (left.length) notes.push(`쪽 끝 제목 ${left.length}곳(${left.join(' · ')})은 다음 쪽으로 옮기면 문서 쪽 수가 늘어 그대로 두었습니다(모두 옮기면 ${grew}쪽 늘어남).`);
   } else L = moved;
 
-  const result: PageFitResult = { pages_before: before, pages_after: L.pages, changes: changes.sort((a, b) => a.page - b.page), notes };
+  // 넘친 줄 당기기는 한 번에 5곳까지라 남은 곳은 알리고 다시 할 수 있게 한다 (말없이 두면 사본에 넘친 쪽이 남는데 화면은 단추를 숨겼다)
+  const rest = spills(L, w).filter((x) => !failed.has(`${x.s}:${x.from}`)).map((x) => x.page);
+  if (rest.length) notes.push(`그 밖에 ${rest.slice(0, 8).join('·')}쪽${rest.length > 8 ? ' 등' : ''}에 넘친 줄은 이번에 보지 않았습니다. 다듬은 사본에서 쪽 다듬기를 한 번 더 하세요.`);
+  const result: PageFitResult = { pages_before: before, pages_after: L.pages, changes: changes.sort((a, b) => a.page - b.page), notes, ...(rest.length ? { more: true } : {}) };
   if (!changes.length) return { result };
   // 고친 구역은 줄 배치 정보를 지운다 (한글이 열 때 다시 조판). 손대지 않은 구역은 원본 그대로
   w.xml.forEach((xml, s) => w.zip.file(w.names[s], w.touched.has(s) ? stripLinesegs(xml) : w.orig[s]));

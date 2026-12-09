@@ -76,7 +76,8 @@ export function usePagePreview(make: () => PageEngine = () => new KordocPreview(
           blob = await engine.current.render(n - 1);
           if (mark) blob = new Blob([markText(await blob.text(), mark)], { type: "image/svg+xml" });
         } catch (e) {
-          if (meta.current === m) setError(e instanceof Error ? e.message : String(e));
+          // 새 문서를 열려고 앞 열기를 끊은 것은 실패가 아니다 (작성실이 "취소했습니다" 를 실패로 보고 그림 미리보기로 바꾼 뒤 돌아오지 않았다)
+          if (meta.current === m && !(e instanceof Error && e.name === "AbortError")) setError(e instanceof Error ? e.message : String(e));
           break;
         }
         if (meta.current === m) put(n, blob, m, mark);

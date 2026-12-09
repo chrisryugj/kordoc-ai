@@ -40,7 +40,9 @@ export class KordocPreview implements PageEngine {
     if (!source) return Promise.reject(new Error("미리 볼 문서가 없습니다."));
     const ctl = new AbortController();
     this.ctl = ctl;
-    const p = rpc("preview_open", source, { signal: ctl.signal }).then((r) => {
+    // 끊은 열기라도 엔진이 끝내 연 문서는 닫는다 (안 닫으면 엔진이 상한 4개를 넘겨 들고 있었다)
+    const onLate = (r: unknown) => { const id = (r as { id?: string } | null)?.id; if (id) void rpc("preview_close", { id }).catch(() => {}); };
+    const p = rpc("preview_open", source, { signal: ctl.signal, onLate }).then((r) => {
       // 기다리는 동안 닫았거나 다른 문서를 열었으면 엔진에 바로 돌려준다
       if (this.disposed || this.source !== source) { void rpc("preview_close", { id: r.id }).catch(() => {}); throw new Error("미리보기를 닫았습니다"); }
       this.id = r.id;

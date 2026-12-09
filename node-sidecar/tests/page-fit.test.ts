@@ -164,6 +164,18 @@ describe('쪽 끝 제목', () => {
   });
 });
 
+describe('쪽 끝 번호 목록 항목', () => {
+  it('앞뒤가 같은 번호 체계의 이웃 번호(가.·나.·다.)면 목록 항목이라 제목으로 보지 않는다', async () => {
+    const list = ['가. 사전 점검 계획 수립', '나. 위생검사 후 결과 입력', '다. 점검 결과 보고'];
+    let seen = 0;
+    for (let n = 20; n < 45; n++) {
+      const s = await scanBytes(await hwpx(['# 시험 문서', '', ...body(n), ...list, ...body(25)].join('\n\n')));
+      seen += s.findings.filter((f) => f.kind === 'heading' && /^[가나다]\./.test(f.text)).length;
+    }
+    expect(seen).toBe(0);
+  });
+});
+
 describe('쪽을 넘는 표의 제목 줄', () => {
   it('첫 줄을 제목 칸으로 표시하고 제목 줄 자동 반복을 켠다 (다른 줄은 그대로)', async () => {
     const rows = Array.from({ length: 70 }, (_, i) => `| ${i + 1} | 가온시 ${i + 1}번 사업 | ${(i + 1) * 1000} |`);

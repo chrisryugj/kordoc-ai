@@ -242,9 +242,10 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
   };
 
   // 쪽 다듬기: 넘친 한두 줄·쪽 끝 제목·쪽을 넘는 표의 제목 줄. 한 번 다듬은 뒤(사본이 생겼든 바꾼 곳이 없었든) 남은 지적은
-  // 결과 안내로 알리고 단추는 다시 내지 않는다 (눌러도 같은 결과만 되풀이된다). 점검을 새로 시작하면 다시 낸다
+  // 결과 안내로 알리고 단추는 다시 내지 않는다 (눌러도 같은 결과만 되풀이된다). 점검을 새로 시작하면 다시 낸다.
+  // 엔진이 이번에 다 보지 못했다고 하면(more: 넘친 줄은 한 번에 5곳까지) 사본에서 다시 하게 단추를 낸다
   const pageFits = pre.result?.page_fit ?? 0;
-  const canPageFit = hangul && pageFits > 0 && !fit.result;
+  const canPageFit = hangul && pageFits > 0 && (!fit.result || !!fit.result.more);
   const runPageFit = () => {
     const n = run.current;
     fix.reset();
