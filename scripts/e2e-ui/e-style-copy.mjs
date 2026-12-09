@@ -108,7 +108,8 @@ try {
 
   // PDF로 저장
   await ui.click('PDF로 저장', { within: '.kd-draft-left' });
-  await ui.waitText('PDF 보기', 120000);
+  // 저장한 뒤 단추가 "PDF 폴더에서 보기"로 바뀐다(26차 리뷰에서 이름을 바꿨는데 이 시험만 옛 이름을 기다렸다)
+  await ui.waitText('PDF 폴더에서 보기', 120000);
   check('결과 PDF 저장 (결과 한글 파일 옆)', existsSync(outs[0].replace(/\.hwpx$/, '.pdf')), outs[0].replace(/\.hwpx$/, '.pdf'));
   await ui.shot(join(OUT, '05-pdf.png'));
 
