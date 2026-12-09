@@ -1,7 +1,7 @@
 /** 여러 파일 한꺼번에: 파일 넣기 → 할 일·설정 → 아래 고정 시작, 끝나면 결과를 맨 위에. 문서 수합(늦게 온 파일 이어 넣기)·폴더 지켜보기 */
 
 import "./batch.css";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowRight, CheckCircle2, Circle, ExternalLink, FilePlus2, FolderOpen, FolderPlus, Loader2, Play, RotateCcw, Sparkles, Trash2, XCircle, Layers } from "lucide-react";
 import { useFileMenu } from "../common/file-menu";
 import type { FileEntry } from "../../lib/contract";
@@ -38,6 +38,28 @@ function RowStatus({ s }: { s?: RowState }) {
   return <span className="kd-status" title={s.note}><Circle size={13} /> <span className="kd-status-note">{s.note}</span></span>;
 }
 
+/** 파일 목록 한 줄. 진행 알림마다 화면 전체가 다시 그려져도 상태가 그대로인 줄은 다시 그리지 않는다
+ *  (파일마다 진행 알림이 두 번 와서, 파일 수백 개를 돌리면 줄마다 수백 번씩 다시 그렸다) */
+type RowAct = {
+  menu: (e: React.MouseEvent, f: FileEntry, s: RowState | undefined, off: boolean) => void;
+  remove: (path: string) => void;
+  reveal: (path: string) => void;
+};
+const FileRow = memo(function FileRow({ f, s, off, busy, act }: { f: FileEntry; s?: RowState; off: boolean; busy: boolean; act: RowAct }) {
+  return (
+    <li className="kd-filerow" data-off={off} onContextMenu={(e) => act.menu(e, f, s, off)}>
+      <FormatBadge format={f.format} />
+      <span className="min-w-0 flex-1">
+        <span className="kd-row-title block" style={{ overflowWrap: "anywhere" }}>{f.name}</span>
+        <span className="kd-row-desc block" title={s?.output ?? f.path}>{off ? "이 일에는 쓰지 않는 형식" : s?.error ?? (s?.output ? baseName(s.output) : `${baseName(dirName(f.path))} 폴더 · ${fileSize(f.size)}`)}</span>
+      </span>
+      <RowStatus s={s} />
+      {s?.output && <button type="button" className="kd-link kd-small kd-hit32 flex-none" onClick={() => act.reveal(s.output!)}>폴더에서 보기</button>}
+      <button type="button" className="kd-icon-btn" disabled={busy} onClick={() => act.remove(f.path)} aria-label={`${f.name} 빼기`}><Trash2 size={14} /></button>
+    </li>
+  );
+});
+
 export function BatchScreen({ active }: { active: boolean }) {
   const { batchIntent, registerDrop, dragTarget, setBadge, ai, toast, settings, startCompare, startPdf, uiMode, openSettings } = useApp();
   const mainRef = useRef<HTMLDivElement>(null);
@@ -58,6 +80,31 @@ export function BatchScreen({ active }: { active: boolean }) {
   // 한 번 더 하기를 멈추거나 실패해도 앞 결과는 남긴다: 사람이 고친 영수증 표, 수합 결과 카드, 만든 묶음의 합치기·인쇄 단추가 여기 달려 있다
   const run = useTask<Outcome | null>({ keepOnFail: true });
   const runBusy = run.busy;
+  // 줄 동작은 고정한 함수로 넘기고 그때그때 지금 값(메뉴·알림·진행 중·파일 수)을 읽는다: 줄이 다시 그려지지 않게
+  const rowLive = useRef({ menu, toast, busy: runBusy, lone: files.length < 2 });
+  rowLive.current = { menu, toast, busy: runBusy, lone: files.length < 2 };
+  const rowAct = useMemo<RowAct>(() => {
+    const fail = (err: unknown) => rowLive.current.toast(errorText(err), "error");
+    const remove = (path: string) => setFiles((prev) => prev.filter((x) => x.path !== path));
+    const reveal = (path: string) => void rpc("reveal_file", { path }).catch(fail);
+    return {
+      remove,
+      reveal,
+      menu: (e, f, s, off) => {
+        const { menu: m, busy, lone } = rowLive.current;
+        m.open(e, f.path, {
+          before: s?.output ? [
+            { label: "만든 파일 열기", icon: <ExternalLink size={14} />, onClick: () => void rpc("open_file", { path: s.output! }).catch(fail) },
+            { label: "만든 파일을 폴더에서 보기", icon: <FolderOpen size={14} />, onClick: () => reveal(s.output!) },
+          ] : [],
+          after: [
+            { label: "목록에서 빼기", icon: <Trash2 size={14} />, disabled: busy, hint: busy ? "작업이 끝난 뒤 뺄 수 있습니다" : undefined, onClick: () => remove(f.path) },
+            ...(off ? [] : [{ label: "이 파일만 남기기", disabled: busy || lone, onClick: () => setFiles([f]) }]),
+          ],
+        });
+      },
+    };
+  }, []);
   const filesRef = useRef(files);
   filesRef.current = files;
   const busyRef = useRef(false);
@@ -302,32 +349,7 @@ export function BatchScreen({ active }: { active: boolean }) {
                       <div className="mt-2"><OrderList disabled={run.busy} items={usable.map((f) => f.path)} notes={Object.fromEntries(usable.filter((f) => rows[f.path]?.status === "fail").map((f) => [f.path, `넣지 못함: ${rows[f.path]?.error ?? "읽지 못했습니다"}`]))} onChange={(order) => setFiles((prev) => [...order.map((p) => prev.find((f) => f.path === p)!), ...prev.filter((f) => !order.includes(f.path) && !accepts(def, f.format))])} /></div>
                     ) : (
                       <ul className="kd-filetable">
-                        {files.map((f) => {
-                          const s = rows[f.path];
-                          const off = !accepts(def, f.format);
-                          return (
-                            <li key={f.path} className="kd-filerow" data-off={off}
-                              onContextMenu={(e) => menu.open(e, f.path, {
-                                before: s?.output ? [
-                                  { label: "만든 파일 열기", icon: <ExternalLink size={14} />, onClick: () => void rpc("open_file", { path: s.output! }).catch((err) => toast(errorText(err), "error")) },
-                                  { label: "만든 파일을 폴더에서 보기", icon: <FolderOpen size={14} />, onClick: () => void rpc("reveal_file", { path: s.output! }).catch((err) => toast(errorText(err), "error")) },
-                                ] : [],
-                                after: [
-                                  { label: "목록에서 빼기", icon: <Trash2 size={14} />, disabled: run.busy, hint: run.busy ? "작업이 끝난 뒤 뺄 수 있습니다" : undefined, onClick: () => setFiles((prev) => prev.filter((x) => x.path !== f.path)) },
-                                  ...(off ? [] : [{ label: "이 파일만 남기기", disabled: run.busy || files.length < 2, onClick: () => setFiles([f]) }]),
-                                ],
-                              })}>
-                              <FormatBadge format={f.format} />
-                              <span className="min-w-0 flex-1">
-                                <span className="kd-row-title block" style={{ overflowWrap: "anywhere" }}>{f.name}</span>
-                                <span className="kd-row-desc block" title={s?.output ?? f.path}>{off ? "이 일에는 쓰지 않는 형식" : s?.error ?? (s?.output ? baseName(s.output) : `${baseName(dirName(f.path))} 폴더 · ${fileSize(f.size)}`)}</span>
-                              </span>
-                              <RowStatus s={s} />
-                              {s?.output && <button type="button" className="kd-link kd-small kd-hit32 flex-none" onClick={() => void rpc("reveal_file", { path: s.output! }).catch((err) => toast(errorText(err), "error"))}>폴더에서 보기</button>}
-                              <button type="button" className="kd-icon-btn" disabled={run.busy} onClick={() => setFiles((prev) => prev.filter((x) => x.path !== f.path))} aria-label={`${f.name} 빼기`}><Trash2 size={14} /></button>
-                            </li>
-                          );
-                        })}
+                        {files.map((f) => <FileRow key={f.path} f={f} s={rows[f.path]} off={!accepts(def, f.format)} busy={run.busy} act={rowAct} />)}
                       </ul>
                     )}
                   </section>
