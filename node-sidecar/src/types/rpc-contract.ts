@@ -158,7 +158,8 @@ export interface RpcMethods {
   /** keep: 가리지 않고 남길 글(기관 대표번호·담당 공무원 이름 등). PDF·스캔·그림은 검은 상자를 칠한 쪽 그림 PDF(글자층 없음). also_pdf: 한글 문서를 가린 뒤 PDF 로도 */
   /** output_dir: output_path 가 없을 때 저장할 폴더. 이름은 <원래 이름>_공개용.<확장자>, 같은 이름이 있으면 (2) */
   redact: [{ path: string; rules?: RedactRule[]; mask_char?: string; dry_run?: boolean; output_path?: string; output_dir?: string; keep?: string[]; also_pdf?: boolean }, RedactResult];
-  redact_batch: [{ paths: string[]; rules?: RedactRule[]; mask_char?: string; output_dir?: string; keep?: string[] }, { results: Array<BatchItemResult & { total?: number; residual?: number }>; output_dir: string }];
+  /** notes: 파일마다 남은 곳의 까닭 (한 장 가리기 결과의 notes 와 같다) */
+  redact_batch: [{ paths: string[]; rules?: RedactRule[]; mask_char?: string; output_dir?: string; keep?: string[] }, { results: Array<BatchItemResult & { total?: number; residual?: number; notes?: string[] }>; output_dir: string }];
   /** anchor 가 "(인)" 인데 문서에 없으면 "(서명 또는 인)"·"(서명)", 그다음 발신명의(예: 가온시장)의 끝 글자에 찍는다(관인은 발신명의 끝 글자가 가운데 오게).
    *  찍을 자리가 없으면 저장하지 않고 placed: 0, output_path: '', reason(이유와 할 일). anchor: 실제로 찍은 자리 글자 */
   /** 첫 서명 자리 한 곳에만 찍는다. others: 찍지 않고 둔 (인) 자리 수 (남의 서명 자리일 수 있다) */

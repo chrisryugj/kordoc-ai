@@ -75,7 +75,7 @@ const batchRow = (r: BatchItemResult): RowState => {
 
 type RedactItem = RpcResult<"redact_batch">["results"][number];
 const redactRow = (it: RedactItem): RowState => (it.ok
-  ? { status: "ok", output: it.output_path, note: `${it.total ?? 0}건 가림${it.residual ? `, 남은 의심 ${it.residual}곳 확인 필요` : ""}`, ...(it.residual ? { warn: true } : {}) }
+  ? { status: "ok", output: it.output_path, note: `${it.total ?? 0}건 가림${it.residual ? `, 남은 의심 ${it.residual}곳 확인 필요` : ""}${it.notes?.length ? ` · ${it.notes.join(" ")}` : ""}`, ...(it.residual || it.notes?.length ? { warn: true } : {}) }
   : { status: "fail", error: it.error });
 
 /** 일괄 메서드가 한 파일을 끝낼 때마다 그 줄을 바로 채운다. 중간에 멈추면 응답이 오지 않으니, 이것이 없으면

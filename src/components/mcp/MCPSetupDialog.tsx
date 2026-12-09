@@ -130,6 +130,8 @@ export function MCPSetupDialog({ isOpen, onClose, showToast }: MCPSetupDialogPro
         <p className="kd-mcp-lead">
           Claude Code·Codex·Claude·Cursor·VS Code 같은 AI 도구에서 이 앱의 문서 도구(읽기·공문 쓰기·서식 채우기·점검·가리기·PDF)를 씁니다. 결과는 늘 새 파일이고 원본은 그대로입니다.
         </p>
+        {/* 앱의 "보내기 전 자동 가림"은 앱이 부르는 AI 에만 걸린다: 연결한 도구에는 원문이 가는데 화면에 알리지 않았다(44차) */}
+        <p className="kd-mcp-hint">연결한 AI 도구에는 문서 글이 가리지 않은 원문으로 갑니다. 그 도구가 외부 AI를 쓰면 원문이 인터넷으로 나갑니다. 기관 정책으로 "보내기 전 자동 가림"을 잠그면 가려서 줍니다.</p>
 
         <div className="kd-tabs" role="tablist" aria-label="연결 방법">
           {TABS.map((t) => (

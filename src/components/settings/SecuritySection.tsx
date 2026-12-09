@@ -80,6 +80,7 @@ export function SecuritySection({ active }: { active: boolean }) {
             <div><dt>폐쇄망 모드</dt><dd>{st.offline ? <span className="kd-status" data-tone="ok"><ShieldCheck size={14} /> 켜짐: 인터넷으로 나가는 연결을 모두 막습니다</span> : "꺼짐: 외부 AI·법령 확인·모델 받기를 허용합니다"}</dd></div>
             <div><dt>AI 처리 위치</dt><dd>{WHERE[st.ai_provider] ?? st.ai_provider}{st.ai_is_cloud ? " · 문서 내용이 인터넷으로 나갑니다" : ""}</dd></div>
             <div><dt>보내기 전 자동 가림</dt><dd>{st.ai_is_cloud ? (st.redact_before_cloud ? "켜짐: 개인정보를 가린 뒤 보냅니다" : "꺼짐: 원문이 그대로 나갑니다") : `${st.redact_before_cloud ? "켜짐" : "꺼짐"} (지금은 외부 AI를 쓰지 않아 해당 없음)`}</dd></div>
+            <div><dt>연결한 AI 도구</dt><dd>문서 글을 가리지 않은 원문으로 줍니다. 기관 정책으로 자동 가림을 잠그면 가려서 줍니다.</dd></div>
             <div><dt>사용 통계 전송</dt><dd>없음: 사용 기록·통계를 어디에도 보내지 않습니다</dd></div>
             <div><dt>데이터 위치</dt><dd className="flex flex-wrap items-center gap-2"><span className="kd-path">{st.data_dir}</span><button type="button" className="kd-link kd-small" onClick={() => void rpc("open_folder", { path: st.data_dir }).catch(() => undefined)}><FolderOpen size={12} className="inline -mt-0.5" /> 열기</button></dd></div>
           </dl>

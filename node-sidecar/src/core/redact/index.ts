@@ -448,15 +448,16 @@ async function maskOutputNames(p: RedactParams, r: RedactResult, rules: readonly
 export async function redactBatch(
   p: { paths: string[]; rules?: RedactRule[]; mask_char?: string; output_dir?: string; keep?: string[] },
   signal: AbortSignal,
-): Promise<{ results: Array<BatchItemResult & { total?: number; residual?: number }>; output_dir: string }> {
-  const results: Array<BatchItemResult & { total?: number; residual?: number }> = [];
+): Promise<{ results: Array<BatchItemResult & { total?: number; residual?: number; notes?: string[] }>; output_dir: string }> {
+  const results: Array<BatchItemResult & { total?: number; residual?: number; notes?: string[] }> = [];
   for (const [i, path] of p.paths.entries()) {
     signal.throwIfAborted();
     const step = { current: i + 1, total: p.paths.length, message: `${i + 1}/${p.paths.length} 가리는 중` };
     sendProgress(step);
     try {
       const r = await progressScope.run(step, () => redact({ path, rules: p.rules, mask_char: p.mask_char, output_dir: p.output_dir, keep: p.keep }, signal));
-      results.push({ path, ok: true, output_path: r.output_path, total: r.total, residual: r.residual });
+      // 남은 곳의 까닭(표 칸에 나눠 적은 번호·개체·문서 이력 …)도 넘긴다: 일괄에서는 "남은 의심 1곳"만 보여 어디를 볼지 몰랐다
+      results.push({ path, ok: true, output_path: r.output_path, total: r.total, residual: r.residual, ...(r.notes?.length ? { notes: r.notes } : {}) });
     } catch (err) {
       if (signal.aborted) throw err;
       results.push({ path, ok: false, error: errorText(err) });
