@@ -34,6 +34,7 @@ export function ensureVersionXml(zip: JSZip): void {
 }
 
 type El = Element;
+const ser = new XMLSerializer();
 type IdMap = Map<string, string>;
 
 const LANG_ATTR: Record<string, string> = { HANGUL: 'hangul', LATIN: 'latin', HANJA: 'hanja', JAPANESE: 'japanese', OTHER: 'other', SYMBOL: 'symbol', USER: 'user' };
@@ -48,6 +49,10 @@ const LISTS: Array<[string, string]> = [
   ['paraProperties', 'paraPr'],
   ['styles', 'style'],
   ['memoProperties', 'memoPr'],
+  // 변경 추적: 작성자를 먼저 맞춘 뒤 기록의 authorID 를 바꾼다. 옮기지 않으면 뒤 문서의 삭제 표시(TcId)가 앞 문서의 엉뚱한 기록을
+  // 가리키거나 없는 기록을 가리켰다
+  ['trackChangeAuthors', 'trackChangeAuthor'],
+  ['trackChanges', 'trackChange'],
 ];
 
 const kids = (el: El, local: string): El[] => {
@@ -76,7 +81,7 @@ function ensureList(doc: Document, name: string): El {
 }
 
 /** id 가 1부터인 목록의 항목 (0 은 "쓰지 않음") */
-const ONE_BASED = new Set(['numbering', 'bullet', 'borderFill']);
+const ONE_BASED = new Set(['numbering', 'bullet', 'borderFill', 'trackChange', 'trackChangeAuthor']);
 const maxId = (items: El[]) => items.reduce((m, it) => Math.max(m, Number(it.getAttribute('id') ?? -1)), -1);
 
 function setAttrIf(el: El, attr: string, map: IdMap): void {
@@ -134,6 +139,8 @@ function mergeHeader(base: Document, add: Document, bin: IdMap): Maps {
   }
 
   // 나머지 목록: 새 ID 를 매긴 복제본을 붙이되, 안쪽 참조는 이미 매긴 대응표로 바꾼다 (목록 순서가 의존 순서)
+  // 한컴 머리 차례는 trackChanges 다음 trackChangeAuthors: 바탕에 둘 다 없으면 기록 목록을 먼저 만들어 둔다 (작성자를 먼저 맞추더라도)
+  if (first(refList(add), 'trackChanges') && !first(refList(base), 'trackChanges')) ensureList(base, 'trackChanges');
   for (const [listName, item] of LISTS) {
     const addList = first(refList(add), listName);
     const map: IdMap = new Map();
@@ -144,6 +151,11 @@ function mergeHeader(base: Document, add: Document, bin: IdMap): Maps {
     // 번호·글머리표·테두리의 id 는 1부터다(0 은 "없음"). 바탕에 그 목록이 비어 있을 때 0 을 주면 뒤 문서의 문단 번호·글머리표가 사라진다
     let next = Math.max(maxId(baseItems) + 1, ONE_BASED.has(item) ? 1 : 0);
     const pendingStyles: El[] = [];
+    // 안쪽 참조까지 바꾼 뒤 id 만 뺀 내용이 바탕 항목과 같으면 그 id 를 다시 쓴다: 같은 서식 제출물 150개를 합치면 글자·문단 모양이
+    // 문서마다 그대로 쌓여 힙 2GB 를 넘겨 엔진이 죽었다. 번호·글머리표는 묶으면 문서끼리 번호가 이어질 수 있어 따로 둔다
+    const reuse = !['numbering', 'bullet', 'style', 'trackChange'].includes(item);
+    const sigOf = (el: El) => ser.serializeToString(el).replace(/^(<[^>]*?)\s+id="[^"]*"/, '$1');
+    const known = reuse ? new Map(baseItems.map((b) => [sigOf(b), b.getAttribute('id') ?? '0'])) : null;
     for (const it of kids(addList, item)) {
       const id = it.getAttribute('id') ?? '';
       if (item === 'style') {
@@ -186,6 +198,9 @@ function mergeHeader(base: Document, add: Document, bin: IdMap): Maps {
           }
           break;
         }
+        case 'trackChange':
+          setAttrIf(clone, 'authorID', maps.list.trackChangeAuthor);
+          break;
         case 'style':
           setAttrIf(clone, 'paraPrIDRef', maps.list.paraPr);
           setAttrIf(clone, 'charPrIDRef', maps.list.charPr);
@@ -193,6 +208,16 @@ function mergeHeader(base: Document, add: Document, bin: IdMap): Maps {
           break;
         default:
           break;
+      }
+      if (known) {
+        const sig = sigOf(clone);
+        const hit = known.get(sig);
+        if (hit !== undefined) {
+          map.set(id, hit);
+          next--;
+          continue;
+        }
+        known.set(sig, String(next - 1));
       }
       baseList.appendChild(clone);
     }
@@ -214,6 +239,7 @@ function remapSection(xml: string, maps: Maps): string {
     ['outlineShapeIDRef', maps.list.numbering],
     ['memoShapeIDRef', maps.list.memoPr],
     ['chartIDRef', maps.chart],
+    ['TcId', maps.list.trackChange],
   ];
   let out = xml;
   for (const [attr, map] of table) {

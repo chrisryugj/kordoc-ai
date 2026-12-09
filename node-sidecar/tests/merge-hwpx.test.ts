@@ -365,3 +365,43 @@ describe('HWPX 서식 유지 수합 (순수 XML)', () => {
     expect(existsSync(none)).toBe(false);
   });
 });
+
+describe('39차: 머리 항목 다시 쓰기·변경 추적', () => {
+  const header = async (b: Uint8Array) => (await JSZip.loadAsync(b)).file('Contents/header.xml')!.async('string');
+  const count = (h: string, tag: string) => (h.match(new RegExp(`<hh:${tag} `, 'g')) ?? []).length;
+
+  it('같은 서식 문서를 여러 번 합쳐도 같은 글자·문단 모양·테두리는 다시 쓰고 머리가 늘지 않는다 (150개에 힙 2GB 를 넘던 것)', async () => {
+    const one = new Uint8Array(readFileSync(received));
+    const h1 = await header(one);
+    const r = await mergeHwpx([one, one, one, one, one]);
+    const h5 = await header(r.bytes);
+    for (const tag of ['charPr', 'paraPr', 'borderFill']) expect(count(h5, tag), tag).toBe(count(h1, tag));
+    expect(validateHwpx(r.bytes).valid ?? true).toBeTruthy();
+    const back = await parse(Buffer.from(r.bytes));
+    if (!back.success) throw new Error(back.error);
+    const single = await parse(Buffer.from(one));
+    if (!single.success) throw new Error(single.error);
+    expect(back.markdown.split(single.markdown.trim().slice(0, 20)).length - 1).toBe(5);
+  });
+
+  it('뒤 문서의 변경 추적 기록·작성자를 옮기고 구역의 TcId 를 새 번호로 (앞 문서 기록을 가리키던 것)', async () => {
+    const make = async (type: 'Insert' | 'Delete', name: string) => {
+      const zip = await JSZip.loadAsync(readFileSync(received));
+      const h = (await zip.file('Contents/header.xml')!.async('string')).replace('</hh:refList>', `<hh:trackChanges itemCnt="1"><hh:trackChange type="${type}" date="2026-08-26T01:00:00Z" authorID="1" hide="0" id="1"/></hh:trackChanges><hh:trackChangeAuthors itemCnt="1"><hh:trackChangeAuthor name="${name}" mark="1" id="1"/></hh:trackChangeAuthors></hh:refList>`);
+      zip.file('Contents/header.xml', h);
+      const s = (await zip.file('Contents/section0.xml')!.async('string')).replace(/(<hp:run [^>]*>)(<hp:t>)/, `$1<hp:${type === 'Insert' ? 'insert' : 'delete'}Begin Id="1" TcId="1"/>$2`);
+      zip.file('Contents/section0.xml', s);
+      return new Uint8Array(await zip.generateAsync({ type: 'uint8array' }));
+    };
+    const r = await mergeHwpx([await make('Insert', '가온'), await make('Delete', '나래')]);
+    const z = await JSZip.loadAsync(r.bytes);
+    const h = await header(r.bytes);
+    const tcs = [...h.matchAll(/<hh:trackChange type="(\w+)"[^>]*authorID="(\d+)"[^>]*id="(\d+)"/g)].map((m) => ({ type: m[1], author: m[2], id: m[3] }));
+    const authors = Object.fromEntries([...h.matchAll(/<hh:trackChangeAuthor name="([^"]+)"[^>]*id="(\d+)"/g)].map((m) => [m[2], m[1]]));
+    const del = tcs.find((t) => t.type === 'Delete')!;
+    expect(authors[del.author]).toBe('나래');
+    const secs = Object.keys(z.files).filter((n) => /section\d+\.xml$/.test(n)).sort();
+    const last = await z.file(secs[secs.length - 1])!.async('string');
+    expect(/<hp:deleteBegin [^>]*TcId="(\d+)"/.exec(last)?.[1]).toBe(del.id);
+  });
+});
