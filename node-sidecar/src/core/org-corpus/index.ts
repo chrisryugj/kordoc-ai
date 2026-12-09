@@ -15,7 +15,7 @@ import { dataDir, getSettings } from '../../infra/config.js';
 import { logger } from '../../infra/logger.js';
 import { sendProgress } from '../../infra/progress.js';
 import { errorText } from '../errors.js';
-import { scanPaths } from '../files/index.js';
+import { scanPaths, TOO_MANY_FILES } from '../files/index.js';
 import { atomicWriteFile } from '../files/io.js';
 import { levelsFrom, PRESETS } from '../gongmun/index.js';
 import { tooBigForRhwp } from '../render/rhwp.js';
@@ -113,8 +113,9 @@ const MARK = /^\s*(#{1,6}\s+|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]\.?\s+|[□■○�
  *  세 글자 낱말만 늘어선 줄(결재란 서명 "김가온 이가온") */
 // 문의·내선·☏·휴대·성명·주민·참석 줄과 빈칸으로 띄운 번호(010 1234 5678)도: 빠져 있어 "□ 문의처: 기획팀 홍길동 010 1234 5678" 이
 // 모든 문서에 되풀이돼 자주 쓰는 표현 맨 앞에 서고 AI 초안이 옛 담당자를 그대로 적었다
-const CONTACT = /☎|☏|담당|연락처|전화|휴대|내선|팩스|전송|문의|성명|주민|참석|보고자|작성자|기안자|검토자|결재자|협조자|발신자|\d{2,4}[-.)]\s?\d{3,4}[-.]\d{4}|\d{2,4}\s\d{3,4}\s\d{4}|@/;
-const TITLES = '주무관|주사보?|서기보?|사무관|서기관|부이사관|이사관|연구사|연구관|지도사|감사관|조사관|전문위원|팀장|과장|국장|실장|부장|차장|계장|소장|센터장|원장|단장|본부장|처장|기획관|담당관|위원장|대리|주임|시장|구청장|군수|도지사';
+// 사람 이름표(작성: · 강사: · 신청인: …)와 주소 줄도: 빠져 있어 "ㅇ 작성: 기획예산과 홍길동" · "강사: 김가온 교수" · "주소: …" 가 AI 지시문에 실렸다
+const CONTACT = /☎|☏|담당|연락처|전화|휴대|내선|팩스|전송|문의|성명|주민|참석|보고자|작성자|기안자|검토자|결재자|협조자|발신자|(?:작성|보고|강사|신청인|민원인|대표자|주소|소재지|거주지)\s*[:：]|\d{2,4}[-.)]\s?\d{3,4}[-.]\d{4}|\d{2,4}\s\d{3,4}\s\d{4}|@/;
+const TITLES = '교수|위원|의원|씨|귀하|선생님?|주무관|주사보?|서기보?|사무관|서기관|부이사관|이사관|연구사|연구관|지도사|감사관|조사관|전문위원|팀장|과장|국장|실장|부장|차장|계장|소장|센터장|원장|단장|본부장|처장|기획관|담당관|위원장|대리|주임|시장|구청장|군수|도지사';
 const TITLE_NAME = new RegExp(`(?:${TITLES})\\s*[가-힣][가-힣○◯*]{1,3}(?![가-힣])|(?<![가-힣])[가-힣]{2,4}\\s+(?:${TITLES})(?![가-힣])`);
 const NAME_ROW = /^(?:[가-힣]{3}\s+)+[가-힣]{3}$/;
 /** 이름 뒤 기관장 ("홍길동 가온시장은 …") */
@@ -197,12 +198,16 @@ function titleOf(markdown: string, name: string): string {
 }
 
 function view(c: OrgCorpus): OrgCorpusView {
+  // 갈래 수·대표 견본은 사본이 있는 문서로만(orgCorpusReference 와 같은 규칙): 사본이 지워진 문서를 대표로 표시하고 수에 넣어
+  // 목록은 "대표·2건" 인데 초안은 다른 문서 1건으로 만들었다
+  const has = new Map(c.docs.map((d) => [d.id, existsSync(sampleFile(d.id))]));
+  const exemplarOf = (kind: string) => (has.get(c.exemplars[kind]) ? c.exemplars[kind] : c.docs.find((d) => d.kind === kind && has.get(d.id))?.id);
   const kinds = [...KIND_ORDER, ...new Set(c.docs.map((d) => d.kind).filter((k) => !KIND_ORDER.includes(k)))]
-    .map((kind) => ({ kind, label: labelOf(kind), count: c.docs.filter((d) => d.kind === kind).length, exemplar_id: c.exemplars[kind] }))
+    .map((kind) => ({ kind, label: labelOf(kind), count: c.docs.filter((d) => d.kind === kind && has.get(d.id)).length, exemplar_id: exemplarOf(kind) }))
     .filter((k) => k.count > 0);
   const docs = c.docs.map((d) => ({
     id: d.id, title: d.title, name: d.name, path: d.path, kind: d.kind, summary: d.summary, added_at: d.added_at,
-    exemplar: c.exemplars[d.kind] === d.id, missing: !existsSync(sampleFile(d.id)),
+    exemplar: exemplarOf(d.kind) === d.id, missing: !has.get(d.id),
   }));
   return { kinds, docs, ...(brokenNotice ? { notice: brokenNotice } : {}) };
 }
@@ -214,22 +219,24 @@ export async function orgCorpusList(settle = false): Promise<OrgCorpusView> {
 }
 
 /** 문서·폴더 넣기 (HWP·HWPX 만). 갈래마다 처음 들어온 문서가 대표 견본. 멈추면 그때까지 읽은 것은 넣고 멈춘다 */
-export function orgCorpusAdd(paths: string[], signal?: AbortSignal): Promise<{ added: number; skipped: Array<{ path: string; reason: string }>; corpus: OrgCorpusView }> {
+export function orgCorpusAdd(paths: string[], signal?: AbortSignal): Promise<{ added: number; skipped: Array<{ path: string; reason: string }>; corpus: OrgCorpusView; notice?: string }> {
   const job = addDocs(paths, signal);
   running.add(job);
   void job.finally(() => running.delete(job)).catch(() => undefined);
   return job;
 }
 
-async function addDocs(paths: string[], signal?: AbortSignal): Promise<{ added: number; skipped: Array<{ path: string; reason: string }>; corpus: OrgCorpusView }> {
-  const scan = await scanPaths(paths);
-  if (!scan.files.length) throw new Error('넣을 문서를 찾지 못했습니다. 파일·폴더가 있는지 확인하세요.');
+async function addDocs(paths: string[], signal?: AbortSignal): Promise<{ added: number; skipped: Array<{ path: string; reason: string }>; corpus: OrgCorpusView; notice?: string }> {
+  // 한글 문서가 아닌 것(PDF·워드 …)은 상한에 세지 않고 건너뜀으로 알린다
+  const scan = await scanPaths(paths, (f) => f === 'hwp' || f === 'hwpx' || f === 'hwp3');
+  const rejected = scan.rejected ?? [];
+  if (!scan.files.length && !rejected.length) throw new Error('넣을 문서를 찾지 못했습니다. 파일·폴더가 있는지 확인하세요.');
   // 무거운 읽기는 잠금 밖에서: 이미 넣은 것과 견주는 데만 쓰고, 넣을 때는 잠금 안에서 목록을 다시 읽어 합친다
   const known = await load();
-  const skipped: Array<{ path: string; reason: string }> = [];
+  const skipped: Array<{ path: string; reason: string }> = rejected.map((path) => ({ path, reason: '한글 문서(HWP·HWPX)만 넣습니다. 서식 견본으로 쓰려면 한글 파일이어야 합니다.' }));
   const files = scan.files.filter((f) => {
     if (f.format === 'hwp' || f.format === 'hwpx') return true;
-    skipped.push({ path: f.path, reason: f.format === 'hwp3' ? '한글 97 이전(HWP 3.0) 문서는 견본으로 쓸 수 없습니다. 한글에서 HWPX로 저장해 넣으세요.' : '한글 문서(HWP·HWPX)만 넣습니다. 서식 견본으로 쓰려면 한글 파일이어야 합니다.' });
+    skipped.push({ path: f.path, reason: '한글 97 이전(HWP 3.0) 문서는 견본으로 쓸 수 없습니다. 한글에서 HWPX로 저장해 넣으세요.' });
     return false;
   });
   const fresh: OrgDoc[] = [];
@@ -277,7 +284,7 @@ async function addDocs(paths: string[], signal?: AbortSignal): Promise<{ added: 
     return { c, added };
   });
   if (stopped) throw stopped;
-  return { added: done.added, skipped, corpus: view(done.c) };
+  return { added: done.added, skipped, corpus: view(done.c), ...(scan.truncated ? { notice: TOO_MANY_FILES } : {}) };
 }
 
 /** 갈래 바꾸기·대표로 */
@@ -334,8 +341,9 @@ export async function orgCorpusReference(kind: string, signal?: AbortSignal): Pr
   const phrases = [...counts].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([l]) => l);
   const path = sampleFile(ex.id);
   let apply: OrgReference['apply'] = { template_path: path };
-  if (kind === 'official') {
+  if (kind === 'official' || kind === 'notice') {
     // 기안문 두문·결문은 공문 규격 그대로 → 견본에선 단계 서식과 표어(우리 기관 이름이 같은 견본만).
+    // 통지문도 기안문 본문(1. 가. 1) 과 끝.)이라 같다: 견본 모드로 짜면 "1." 이 "□", "1)" 이 "ㅇ" 가 되고 둘째 항목이 아래 단계로 갔다.
     // 표 서식 프로필은 표 차례·모양이 같은 문서에만 맞아 새 초안에는 거의 걸리지 않아 넣지 않는다
     const levels = Object.keys(await levelsFrom(path, signal).catch(() => ({}))).length > 0;
     const slogan = ex.head?.slogan && squash(ex.head.org) && squash(ex.head.org) === squash(getSettings().org.name) ? ex.head.slogan : undefined;
@@ -353,7 +361,8 @@ export async function orgCorpusReference(kind: string, signal?: AbortSignal): Pr
 function referenceText(r: Omit<OrgReference, 'text'>): string {
   const parts = [
     `우리 기관 ${r.label} ${r.count}건에서 뽑은 구성과 표현입니다. 내용은 지시와 참고 문서대로 쓰되, 장·항목의 차례와 항목부호, 맺음 표현은 이 구성을 따르세요.`,
-    `대표 문서 "${r.exemplar.title}" 의 구성:`, ...r.skeleton.map((l) => `  ${l}`),
+    // 제목에 사람이 들면("… 결과 보고(홍길동 팀장 외 2명)") 제목은 빼고 구성만: 뼈대 줄은 거르는데 이 줄만 그대로 실렸다
+    personal(r.exemplar.title) ? '대표 문서의 구성:' : `대표 문서 "${r.exemplar.title}" 의 구성:`, ...r.skeleton.map((l) => `  ${l}`),
   ];
   if (r.phrases.length) parts.push('자주 쓰는 표현(○ 는 숫자, 값은 지시대로 바꿔 씀):', ...r.phrases.map((l) => `  - ${l}`));
   return parts.join('\n');

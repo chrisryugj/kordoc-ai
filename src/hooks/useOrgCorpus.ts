@@ -51,11 +51,12 @@ export function useOrgCorpus(): OrgCorpusView | null {
 }
 
 /** org_corpus_add 결과 한 줄: 새로 넣은 수 · 이미 넣은 문서 수 · 건너뛴 것(첫 까닭) */
-export function addSummary(r: { added: number; skipped: Array<{ path: string; reason: string }> }): string {
+export function addSummary(r: { added: number; skipped: Array<{ path: string; reason: string }>; notice?: string }): string {
   const dup = r.skipped.filter((x) => x.reason.startsWith("이미 넣은")).length;
   const other = r.skipped.filter((x) => !x.reason.startsWith("이미 넣은"));
   const parts = [r.added ? `${r.added}건 넣었습니다` : "새로 넣은 문서가 없습니다"];
   if (dup) parts.push(`이미 넣은 문서 ${dup}건`);
   if (other.length) parts.push(`건너뜀 ${other.length}건(${baseName(other[0].path)}: ${other[0].reason})`);
+  if (r.notice) parts.push(r.notice);
   return parts.join(" · ");
 }

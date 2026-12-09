@@ -91,6 +91,12 @@ describe('구성 뼈대·표현 후보 (엔진)', () => {
     expect(sk).toContain('1. 관련: 가온시 총무과-○○○○');
     expect(phraseLines(md).join('\n')).not.toMatch(/홍길동|최민준|김가온|☏/);
   });
+  it('작성·강사·신청인·민원인·주소 이름표 줄과 교수·위원·의원·씨 앞 이름도 뼈대·표현에 실리지 않는다', () => {
+    const md = ['# 보고', '□ 보고: 기획예산과 홍길동', '□ 강사: 김가온 교수(가온대학교)', 'ㅇ 참여 위원: 이가온 위원, 박가온 의원', 'ㅇ 민원인 최가온 씨 요청 사항', '- 주소: 가온시 시청로 12길 34, 101동 202호', 'ㅇ 신청인: 정가온(만 72세)'].join('\n');
+    const all = [...skeletonOf(md), ...phraseLines(md)].join('\n');
+    expect(all).not.toMatch(/홍길동|김가온|이가온|박가온|최가온|정가온|시청로/);
+    expect(skeletonOf(md)).toEqual(expect.arrayContaining(['□ 강사:', '- 주소:', 'ㅇ 신청인:']));
+  });
   it('표현 후보는 숫자를 ○ 로, 사람·연락처 줄은 뺀다', () => {
     const l = phraseLines('2026. 11. 6. 시행\n담당: 주무관 김가온 ☎ 031-000-0000\n위 호와 관련하여 다음과 같이 회신합니다.');
     expect(l).toContain('○. ○. ○. 시행');
@@ -225,6 +231,11 @@ describe('문서 모음 지키기 (RPC)', () => {
     expect((await call('org_corpus_list')).docs.find((d: { id: string }) => d.id === one.id).missing).toBe(true);
     const ref = await call('org_corpus_reference', { kind: one.kind });
     expect(ref.exemplar.id).not.toBe(one.id);
+    // 목록도 참고와 같은 대표 견본·개수 (사본 없는 문서를 대표로 표시하고 수에 넣던 것)
+    const after = await call('org_corpus_list');
+    const kind = after.kinds.find((k: { kind: string }) => k.kind === one.kind);
+    expect([kind.exemplar_id, kind.count]).toEqual([ref.exemplar.id, ref.count]);
+    expect(after.docs.find((d: { id: string }) => d.id === one.id).exemplar).toBe(false);
     expect(existsSync(ref.exemplar.template_path)).toBe(true);
     // 받아 둔 견본 경로의 사본이 그사이 지워지면 사용자가 본 적 없는 파일 이름 대신 할 일을 알린다
     await expect(call('generate_hwpx', { markdown: '# 새 보고\n\n□ 항목', preset: 'report', template_path: join(env.data, 'org-corpus', 'files', `${one.id}.hwpx`), preview_only: true })).rejects.toThrow(/견본 사본이 지워졌습니다/);
@@ -285,5 +296,46 @@ describe('문서 모음 지키기 (RPC)', () => {
       expect(JSON.parse(readFileSync(idx, 'utf8')).docs.length).toBe(JSON.parse(before).docs.length);
     }
     expect(basename(idx)).toBe('index.json');
+  });
+});
+
+describe('38차 리뷰: 통지문 견본·이름·문서 표지·폴더 상한', () => {
+  it('통지문은 견본 모드를 쓰지 않는다 (1. 가. 1) 이 □·ㅇ 로 바뀌던 것)', async () => {
+    const md = '# 2026년 하반기 정보보안 교육 안내\n\n1. 직원 정보보안 역량을 높이기 위하여 다음과 같이 교육을 실시하오니 참석하여 주시기 바랍니다.\n\n  가. 일시: 2026. 11. 6.(금) 14:00~17:00\n\n  나. 장소: 시청 대회의실\n\n2. 참석을 희망하는 부서는 2026. 10. 30.(금)까지 신청하여 주시기 바랍니다.  끝.';
+    const r = await call('generate_hwpx', { markdown: md, preset: 'notice', output_path: join(env.work, '통지문 견본.hwpx') });
+    await call('org_corpus_add', { paths: [r.output_path] });
+    const ref = await call('org_corpus_reference', { kind: 'notice' });
+    expect(ref).not.toBeNull();
+    expect(ref.apply.template_path).toBeUndefined();
+  });
+
+  it('대표 문서 제목에 사람이 들면 지시문에 제목을 싣지 않는다', async () => {
+    const r = await call('generate_hwpx', { markdown: report('국외 출장 결과 보고(홍길동 팀장 외 2명)', '교류 확대'), preset: 'report', output_path: join(env.work, '출장 보고.hwpx') });
+    const add = await call('org_corpus_add', { paths: [r.output_path] });
+    const id = add.corpus.docs.find((d: { name: string }) => d.name === '출장 보고.hwpx').id;
+    await call('org_corpus_set', { id, exemplar: true });
+    const ref = await call('org_corpus_reference', { kind: 'report' });
+    expect(ref.exemplar.id).toBe(id);
+    expect(ref.text).not.toContain('홍길동');
+    expect(ref.text).toContain('대표 문서의 구성:');
+  });
+
+  it('org_format: 갈래 이름표로도 찾고, 결과에 문서 내용 표지를 단다', async () => {
+    const { runWorkTool, DOC_TEXT_TOOLS } = await import('../src/core/agent-tools/index.js');
+    const r = await runWorkTool('org_format', { kind: '보고서' }, (m, p) => call(m, p as Record<string, unknown>));
+    expect(r.isError).toBeFalsy();
+    expect(r.output).toContain('구성');
+    expect(DOC_TEXT_TOOLS.has('org_format')).toBe(true);
+  });
+
+  it('폴더에 한글 아닌 문서가 2,000개 넘게 먼저 있어도 뒤 폴더의 한글 문서를 넣는다', async () => {
+    const root = join(env.work, '큰 폴더');
+    mkdirSync(join(root, 'a 자료'), { recursive: true });
+    mkdirSync(join(root, 'b 견본'), { recursive: true });
+    for (let i = 0; i < 2001; i++) writeFileSync(join(root, 'a 자료', `${String(i).padStart(4, '0')}.pdf`), '%PDF-1.4');
+    const r = await call('generate_hwpx', { markdown: report('하천 정비 결과 보고', '정비 구간 확대'), preset: 'report', output_path: join(root, 'b 견본', '하천.hwpx') });
+    const add = await call('org_corpus_add', { paths: [root] });
+    expect(add.added).toBe(1);
+    expect(add.corpus.docs.some((d: { path: string }) => d.path === r.output_path)).toBe(true);
   });
 });

@@ -398,7 +398,8 @@ export interface RpcMethods {
   /** settle: 돌고 있는 넣기가 끝난 뒤의 목록 (멈춘 넣기도 그때까지 읽은 것은 넣는다) */
   org_corpus_list: [{ settle?: boolean }, OrgCorpusView];
   /** 한글 문서(HWP·HWPX)·폴더 넣기. 갈래는 서식 읽기로 정하고, 갈래마다 처음 넣은 문서가 대표 견본 */
-  org_corpus_add: [{ paths: string[] }, { added: number; skipped: Array<{ path: string; reason: string }>; corpus: OrgCorpusView }];
+  /** notice: 상한(2,000개·12단계)에 걸려 일부만 훑었을 때 */
+  org_corpus_add: [{ paths: string[] }, { added: number; skipped: Array<{ path: string; reason: string }>; corpus: OrgCorpusView; notice?: string }];
   /** 갈래 바꾸기·대표 견본으로 정하기 */
   org_corpus_set: [{ id: string; kind?: string; exemplar?: boolean }, OrgCorpusView];
   org_corpus_remove: [{ id: string }, OrgCorpusView];

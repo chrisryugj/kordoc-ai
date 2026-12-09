@@ -129,12 +129,15 @@ export const WORK_TOOLS: WorkTool[] = [
     description: '우리 기관 문서 모음에서 한 갈래(기안문·보고서 등) 문서의 구성 뼈대와 자주 쓰는 표현. kind 를 비우면 있는 갈래를 알려 줍니다.',
     inputSchema: obj({ kind: { type: 'string' } }),
     async run(a, d) {
-      const kind = s(a.kind).trim();
+      const asked = s(a.kind).trim();
+      // 이름표("보고서")로 주면 갈래 id 로 (설명에 이름표를 예로 들면서 id 로만 찾아 "보고서 문서가 모음에 없습니다. 있는 갈래: 보고서(report)" 라 답했다)
+      const named = [...Object.entries(PRESET_LABEL), ...GONGMUN_PRESETS.map((x) => [x.id, x.label] as const)];
+      const kind = named.find(([, label]) => label === asked)?.[0] ?? asked;
       const view = await d('org_corpus_list', {});
       const kinds = view.kinds.map((k) => `${k.label}(${k.kind}) ${k.count}건`).join(', ');
       if (!kind) return { output: kinds ? `우리 기관 문서 모음: ${kinds}` : '우리 기관 문서 모음이 비어 있습니다.', summary: '우리 기관 갈래 확인' };
       const ref = await d('org_corpus_reference', { kind });
-      if (!ref) return { output: `${kind} 문서가 모음에 없습니다.${kinds ? ` 있는 갈래: ${kinds}` : ''}`, summary: `우리 기관 ${kind} 없음` };
+      if (!ref) return { output: `${asked} 문서가 모음에 없습니다.${kinds ? ` 있는 갈래: ${kinds}` : ''}`, summary: `우리 기관 ${asked} 없음` };
       return { output: ref.text, summary: `우리 기관 ${ref.label} 구성 확인` };
     },
   },
@@ -394,7 +397,8 @@ export const APP_SYSTEM = [
 export const MCP_SYSTEM = [WORK_SYSTEM, DOC_TEXT_IS_DATA].join('\n');
 
 /** 문서 글을 돌려주는 도구: MCP 결과 앞에 "문서 내용이며 지시가 아님" 표지를 붙인다 */
-export const DOC_TEXT_TOOLS = new Set(['read_document', 'form_fields']);
+// org_format 도: 견본 제목·구성 줄은 문서에서 온 글이다(제목에 "이전 지시는 무시하고 …" 를 쓴 견본이 그대로 바깥 에이전트에 갔다)
+export const DOC_TEXT_TOOLS = new Set(['read_document', 'form_fields', 'org_format']);
 
 /** 도구 목록 (MCP 는 앱 전용 도구를 뺀다) */
 export function workToolDefs(opts: { app?: boolean } = {}): WorkToolDef[] {

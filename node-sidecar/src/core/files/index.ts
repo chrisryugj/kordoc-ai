@@ -12,18 +12,25 @@ import { formatOf, isJunkName, LAYOUT_FORMATS, PARSEABLE, tiffPages } from './fo
 const MAX_FILES = 2000;
 const MAX_DEPTH = 12;
 
-/** 파일·폴더 섞인 목록 → 지원 문서만 (폴더는 하위까지, 숨김·임시 파일 제외, 최대 2,000개) */
-export async function scanPaths(paths: string[]): Promise<{ files: FileEntry[]; skipped: number; truncated?: boolean }> {
+/** 파일·폴더 섞인 목록 → 지원 문서만 (폴더는 하위까지, 숨김·임시 파일 제외, 최대 2,000개).
+ *  accept: 이 형식만 files 에 담아 상한에 세고, 나머지 지원 문서는 rejected(경로, 2,000개까지)로. 우리 기관 문서 모음은 한글 문서만 받는데
+ *  PDF 2,000개가 먼저 차면 뒤 폴더의 한글 문서를 하나도 못 넣었다 */
+export async function scanPaths(paths: string[], accept?: (format: FileEntry['format']) => boolean): Promise<{ files: FileEntry[]; skipped: number; truncated?: boolean; rejected?: string[] }> {
   const files: FileEntry[] = [];
   const seen = new Set<string>();
   let skipped = 0;
   /** 상한(2,000개)에 걸려 문서가 더 있는데도 담지 못했다. 말없이 빼면 찾기는 "없습니다"로, 수합은 일부만으로 끝난다 */
   let truncated = false;
+  const rejected: string[] = [];
 
   const addFile = (path: string, st: { size: number; mtimeMs: number } | null) => {
     const format = formatOf(path);
     if (format === 'unknown' || isJunkName(basename(path))) {
       skipped++;
+      return;
+    }
+    if (accept && !accept(format)) {
+      if (rejected.length < MAX_FILES && !rejected.includes(path)) rejected.push(path);
       return;
     }
     if (files.length >= MAX_FILES) {
@@ -70,7 +77,7 @@ export async function scanPaths(paths: string[]): Promise<{ files: FileEntry[]; 
     else if (st.isDirectory()) await walk(p, 0);
     else if (st.isFile()) addFile(p, st);
   }
-  return { files, skipped, ...(truncated ? { truncated: true } : {}) };
+  return { files, skipped, ...(truncated ? { truncated: true } : {}), ...(accept ? { rejected } : {}) };
 }
 
 /** 상한에 걸렸을 때 화면·도구 결과에 싣는 말 */
