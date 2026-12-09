@@ -8,7 +8,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, u
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { getSettings, maskSecrets, reload, updateSettings } from '../src/infra/config.js';
+import { getSettings, maskSecrets, reload, reloadIfChanged, updateSettings } from '../src/infra/config.js';
 import { policyCandidates } from '../src/infra/policy.js';
 import { RpcRouter } from '../src/rpc/router.js';
 import { registerSystem } from '../src/rpc/methods/system.js';
@@ -43,6 +43,18 @@ const writeUser = (u: unknown) => {
 };
 const userFile = () => JSON.parse(readFileSync(join(data, 'settings.json'), 'utf-8'));
 const sorted = (a: string[] | undefined) => [...(a ?? [])].sort();
+
+describe('MCP 엔진 다시 읽기', () => {
+  it('뜬 뒤에 기관 정책 파일이 생기거나 바뀌면 다음 도구 호출 때 다시 읽는다 (설정 파일 시각만 보던 것)', () => {
+    reload();
+    expect(getSettings().privacy.offline).toBe(false);
+    expect(reloadIfChanged()).toBe(false);
+    writePolicy({ version: 1, locked: { privacy: { offline: true } } });
+    expect(reloadIfChanged()).toBe(true);
+    expect(getSettings().privacy.offline).toBe(true);
+    expect(reloadIfChanged()).toBe(false);
+  });
+});
 
 describe('찾기', () => {
   it('KORDOC_AI_POLICY 경로의 파일을 읽어 source·notice·locked 를 붙인다', () => {
@@ -459,6 +471,16 @@ describe('기계 전체 자리의 정책 파일은 소유자가 관리자일 때
     expect(winTool('powershell', 'win32', { SystemRoot: 'C:\\Windows' })).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
     expect(winTool('explorer', 'win32', {})).toBe('C:\\Windows\\explorer.exe');
     expect(winTool('powershell', 'darwin', {})).toBe('powershell');
+    // SystemRoot 를 사용자가 바꿔도 기본 자리에 윈도가 있으면 그 자리로, 없을 때만 환경 변수 자리로
+    expect(winTool('powershell', 'win32', { SystemRoot: 'C:\\Users\\me\\fake' }, () => true)).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+    expect(winTool('powershell', 'win32', { SystemRoot: 'D:\\Windows' }, () => false)).toBe('D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+  });
+
+  it('사용자 환경 변수 ProgramData 를 바꿔도 기본 자리의 기관 정책을 먼저 본다 (setx 하나로 정책이 안 읽히던 것)', () => {
+    expect(policyCandidates({ ProgramData: 'C:\\Users\\me\\x' }, 'win32', 'C:\\Program Files\\KorDoc AI\\node\\node.exe'))
+      .toEqual(['C:\\ProgramData\\KorDoc AI\\policy.json', 'C:\\Users\\me\\x\\KorDoc AI\\policy.json', 'C:\\Program Files\\KorDoc AI\\policy.json']);
+    // 기본 자리와 같으면 한 번만
+    expect(policyCandidates({ ProgramData: 'c:\\programdata' }, 'win32', 'C:\\x\\node.exe')).toEqual(['C:\\ProgramData\\KorDoc AI\\policy.json']);
   });
 });
 

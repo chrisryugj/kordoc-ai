@@ -1,7 +1,7 @@
 /** 설정 파일 API 키 암호화 — Windows 앱이 넘기는 KORDOC_SECRET_KEY 가 있으면 enc:v1 로 쓰고, 없으면 평문(0600) */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { reload, updateSettings, getSettings } from '../src/infra/config.js';
@@ -33,6 +33,35 @@ describe('secret-box', () => {
     expect(getSettings().ai.gemini.api_key).toBe('AIza-secret-123');
     // 키는 환경 변수에서 지워 자식 프로그램에 넘어가지 않는다
     expect(process.env.KORDOC_SECRET_KEY).toBeUndefined();
+  });
+
+  it('법제처 아이디도 파일에는 암호문, 읽으면 평문 (남의 아이디로 법제처 사용량을 쓸 수 있다)', async () => {
+    useKey(KEY);
+    reload();
+    await updateSettings({ law: { oc: 'gaon-law' } });
+    expect(file()).not.toContain('gaon-law');
+    reload();
+    expect(getSettings().law.oc).toBe('gaon-law');
+  });
+
+  it('v1 설정에서 옮긴 Gemini 키는 새 설정에 암호화해 쓴 뒤 옛 YAML 에서 지운다 (평문 사본이 남던 것)', async () => {
+    const before = process.env.APPDATA;
+    const appdata = tempDir('kordoc-v1-scrub-');
+    const yaml = join(appdata, 'com.kordoc-ai.app', 'config', 'settings.yaml');
+    mkdirSync(join(appdata, 'com.kordoc-ai.app', 'config'), { recursive: true });
+    writeFileSync(yaml, 'gemini:\n  api_key: OLD-V1-KEY\nconvert:\n  output_dir: /tmp/out\n');
+    process.env.APPDATA = appdata;
+    try {
+      useKey(KEY);
+      reload();
+      await settle();
+      expect(getSettings().ai.gemini.api_key).toBe('OLD-V1-KEY');
+      expect(file()).not.toContain('OLD-V1-KEY');
+      expect(readFileSync(yaml, 'utf8')).not.toContain('OLD-V1-KEY');
+      expect(readFileSync(yaml, 'utf8')).toContain('output_dir');
+    } finally {
+      if (before === undefined) delete process.env.APPDATA; else process.env.APPDATA = before;
+    }
   });
 
   it('예전 평문 키는 읽을 때 한 번 다시 써서 암호화', async () => {

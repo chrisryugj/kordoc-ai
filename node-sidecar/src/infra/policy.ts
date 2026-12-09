@@ -39,6 +39,14 @@ export const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !
 /** 윈도의 기계 전체 자료 폴더. MCP 서버로 뜬 엔진은 AI 프로그램이 넘기는 좁은 환경만 받아 ProgramData 변수가 없을 수 있다.
  *  그때 이 자리를 후보에서 빼면 기관이 고정한 폐쇄망 모드·AI 서버 주소가 MCP 쪽에서만 풀린다 → 다른 변수와 기본 자리로 찾는다 */
 const programData = (env: NodeJS.ProcessEnv): string => env.ProgramData || env.PROGRAMDATA || env.ALLUSERSPROFILE || `${env.SystemDrive || 'C:'}\\ProgramData`;
+/** 윈도 기본 설치의 기계 자료 폴더 자리. 환경 변수는 일반 사용자가 자기 계정에서 바꿀 수 있어(setx ProgramData …), 그것만 보면
+ *  정책 자리가 사용자 폴더로 바뀌어 기관 정책 파일을 읽지도 않았다(폐쇄망·AI 서버 고정이 풀림) → 이 자리를 늘 먼저 본다 */
+const FIXED_POLICY = 'C:\\ProgramData\\KorDoc AI\\policy.json';
+/** 윈도 기계 전체 정책 자리들: 고정 자리, 그리고 환경 변수가 가리키는 자리(다르면). 둘 다 관리자 소유일 때만 믿는다(isMachineSpot) */
+const machineSpots = (env: NodeJS.ProcessEnv): string[] => {
+  const fromVar = win32.join(programData(env), 'KorDoc AI', 'policy.json');
+  return fromVar.toLowerCase() === FIXED_POLICY.toLowerCase() ? [FIXED_POLICY] : [FIXED_POLICY, fromVar];
+};
 
 /** 찾을 자리, 앞에서부터: 기계 전체 → 설치 폴더 → 환경 변수. 환경 변수가 앞이면 일반 사용자가 자기 계정 변수 하나로 기관 파일 대신 빈 정책을 읽혀
  *  폐쇄망 모드·AI 서버 주소 고정이 모두 풀렸다(관리자 권한 불필요). 설치 폴더도 환경 변수보다 앞: MSI 로 Program Files 에 깐 설치 폴더는
@@ -47,7 +55,7 @@ const programData = (env: NodeJS.ProcessEnv): string => env.ProgramData || env.P
 export function policyCandidates(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, execPath = process.execPath): string[] {
   const path = platform === 'win32' ? win32 : posix;
   const out: string[] = [];
-  if (platform === 'win32') out.push(path.join(programData(env), 'KorDoc AI', 'policy.json'));
+  if (platform === 'win32') out.push(...machineSpots(env));
   if (platform === 'darwin') out.push('/Library/Application Support/KorDoc AI/policy.json');
   // 설치본은 동봉 Node(<resources>/node/node[.exe])로 돈다 → <resources>/policy.json (Windows 는 설치 폴더)
   const nodeDir = path.dirname(execPath);
@@ -215,7 +223,7 @@ export function machinePolicyState(path: string, platform: NodeJS.Platform = pro
 /** 이 자리는 기계 전체 정책 자리인가 (환경 변수로 준 자리·설치 폴더는 아니다: 그 사용자 자신만 바꿀 수 있다) */
 function isMachineSpot(source: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): boolean {
   if (env.KORDOC_AI_POLICY?.trim() === source) return false;
-  if (platform === 'win32') return win32.normalize(source).toLowerCase() === win32.join(programData(env), 'KorDoc AI', 'policy.json').toLowerCase();
+  if (platform === 'win32') return machineSpots(env).some((m) => win32.normalize(source).toLowerCase() === m.toLowerCase());
   return platform === 'darwin' && source === '/Library/Application Support/KorDoc AI/policy.json';
 }
 

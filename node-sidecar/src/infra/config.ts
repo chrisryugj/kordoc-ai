@@ -6,15 +6,15 @@
  * settings.json 에는 사용자가 정한 값만 쓴다 — 고정값·기관 기본값을 굳혀 두지 않아야 정책을 고치거나 빼면 그대로 따라간다.
  */
 
-import { readFileSync, existsSync, mkdirSync, chmodSync, readdirSync, renameSync, statSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, chmodSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { homedir, totalmem } from 'node:os';
-import { parse as parseYaml } from 'yaml';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import type { Settings } from '../types/index.js';
 import { logger } from './logger.js';
 import { renameRetry } from './rename.js';
-import { FORBIDDEN_KEYS, isObj, loadPolicy, onMachinePolicyChange, recheckMachinePolicies, type Policy } from './policy.js';
+import { FORBIDDEN_KEYS, isObj, loadPolicy, onMachinePolicyChange, policyCandidates, recheckMachinePolicies, type Policy } from './policy.js';
 import { hasSecretKey, isSealed, seal, unseal } from './secret-box.js';
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -76,37 +76,48 @@ const aiSection = (o: Obj, k: string): Obj | undefined => {
   return ai && isObj(ai[k]) ? (ai[k] as Obj) : undefined;
 };
 
-/** 읽은 사용자 값의 암호문을 푼다. 평문 키가 남아 있고 암호화할 수 있으면 true(다시 저장해 암호화) */
+/** 비밀 값 자리: settings.json 에는 secret-box 로 암호화해 쓴다(Windows). 법제처 아이디(law.oc)도: 남의 아이디로 법제처
+ *  사용량을 쓸 수 있는 값인데 평문으로 남았다(로그 요약은 이미 가렸다) */
+const SECRET_SLOTS: Array<{ name: string; parent: string[]; field: string; label: string }> = [
+  ...KEY_SECTIONS.map((k) => ({ name: k, parent: ['ai', k], field: 'api_key', label: `${k} API 키` })),
+  { name: 'law', parent: ['law'], field: 'oc', label: '법제처 아이디' },
+];
+const slotOf = (o: Obj, parent: string[], create = false): Obj | undefined => {
+  let cur = o;
+  for (const k of parent) {
+    if (!isObj(cur[k])) { if (!create) return undefined; cur[k] = {}; }
+    cur = cur[k] as Obj;
+  }
+  return cur;
+};
+
+/** 읽은 사용자 값의 암호문을 푼다. 평문 값이 남아 있고 암호화할 수 있으면 true(다시 저장해 암호화) */
 function openSecrets(o: Obj): boolean {
   unreadable.clear();
   let plain = false;
-  for (const k of KEY_SECTIONS) {
-    const sec = aiSection(o, k);
-    const v = sec?.api_key;
+  for (const slot of SECRET_SLOTS) {
+    const sec = slotOf(o, slot.parent);
+    const v = sec?.[slot.field];
     if (!sec || typeof v !== 'string' || !v) continue;
     if (!isSealed(v)) { plain = true; continue; }
     const opened = unseal(v);
     if (opened === null) {
-      unreadable.set(k, v);
-      sec.api_key = '';
-      logger.warn(`[config] 저장한 ${k} API 키를 풀지 못했습니다. 설정 › AI 연결에서 키를 다시 넣으세요`);
-    } else sec.api_key = opened;
+      unreadable.set(slot.name, v);
+      sec[slot.field] = '';
+      logger.warn(`[config] 저장한 ${slot.label}를 풀지 못했습니다. 설정에서 다시 넣으세요`);
+    } else sec[slot.field] = opened;
   }
   return plain && hasSecretKey();
 }
 
-/** 파일에 쓸 모양 — 키는 암호화, 풀지 못한 암호문은 새 키가 없으면 그대로 */
+/** 파일에 쓸 모양: 비밀 값은 암호화, 풀지 못한 암호문은 새 값이 없으면 그대로 */
 function sealedForFile(o: Obj): Obj {
   const out = structuredClone(o);
-  for (const k of KEY_SECTIONS) {
-    const sec = aiSection(out, k);
-    const v = sec?.api_key;
-    if (sec && typeof v === 'string' && v) { sec.api_key = seal(v); unreadable.delete(k); }
-    else if (unreadable.has(k)) {
-      const ai = (isObj(out.ai) ? out.ai : (out.ai = {})) as Obj;
-      const target = (isObj(ai[k]) ? ai[k] : (ai[k] = {})) as Obj;
-      target.api_key = unreadable.get(k);
-    }
+  for (const slot of SECRET_SLOTS) {
+    const sec = slotOf(out, slot.parent);
+    const v = sec?.[slot.field];
+    if (sec && typeof v === 'string' && v) { sec[slot.field] = seal(v); unreadable.delete(slot.name); }
+    else if (unreadable.has(slot.name)) slotOf(out, slot.parent, true)![slot.field] = unreadable.get(slot.name);
   }
   return out;
 }
@@ -128,6 +139,25 @@ function dropBadShapes(o: Obj, shape: Obj): Obj {
 /** v1 설정 파일 자리 */
 const v1Path = () => join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'com.kordoc-ai.app', 'config', 'settings.yaml');
 
+/** 이번 읽기에서 v1 YAML 의 Gemini 키를 옮겼다. 새 설정 파일에 (암호화해) 쓴 뒤 YAML 의 평문 키를 지운다 */
+let v1KeyMigrated = false;
+
+/** v1 YAML 의 평문 키를 지운다 (새 설정에 옮겨 쓴 뒤에만: 쓰기 전에 지우면 그사이 꺼졌을 때 키를 잃는다) */
+function scrubV1Key(): void {
+  const v1 = v1Path();
+  try {
+    const old = parseYaml(readFileSync(v1, 'utf-8')) as { gemini?: { api_key?: string } } | null;
+    if (!old?.gemini?.api_key) return;
+    delete old.gemini.api_key;
+    const tmp = `${v1}.${process.pid}.tmp`;
+    writeFileSync(tmp, stringifyYaml(old), { mode: 0o600 });
+    renameSync(tmp, v1);
+    logger.info('[config] v1 설정 파일의 평문 API 키를 지웠습니다(새 설정에 옮김)');
+  } catch (err) {
+    logger.warn(`[config] v1 설정 파일의 키를 지우지 못했습니다: ${(err as NodeJS.ErrnoException).code ?? err}`);
+  }
+}
+
 /** v1 YAML 에서 쓸 만한 값만 옮김 — 옮긴 값만 둬야 기관 기본값을 가리지 않는다.
  *  깨진 설정 파일을 옆으로 치운 적이 있으면 옮기지 않는다 (치운 뒤 다음 실행에 settings.json 이 없어 v1 이관이 다시 돌아,
  *  이 PC 의 내장 AI·폐쇄망 설정이 옛 Gemini 키로 바뀌었다) */
@@ -143,6 +173,7 @@ function migrateV1(): Obj | null {
       convert?: { output_dir?: string };
     };
     const key = old.gemini?.api_key?.trim() ?? '';
+    v1KeyMigrated = !!key;
     logger.info(`[config] v1 설정 이관: ${v1}`);
     const out: Obj = {};
     if (key) out.ai = { provider: 'gemini', gemini: { api_key: key } };
@@ -204,10 +235,15 @@ function schedulePolicyRecheck(): void {
 }
 
 /** 읽은 설정 파일의 고친 시각 — 다른 프로세스가 그 뒤에 바꿨는지 본다 */
-let loadedAt = 0;
-const fileStamp = () => statSync(configPath(), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+let loadedAt: string | -1 = '';
+/** 설정 파일과 기관 정책 후보 파일들의 수정 시각·크기. 정책 파일도 본다: MCP 엔진은 AI 프로그램을 끌 때까지 돌아, 그사이 관리자가
+ *  배포한 폐쇄망 고정 정책을 읽지 않고 문서 본문을 외부 AI 로 계속 넘겼다 */
+const fileStamp = (): string => [configPath(), ...policyCandidates()].map((f) => {
+  const st = statSync(f, { throwIfNoEntry: false });
+  return st ? `${st.mtimeMs}:${st.size}` : '-';
+}).join('|');
 
-/** 다른 프로세스(앱)가 설정 파일을 바꿨으면 다시 읽는다. MCP 서버는 따로 뜬 프로세스라, 앱에서 폐쇄망 모드를 켜거나
+/** 다른 프로세스(앱)가 설정 파일을 바꿨거나 기관 정책 파일이 바뀌었으면 다시 읽는다. MCP 서버는 따로 뜬 프로세스라, 앱에서 폐쇄망 모드를 켜거나
  *  AI 를 바꿔도 처음 읽은 설정으로 계속 돈다 → 도구를 부를 때마다 이것으로 확인한다. 다시 읽었으면 true */
 export function reloadIfChanged(): boolean {
   if (!cached || fileStamp() === loadedAt) return false;
@@ -246,6 +282,7 @@ export function reload(): Settings {
       }
     }
   } else {
+    v1KeyMigrated = false;
     loaded = migrateV1() ?? {};
   }
   if (loadedAt !== -1) retryGap = 3000;
@@ -255,8 +292,11 @@ export function reload(): Settings {
   policyReady = true;
   schedulePolicyRecheck();
   const s = compose();
-  // 예전에 평문으로 저장한 키는 한 번 다시 써서 암호화한다
-  if (migrate) void persist(user).catch((e) => logger.warn(`[config] 키 암호화 저장 실패: ${e}`));
+  // 예전에 평문으로 저장한 키는 한 번 다시 써서 암호화한다. v1 에서 옮긴 키는 새 설정 파일에 쓴 뒤 v1 YAML 의 평문 키를 지운다
+  // (v1 이관 뒤 settings.json 은 암호화돼도 옛 YAML 에 Gemini 키가 평문으로 남았다)
+  const fromV1 = v1KeyMigrated;
+  v1KeyMigrated = false;
+  if (migrate || fromV1) void persist(user).then(() => { if (fromV1) scrubV1Key(); }).catch((e) => logger.warn(`[config] 키 암호화 저장 실패: ${e}`));
   return s;
 }
 
