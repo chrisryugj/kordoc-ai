@@ -47,7 +47,7 @@ function sentence(kind: FailKind, p: SubscriptionProviderId, d: FailDetail): str
     case 'network': return `${name}가 인터넷에 연결하지 못했습니다. 네트워크와 프록시 설정을 확인하세요.`;
     case 'too-long': return `문서가 너무 깁니다. ${name}가 한 번에 받는 양을 넘었습니다. 문서를 나눠 보내거나 범위를 줄이세요.`;
     case 'bad-request': return `${name}가 요청을 받지 않았습니다${why}. 설정 › AI 연결에서 모델 칸을 비워 기본 모델로 해 보세요.`;
-    case 'timeout': return `${name}가 ${d.seconds ?? 0}초 동안 응답하지 않아 멈췄습니다. 다시 시도하고, 계속되면 문서를 나눠 보내거나 다른 AI를 고르세요.`;
+    case 'timeout': return `${name}가 ${d.seconds ? `${d.seconds}초 동안` : '정해 둔 시간 안에'} 응답하지 않아 멈췄습니다. 다시 시도하고, 계속되면 문서를 나눠 보내거나 다른 AI를 고르세요.`;
     case 'unsafe-tools': return `${name}에 켜진 도구가 보여서 멈췄습니다${why}. ${UPDATE_COMMAND[p]} 명령으로 최신 버전을 깔고 다시 시도하고, 계속되면 다른 AI 연결을 고르세요.`;
     case 'failed': return `${name} 실행이 실패했습니다${why}. 다시 시도하고, 계속되면 터미널에서 ${name}가 열리는지 확인하세요.`;
   }

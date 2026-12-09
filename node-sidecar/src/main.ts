@@ -21,6 +21,7 @@ import { setWorkerEntry } from './infra/worker.js';
 import { sweepStaleTempDirs } from './infra/llm/subscription/program.js';
 import { sweepAgyLeftovers } from './infra/llm/gemini-cli.js';
 import { sweepWorkDir } from './core/pdf-pages/index.js';
+import { sweepRedactLeftovers } from './core/redact/index.js';
 import { removeMcpConfig } from './core/mcp-setup/index.js';
 
 /** 짝 없는 서로게이트(글을 글자 중간에서 자른 확장 한자·이모지)를 U+FFFD 로 — Rust(serde_json)가 그 응답을 버려 호출이 시간 초과까지 멈춘다 */
@@ -81,6 +82,8 @@ async function main(): Promise<void> {
   if (!process.argv.includes('--mcp')) {
     void sweepStaleTempDirs().then((n) => { if (n) logger.info(`[main] 남은 구독 프로그램 임시 폴더 ${n}개를 지웠습니다`); });
     void sweepAgyLeftovers().catch(() => {});
+    // 엔진이 꺼지며 남은 가리기 작업 사본 (임시 폴더, 예전 판은 결과 폴더의 숨은 .kordoc-redact-*)
+    void sweepRedactLeftovers().then((n) => { if (n) logger.info(`[main] 남은 가리기 작업 사본 ${n}개를 지웠습니다`); }).catch(() => {});
   }
 
   const router = new RpcRouter();
@@ -146,11 +149,17 @@ async function main(): Promise<void> {
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
 
-  // stdin 닫히면 종료 (효과 집계는 기록 2초 뒤에 저장한다: 미뤄 둔 것을 먼저 쓴다)
+  // stdin 닫히면 종료 (효과 집계는 기록 2초 뒤에 저장한다: 미뤄 둔 것을 먼저 쓴다).
+  // 앱이 끄는 길(멈추고 끄기·완전 종료)이다: 돌던 요청을 멈추고 잠깐 기다려 각자 반쯤 만든 결과·작업 사본을 치우게 한 뒤 끝낸다
+  // (그냥 끝내면 가리기 일괄의 빈 "_가림" 파일이 결과 폴더에 남았다). 앱은 3초 뒤 엔진을 죽이므로 2초까지만 기다린다.
+  // 남은 kordoc CLI 자식은 exit 때 트리째 끝낸다(core/kordoc-cli)
   rl.on('close', () => {
-    logger.info('[main] stdin closed, exiting');
-    flushUsage();
-    process.exit(0);
+    const n = router.abortAll();
+    logger.info(`[main] stdin closed, exiting${n ? ` (돌던 요청 ${n}개 멈춤)` : ''}`);
+    void router.settled(2000).finally(() => {
+      flushUsage();
+      process.exit(0);
+    });
   });
 }
 

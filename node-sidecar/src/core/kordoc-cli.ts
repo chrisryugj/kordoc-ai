@@ -4,12 +4,18 @@
  * 환경변수(KORDOC_MODEL_CACHE·KORDOC_OFFLINE)는 그대로 물려준다.
  */
 
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { cleanMessage } from './errors.js';
+import { stopTree } from '../infra/llm/subscription/program.js';
+
+/** 돌고 있는 CLI 자식. 엔진이 꺼지면(앱 끄기 = stdin 닫힘 → process.exit) 트리째 끝낸다: 그대로 두면 고아로 끝까지 돌며
+ *  가리기 작업 사본 같은 파일을 썼다 */
+const live = new Set<ChildProcess>();
+process.once('exit', () => { for (const c of live) stopTree(c); });
 
 export function kordocDistDir(): string {
   return dirname(createRequire(import.meta.url).resolve('kordoc'));
@@ -37,7 +43,11 @@ export function runKordocCli(args: string[], opts: { input?: string; signal?: Ab
       stdio: ['pipe', fd, 'pipe'],
       windowsHide: true,
       env: process.env,
+      detached: process.platform !== 'win32', // 그룹째 끝내려고 (stopTree)
     });
+    live.add(child);
+    child.once('exit', () => live.delete(child));
+    child.once('error', () => live.delete(child));
     const err: Buffer[] = [];
     child.stderr!.on('data', (d: Buffer) => err.push(d));
     const timer = setTimeout(() => child.kill(), opts.timeoutMs ?? 600_000);

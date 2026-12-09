@@ -117,7 +117,8 @@ export async function imageResizeBatch(
   const results: BatchItemResult[] = [];
   for (const [i, path] of p.paths.entries()) {
     signal.throwIfAborted();
-    const step = { current: i + 1, total: p.paths.length, message: `${basename(path)} ${shrink ? '줄이는' : '크기 바꾸는'} 중 (${i + 1}/${p.paths.length})` };
+    // 수는 끝낸 파일 수 (끝난 파일 알림만 i+1)
+    const step = { current: i, total: p.paths.length, message: `${basename(path)} ${shrink ? '줄이는' : '크기 바꾸는'} 중 (${i + 1}/${p.paths.length})` };
     sendProgress(step);
     try {
       const buf = await readFile(path);
@@ -134,7 +135,7 @@ export async function imageResizeBatch(
       results.push({ path, ok: false, error: errorText(err) });
     }
     // 끝난 파일마다 결과를 알린다 (멈춰도 화면이 만든 파일을 안다)
-    sendProgress({ ...step, item: results[results.length - 1] });
+    sendProgress({ ...step, current: i + 1, item: results[results.length - 1] });
   }
   return { results, output_dir: outputDir({ output_dir: p.output_dir, source: p.paths[0] }) };
 }

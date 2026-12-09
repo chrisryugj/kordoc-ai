@@ -198,7 +198,8 @@ export interface RpcMethods {
   pdf_to_images: [{ path?: string; pages?: string; items?: PdfComposePage[]; format?: 'png' | 'jpg'; dpi?: number; output_dir?: string; source?: string }, { output_dir: string; files: string[] }];
   /** 고른 프린터(없으면 기본)로 바로 보낸다 — 인쇄 대화상자 없음. HWP·HWPX 는 rhwp 조판 PDF 로 바꿔 보낸다 */
   /** warnings: 다른 방식으로 그렸거나(대체 렌더) 다시 짠(워드·엑셀) 문서 — "파일 이름: 알림" */
-  print_files: [{ files: string[]; printer?: string }, { queued: number; jobIds: string[]; failed: Array<{ file: string; reason: string }>; warnings?: string[] }];
+  /** warnings 는 "파일 이름: 알림", file_notes 는 같은 알림을 경로와 함께 (화면은 경로로 줄을 찾는다: 다른 폴더의 같은 이름 파일) */
+  print_files: [{ files: string[]; printer?: string }, { queued: number; jobIds: string[]; failed: Array<{ file: string; reason: string }>; warnings?: string[]; file_notes?: FileNote[] }];
   list_printers: [Record<string, never>, Array<{ name: string; isDefault: boolean; status: 'ready' | 'offline' | 'error'; driver?: string }>];
   // 기존 양식·편집 세션 (FillWizard·DocEditor 그대로) — form_schema·form_fill·patch_blocks·render_preview·edit_* 는 v1 모양 유지
 
@@ -307,7 +308,7 @@ export interface RpcMethods {
   /** 결재·공개용 합본 PDF — 본문 + 붙임 순서대로, 워터마크("대외비"·"사본" 등)·쪽번호 선택 */
   /** overwrite: output_path 에 이미 있는 파일을 덮어쓴다 (화면이 사용자에게 확인한 뒤만. 합칠 원본 자리는 덮어쓰지 않고 (2)) */
   /** warnings: 다른 방식으로 그린·다시 짠 문서("파일 이름: 알림"), 쪽 그림으로 넣은 보안 PDF */
-  bundle_pdf: [{ paths: string[]; output_path?: string; watermark?: string; page_numbers?: boolean; overwrite?: boolean }, { output_path: string; page_count: number; failed: BatchItemResult[]; warnings?: string[] }];
+  bundle_pdf: [{ paths: string[]; output_path?: string; watermark?: string; page_numbers?: boolean; overwrite?: boolean }, { output_path: string; page_count: number; failed: BatchItemResult[]; warnings?: string[]; file_notes?: FileNote[] }];
   pdf_stamp: [{ path: string; watermark?: string; page_numbers?: boolean; output_path?: string }, { output_path: string; warnings?: string[] }];
   /** PDF 용량 줄이기 (결재 첨부 한도) — 그림만 줄여 글자는 그대로. target_mb 를 주면 한도 안에 들 때까지 단계를 올리고,
    *  allow_raster 면 그래도 넘을 때 쪽을 그림으로(글자 복사·검색 안 됨). 한글·워드는 PDF 로 바꾼 뒤 줄인다.
@@ -617,6 +618,12 @@ export interface InboxItem {
   due?: string;
   status: 'todo' | 'done';
   note?: string;
+}
+
+/** 파일 하나에 붙는 알림 (print_files·bundle_pdf): path 는 요청에 준 경로 그대로 */
+export interface FileNote {
+  path: string;
+  note: string;
 }
 
 /** 합치기 결과 (merge_files) */

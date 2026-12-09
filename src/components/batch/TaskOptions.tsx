@@ -136,7 +136,7 @@ export function TaskOptions({ task, opts, set, formats = [], onPdfWork }: {
       {task === "imgshrink" && <p className="kd-small kd-muted">긴 변을 {1920}px까지 줄이고 화질을 조금 낮춰 새 파일로 저장합니다. 이미 작은 그림은 그대로 둡니다.</p>}
       {task === "imghwpx" && <p className="kd-small kd-muted">위 목록 차례대로 한 장씩 넣고 그림 아래에 파일 이름을 적습니다. 끌어서 차례를 바꿉니다.</p>}
       {task === "collect" && <GatherOptions opts={opts} set={set} />}
-      {task === "print" && <PrintOptions value={opts.printer} onChange={(printer) => set({ printer })} />}
+      {task === "print" && <PrintOptions value={opts.printer} onChange={(printer) => set({ printer })} onDefault={(printDefault) => set({ printDefault })} />}
       {task === "extract" && (
         <Field label="뽑을 항목" hint="쉼표로 나눠 쓰세요. 문서마다 한 줄, 항목마다 한 열이 됩니다">
           <input className="kd-input" value={opts.columns} onChange={(e) => set({ columns: e.target.value })} placeholder="행사명, 일시, 장소, 담당자, 예산" aria-label="뽑을 항목" />

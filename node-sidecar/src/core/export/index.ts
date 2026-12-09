@@ -183,11 +183,13 @@ export async function exportPdf(p: { path: string; output_path?: string; overwri
 export async function bundlePdf(
   p: { paths: string[]; output_path?: string; watermark?: string; page_numbers?: boolean; overwrite?: boolean },
   signal: AbortSignal,
-): Promise<{ output_path: string; page_count: number; failed: BatchItemResult[]; warnings?: string[] }> {
+): Promise<{ output_path: string; page_count: number; failed: BatchItemResult[]; warnings?: string[]; file_notes?: Array<{ path: string; note: string }> }> {
   const merged = await PDFDocument.create();
   const failed: BatchItemResult[] = [];
   // 다른 방식으로 그린 문서·다시 짠 문서·쪽 그림으로 넣은 보안 PDF: 성공에 묻히지 않게 결과에 싣는다
   const warnings: string[] = [];
+  // 같은 알림을 파일 경로와 함께 (화면은 경로로 줄을 찾는다: 다른 폴더의 같은 이름 파일 둘이면 이름으로는 두 줄에 같이 붙었다)
+  const fileNotes: Array<{ path: string; note: string }> = [];
   const secured: string[] = [];
   for (const [i, path] of p.paths.entries()) {
     signal.throwIfAborted();
@@ -196,9 +198,10 @@ export async function bundlePdf(
       // 알림은 이 문서를 넣은 뒤에만 싣는다 (못 넣은 문서에 "다시 짠 PDF" 알림이 붙지 않게)
       const notes: string[] = [];
       let isSecured = false;
-      const src = await loadPdf(await docToPdf(path, signal, (w) => notes.push(`${basename(path)}: ${w}`)), { signal, copy: true, onSecured: () => { isSecured = true; } });
+      const src = await loadPdf(await docToPdf(path, signal, (w) => notes.push(w)), { signal, copy: true, onSecured: () => { isSecured = true; } });
       for (const page of await merged.copyPages(src, src.getPageIndices())) merged.addPage(page);
-      warnings.push(...notes);
+      warnings.push(...notes.map((w) => `${basename(path)}: ${w}`));
+      fileNotes.push(...notes.map((note) => ({ path, note })));
       if (isSecured) secured.push(basename(path));
     } catch (err) {
       if (signal.aborted) throw err;
@@ -216,7 +219,7 @@ export async function bundlePdf(
   const outPath = outputFile({ output_path: p.output_path, source: p.paths[0], name: `${stemOf(p.paths[0])}${p.paths.length > 1 ? `_외${p.paths.length - 1}건` : ''}_합본.pdf`, overwrite });
   await atomicWriteFile(outPath, bytes);
   if (secured.length) warnings.push(securedNote(secured));
-  return { output_path: outPath, page_count: merged.getPageCount(), failed, ...(warnings.length ? { warnings } : {}) };
+  return { output_path: outPath, page_count: merged.getPageCount(), failed, ...(warnings.length ? { warnings } : {}), ...(fileNotes.length ? { file_notes: fileNotes } : {}) };
 }
 
 export async function pdfStamp(p: { path: string; watermark?: string; page_numbers?: boolean; output_path?: string }, signal?: AbortSignal): Promise<{ output_path: string; warnings?: string[] }> {

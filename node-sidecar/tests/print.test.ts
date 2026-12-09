@@ -110,7 +110,8 @@ describe('printFiles', () => {
     expect(result.queued).toBe(1);
     const [, args, opts] = mockExecFile.mock.calls[0] as [string, string[], { env: NodeJS.ProcessEnv }];
     expect(args.at(-1)).not.toMatch(/calc|’/);
-    expect(opts.env.KORDOC_PRINT_FILE).toMatch(/print-\d+-0\.pdf$/);
+    // 임시 이름은 ASCII 난수 (49차: 시각·차례로 지으면 함께 도는 두 인쇄가 같은 이름을 골랐다)
+    expect(opts.env.KORDOC_PRINT_FILE).toMatch(/print-[0-9a-f-]{36}\.pdf$/);
     expect(opts.env.KORDOC_PRINTER).toBeUndefined();
   });
 

@@ -252,7 +252,7 @@ export function BatchScreen({ active }: { active: boolean }) {
     : task === "search" && !opts.query.trim() ? "찾을 낱말을 적으세요."
     : task === "mailmerge" && !opts.dataPath ? "명부 파일을 고르세요."
     : task === "redact" && !opts.rules.length ? "가릴 것을 하나 이상 고르세요."
-    : task === "print" && !opts.printer ? "프린터를 찾는 중이거나 연결된 프린터가 없습니다."
+    : task === "print" && !opts.printer && !opts.printDefault ? "프린터를 찾는 중이거나 연결된 프린터가 없습니다."
     : task === "stylecopy" && !opts.styleId ? "맞출 서식을 먼저 저장하세요. 새로 쓰기 › 우리 서식으로 맞추기에서 견본 문서로 서식을 저장합니다."
     : "";
   const blocked = blockReason !== "";

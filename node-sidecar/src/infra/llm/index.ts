@@ -168,8 +168,11 @@ export function restoreWith(table: Array<[string, string]>, answer: string): str
     for (const s of shapes) {
       const start = p - s.off;
       if (start < at) continue;
-      const original = s.m.get(answer.slice(start, start + s.len));
-      if (original === undefined || dotBefore(start) || dotAfter(start + s.len)) continue;
+      const cand = answer.slice(start, start + s.len);
+      const original = s.m.get(cand);
+      // 앞뒤 ● 는 후보가 ● 로 시작·끝날 때만 본다: 후보가 "010-" 처럼 글자로 시작하면 앞의 ● 는 다른 가린 값이다
+      // (모양 전체 앞뒤를 보았더니 "900101-●●●●●●●, 010-●●●●-5678"·"(주소, 전화)"·"● 글머리표 뒤 전화"의 전화를 되돌리지 않았다)
+      if (original === undefined || (cand.startsWith('●') && dotBefore(start)) || (cand.endsWith('●') && dotAfter(start + s.len))) continue;
       out += answer.slice(at, start) + original;
       at = start + s.len;
       break;

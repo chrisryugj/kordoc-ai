@@ -133,6 +133,18 @@ export class RpcRouter {
     }
   }
 
+  /** 엔진을 끌 때: 돌고 있는(대기 중 포함) 요청을 모두 멈춘다 */
+  abortAll(): number {
+    for (const ac of this.active.values()) ac.abort();
+    return this.active.size;
+  }
+
+  /** 돌고 있는 요청이 모두 끝날 때까지 (ms 를 넘기면 그만 기다린다). 멈춘 요청이 반쯤 만든 결과·작업 사본을 치울 틈 */
+  async settled(ms: number): Promise<void> {
+    const end = Date.now() + ms;
+    while (this.active.size && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+  }
+
   /** 활성 요청 취소 */
   private handleCancel(params: Record<string, unknown>): { result: unknown } {
     if (typeof params.stream === 'string') {

@@ -74,6 +74,8 @@ export interface BatchOpts {
   /** 문서 수합: 서식이 다른 문서를 AI 로 뽑기 */
   gatherAi: boolean;
   printer: string;
+  /** 한꺼번에 인쇄: 프린터 목록을 읽지 못해 기본 프린터로 보낸다 (프린터가 없는 것과 달리 보낼 수는 있다) */
+  printDefault: boolean;
   /** 우리 서식으로 맞추기: 저장한 서식 id */
   styleId: string;
   /** PDF 용량 줄이기: 첨부 한도·정도·쪽을 그림으로 */
@@ -108,6 +110,7 @@ export const DEFAULT_OPTS: BatchOpts = {
   deadline: "",
   gatherAi: true,
   printer: "",
+  printDefault: false,
   styleId: "",
   shrink: DEFAULT_SHRINK,
   splitMode: "auto",

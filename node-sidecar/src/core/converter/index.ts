@@ -235,7 +235,8 @@ export async function convertBatch(p: ConvertParams & { paths: string[] }, signa
   const total = p.paths.length;
   for (const [i, path] of p.paths.entries()) {
     signal.throwIfAborted();
-    const step = { current: i + 1, total, message: `${basename(path)} 변환 중 (${i + 1}/${total})` };
+    // 수는 끝낸 파일 수: 시작할 때 i+1 을 보내면 마지막 파일을 하는 내내 100%로 보였다(끝난 파일 알림만 i+1)
+    const step = { current: i, total, message: `${basename(path)} 변환 중 (${i + 1}/${total})` };
     sendProgress(step);
     try {
       const r = await convert({ ...p, path, save: true }, signal, true);
@@ -246,7 +247,7 @@ export async function convertBatch(p: ConvertParams & { paths: string[] }, signa
       results.push({ path, ok: false, error: errorText(err) });
     }
     // 끝난 파일마다 결과를 알린다: 중간에 멈추면 응답이 없어, 이것이 없으면 이미 만든 파일이 화면에 "대기"로 남는다
-    sendProgress({ ...step, item: results[results.length - 1] });
+    sendProgress({ ...step, current: i + 1, item: results[results.length - 1] });
   }
   return { results, output_dir: outputDir({ output_dir: p.output_dir, source: p.paths[0] }) };
 }

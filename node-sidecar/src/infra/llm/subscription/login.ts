@@ -57,6 +57,21 @@ const last = new Map<SubscriptionProviderId, LoginReport>();
 export function lastLogin(provider: SubscriptionProviderId): LoginReport | undefined { return last.get(provider); }
 export function forgetLogins(): void { cache.clear(); last.clear(); }
 
+/** 질문 실행이 "로그인 안 됨·구독 아님"으로 끝났다(상태 확인은 이 PC 에 남은 로그인만 보아 서버에서 끊긴 것도 로그인됨이라 한다):
+ *  1분 기억을 버려 다음 요청이 다시 확인하게 하고, 마지막 확인 결과도 그 상태로 둔다(지우기만 하면 화면의 "AI 연결됨"이 켜진 채 남았다) */
+export function loginLost(provider: SubscriptionProviderId, kind: 'signed-out' | 'metered'): void {
+  forgetLogins();
+  last.set(provider, { provider, login_command: LOGIN_COMMAND[provider], state: kind, message: new SubscriptionError(kind, provider).message });
+}
+
+/** 질문 실행의 실패를 그대로 다시 던지되, 로그인 문제(signed-out·metered)면 먼저 loginLost */
+export function rethrowLoginLost(provider: SubscriptionProviderId): (e: unknown) => never {
+  return (e) => {
+    if (e instanceof SubscriptionError && (e.kind === 'signed-out' || e.kind === 'metered')) loginLost(provider, e.kind);
+    throw e;
+  };
+}
+
 const limits = (provider: SubscriptionProviderId, o: CheckOptions) => {
   const ms = STATUS_TIMEOUT_MS[provider];
   // 상태 확인 실행도 질문 실행처럼 자동 업데이트·부가 통신을 끈다 (질문 실행에만 넣어 확인 실행에는 없었다)
@@ -102,7 +117,8 @@ export async function checkLogin(provider: SubscriptionProviderId, program: Prog
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError' && o.signal?.aborted) throw e;
     const kind = e instanceof SubscriptionError ? e.kind : 'failed';
-    return note({ ...base, state: kind === 'not-installed' ? 'not-installed' : 'error', message: e instanceof SubscriptionError ? e.message : new SubscriptionError('failed', provider, { why: '상태 확인이 끝나지 않음' }).message });
+    // 시간 상한에 걸린 것은 문서를 보낸 것이 아니라 상태 확인이 끝나지 않은 것이다 (시간 초과 문장은 "문서를 나눠 보내라"고 한다)
+    return note({ ...base, state: kind === 'not-installed' ? 'not-installed' : 'error', message: e instanceof SubscriptionError && kind !== 'timeout' ? e.message : new SubscriptionError('failed', provider, { why: '상태 확인이 끝나지 않음' }).message });
   }
   if (report.state === 'ready' || report.state === 'unknown-login') cache.set(key, { at: Date.now(), report });
   return note(report);

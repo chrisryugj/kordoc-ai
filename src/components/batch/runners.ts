@@ -61,8 +61,8 @@ async function splitPdf(env: RunEnv, f: FileEntry) {
   return { output: dirName(r.outputs[0].output_path), note: [`${r.outputs.length}개로 나눔`, ...warns].join(". "), ...(warns.length ? { warn: true } : {}) };
 }
 
-/** 엔진 알림("파일 이름: 알림") 가운데 이 파일 것 */
-const warnFor = (warnings: string[] | undefined, f: FileEntry) => warnings?.filter((w) => w.startsWith(`${f.name}: `)).map((w) => w.slice(f.name.length + 2)).join(" ");
+/** 엔진 알림 가운데 이 파일 것. 경로로 찾는다: "파일 이름: 알림" 글로 고르면 다른 폴더의 같은 이름 파일 둘의 줄에 같이 붙었다 */
+const noteFor = (notes: Array<{ path: string; note: string }> | undefined, f: FileEntry) => notes?.filter((n) => n.path === f.path).map((n) => n.note).join(" ");
 
 const outDirOf = (o: BatchOpts) => (o.outDir ? { output_dir: o.outDir } : {});
 
@@ -231,7 +231,7 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
       }
       const r = await rpc("bundle_pdf", { paths, page_numbers: false, output_path: joinPath(dir, `${name}.pdf`) }, o);
       r.failed.forEach((x) => env.setRow(x.path, { status: "fail", error: x.error }));
-      files.filter((f) => !r.failed.some((x) => x.path === f.path)).forEach((f) => { const w = warnFor(r.warnings, f); env.setRow(f.path, w ? { status: "ok", note: w, warn: true } : { status: "ok" }); });
+      files.filter((f) => !r.failed.some((x) => x.path === f.path)).forEach((f) => { const w = noteFor(r.file_notes, f); env.setRow(f.path, w ? { status: "ok", note: w, warn: true } : { status: "ok" }); });
       return { kind: "single", message: `${r.page_count}쪽짜리 PDF 한 권으로 합쳤습니다${r.failed.length ? ` (${r.failed.length}개는 넣지 못함)` : ""}`, path: r.output_path, notes: r.warnings ?? [] };
     }
     case "split":
@@ -272,7 +272,7 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
     case "bundle": {
       const r = await rpc("bundle_pdf", { paths, page_numbers: opts.pageNumbers, ...(opts.watermark ? { watermark: opts.watermark } : {}), ...(opts.outDir ? { output_path: joinPath(opts.outDir, `${stem(files[0].name)}${files.length > 1 ? `_외${files.length - 1}건` : ""}_합본.pdf`) } : {}) }, o);
       r.failed.forEach((x) => env.setRow(x.path, { status: "fail", error: x.error }));
-      files.filter((f) => !r.failed.some((x) => x.path === f.path)).forEach((f) => { const w = warnFor(r.warnings, f); env.setRow(f.path, w ? { status: "ok", note: w, warn: true } : { status: "ok" }); });
+      files.filter((f) => !r.failed.some((x) => x.path === f.path)).forEach((f) => { const w = noteFor(r.file_notes, f); env.setRow(f.path, w ? { status: "ok", note: w, warn: true } : { status: "ok" }); });
       return { kind: "single", message: `${r.page_count}쪽짜리 합본을 만들었습니다${r.failed.length ? ` (${r.failed.length}개는 넣지 못함)` : ""}`, path: r.output_path, notes: r.warnings ?? [] };
     }
     case "collect": {
@@ -309,7 +309,7 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
       const r = await rpc("print_files", { files: paths, ...(opts.printer ? { printer: opts.printer } : {}) }, live(env, (it: BatchItemResult) => (it.ok ? { status: "ok", note: "보냄" } : { status: "fail", error: it.error })));
       for (const f of files) {
         const bad = r.failed.find((x) => x.file === f.path);
-        const w = warnFor(r.warnings, f);
+        const w = noteFor(r.file_notes, f);
         env.setRow(f.path, bad ? { status: "fail", error: bad.reason } : w ? { status: "ok", note: `보냄. ${w}`, warn: true } : { status: "ok", note: "보냄" });
       }
       return { kind: "files", message: `${r.queued}개를 프린터로 보냈습니다${r.failed.length ? `, ${r.failed.length}개는 보내지 못함` : ""}${r.warnings?.length ? ". 다른 방식으로 그린 문서는 줄의 안내를 확인하세요" : ""}`, warn: r.failed.length > 0 || !!r.warnings?.length };

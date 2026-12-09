@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { assertProgramEgress, assertStillOnline } from '../net-guard.js';
 import { SUBSCRIPTION_CONTEXT_TOKENS, MODEL_NAME, type CliModel, type SubscriptionDeps } from './claude-code.js';
 import { abortError, SubscriptionError, type FailKind } from './subscription/errors.js';
-import { requireSubscription } from './subscription/login.js';
+import { requireSubscription, rethrowLoginLost } from './subscription/login.js';
 import { findProgram, removeDir, runProgram, workDir, type Program } from './subscription/program.js';
 import type { ChatMessage, ChatRequest, LlmProvider } from './types.js';
 
@@ -72,10 +72,14 @@ async function disableArgs(program: Program, deps: SubscriptionDeps, signal: Abo
   if (!p) {
     p = (async () => {
       const opts = { signal: AbortSignal.timeout(20_000), idleMs: 20_000, baseEnv: deps.baseEnv, spawn: deps.spawn };
-      const known = readFeatures((await runProgram(program, ['features', 'list'], opts)).stdout);
+      // 시간 초과 문장("문서를 나눠 보내라")은 이 확인에 맞지 않는다: 도구 끄기 확인이 끝나지 않았다고 알린다
+      const features = (args: string[]) => runProgram(program, args, opts).catch((e: unknown) => {
+        throw e instanceof SubscriptionError && e.kind === 'timeout' ? new SubscriptionError('failed', 'codex', { why: '도구 끄기 확인이 20초 안에 끝나지 않음' }) : e;
+      });
+      const known = readFeatures((await features(['features', 'list'])).stdout);
       if (!known.has('shell_tool')) throw new SubscriptionError('needs-update', 'codex', { why: '셸 도구를 끄는 설정이 없음' });
       const off = TOOL_FEATURES.filter((f) => known.has(f)).flatMap((f) => ['--disable', f]);
-      const after = readFeatures((await runProgram(program, ['features', 'list', ...off, ...CONFIG], opts)).stdout);
+      const after = readFeatures((await features(['features', 'list', ...off, ...CONFIG])).stdout);
       const stillOn = MUST_BE_OFF.filter((f) => after.get(f) === true);
       if (stillOn.length) throw new SubscriptionError('unsafe-tools', 'codex', { why: `${stillOn.join('·')} 기능이 꺼지지 않음` });
       return off;
@@ -225,7 +229,8 @@ export function createCodexProvider(cfg: CodexConfig, timeoutMs: number, deps: S
       const program = await (deps.find ?? (() => findProgram('codex', { configured: cfg.cli_path })))();
       if (!program) throw new SubscriptionError('not-installed', 'codex');
       await (deps.login ?? ((p: Program) => requireSubscription('codex', p, { signal: req.signal, baseEnv: deps.baseEnv, spawn: deps.spawn })))(program);
-      return ask(program, cfg, req, timeoutMs, deps);
+      // 보내다 로그인 안 됨·구독 아님으로 끝나면 "로그인됨" 기억을 버린다 (화면의 "AI 연결됨"이 남고 다음 요청도 확인 없이 다시 띄웠다)
+      return ask(program, cfg, req, timeoutMs, deps).catch(rethrowLoginLost('codex'));
     },
     contextTokens: async () => SUBSCRIPTION_CONTEXT_TOKENS,
   };

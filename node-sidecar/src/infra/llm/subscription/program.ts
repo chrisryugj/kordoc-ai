@@ -233,10 +233,17 @@ export interface RunOptions {
 
 export interface RunResult { code: number | null; stdout: string; stderr: string }
 
+/** 신호가 멈춘 까닭: 부른 쪽이 건 시간 상한(AbortSignal.timeout → TimeoutError)이면 시간 초과, 아니면 사용자 멈춤.
+ *  둘 다 AbortError 로 내면 라우터가 'Request cancelled' 를 돌려주고 화면이 그 영어를 그대로 보였다(모델 목록 30초·업데이트) */
+function stopError(signal: AbortSignal, provider: SubscriptionProviderId): Error {
+  const why = signal.reason as { name?: unknown } | undefined;
+  return why?.name === 'TimeoutError' ? new SubscriptionError('timeout', provider) : abortError();
+}
+
 /** 띄우고 끝날 때까지. onLine 이 없으면 stdout 을 모아 돌려준다 (1MB 까지) */
 export function runProgram(program: Program, args: string[], o: RunOptions): Promise<RunResult> {
   return new Promise<RunResult>((resolve, reject) => {
-    if (o.signal.aborted) return reject(abortError());
+    if (o.signal.aborted) return reject(stopError(o.signal, program.provider));
     const child = launch(program, args, { cwd: o.cwd ?? tmpdir(), env: childEnv(o.baseEnv, { ...o.extraEnv, ...program.env }, program.provider), spawn: o.spawn });
     let stdout = '';
     let stderr = '';
@@ -257,7 +264,7 @@ export function runProgram(program: Program, args: string[], o: RunOptions): Pro
       if (finished) return;
       idle = setTimeout(() => fail(new SubscriptionError('timeout', program.provider, { seconds: Math.round(o.idleMs / 1000) })), o.idleMs);
     };
-    const onAbort = () => fail(abortError());
+    const onAbort = () => fail(stopError(o.signal, program.provider));
     const cleanup = () => { clearTimeout(idle); clearTimeout(linger); o.signal.removeEventListener('abort', onAbort); };
     o.signal.addEventListener('abort', onAbort, { once: true });
     arm();

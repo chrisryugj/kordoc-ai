@@ -12,7 +12,7 @@ import { listClaudeCodeModels, type CliModel } from '../../infra/llm/claude-code
 import { forgetCodexSafety, listCodexModels } from '../../infra/llm/codex.js';
 import { AGY_HOST, listGeminiCliModels } from '../../infra/llm/gemini-cli.js';
 import { findLocalServers } from '../../infra/llm/local-servers.js';
-import { LOGIN_COMMAND, PROGRAM_LABEL, UPDATE_COMMAND, type SubscriptionProviderId } from '../../infra/llm/subscription/errors.js';
+import { LOGIN_COMMAND, PROGRAM_LABEL, SubscriptionError, UPDATE_COMMAND, type SubscriptionProviderId } from '../../infra/llm/subscription/errors.js';
 import { checkLogin, forgetLogins } from '../../infra/llm/subscription/login.js';
 import { findProgram, runProgram } from '../../infra/llm/subscription/program.js';
 
@@ -68,7 +68,11 @@ export async function subscriptionModels(params: { provider?: unknown }, signal:
   const { ai } = getSettings();
   if (!ai.allow_subscription) throw new Error('구독 계정으로 문서 보내기를 허용하고 저장한 뒤 모델을 불러오세요.');
   const models = params.provider === 'codex'
-    ? await listCodexModels(ai.codex, AbortSignal.any([signal, AbortSignal.timeout(30_000)]))
+    // 30초 안에 목록을 못 받으면 할 일을 알린다 (예전엔 시간 상한이 사용자 멈춤처럼 끝나 화면에 'Request cancelled' 가 떴다)
+    ? await listCodexModels(ai.codex, AbortSignal.any([signal, AbortSignal.timeout(30_000)])).catch((e: unknown) => {
+      if (e instanceof SubscriptionError && e.kind === 'timeout') throw new Error(`${PROGRAM_LABEL.codex}가 30초 안에 모델 목록을 주지 않았습니다. 잠시 뒤 불러오기를 다시 누르고, 계속되면 모델 칸을 비워 기본 모델을 쓰세요.`);
+      throw e;
+    })
     : params.provider === 'gemini-cli'
       ? await listGeminiCliModels(ai.gemini_cli, signal)
       : await listClaudeCodeModels(ai.claude_code, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
@@ -102,12 +106,19 @@ export async function subscriptionUpdate(params: { provider?: unknown }, signal:
   if (provider === 'codex' && /[\\/]OpenAI[\\/]Codex[\\/]bin[\\/]/i.test(program.entry)) {
     return { ok: true, before, after: before, message: `이 Codex는 Codex 앱에 함께 깔린 것이라 Codex 앱을 업데이트하면 같이 새 판이 됩니다${before ? ` (지금 ${before})` : ''}.` };
   }
-  // 받는 동안 출력이 뜸할 수 있어 넉넉히 (5분)
-  const r = await runProgram(program, ['update'], { signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]), idleMs: 300_000 });
+  // 설치 도중에 끊으면 프로그램이 반쯤 깔린 채 남을 수 있어 넉넉히 기다린다: 아무 출력 없이 10분, 다 해서 30분 (예전 5분은 느린 회선에서 받는 중에 끊었다).
+  // 그래도 안 끝나면 'Request cancelled' 대신 할 일을 알린다
+  const r = await runProgram(program, ['update'], { signal: AbortSignal.any([signal, AbortSignal.timeout(30 * 60_000)]), idleMs: 10 * 60_000 }).catch((e: unknown) => {
+    if (e instanceof SubscriptionError && e.kind === 'timeout') return null;
+    throw e;
+  });
   forgetLogins();
   forgetCodexSafety();
   const after = await version().catch(() => undefined);
   const name = PROGRAM_LABEL[provider];
+  if (!r) {
+    return { ok: false, before, after, message: `${name} 업데이트가 너무 오래 걸려 멈췄습니다. 터미널에서 ${UPDATE_COMMAND[provider]} 명령을 직접 실행하세요.` };
+  }
   if (r.code !== 0) {
     return { ok: false, before, after, message: `${name} 업데이트가 끝나지 않았습니다. 터미널에서 ${UPDATE_COMMAND[provider]} 명령을 직접 실행해 보고, 회사 PC라 막혔으면 담당자에게 요청하세요.` };
   }

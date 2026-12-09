@@ -192,8 +192,9 @@ export function MailMergeResult({ message, result }: { message: string; result: 
                 {printerFailed
                   ? <span className="kd-small flex-1">프린터 목록을 읽지 못했습니다. 보내기를 누르면 {outputs.length}장을 기본 프린터로 한 부씩 보냅니다. <button type="button" className="kd-link" onClick={loadPrinters}>다시 읽기</button></span>
                   : <span className="kd-small flex-1">{outputs.length}장을 {printer}(으)로 한 부씩 보냅니다.</span>}
-                <Button size="sm" onClick={() => { setConfirm(false); void print.run(async () => {
-                  const r = await rpc("print_files", { files: outputs, ...(printer ? { printer } : {}) });
+                <Button size="sm" onClick={() => { setConfirm(false); void print.run(async ({ signal, onProgress }) => {
+                  // 수십~수백 장을 한 번에 보낸다: 프린터를 잘못 골랐으면 멈출 수 있게 멈춤 신호와 진행 알림을 넘긴다
+                  const r = await rpc("print_files", { files: outputs, ...(printer ? { printer } : {}) }, { signal, onProgress });
                   if (r.failed.length && !r.queued) throw new Error(r.failed[0].reason);
                   return `${r.queued}장을 보냈습니다${r.failed.length ? `, ${r.failed.length}장은 보내지 못했습니다(${r.failed[0].reason})` : ""}${r.warnings?.length ? `. ${r.warnings.join(" ")}` : ""}`;
                 }); }}>보내기</Button>
@@ -208,7 +209,7 @@ export function MailMergeResult({ message, result }: { message: string; result: 
           <ErrorLine message={pdf.error} />
           {pdf.result && <SavedFile path={pdf.result.output_path} label={`${pdf.result.page_count}쪽짜리 합본 PDF를 만들었습니다${pdf.result.failed?.length ? ` (${pdf.result.failed.length}장은 넣지 못했습니다. 만든 폴더의 문서를 확인하세요)` : ""}`} />}
           {pdf.result?.warnings?.map((w) => <Note key={w} tone="warn">{w}</Note>)}
-          {print.busy && <Working label="프린터로 보내는 중" />}
+          {print.busy && <Working label="프린터로 보내는 중" progress={print.progress} onCancel={print.cancel} />}
           <ErrorLine message={print.error} />
           {print.result && <Note tone="ok">{print.result}</Note>}
         </section>

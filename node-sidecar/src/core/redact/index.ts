@@ -6,14 +6,16 @@
  * 결과·로그에는 원본 개인정보를 싣지 않는다 — samples 는 가려진 문자열, 파일 이름 속 개인정보도 가린다.
  */
 
-import { randomUUID } from 'node:crypto';
-import { copyFile, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { DEFAULT_REDACT_RULES, parse, type RedactHit } from 'kordoc';
 import type { BatchItemResult, RedactResult, RedactRule } from '../../types/rpc-contract.js';
+import { getSettings } from '../../infra/config.js';
 import { progressScope, sendProgress } from '../../infra/progress.js';
 import { renameRetry } from '../../infra/rename.js';
 import { errorText } from '../errors.js';
+import { atomicWriteFile } from '../files/io.js';
 import { parseDoc } from '../converter/index.js';
 import { formatOf } from '../files/format.js';
 import { parseCliJson, runKordocCli } from '../kordoc-cli.js';
@@ -187,6 +189,38 @@ async function patchInPlace(path: string, markdown: string, format: 'hwp' | 'hwp
   }
 }
 
+/** 한글 문서 가리기의 작업 사본을 두는 임시 폴더 이름 앞머리 */
+const REDACT_WORK = 'kordoc-redact-';
+
+/** 임시 폴더의 다 된 사본을 잡아 둔 결과 이름 자리로. 임시 폴더가 다른 디스크면(EXDEV: 결과 폴더가 다른 드라이브·공유 폴더) 옆에 다 쓴 뒤 바꿔 넣는다 */
+async function moveInto(from: string, to: string): Promise<void> {
+  try {
+    await renameRetry(from, to);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
+    await atomicWriteFile(to, await readFile(from));
+  }
+}
+
+/** 엔진 시작 때: 꺼지며 남은 가리기 작업 사본을 치운다. 임시 폴더의 작업 폴더, 그리고 예전 판이 결과 폴더(설정의 저장 폴더)에 두던
+ *  숨은 사본 `.kordoc-redact-*`. 한 시간 넘은 것만(MCP 엔진이 지금 쓰는 것을 지우지 않게). 지운 수 */
+export async function sweepRedactLeftovers(olderThanMs = 60 * 60_000): Promise<number> {
+  let n = 0;
+  const sweep = async (dir: string, ok: (name: string) => boolean) => {
+    for (const name of await readdir(dir).catch(() => [] as string[])) {
+      if (!ok(name)) continue;
+      const full = join(dir, name);
+      const st = await stat(full).catch(() => null);
+      if (!st || Date.now() - st.mtimeMs < olderThanMs) continue;
+      await rm(full, { recursive: true, force: true }).then(() => { n++; }, () => undefined);
+    }
+  };
+  await sweep(tmpdir(), (name) => name.startsWith(REDACT_WORK));
+  const out = getSettings().convert.output_dir?.trim();
+  if (out) await sweep(out, (name) => name.startsWith(`.${REDACT_WORK}`));
+  return n;
+}
+
 /** 한글 파일의 실제 형식: ZIP(PK) 이면 HWPX, 아니면 HWP. 못 읽으면 확장자대로 */
 async function sniffHangul(path: string, fallback: 'hwp' | 'hwpx'): Promise<'hwp' | 'hwpx'> {
   const head = await readFile(path).then((b) => b.subarray(0, 2).toString('latin1'), () => '');
@@ -196,19 +230,18 @@ async function sniffHangul(path: string, fallback: 'hwp' | 'hwpx'): Promise<'hwp
 async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskChar: string, stem: string, signal?: AbortSignal): Promise<RedactResult> {
   const format = formatOf(p.path) as 'hwp' | 'hwpx';
   const keep = keepMatcher(p.keep);
-  // 이름은 엔진(CLI)이 도는 동안 빈 파일로 잡아 둔다(claim): 같은 원본을 둘이 가리면 둘이 같은 이름을 골라, 뒤 작업이 앞 사본을 덮거나
-  // 실패해 지우면서 앞 작업의 사본을 지웠다. 엔진이 사본을 안 만들면(가릴 것 없음) 아래에서 잡은 빈 파일을 지운다
-  const outPath = p.dry_run ? undefined : outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: p.path, name: `${stem}_${p.suffix || '가림'}.${format}`, claim: true });
-  // 엔진과 뒤 손질(남길 글 되살리기·주소 마저 가리기)은 숨긴 임시 이름에서 하고 다 끝나면 최종 이름으로 바꾼다: 최종 이름에 바로 쓰면
-  // 손질 도중 엔진이 꺼질 때 주소가 덜 가려진 사본이 "_공개용" 이름으로 남았다
-  const work = outPath ? join(dirname(outPath), `.kordoc-redact-${randomUUID().slice(0, 8)}.${format}`) : undefined;
+  // 엔진(CLI)과 뒤 손질(남길 글 되살리기·주소 마저 가리기)은 임시 폴더의 작업 사본에서 하고, 다 끝난 뒤에야 결과 이름을 잡아 옮긴다.
+  // 결과 폴더에 이름을 먼저 빈 파일로 잡고 숨은 작업 사본을 두었더니, 도중에 엔진이 꺼지면 0바이트 "_가림" 파일과 덜 가린 사본이 결과 폴더에 남았다
+  const workDir = p.dry_run ? undefined : await mkdtemp(join(tmpdir(), REDACT_WORK));
+  const work = workDir ? join(workDir, `work.${format}`) : undefined;
+  const dropWork = () => (workDir ? rm(workDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => undefined) : undefined);
+  let outPath: string | undefined;
   const args = ['redact', p.path, '--json', '--silent', `--rules=${rules.join(',')}`, `--mask-char=${maskChar}`, ...(work ? [`--output=${work}`] : ['--dry-run'])];
   let report: CliReport;
   try {
     report = parseCliJson<CliReport>(await runKordocCli(args, { signal }), '개인정보를 가리지 못했습니다.');
   } catch (err) {
-    if (outPath) await rm(outPath, { force: true }).catch(() => undefined);
-    if (work) await rm(work, { force: true }).catch(() => undefined);
+    await dropWork();
     throw err;
   }
   let listed = report.fileHits.length ? report.fileHits : report.hits;
@@ -319,10 +352,12 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
     const fixed = await withVersionXml(bytes);
     if (fixed !== bytes) await writeFile(report.output, fixed);
   }
-  // 손질이 다 끝났다: 숨긴 임시 사본을 최종 이름으로 (잡아 둔 빈 파일을 덮는다)
+  // 손질이 다 끝났다: 이제 결과 이름을 빈 파일로 잡고(claim: 같은 원본을 둘이 가리면 둘이 같은 이름을 골라 뒤 작업이 앞 사본을 덮었다)
+  // 작업 사본을 그 자리로 옮긴다
   signal?.throwIfAborted();
-  if (work && outPath && report.output === work) {
-    await renameRetry(work, outPath);
+  if (work && report.output === work) {
+    outPath = outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: p.path, name: `${stem}_${p.suffix || '가림'}.${format}`, claim: true });
+    await moveInto(work, outPath);
     report.output = outPath;
   }
   if (report.output && p.also_pdf && !report.output.toLowerCase().endsWith('.md')) {
@@ -344,11 +379,11 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
     // (가리지 않은 파일을 가린 것으로 알고 내보내지 않게)
     if (report.output && !p.dry_run) await rm(report.output, { force: true }).catch(() => undefined);
     if (outPath) await rm(outPath, { force: true }).catch(() => undefined);
-    if (work) await rm(work, { force: true }).catch(() => undefined);
     if (pdfPath) await rm(pdfPath, { force: true }).catch(() => undefined);
+    await dropWork();
     throw err;
   }
-  if (outPath && !report.output) await rm(outPath, { force: true }).catch(() => undefined);
+  await dropWork();
   const picNotes = pics ? pictureNotes(pics) : [];
   const notes = [...picNotes, ...blind.notes, ...more];
   const unseen = report.unscanned.length + blind.count + (pics?.unread ?? 0);
@@ -432,10 +467,18 @@ async function maskOutputNames(p: RedactParams, r: RedactResult, rules: readonly
   if (!doc?.markdown) return r;
   const keep = keepMatcher(p.keep);
   const mark = /[*?\\/:"<>|]/.test(maskChar) ? '●' : maskChar;
+  // 이름 한 줄을 정하려고 문서 전체를 redactText 로 훑으면 걸린 곳 수에 따라 제곱으로 느려져, 6만 줄 명부에서 엔진 주 스레드가 35초 멈췄다.
+  // 가린 글이 사본 이름에 들려면 그 글이 든 줄에 이름의 글자 두 개짜리 조각이 있다 → 그런 줄만 줄 단위(redactMarkdown)로 본다.
+  // 표 줄은 머리 칸이 이름 칸인지 알려 주므로 남긴다(빈 줄로 바꾼 줄은 자리만 지킨다)
+  const pairs = [...new Set([r.output_path, r.pdf_path].filter((x): x is string => !!x).flatMap((x) => {
+    const c = [...basename(x)];
+    return c.slice(1).map((ch, i) => c[i] + ch);
+  }))];
+  const text = doc.markdown.split('\n').map((line) => (/^\s*\|/.test(line) || pairs.some((s) => line.includes(s)) ? line : '')).join('\n');
   // 조각으로 나눠 보는 것은 이름만 ("신청인 홍길동" 의 홍길동). 주소·번호까지 나누면 "광진구"·"3층"·"010" 같은 흔한 낱말이 파일 이름에서 가려졌다
-  const found = [...new Set(redactText(doc.markdown, { rules, maskChar }).hits
-    .map((h) => ({ rule: h.rule, o: doc.markdown.slice(h.index, h.index + h.length), at: h.index }))
-    .filter(({ o, at }) => !keep(o, doc.markdown, at))
+  const found = [...new Set(redactMarkdown(text, { rules, maskChar }).hits
+    .map((h) => ({ rule: h.rule, o: text.slice(h.index, h.index + h.length), at: h.index }))
+    .filter(({ o, at }) => !keep(o, text, at))
     .flatMap(({ rule, o }) => (rule === 'name' ? [o, ...o.split(/[\s,]+/).filter((x) => !/\d/.test(x))] : [o]))
     .filter((o) => o.replace(/\s/g, '').length >= 2))].sort((a, b) => b.length - a.length);
   const rename = async (path: string): Promise<string> => {
@@ -459,7 +502,8 @@ export async function redactBatch(
   const results: Array<BatchItemResult & { total?: number; residual?: number; notes?: string[] }> = [];
   for (const [i, path] of p.paths.entries()) {
     signal.throwIfAborted();
-    const step = { current: i + 1, total: p.paths.length, message: `${i + 1}/${p.paths.length} 가리는 중` };
+    // 수는 끝낸 파일 수: 시작할 때 i+1 을 보내면 마지막 파일을 하는 내내 100%로 보였다(끝난 파일 알림만 i+1)
+    const step = { current: i, total: p.paths.length, message: `${i + 1}/${p.paths.length} 가리는 중` };
     sendProgress(step);
     try {
       const r = await progressScope.run(step, () => redact({ path, rules: p.rules, mask_char: p.mask_char, output_dir: p.output_dir, keep: p.keep }, signal));
@@ -470,7 +514,7 @@ export async function redactBatch(
       results.push({ path, ok: false, error: errorText(err) });
     }
     // 끝난 파일마다 결과를 알린다 (멈춰도 화면이 만든 사본과 남은 의심 곳 수를 안다)
-    sendProgress({ ...step, item: results[results.length - 1] });
+    sendProgress({ ...step, current: i + 1, item: results[results.length - 1] });
   }
   return { results, output_dir: outputDir({ output_dir: p.output_dir, source: p.paths[0] }) };
 }

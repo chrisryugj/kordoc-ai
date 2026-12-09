@@ -169,6 +169,20 @@ function scrubV1Key(): void {
   }
 }
 
+/** v1 YAML 에 평문 키가 아직 있고, 그 키가 새 설정에 옮겨져 있다(같은 값). 이관한 읽기에서 지우기를 못 했으면(백신이 쥠·읽기 전용 폴더)
+ *  settings.json 이 생긴 뒤로는 v1 을 다시 보지 않아 평문 키가 영영 남았다 → 켤 때마다 이것을 보고 다시 지운다 */
+function v1KeyLeft(moved: unknown): boolean {
+  if (typeof moved !== 'string' || !moved.trim()) return false;
+  const v1 = v1Path();
+  if (!existsSync(v1)) return false;
+  try {
+    const old = parseYaml(readFileSync(v1, 'utf-8')) as { gemini?: { api_key?: string } } | null;
+    return old?.gemini?.api_key?.trim() === moved.trim();
+  } catch {
+    return false;
+  }
+}
+
 /** v1 YAML 에서 쓸 만한 값만 옮김 — 옮긴 값만 둬야 기관 기본값을 가리지 않는다.
  *  깨진 설정 파일을 옆으로 치운 적이 있으면 옮기지 않는다 (치운 뒤 다음 실행에 settings.json 이 없어 v1 이관이 다시 돌아,
  *  이 PC 의 내장 AI·폐쇄망 설정이 옛 Gemini 키로 바뀌었다) */
@@ -268,7 +282,8 @@ export function reload(): Settings {
   let loaded: unknown = {};
   /** 설정 파일을 잠깐 못 읽어 앞서 읽은 사용자 값을 그대로 쓴다 (기관 정책은 그래도 다시 본다) */
   let keepUser = false;
-  if (existsSync(p)) {
+  const hadFile = existsSync(p);
+  if (hadFile) {
     let text: string | null = null;
     try {
       text = readFileSync(p, 'utf-8');
@@ -307,7 +322,10 @@ export function reload(): Settings {
   // (v1 이관 뒤 settings.json 은 암호화돼도 옛 YAML 에 Gemini 키가 평문으로 남았다)
   const fromV1 = v1KeyMigrated;
   v1KeyMigrated = false;
-  if (migrate || fromV1) void persist(user).then(() => { if (fromV1) scrubV1Key(); }).catch((e) => logger.warn(`[config] 키 암호화 저장 실패: ${e}`));
+  // 이관 때 못 지운 v1 평문 키: 설정 파일에서 읽은 키와 같으면(옮겨 쓴 것이 확인됨) 다시 지운다
+  const leftV1 = !fromV1 && !keepUser && hadFile && v1KeyLeft(slotOf(user, ['ai', 'gemini'])?.api_key);
+  if (migrate || fromV1) void persist(user).then(() => { if (fromV1 || leftV1) scrubV1Key(); }).catch((e) => logger.warn(`[config] 키 암호화 저장 실패: ${e}`));
+  else if (leftV1) scrubV1Key();
   return s;
 }
 

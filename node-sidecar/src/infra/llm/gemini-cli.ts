@@ -33,7 +33,7 @@ import { join } from 'node:path';
 import { assertProgramEgress, assertStillOnline } from '../net-guard.js';
 import { subscriptionSystemText, MODEL_NAME, SUBSCRIPTION_CONTEXT_TOKENS, type CliModel, type SubscriptionDeps } from './claude-code.js';
 import { SubscriptionError, type FailKind } from './subscription/errors.js';
-import { forgetLogins, requireSubscription, type Login } from './subscription/login.js';
+import { loginLost, requireSubscription, type Login } from './subscription/login.js';
 import { findProgram, removeDir, runProgram, workDir, type Program, type SpawnFn } from './subscription/program.js';
 import type { ChatMessage, ChatRequest, LlmProvider } from './types.js';
 
@@ -258,7 +258,7 @@ async function ask(program: Program, cfg: GeminiCliConfig, req: ChatRequest, tim
     if (BAD_FLAG.test(r.stderr)) throw new SubscriptionError('needs-update', 'gemini-cli', { why: '모르는 옵션이 있다고 함' });
     const kind = failureOf(`${res?.error ?? ''}\n${r.stderr}`);
     // 1분 기억한 "로그인됨"을 버려 다음 요청이 60초 로그인 기다림에 빠지지 않고 바로 확인하게
-    if (kind === 'signed-out') forgetLogins();
+    if (kind === 'signed-out') loginLost('gemini-cli', 'signed-out');
     throw new SubscriptionError(kind, 'gemini-cli', kind === 'failed' ? { why: res ? '답을 받지 못함' : `답 없이 끝남, 종료 코드 ${r.code}` } : {});
   } finally {
     await removeDir(dir);

@@ -11,7 +11,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { assertProgramEgress, assertStillOnline } from '../net-guard.js';
 import { SubscriptionError, type FailKind } from './subscription/errors.js';
-import { requireSubscription } from './subscription/login.js';
+import { requireSubscription, rethrowLoginLost } from './subscription/login.js';
 import { findProgram, removeDir, runProgram, workDir, type Program, type SpawnFn } from './subscription/program.js';
 import type { ChatMessage, ChatRequest, LlmProvider } from './types.js';
 
@@ -201,7 +201,8 @@ export function createClaudeCodeProvider(cfg: ClaudeCodeConfig, timeoutMs: numbe
       const program = await (deps.find ?? findClaude(cfg))();
       if (!program) throw new SubscriptionError('not-installed', 'claude-code');
       await (deps.login ?? ((p: Program) => requireSubscription('claude-code', p, { signal: req.signal, baseEnv: deps.baseEnv, spawn: deps.spawn })))(program);
-      return ask(program, cfg, req, timeoutMs, deps);
+      // 보내다 로그인 안 됨·구독 아님으로 끝나면 "로그인됨" 기억을 버린다 (화면의 "AI 연결됨"이 남고 다음 요청도 확인 없이 다시 띄웠다)
+      return ask(program, cfg, req, timeoutMs, deps).catch(rethrowLoginLost('claude-code'));
     },
     contextTokens: async () => SUBSCRIPTION_CONTEXT_TOKENS,
   };

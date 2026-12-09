@@ -4,7 +4,7 @@
  * 흐름:
  *   1. PDF 만들기는 PDF 내보내기와 같은 경로(docToPdf): HWP·HWPX 는 rhwp 조판 그대로, PDF 는 그대로
  *      (종전엔 글로 바꿔 다시 찍어서 한글 서식이 날아갔다)
- *   2. 임시 폴더 kordoc-print/<시각>-<이름>.pdf 저장
+ *   2. 임시 폴더 kordoc-print/print-<난수>.pdf 저장
  *   3. Windows: PowerShell `Start-Process -Verb PrintTo` · macOS·리눅스: CUPS `lp`
  *
  * 함정:
@@ -17,6 +17,7 @@
  */
 
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { writeFile, mkdir, readdir, stat, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -51,6 +52,8 @@ export interface PrintFilesResult {
   failed: PrintFailure[];
   /** 다른 방식으로 그렸거나 다시 짠 문서 ("파일 이름: 알림") */
   warnings?: string[];
+  /** 같은 알림을 파일 경로와 함께. 화면은 이것으로 줄을 찾는다: 다른 폴더의 같은 이름 파일 둘이면 이름으로는 두 줄에 같이 붙었다 */
+  file_notes?: Array<{ path: string; note: string }>;
 }
 
 export interface Printer {
@@ -118,12 +121,14 @@ export async function printFiles(
   const failed: PrintFailure[] = [];
   const jobIds: string[] = [];
   const warnings: string[] = [];
+  const fileNotes: Array<{ path: string; note: string }> = [];
 
   for (let i = 0; i < params.files.length; i++) {
     signal.throwIfAborted();
     // 끝난 파일마다 결과를 알린다: 중간에 멈추면 응답이 없어, 이것이 없으면 이미 프린터로 간 문서가 화면에 "대기"로 남아 또 보내게 된다
-    const step = { current: i + 1, total: params.files.length, message: `${basename(params.files[i])} 프린터로 보내는 중 (${i + 1}/${params.files.length})` };
-    const done = (reason?: string) => sendProgress({ ...step, item: { path: params.files[i], ok: !reason, ...(reason ? { error: reason } : {}) } });
+    // 수는 끝낸 파일 수 (끝난 파일 알림만 i+1): 시작할 때 i+1 이면 마지막 문서를 만드는 내내 100%로 보였다
+    const step = { current: i, total: params.files.length, message: `${basename(params.files[i])} 프린터로 보내는 중 (${i + 1}/${params.files.length})` };
+    const done = (reason?: string) => sendProgress({ ...step, current: i + 1, item: { path: params.files[i], ok: !reason, ...(reason ? { error: reason } : {}) } });
     sendProgress(step);
     let safePath: string;
     try {
@@ -137,9 +142,10 @@ export async function printFiles(
     let pdfPath: string | undefined;
     try {
       const notes: string[] = [];
-      const pdfBuf = await docToPdf(safePath, signal, (w) => notes.push(`${basename(safePath)}: ${w}`));
-      // 임시 이름은 ASCII 로만 — 원래 이름은 인쇄 대기열에 보일 필요가 없다
-      const pdfName = `print-${Date.now()}-${i}.pdf`;
+      const pdfBuf = await docToPdf(safePath, signal, (w) => notes.push(w));
+      // 임시 이름은 ASCII 로만(원래 이름은 인쇄 대기열에 보일 필요가 없다). 요청마다 겹치지 않게 난수로: 시각·차례로 지으면
+      // 함께 도는 두 인쇄(doc 차선은 둘씩)가 같은 이름을 골라 한쪽이 남의 문서를 인쇄하고 지웠다
+      const pdfName = `print-${randomUUID()}.pdf`;
       pdfPath = join(PRINT_TEMP_DIR, pdfName);
       await writeFile(pdfPath, pdfBuf);
 
@@ -151,7 +157,8 @@ export async function printFiles(
         jobIds.push(/request id is (\S+)/.exec(stdout)?.[1] ?? pdfPath);
       }
       void scheduleTempCleanup(pdfPath);
-      warnings.push(...notes);
+      warnings.push(...notes.map((w) => `${basename(safePath)}: ${w}`));
+      fileNotes.push(...notes.map((note) => ({ path: params.files[i], note })));
       done();
     } catch (e) {
       // 못 보낸 인쇄의 임시 PDF(문서 내용 그대로)를 다음 인쇄 때까지 임시 폴더에 남기지 않는다
@@ -165,7 +172,7 @@ export async function printFiles(
     }
   }
 
-  return { queued: jobIds.length, jobIds, failed, ...(warnings.length ? { warnings } : {}) };
+  return { queued: jobIds.length, jobIds, failed, ...(warnings.length ? { warnings, file_notes: fileNotes } : {}) };
 }
 
 /** 인쇄 명령 실패를 할 일로: lp(LANG=C) 의 흔한 까닭은 따로 알린다 (모두 "PDF로 저장" 으로 뭉치면 기본 프린터만 정하면 될 일을 놓친다) */

@@ -6,7 +6,7 @@
  */
 
 import { atomicWriteFile } from '../files/io.js';
-import { readFile } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { markdownToHwpx, type BorderFillDef, type FormatProfile, type GongmunOptions, type GongmunPreset } from 'kordoc';
 import type { BatchItemResult, StyleFormat, StyleTableCell } from '../../types/rpc-contract.js';
@@ -247,12 +247,14 @@ export async function applyStyle(
   const results: BatchItemResult[] = [];
   for (const [i, path] of p.source_paths.entries()) {
     signal?.throwIfAborted();
-    const step = { current: i + 1, total: p.source_paths.length, message: `${basename(path)} 서식 맞추는 중 (${i + 1}/${p.source_paths.length})` };
+    // 수는 끝낸 파일 수 (끝난 파일 알림만 i+1)
+    const step = { current: i, total: p.source_paths.length, message: `${basename(path)} 서식 맞추는 중 (${i + 1}/${p.source_paths.length})` };
     sendProgress(step);
     try {
       const r = await restyle(path, p.format, signal);
-      const out = outputFile({ output_dir: p.output_dir, source: path, name: `${safeFileName(stemOf(path))}_우리서식.hwpx` });
-      await atomicWriteFile(out, r.bytes);
+      // 이름은 빈 파일로 잡는다(claim): 서식 맞추기 둘이 함께 돌면(doc 차선은 둘씩) 같은 이름을 골라 뒤 결과가 앞 결과를 덮었다. 못 쓰면 잡은 빈 파일을 지운다
+      const out = outputFile({ output_dir: p.output_dir, source: path, name: `${safeFileName(stemOf(path))}_우리서식.hwpx`, claim: true });
+      await atomicWriteFile(out, r.bytes).catch(async (err) => { await rm(out, { force: true }).catch(() => undefined); throw err; });
       // 경고를 모두 경고 줄로 (첫 하나만 보통 줄 글로 두면 스캔 쪽·옮기지 못한 것이 "완료"에 묻혔다)
       results.push({ path, ok: true, output_path: out, ...(r.warnings.length ? { warnings: r.warnings } : {}) });
     } catch (err) {
@@ -260,7 +262,7 @@ export async function applyStyle(
       results.push({ path, ok: false, error: errorText(err) });
     }
     // 끝난 파일마다 결과를 알린다 (멈춰도 화면이 만든 파일을 안다)
-    sendProgress({ ...step, item: results[results.length - 1] });
+    sendProgress({ ...step, current: i + 1, item: results[results.length - 1] });
   }
   return { results, output_dir: outputDir({ output_dir: p.output_dir, source: p.source_paths[0] }) };
 }
