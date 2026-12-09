@@ -205,13 +205,21 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   const countIn = (t: string, v: string) => (v ? squashed(t).split(squashed(v)).length - 1 : 0);
   const kept = (f: { value: string }) => !!texts && !!squashed(f.value) && countIn(texts.after, f.value) > countIn(texts.before, f.value);
   const overwritten = fill.filled.filter((f, i) => at(f) && lastAt.get(at(f)) !== i && !kept(f)).map((f) => f.label);
-  sendProgress({ current: 3, total: 3, message: `칸 ${fill.filled.length - overwritten.length}개를 채웠습니다${outPath ? ` → ${basename(outPath)}` : ''}` });
+  // kordoc 4.25.67~ 는 덮인 키를 filled 에서 빼 unmatched 로 보내고 경고로 알린다("입력 \"신청인\" 의 값을 쓴 칸…에 … 다시 써서"):
+  // 그 키는 "못 찾음"이 아니라 덮인 것이라 unmatched 에서 빼 overwritten 으로 옮긴다
+  for (const w of fill.warnings ?? []) {
+    const m = /^입력 "(.+?)" 의 값을 쓴 칸.*다시 써서/.exec(w);
+    if (m && !overwritten.includes(m[1])) overwritten.push(m[1]);
+  }
+  const unmatched = fill.unmatched.filter((l) => !overwritten.includes(l));
+  const filledKept = fill.filled.filter((f, i) => !at(f) || lastAt.get(at(f)) === i || kept(f));
+  sendProgress({ current: 3, total: 3, message: `칸 ${filledKept.length}개를 채웠습니다${outPath ? ` → ${basename(outPath)}` : ''}` });
   logger.info(`[form_fill] filled=${fill.filled.length} unmatched=${fill.unmatched.length} verify=${JSON.stringify(verification)}`);
 
   return {
     success: true,
-    filled: fill.filled.filter((f, i) => !at(f) || lastAt.get(at(f)) === i || kept(f)).map((f) => ({ label: f.label, value: f.value, ...(f.target ? { target: f.target } : {}), ...(f.source ? { source: f.source } : {}) })),
-    unmatched: fill.unmatched,
+    filled: filledKept.map((f) => ({ label: f.label, value: f.value, ...(f.target ? { target: f.target } : {}), ...(f.source ? { source: f.source } : {}) })),
+    unmatched,
     ...(overwritten.length ? { overwritten } : {}),
     rejected: fill.rejected,
     output_path: outPath,
