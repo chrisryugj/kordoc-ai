@@ -10,7 +10,7 @@
  */
 
 import { receivedDocRef } from '../ai/prompts.js';
-import { dateAtStart, todayIso, untilDates } from './dates.js';
+import { dateAtStart, todayIso, UNTIL_SRC, untilDates } from './dates.js';
 import { isChore, itemIndex, looseDeadlines, MARKER, mergeDeadlines, requestText, type Found } from './requests.js';
 
 export interface Extracted {
@@ -131,13 +131,36 @@ function header(lines: string[], today: string): Pick<Extracted, 'sender' | 'doc
 }
 
 /** 요청 문장 찾기 — found: 할 일 요청, general: "협조하여 주시기 바랍니다" 같은 일반 요청 */
+/** "1차 명단은 10. 16.(금)까지, 2차 명단은 10. 30.(금)까지 제출하여 주시기 바랍니다" → 기한마다 한 문장
+ *  ("1차 명단은 10. 16.(금)까지 제출하여 주시기 바랍니다" · "2차 명단은 10. 30.(금)까지 제출하여 주시기 바랍니다").
+ *  종전엔 한 요청으로 이른 기한에 뒤 절 글("2차 명단은 제출")만 남았다. 절마다 기한 앞이 "…은/는" 으로 나란할 때만 나눈다
+ *  ("신청서를 10. 16.까지, 늦어도 10. 30.까지 제출"은 나누지 않는다) */
+const TOPIC = /[가-힣A-Za-z0-9)]\s*[은는]$/;
+function splitByDues(s: string): string[] {
+  const cuts = [...s.matchAll(new RegExp(`(${UNTIL_SRC})\\s*,\\s*`, 'g'))];
+  if (!cuts.length) return [s];
+  const heads: string[] = [];
+  let from = 0;
+  for (const m of cuts) {
+    const clause = s.slice(from, m.index! + m[1].length);
+    if (!TOPIC.test(clause.replace(new RegExp(UNTIL_SRC, 'g'), '').trim()) || untilDates(clause, '2000-01-01').length !== 1) return [s];
+    heads.push(clause);
+    from = m.index! + m[0].length;
+  }
+  const last = s.slice(from);
+  const tailAt = [...last.matchAll(new RegExp(UNTIL_SRC, 'g'))].pop();
+  const tail = tailAt ? last.slice(tailAt.index! + tailAt[0].length).trim() : '';
+  if (!tail || !TOPIC.test(last.slice(0, tailAt!.index).trim())) return [s];
+  return [...heads.map((h) => `${h} ${tail}`), last];
+}
+
 /** sent: 시행일(있을 때만). 그보다 앞선 "…까지"는 지난 일을 가리킨다 */
 function findRequests(lines: string[], ref: string, sent?: string): { found: Found[]; general: Found[] } {
   const found: Found[] = [];
   const general: Found[] = [];
   for (const p of paragraphs(lines)) {
     if (HEADER.test(p.text)) continue;
-    for (const raw of sentences(p.text)) {
+    for (const raw of sentences(p.text).flatMap(splitByDues)) {
       // 끝의 "끝."과 끝맺음 뒤 괄호 덧말("…바랍니다.(향후 반영 검토)")은 뗀다
       const s = raw.replace(/\s*끝\.?$/, '').replace(/((?:바랍니다|바람|요망|주십시오)\.?)\s*\([^()]*\)$/, '$1').trim();
       if (!s) continue;
