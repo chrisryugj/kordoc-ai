@@ -15,10 +15,36 @@ export async function blankPng(): Promise<Buffer> {
 
 const isPng = (b: Uint8Array) => b.length > 4 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
 
+/** [원문, 가린 글] 짝을 한 번 훑어 바꾸는 함수: 첫 두 글자로 후보를 묶어 그 자리에서 긴 원문부터 견준다.
+ *  짝마다 글 전체를 쪼개고 잇던 판은 주소 1만 곳에 9초 동안 엔진을 멈췄다(44차). enc: 견줄 꼴로 바꾸기(XML 글자 꼴) */
+export function swapper(pairs: ReadonlyArray<readonly [string, string]>, enc: (s: string) => string = (s) => s): (s: string) => string {
+  const map = new Map<string, string>();
+  for (const [orig, masked] of pairs) if (orig.length >= 2) map.set(enc(orig), enc(masked));
+  if (!map.size) return (s) => s;
+  const buckets = new Map<string, string[]>();
+  for (const k of map.keys()) {
+    const head = k.slice(0, 2);
+    const list = buckets.get(head);
+    if (list) list.push(k);
+    else buckets.set(head, [k]);
+  }
+  for (const list of buckets.values()) list.sort((a, b) => b.length - a.length);
+  return (s) => {
+    let out = '';
+    let last = 0;
+    for (let i = 0; i < s.length - 1; ) {
+      const k = buckets.get(s.slice(i, i + 2))?.find((c) => s.startsWith(c, i));
+      if (k) { out += s.slice(last, i) + map.get(k); i += k.length; last = i; }
+      else i++;
+    }
+    return last ? out + s.slice(last) : s;
+  };
+}
+
 /** pairs: [원문, 가린 글]. blankImage 면 첫 쪽 그림도 흰 그림으로 바꾼다(엔진이 사본을 만들지 않아 그림이 그대로일 때).
  *  돌려주는 값: 첫 쪽 그림을 바꾸지 못했는가 (PNG 가 아닌 그림) */
 export async function sealPreview(path: string, format: 'hwp' | 'hwpx', pairs: ReadonlyArray<readonly [string, string]>, blankImage: boolean): Promise<{ imageLeft: boolean }> {
-  const swap = (s: string) => pairs.reduce((t, [orig, masked]) => t.split(orig).join(masked), s);
+  const swap = swapper(pairs);
   const buf = await readFile(path);
   let changed = false;
   let imageLeft = false;
@@ -33,7 +59,7 @@ export async function sealPreview(path: string, format: 'hwp' | 'hwpx', pairs: R
     // 본문 패치가 닿지 않는 문서 정보(content.hpf 제목·키워드)·메모·머리말의 같은 글도 가린다 (XML 글자 꼴로 바꿔 견준다).
     // 남겨 두면 본문만 가린 채 "남은 곳 없음"으로 나갔다
     const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    const swapXml = (s: string) => pairs.reduce((t, [orig, masked]) => t.split(xml(orig)).join(xml(masked)), s);
+    const swapXml = swapper(pairs, xml);
     for (const part of zip.file(/\.(xml|hpf)$/i)) {
       const before = await part.async('string');
       const after = swapXml(before);

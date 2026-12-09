@@ -15,6 +15,7 @@ import { ask, maskTable, restoreWith } from '../src/infra/llm/index.js';
 import { rewriteText } from '../src/core/ai/rewrite.js';
 import { asksToMaskText } from '../src/core/ai/agent-step.js';
 import { redactForCloud } from '../src/core/redact/rules.js';
+import { swapper } from '../src/core/redact/preview.js';
 import { keepMatcher, redact } from '../src/core/redact/index.js';
 
 let fake: FakeServer;
@@ -104,4 +105,16 @@ describe('44차: 가린 사본 쓰기', () => {
     expect(r.output_path).toBe(join(dir, '명부_공개용.hwpx'));
     expect(readdirSync(dir).filter((f) => f.startsWith('.kordoc-redact-'))).toEqual([]);
   }, 60_000);
+});
+
+describe('44차: 미리보기 글 바꾸기', () => {
+  it('긴 원문부터 한 번 훑어 바꾸고, 주소 1만 곳도 금방 끝난다', () => {
+    expect(swapper([['시청로 1', '●●● ●'], ['시청로 123', '●●● ●●●']])('시청로 123 / 시청로 1')).toBe('●●● ●●● / ●●● ●');
+    const pairs = Array.from({ length: 10_000 }, (_, i) => [`가온시 행복로 ${i}번길 ${i % 97}`, '●'.repeat(8)] as const);
+    const text = pairs.map(([o]) => `주소 ${o}\n`).join('');
+    const t0 = Date.now();
+    const out = swapper(pairs)(text);
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(out).not.toMatch(/행복로/);
+  });
 });
