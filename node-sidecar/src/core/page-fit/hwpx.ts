@@ -181,6 +181,8 @@ interface ShapeInfo {
   keepWithNext: boolean;
   pageBreakBefore: boolean;
   outline: boolean;
+  /** 개요 수준(0부터). 개요 문단이 아니면 undefined */
+  level?: number;
   /** 문단 위·아래 간격 값들 (바뀌었는지 견주는 데만) */
   gap: string;
 }
@@ -196,6 +198,7 @@ function shapeInfo(x: string): ShapeInfo {
     keepWithNext: attr(bs, 'keepWithNext') === '1',
     pageBreakBefore: attr(bs, 'pageBreakBefore') === '1',
     outline: /<hh:heading\b[^>]*\stype="OUTLINE"/.test(x),
+    level: (() => { const h = /<hh:heading\b[^>]*\stype="OUTLINE"[^>]*>/.exec(x)?.[0]; const v = h ? Number(attr(h, 'level')) : NaN; return Number.isFinite(v) ? v : undefined; })(),
     gap: [...x.matchAll(/<hc:(?:prev|next)\b[^>]*\svalue="([^"]*)"/g)].map((m) => m[1]).join(','),
   };
 }

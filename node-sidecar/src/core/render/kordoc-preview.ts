@@ -122,11 +122,17 @@ function drop(key: string) {
   if (!held.size && !waits.size && job) forget(new Error('PREVIEW_GONE'));
 }
 
-/** 상한을 넘으면 아무도 안 보는 문서부터 놓는다 (Map 은 넣은 차례 = 오래된 차례) */
+/** 상한을 넘으면 아무도 안 보는 문서부터 놓고, 그래도 넘으면 가장 오래 쓰지 않은 문서를 놓는다 (Map 차례 = 오래 쓰지 않은 차례).
+ *  화면이 다시 뜨면(흔적 지우기 뒤 새로 고침) 연 미리보기의 id 를 잃어 닫기가 오지 않는다: 그 문서들이 엔진이 다시 켜질 때까지 남았다.
+ *  보던 화면은 PREVIEW_GONE 을 받아 한 번 다시 연다 */
 function trim() {
   for (const [key, h] of held) {
     if (held.size <= MAX_DOCS) break;
     if (h.refs === 0 && h.settled) drop(key);
+  }
+  for (const [key, h] of held) {
+    if (held.size <= MAX_DOCS) break;
+    if (h.settled) drop(key);
   }
 }
 
@@ -184,6 +190,9 @@ export async function previewOpen(p: { path?: string; data_b64?: string; passwor
 export async function previewPages(p: { id: string; pages: number[] }, signal?: AbortSignal): Promise<{ pages: Array<{ page: number; svg: string }> }> {
   const h = held.get(p.id);
   if (!h) throw new Error('PREVIEW_GONE: 미리보기를 닫았습니다. 문서를 다시 열어 보세요.');
+  // 쪽을 달라는 문서는 가장 최근 것으로 (상한을 넘을 때 오래 쓰지 않은 것부터 놓는다)
+  held.delete(p.id);
+  held.set(p.id, h);
   const meta = await h.meta;
   const pages = [...new Set(p.pages)].filter((n) => Number.isInteger(n) && n >= 1 && n <= meta.page_count).slice(0, MAX_PAGES_PER_CALL);
   if (!pages.length) return { pages: [] };
@@ -230,7 +239,9 @@ registerJob('kordoc-pages', async ({ bytes, password }: { bytes: Uint8Array; pas
 /** 한글 문서 쪽 SVG 를 차례로 (PDF 만들기·나란히 비교). 쪽 크기는 px(96dpi). 큰 문서는 작업자에서, 취소하면 바로 멈춘다 */
 export async function* kordocPages(bytes: Uint8Array, password?: string, signal?: AbortSignal): AsyncGenerator<Page> {
   // 압축된 크기만 보면 190KB HWPX(구역 XML 4.1MB)가 주 스레드에서 1초 짜였다 → 풀린 XML 크기도 본다
-  if (bytes.length < WORKER_BYTES && zipXmlBytes(bytes) < WORKER_XML_BYTES) {
+  // HWP 는 풀린 크기를 미리 못 재서 늘 작업자로 (242KB HWP 가 805쪽, 주 스레드 조판 1.8초)
+  const hwp = bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0;
+  if (!hwp && bytes.length < WORKER_BYTES && zipXmlBytes(bytes) < WORKER_XML_BYTES) {
     yield* pagesHere(bytes, password);
     return;
   }

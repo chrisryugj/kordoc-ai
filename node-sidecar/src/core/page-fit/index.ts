@@ -13,6 +13,7 @@ import { readFile, stat } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { hwpToHwpx, renderDocumentToScene } from 'kordoc';
 import type { PageFitChange, PageFitFinding, PageFitResult, PageFitScan } from '../../types/rpc-contract.js';
+import { sendProgress } from '../../infra/progress.js';
 import { registerJob, runJob } from '../../infra/worker.js';
 import { formatOf } from '../files/format.js';
 import { atomicWriteFile } from '../files/io.js';
@@ -23,6 +24,9 @@ import { ParaShapes, cutRanges, editTags, pageMargins, stripLinesegs, topParas, 
 
 /** 이보다 긴 문서는 다듬지 않는다 (해 볼 때마다 문서 전체를 다시 조판한다) */
 const MAX_PAGES = 200;
+/** 조판 전에 거르는 글자 수: 쪽마다 이만큼(빽빽한 표 수준) 들어도 MAX_PAGES 를 넘는 문서. 조판 한 번이 수 초라 미리 본다 */
+const DENSE_CHARS_PER_PAGE = 3000;
+const TOO_LONG = `문서가 ${MAX_PAGES}쪽보다 길어 쪽 다듬기를 하지 않았습니다. 한글에서 줄 간격이나 문단 모양으로 맞추세요.`;
 /** 넘친 쪽: 본문 높이의 이만큼까지만 찬 쪽 (몇 줄) */
 const SPILL_RATIO = 0.15;
 /** 줄 간격을 줄여 보는 단계 (글 문단·빈 줄). 쪽이 줄어드는 첫 단계만 쓴다.
@@ -43,6 +47,8 @@ const TID = 3_500_000_000;
 /** 줄 간격 몇 %p·빈 줄로 줄 수 있는 쪽 수의 상한. 이보다 많이 줄었다고 나오면 조판이 틀린 것으로 보고 쓰지 않는다 */
 const plausible = (before: number, after: number) => after < before && after >= before - Math.max(1, Math.ceil(before * 0.15));
 
+const OLD_HWP = '예전 판(HWP 3) 문서는 쪽 다듬기를 하지 못합니다. 한글에서 HWPX로 저장한 뒤 다시 하세요.';
+const LOCKED = '암호가 걸렸거나 배포용으로 저장한 문서는 쪽 다듬기를 하지 못합니다. 한글에서 암호를 풀거나 일반 문서로 저장한 뒤 다시 하세요.';
 const UNSURE = '이 문서는 앱의 쪽 계산이 한글과 달라 쪽 다듬기를 하지 않았습니다. 한글에서 줄 간격이나 문단 모양으로 맞추세요.';
 
 interface Work {
@@ -74,15 +80,30 @@ const sectionNo = (n: string) => Number(/section(\d+)\.xml$/i.exec(n)?.[1] ?? 0)
 
 async function open(bytes: Uint8Array): Promise<{ w: Work; hwpx: Uint8Array }> {
   let hwpx = bytes;
+  if (Buffer.from(bytes.subarray(0, 17)).toString('latin1') === 'HWP Document File') throw new Error(OLD_HWP);
   if (isOle(bytes)) {
     try { hwpx = await hwpToHwpx(bytes); } catch { throw new Error('HWP 문서를 HWPX로 바꾸지 못해 쪽 다듬기를 하지 못했습니다. 한글에서 HWPX로 저장한 뒤 다시 하세요.'); }
   }
   const zip = await JSZip.loadAsync(hwpx);
+  keepCompression(zip);
   const names = Object.keys(zip.files).filter((n) => /^Contents\/section\d+\.xml$/i.test(n)).sort((a, b) => sectionNo(a) - sectionNo(b));
   const header = await entryText(zip, 'Contents/header.xml');
   const orig = await Promise.all(names.map(async (n) => (await entryText(zip, n)) ?? ''));
-  if (!header || !orig.length || !orig.some((x) => x.includes('<hp:p'))) throw new Error('한글 문서의 본문을 읽지 못했습니다. 한글에서 다시 저장한 뒤 해 보세요.');
+  if (!header || !orig.length || !orig.some((x) => x.includes('<hp:p'))) {
+    // 암호·배포용 문서는 본문이 암호문이라 다시 저장해도 같다
+    if (/<odf:encryption-data\b/.test((await entryText(zip, 'META-INF/manifest.xml')) ?? '')) throw new Error(LOCKED);
+    throw new Error('한글 문서의 본문을 읽지 못했습니다. 한글에서 다시 저장한 뒤 해 보세요.');
+  }
   return { w: { zip, names, orig, xml: [...orig], shapes: new ParaShapes(header), touched: new Set() }, hwpx };
+}
+
+/** 항목마다 원래 압축 방식을 그대로 둔다: JSZip 은 묶을 때 압축 방식이 원래와 같아야 압축된 바이트를 다시 쓴다.
+ *  전체를 DEFLATE 로 묶으면 압축 없이 든 사진(STORE)을 잴 때마다 다시 압축했다(사진 57MB 보도자료: 점검 4.9초 중 조판 0.9초) */
+function keepCompression(zip: JSZip): void {
+  for (const f of Object.values(zip.files)) {
+    const magic = (f as unknown as { _data?: { compression?: { magic?: string } } })._data?.compression?.magic;
+    if (magic === '\x00\x00') (f as unknown as { options: { compression?: string } }).options.compression = 'STORE';
+  }
 }
 
 async function pack(zip: JSZip, level: number): Promise<Uint8Array> {
@@ -189,7 +210,8 @@ const SENTENCE = /(?:다|요|함|임|음|됨|것|바람|바랍니다|끝|\d\s*�
 function headingLike(w: Work, it: Item, next: Item): boolean {
   const t = it.para.text;
   if (!t || t.length > 60 || it.para.tables.length || SENTENCE.test(t) || NOTE.test(t)) return false;
-  if (w.shapes.info(it.para.paraPr)?.outline) return true;
+  // 개요 문단도 쌍점 뒤에 내용이 붙은 줄("일시: 2026. 3. 5.")은 목록 항목이다 (번호가 자동이라 글에 없다)
+  if (w.shapes.info(it.para.paraPr)?.outline) return !/[:：]\s*\S/.test(t);
   if (t.length > 40) return false;
   // "1. 관련: …" 처럼 쌍점 뒤에 내용이 붙은 번호 줄은 본문 항목
   return (HEAD.test(t) && !/[:：]\s*\S/.test(t)) || (next.para.tables.length > 0 && CAPTION.test(t));
@@ -236,6 +258,10 @@ function stranded(L: Layout, w: Work): Stranded[] {
     let p = k - 1;
     while (p > 0 && items[p].s === h.s && items[p].para.blank) p--;
     if (nextNumber(h.para.text, next.para.text) || (items[p].s === h.s && nextNumber(items[p].para.text, h.para.text))) continue;
+    // 같은 수준의 개요 문단이 앞이나 뒤에 이어지면 자동 번호 목록의 항목이다(번호가 글에 없어 위 검사가 듣지 않는다)
+    const lv = w.shapes.info(h.para.paraPr)?.level;
+    const sameLevel = (q: Item) => q.s === h.s && !q.para.blank && w.shapes.info(q.para.paraPr)?.level === lv;
+    if (lv !== undefined && (sameLevel(next) || sameLevel(items[p]))) continue;
     // 사이 빈 문단은 조판 결과에 자리가 없어 items 에 없다: 그 문단까지 다음 문단과 함께여야 제목이 옮겨 간다
     out.push({ s: h.s, idx: L.paras[h.s].slice(h.para.index, next.para.index).map((p) => p.index), page, text: h.para.text });
   }
@@ -389,10 +415,13 @@ const readable = (err: unknown) => (err instanceof Error && /[가-힣]/.test(err
 async function start(bytes: Uint8Array): Promise<{ w: Work; L: Layout }> {
   try {
     const { w } = await open(bytes);
+    let chars = 0;
+    for (const x of w.orig) for (const m of x.matchAll(/<hp:t\b[^>]*>([^<]*)/g)) chars += m[1].length;
+    if (chars > MAX_PAGES * DENSE_CHARS_PER_PAGE) throw new Error(TOO_LONG);
     // 줄 배치 정보가 있으면 한글이 저장한 쪽 그대로 잰 것. 지운 뒤 다시 조판한 것과 쪽 수가 다르거나, 쪽 수는 같아도 최상위 문단이
     // 다른 쪽에서 시작하면 이 문서는 쪽 계산을 믿을 수 없다(쪽 수만 보면 표·제목이 미리보기와 다른 쪽에 있다는 지적이 나왔다: 1,029건 중 15건)
     const saved = await measure(w, true);
-    if (saved.pages > MAX_PAGES) throw new Error(`문서가 ${MAX_PAGES}쪽보다 길어 쪽 다듬기를 하지 않았습니다. 한글에서 줄 간격이나 문단 모양으로 맞추세요.`);
+    if (saved.pages > MAX_PAGES) throw new Error(TOO_LONG);
     const L = await measure(w);
     if (L.pages !== saved.pages) throw new Error(UNSURE);
     const startAt = new Map(saved.items.map((it) => [`${it.s}:${it.para.index}`, it.first]));
@@ -429,7 +458,7 @@ export async function scanBytes(bytes: Uint8Array): Promise<PageFitScan> {
 }
 
 /** 고친 HWPX 바이트(고친 것이 없으면 없음)와 결과 */
-export async function fitBytes(bytes: Uint8Array): Promise<{ bytes?: Uint8Array; result: PageFitResult }> {
+export async function fitBytes(bytes: Uint8Array, progress?: (message: string) => void): Promise<{ bytes?: Uint8Array; result: PageFitResult }> {
   const begun = await start(bytes);
   const w = begun.w;
   let L = begun.L;
@@ -460,16 +489,19 @@ export async function fitBytes(bytes: Uint8Array): Promise<{ bytes?: Uint8Array;
 
   // 넘친 줄을 먼저 당긴다 (당기면 쪽 끝 제목도 같이 풀리는 일이 많다), 그다음 쪽 끝 제목, 제목을 옮겨 새로 넘친 줄이 생기면 한 번 더
   const failed = new Set<string>();
-  L = await pullSpills(w, L, changes, notes, failed);
+  /** 줄 간격을 줄여도 못 당긴 쪽 (안내는 한 줄로 모은다) */
+  const unpulled: number[] = [];
+  L = await pullSpills(w, L, changes, failed, unpulled, progress);
   // 제목을 옮겨 쪽이 늘고 그 넘친 줄도 못 당기면 제목은 그대로 둔다 (쪽 다듬기로 쪽이 늘지 않게)
   const snap = snapshot(w);
-  const kept = { changes: changes.length, notes: notes.length };
+  const kept = { changes: changes.length, notes: notes.length, unpulled: unpulled.length };
   let moved = await settleHeadings(w, L, changes);
-  if (changes.length > kept.changes) moved = await pullSpills(w, moved, changes, notes, failed);
+  if (changes.length > kept.changes) moved = await pullSpills(w, moved, changes, failed, unpulled, progress);
   if (moved.pages > L.pages) {
     const grew = moved.pages - L.pages;
     changes.splice(kept.changes);
     notes.splice(kept.notes);
+    unpulled.splice(kept.unpulled);
     restore(w, snap);
     // 같이 옮기면 쪽이 늘어도 하나씩은 늘지 않을 수 있다(건설업조사 30쪽: 9쪽 제목은 혼자 옮기면 30쪽 그대로, 17쪽 제목이 2쪽을 늘림).
     // 하나씩 다시 해 보고 쪽을 늘리지 않는 것만 남긴다 (조판을 제목마다 다시 하므로 6곳까지)
@@ -488,6 +520,10 @@ export async function fitBytes(bytes: Uint8Array): Promise<{ bytes?: Uint8Array;
 
   // 넘친 줄 당기기는 한 번에 5곳까지라 남은 곳은 알리고 다시 할 수 있게 한다 (말없이 두면 사본에 넘친 쪽이 남는데 화면은 단추를 숨겼다)
   // 사본을 만들지 않았으면(고친 곳 없음) "사본에서 한 번 더"·다시 하기를 내지 않는다: 원본을 다시 해도 같은 결과였다
+  if (unpulled.length) {
+    const pages = [...new Set(unpulled)].sort((a, b) => a - b);
+    notes.push(`${pages.slice(0, 8).join('·')}쪽${pages.length > 8 ? ' 등' : ''}에 넘어간 내용은 줄 간격과 빈 줄 간격을 줄여도 앞 쪽에 들어가지 않아 그대로 두었습니다. 내용이나 빈 줄을 조금 줄이면 쪽이 줄어듭니다.`);
+  }
   const rest = spills(L, w).filter((x) => !failed.has(`${x.s}:${x.from}`)).map((x) => x.page);
   if (rest.length) notes.push(`그 밖에 ${rest.slice(0, 8).join('·')}쪽${rest.length > 8 ? ' 등' : ''}에 넘친 줄은 이번에 보지 않았습니다.${changes.length ? ' 다듬은 사본에서 쪽 다듬기를 한 번 더 하세요.' : ''}`);
   const result: PageFitResult = { pages_before: before, pages_after: L.pages, changes: changes.sort((a, b) => a.page - b.page), notes, ...(rest.length && changes.length ? { more: true } : {}) };
@@ -500,15 +536,17 @@ export async function fitBytes(bytes: Uint8Array): Promise<{ bytes?: Uint8Array;
 
 /** 넘친 줄 당기기 (덩어리마다 한 번, 줄 간격을 줄여도 안 되던 덩어리는 다시 해 보지 않는다).
  *  한 번에 당긴 곳 5곳까지(시도는 20곳까지): 당기지 못한 곳까지 세면 고칠 수 없는 덩어리에 한도를 다 써 사본 없이 "다시 하기"만 남았다 */
-async function pullSpills(w: Work, L: Layout, changes: PageFitChange[], notes: string[], failed: Set<string>): Promise<Layout> {
+async function pullSpills(w: Work, L: Layout, changes: PageFitChange[], failed: Set<string>, unpulled: number[], progress?: (message: string) => void): Promise<Layout> {
   const tried = new Set<string>();
   let pulled = 0;
   for (let pass = 0; pass < 20 && pulled < 5; pass++) {
     const sp = spills(L, w).find((x) => !tried.has(`${x.s}:${x.from}`) && !failed.has(`${x.s}:${x.from}`));
     if (!sp) break;
     tried.add(`${sp.s}:${sp.from}`);
+    progress?.(`${sp.page}쪽에 넘친 줄을 당겨 보는 중`);
     const snap = snapshot(w);
     let done = false;
+    const range = Array.from({ length: sp.to - sp.from + 1 }, (_, i) => sp.from + i);
     if (sp.blanks.length) {
       const list = topParas(w.xml[sp.s]);
       w.xml[sp.s] = cutRanges(w.xml[sp.s], sp.blanks.map((i) => list[i]));
@@ -520,8 +558,16 @@ async function pullSpills(w: Work, L: Layout, changes: PageFitChange[], notes: s
         done = true;
       } else restore(w, snap);
     }
-    for (const step of done ? [] : STEPS) {
-      const edits = setShapes(w, sp.s, Array.from({ length: sp.to - sp.from + 1 }, (_, i) => sp.from + i), (p) => (p.blank ? step.blank : step.body));
+    // 단계는 갈수록 세다: 가장 센 단계로도 쪽이 줄지 않으면 약한 단계도 안 된다. 못 당길 덩어리에 단계 수만큼 조판하지 않게 먼저 한 번 본다
+    // (쪽 나누기로 갈린 24덩어리 47쪽 문서: 조판 102번·8초를 쓰고 바꾼 곳 없음)
+    let hopeless = false;
+    if (!done) {
+      const top = STEPS[STEPS.length - 1];
+      hopeless = !setShapes(w, sp.s, range, (p) => (p.blank ? top.blank : top.body)).length || (await measure(w)).pages >= L.pages;
+      restore(w, snap);
+    }
+    for (const step of done || hopeless ? [] : STEPS) {
+      const edits = setShapes(w, sp.s, range, (p) => (p.blank ? step.blank : step.body));
       if (!edits.length) continue;
       const extra: PageFitChange[] = [];
       const next = await settleHeadings(w, await measure(w), extra, 1);
@@ -537,16 +583,17 @@ async function pullSpills(w: Work, L: Layout, changes: PageFitChange[], notes: s
     if (done) pulled++;
     else {
       failed.add(`${sp.s}:${sp.from}`);
-      notes.push(`${sp.page}쪽에 넘어간 내용은 줄 간격과 빈 줄 간격을 줄여도 앞 쪽에 들어가지 않아 그대로 두었습니다. 내용이나 빈 줄을 조금 줄이면 한 쪽이 줄어듭니다.`);
+      unpulled.push(sp.page);
     }
   }
   return L;
 }
 
-registerJob('page-fit', ({ bytes, scan }: { bytes: Uint8Array; scan?: boolean }) => (scan ? scanBytes(bytes) : fitBytes(bytes)));
+registerJob('page-fit', ({ bytes, scan }: { bytes: Uint8Array; scan?: boolean }, port) => (scan ? scanBytes(bytes) : fitBytes(bytes, (message) => port.send({ message }))));
 
 function assertHangul(path: string): void {
   const fmt = formatOf(path);
+  if (fmt === 'hwp3') throw new Error(OLD_HWP);
   if (fmt !== 'hwp' && fmt !== 'hwpx') throw new Error('쪽 다듬기는 한글 문서(HWP·HWPX)만 됩니다. 한글 문서를 골라 다시 하세요.');
 }
 
@@ -570,9 +617,12 @@ export async function pageFitScan(path: string, signal?: AbortSignal): Promise<P
 /** 쪽 다듬기: 고친 사본을 "이름_쪽맞춤.hwpx" 로 (고칠 곳이 없으면 사본을 만들지 않는다) */
 export async function pageFit(p: { path: string; output_path?: string }, signal?: AbortSignal): Promise<PageFitResult> {
   assertHangul(p.path);
-  const r = await runJob<{ bytes?: Uint8Array; result: PageFitResult }>('page-fit', { bytes: new Uint8Array(await readFile(p.path)) }, { signal }).result;
+  const r = await runJob<{ bytes?: Uint8Array; result: PageFitResult }>('page-fit', { bytes: new Uint8Array(await readFile(p.path)) },
+    { signal, onMessage: (m: { message: string }) => sendProgress({ current: 0, total: 0, message: m.message }) }).result;
   if (!r.bytes) return r.result;
-  const out = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_쪽맞춤.hwpx` });
+  // 사본은 늘 HWPX 다: 받은 이름이 .hwp 여도 확장자를 맞춘다(HWPX 바이트가 .hwp 이름으로 남았다)
+  const output_path = p.output_path && !/\.hwpx$/i.test(p.output_path) ? p.output_path.replace(/(\.[^./\\]*)?$/, '.hwpx') : p.output_path;
+  const out = outputFile({ output_path, source: p.path, name: `${stemOf(p.path)}_쪽맞춤.hwpx` });
   await atomicWriteFile(out, r.bytes);
   return { ...r.result, output_path: out };
 }

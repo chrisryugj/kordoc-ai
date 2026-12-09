@@ -68,7 +68,9 @@ async function renderHangul(path: string, spec: string | undefined, maxW: number
   if (spec?.trim() && !wanted.length) throw new Error('쪽 번호를 "1-3,5"처럼 적으세요.');
   const meta = await previewOpen({ path, password }, signal);
   try {
-    const nums = (wanted.length ? wanted.filter((n) => n <= meta.page_count) : Array.from({ length: Math.min(DEFAULT_PAGES, meta.page_count) }, (_, i) => i + 1)).slice(0, MAX_PAGES);
+    // 끝 쪽을 안 적은 범위("2-")는 쪽 수를 안 뒤에 끝 쪽까지로 푼다 (PDF 와 같게)
+    const all = parsePageSpec(spec, meta.page_count);
+    const nums = (all.length ? all.filter((n) => n <= meta.page_count) : Array.from({ length: Math.min(DEFAULT_PAGES, meta.page_count) }, (_, i) => i + 1)).slice(0, MAX_PAGES);
     const sharp = (await import('sharp')).default;
     const pages: PagePreview[] = [];
     for (let i = 0; i < nums.length; i += 12) {
