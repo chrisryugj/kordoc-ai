@@ -26,6 +26,7 @@ import { annotateLabels, annotateValues } from "../../lib/svg-annotate";
 import type { ImportedFile } from "../../types/pipeline";
 import { dirName, joinPath } from "../../lib/format";
 import { pickSavePath } from "../../lib/native";
+import { choicesOf, marksOf, toggleChoice } from "./choices";
 import { errorText } from "../../lib/rpc";
 
 // ── 사이드카 응답 타입 (node-sidecar/src/core/fill과 동기) ──
@@ -57,6 +58,8 @@ interface FormFillRes {
   unmatched: string[];
   /** 같은 이름 칸이 여러 곳이라 넣지 않은 이름 */
   rejected?: string[];
+  /** 다른 이름과 같은 칸을 가리켜 덮인 이름 */
+  overwritten?: string[];
   output_path: string;
   verification: { reparse_ok: boolean; changed_blocks: number };
   doc_b64?: string;
@@ -220,7 +223,8 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         if (cancelled) return;
         if (!res.success) { setLoadError(`${(res.error || "양식을 읽지 못했습니다").replace(/[.\s]+$/, "")}. 한글에서 열리는지 확인하고, HWP 면 HWPX 로 저장한 뒤 다시 고르세요.`); return; }
         if (!res.fillable) { setLoadError(`${(res.fillable_reason || "채우기를 지원하지 않는 형식입니다").replace(/[.\s]+$/, "")}. 한글 편집기로 열어 직접 채우세요.`); return; }
-        setFields(res.fields);
+        // 같은 이름 칸이 여러 곳이면(위임인·수임인 줄의 "성명") 값 하나를 같이 쓰므로 입력 칸도 하나로 (둘이면 React 열쇠가 겹쳐 입력이 엉켰다)
+        setFields(res.fields.filter((f, i) => res.fields.findIndex((g) => g.label === f.label) === i));
         // 기존 값은 초기값 + 출처 '양식 기존 값'
         const init: Record<string, string> = {};
         const src: Record<string, ValueSource> = {};
@@ -543,7 +547,28 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                       )}
                     </label>
 
-                    {f.type === "checkbox" ? (
+                    {f.type === "checkbox" && choicesOf(f.value).length >= 2 ? (
+                      // "□예 □아니오" 처럼 선택지가 여럿인 칸: 선택지마다 체크를 두고, 고른 것만 ☑ 로 바꾼 칸 글 전체를 보낸다
+                      // (체크 하나로 "☑" 만 보내 칸에 선택지 글이 지워지고 "☑" 하나만 남았다)
+                      <div className="kd-small flex flex-wrap items-center gap-3 px-3 py-2 rounded-md" style={{ minHeight: 36, backgroundColor: "var(--color-bg-secondary)", border: "1px solid var(--color-border)", color: "var(--color-text-primary)" }}>
+                        {choicesOf(f.value).map((label, i) => {
+                          const cur = values[f.label] || f.value;
+                          const marks = marksOf(cur);
+                          return (
+                            <label key={i} className="flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                data-kd-field={i === 0 ? f.label : undefined}
+                                checked={!!marks[i]}
+                                onFocus={() => setFocusedLabel(f.label)}
+                                onChange={(e) => setValue(f.label, toggleChoice(cur, i, e.target.checked))}
+                              />
+                              {label || `선택 ${i + 1}`}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    ) : f.type === "checkbox" ? (
                       <label className="kd-small flex items-center gap-2 px-3 py-2 rounded-md cursor-pointer" style={{ minHeight: 36, backgroundColor: "var(--color-bg-secondary)", border: "1px solid var(--color-border)", color: "var(--color-text-primary)" }}>
                         <input
                           type="checkbox"
@@ -624,6 +649,11 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                   {fillResult.unmatched.length > 0 && (
                     <p className="kd-small" style={{ color: "var(--color-warning)" }}>
                       들어갈 칸을 못 찾음: {fillResult.unmatched.join(", ")}
+                    </p>
+                  )}
+                  {(fillResult.overwritten?.length ?? 0) > 0 && (
+                    <p className="kd-small" style={{ color: "var(--color-warning)" }}>
+                      다른 칸과 같은 자리를 가리켜 뒤 값에 덮였습니다: {fillResult.overwritten!.join(", ")}. 필요하면 편집기에서 직접 넣으세요.
                     </p>
                   )}
                   {(fillResult.rejected?.length ?? 0) > 0 && (

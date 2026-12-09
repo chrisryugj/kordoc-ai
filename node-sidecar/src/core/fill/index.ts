@@ -128,6 +128,8 @@ export interface FormFillRpcResult {
   unmatched: string[];
   /** 같은 이름 칸이 여러 곳이라 남의 칸을 덮지 않으려고 넣지 않은 이름 (fillWithUniqueGuard) */
   rejected: string[];
+  /** 다른 이름이 같은 표 칸을 가리켜 뒤 값에 덮인 이름 (filled 에서 뺀다) */
+  overwritten?: string[];
   output_path: string;
   /** 재파싱 검증: 채움 전→후 diff에서 modified 수 (changes ≥ filled 수 미만이면 정상 범위) */
   verification: { reparse_ok: boolean; changed_blocks: number };
@@ -181,13 +183,19 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
     await atomicWriteFile(outPath, filledBuf);
   }
 
-  sendProgress({ current: 3, total: 3, message: `칸 ${fill.filled.length}개를 채웠습니다${outPath ? ` → ${basename(outPath)}` : ''}` });
+  // 두 이름이 같은 표 칸을 가리키면("구분|성명" 표의 줄 이름 "신청인"과 머리 칸 "성명") 뒤에 쓴 값만 남는다:
+  // 앞 값도 "채움"으로 알려 사람이 덮인 줄 몰랐다 → 마지막 것만 채움, 앞 것은 덮였다고 따로
+  const at = (f: { target?: FillTarget }) => (f.target ? `${f.target.table}:${f.target.row}:${f.target.col}` : '');
+  const lastAt = new Map(fill.filled.map((f, i) => [at(f), i]));
+  const overwritten = fill.filled.filter((f, i) => at(f) && lastAt.get(at(f)) !== i).map((f) => f.label);
+  sendProgress({ current: 3, total: 3, message: `칸 ${fill.filled.length - overwritten.length}개를 채웠습니다${outPath ? ` → ${basename(outPath)}` : ''}` });
   logger.info(`[form_fill] filled=${fill.filled.length} unmatched=${fill.unmatched.length} verify=${JSON.stringify(verification)}`);
 
   return {
     success: true,
-    filled: fill.filled.map((f) => ({ label: f.label, value: f.value, ...(f.target ? { target: f.target } : {}), ...(f.source ? { source: f.source } : {}) })),
+    filled: fill.filled.filter((f, i) => !at(f) || lastAt.get(at(f)) === i).map((f) => ({ label: f.label, value: f.value, ...(f.target ? { target: f.target } : {}), ...(f.source ? { source: f.source } : {}) })),
     unmatched: fill.unmatched,
+    ...(overwritten.length ? { overwritten } : {}),
     rejected: fill.rejected,
     output_path: outPath,
     verification,

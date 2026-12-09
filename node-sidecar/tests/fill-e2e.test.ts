@@ -98,6 +98,14 @@ describe('form_fill', () => {
     expect(xml).toContain('본문 내용입니다.'); // 비대상 문단 무손상
   });
 
+  it('두 이름이 같은 표 칸을 가리키면 뒤 값만 채움, 앞 값은 덮였다고 알린다', async () => {
+    const p = join(tmpDir, 'rows.hwpx');
+    await writeFile(p, Buffer.from(await markdownToHwpx('| 구분 | 성명 | 연락처 |\n| --- | --- | --- |\n| 신청인 | | |\n| 대리인 | | |\n')));
+    const r = await formFill({ input_path: p, values: { 신청인: '홍길동', 성명: '김민수', 연락처: '010-0000-0000' }, dry_run: true, include_doc: false });
+    expect(r.filled.map((f) => f.label).sort()).toEqual(['성명', '연락처']);
+    expect(r.overwritten).toEqual(['신청인']);
+  });
+
   it('비-HWPX 입력 거부 (한국어 안내)', async () => {
     const p = join(tmpDir, 'fake.hwp');
     await writeFile(p, Buffer.from('not a zip'));
