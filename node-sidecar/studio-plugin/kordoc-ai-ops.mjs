@@ -260,19 +260,28 @@ function around(doc, h) {
   return { context: `${a > 15 ? '…' : ''}${cs.slice(Math.max(0, a - 15), a).join('')}[${cs.slice(a, b).join('')}]${cs.slice(b, b + 15).join('')}${b + 15 < cs.length ? '…' : ''}` };
 }
 
+/** 찾은 자리(h)의 글자 o 에 든 누름틀 정보 */
+function fieldInfoAt(doc, h, o) {
+  try {
+    const c = h.cellContext;
+    const raw = h.cellPath ? doc.getFieldInfoAtByPath(h.sec, h.para, JSON.stringify(h.cellPath), o)
+      : c ? doc.getFieldInfoAtInCell(h.sec, c.parentPara, c.ctrlIdx, c.cellIdx, c.cellPara, o, false)
+        : doc.getFieldInfoAt(h.sec, h.para, o);
+    return j(raw);
+  } catch { return null; }
+}
+
+/** 글자 o 가 든 누름틀 id (없으면 -1) */
+function fieldIdAt(doc, h, o) {
+  const f = fieldInfoAt(doc, h, o);
+  return f?.inField && o >= f.startCharIdx && o < f.endCharIdx ? f.fieldId : -1;
+}
+
 /** 바꿀 자리가 누름틀 경계를 넘는가: 글자마다 든 누름틀(없으면 -1)이 모두 같지 않으면 넘는다.
  *  넘는 채로 바꾸면 밖의 글(": ")이 누름틀 값 안으로 들어가 저장본에도 남았다 */
 function crossesField(doc, h) {
-  const info = (o) => {
-    try {
-      const c = h.cellContext;
-      const raw = h.cellPath ? doc.getFieldInfoAtByPath(h.sec, h.para, JSON.stringify(h.cellPath), o)
-        : c ? doc.getFieldInfoAtInCell(h.sec, c.parentPara, c.ctrlIdx, c.cellIdx, c.cellPara, o, false)
-          : doc.getFieldInfoAt(h.sec, h.para, o);
-      return j(raw);
-    } catch { return null; }
-  };
-  const at = (o) => { const f = info(o); return f?.inField && o >= f.startCharIdx && o < f.endCharIdx ? f.fieldId : -1; };
+  const info = (o) => fieldInfoAt(doc, h, o);
+  const at = (o) => fieldIdAt(doc, h, o);
   const first = at(h.charOffset);
   for (let o = h.charOffset + 1; o < h.charOffset + h.length; o++) {
     if (at(o) !== first) return true;
@@ -330,21 +339,36 @@ export function replace(doc, { find: text, replace: by = '', occurrence, all = f
   } else if (hits.length > 1) fail(`"${text}" 가 ${hits.length}곳에 있습니다. occurrence 로 몇 번째인지 정하거나 all 로 모두 바꾸세요.`);
   else targets = hits;
   if (targets.some((h) => crossesField(doc, h))) fail(`"${text}" 가 누름틀(입력 칸) 경계를 넘습니다. 누름틀 값은 fill_field 로, 밖의 글은 누름틀 앞뒤 글만 따로 바꾸세요.`);
+  // 찾은 글과 바꿀 글의 같은 앞뒤는 두고 다른 가운데만 바꾼다("신청인: " → "신청인 : " 는 빈칸 하나 넣기): 누름틀 바로 앞뒤 글을
+  // 통째로 지우고 다시 넣으면 경계에서 넣은 글이 누름틀 값 안으로 들어갔다. 서식도 덜 흔든다. 대리 쌍 글자가 있으면 통째로
+  const bmp = !/[\uD800-\uDFFF]/.test(text + by);
+  let pre = 0;
+  while (bmp && pre < text.length && pre < by.length && text[pre] === by[pre]) pre++;
+  let suf = 0;
+  while (bmp && suf < text.length - pre && suf < by.length - pre && text[text.length - 1 - suf] === by[by.length - 1 - suf]) suf++;
+  const mid = by.slice(pre, by.length - suf);
+  // 찾은 글이 없던 누름틀 값이 바뀌면(경계에 붙은 글이 값으로 들어감) 거절한다: 트랜잭션이 되돌린다
+  const fieldValues = () => j(doc.getFieldList()).map((f) => String(f.value ?? ''));
+  const before = fieldValues();
   // 뒤에서부터: 앞 자리를 바꿔도 뒤 자리의 위치가 그대로다
   for (const h of [...targets].reverse()) {
+    const at = h.charOffset + pre;
+    const len = h.length - pre - suf;
     if (h.cellPath) {
       // 칸 안의 표: 경로 API 로
       const path = JSON.stringify(h.cellPath);
-      doc.deleteTextInCellByPath(h.sec, h.para, path, h.charOffset, h.length);
-      if (by) doc.insertTextInCellByPath(h.sec, h.para, path, h.charOffset, by);
+      if (len) doc.deleteTextInCellByPath(h.sec, h.para, path, at, len);
+      if (mid) doc.insertTextInCellByPath(h.sec, h.para, path, at, mid);
     } else if (h.cellContext) {
       const c = h.cellContext;
-      doc.deleteTextInCell(h.sec, c.parentPara, c.ctrlIdx, c.cellIdx, c.cellPara, h.charOffset, h.length);
-      if (by) doc.insertTextInCell(h.sec, c.parentPara, c.ctrlIdx, c.cellIdx, c.cellPara, h.charOffset, by);
-    } else {
-      doc.replaceText(h.sec, h.para, h.charOffset, h.length, by);
+      if (len) doc.deleteTextInCell(h.sec, c.parentPara, c.ctrlIdx, c.cellIdx, c.cellPara, at, len);
+      if (mid) doc.insertTextInCell(h.sec, c.parentPara, c.ctrlIdx, c.cellIdx, c.cellPara, at, mid);
+    } else if (len || mid) {
+      doc.replaceText(h.sec, h.para, at, len, mid);
     }
   }
+  const after = fieldValues();
+  if (after.length !== before.length || after.some((v, i) => v !== before[i] && !before[i].includes(text))) fail(`"${text}" 가 누름틀(입력 칸) 바로 앞이나 뒤에 붙어 있어 바꾸면 그 글이 누름틀 값으로 들어갑니다. 누름틀과 떨어진 글까지 넓혀 찾거나, 누름틀 값은 fill_field 로 바꾸세요.`);
   return { replaced: targets.length };
 }
 
@@ -448,6 +472,8 @@ export function fillCells(doc, { table, cells: wanted }) {
   const plan = (wanted ?? []).map((w) => {
     const c = at(w.row, w.col);
     if (!c) fail(`표 ${table} 에 (${w.row}, ${w.col}) 칸이 없습니다. 표는 ${d.rowCount}행 ${d.colCount}열입니다.`);
+    // 합친 칸에 덮인 자리(read_table 의 null)를 받으면 그 합친 칸 글을 말없이 덮었다(줄 넣기 뒤 새 줄 채우기에서 "인건비" 가 지워짐)
+    if (c.row !== w.row || c.col !== w.col) fail(`표 ${table} 의 (${w.row}, ${w.col}) 칸은 (${c.row}, ${c.col}) 에서 시작하는 합친 칸에 덮여 있어 채우지 않았습니다. 그 칸을 고치려면 (${c.row}, ${c.col}) 로 주세요.`);
     if (cellHasObjects(doc, t, c.cellIdx)) {
       // 누름틀도 개체로 잡힌다: 표·그림이라 하면 다른 길(누름틀 채우기)이 있는데도 직접 고치라고 했다
       const names = cellFieldNames(doc, t, c.cellIdx);

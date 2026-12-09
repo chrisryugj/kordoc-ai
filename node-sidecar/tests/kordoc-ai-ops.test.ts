@@ -295,3 +295,32 @@ describe('고치기', () => {
     }
   });
 });
+
+describe('39차: 누름틀 경계·합친 칸', () => {
+  const texts = (doc: InstanceType<typeof HwpDocument>) => Array.from({ length: doc.getParagraphCount(0) }, (_, i) => doc.getTextRange(0, i, 0, doc.getParagraphLength(0, i)));
+
+  it('누름틀 바로 앞 글을 바꿔도 누름틀 값은 그대로다 (바꾼 글이 값으로 들어가 다음 채우기가 지우던 것)', () => {
+    const doc = blank(['신청인: 끝']);
+    doc.insertClickHereField(0, 0, 5, '이름', '', '신청인', true);
+    ops.fillField(doc, { name: '신청인', value: '홍길동' });
+    ops.replace(doc, { find: '신청인: ', replace: '신청인 : ' });
+    expect(ops.fields(doc)[0].value).toBe('홍길동');
+    ops.fillField(doc, { name: '신청인', value: '김철수' });
+    expect(texts(doc)).toEqual(['신청인 : 김철수끝']);
+  });
+
+  it('빈 누름틀 바로 앞 글을 바꾸면 그 글이 값으로 들어가므로 거절한다', () => {
+    const doc = blank(['가나다라']);
+    doc.insertClickHereField(0, 0, 2, '안내', '', 'f', true);
+    expect(() => ops.replace(doc, { find: '가나', replace: 'Z' })).toThrow(/누름틀/);
+  });
+
+  it('합친 칸에 덮인 자리는 채우지 않고 합친 칸이 시작하는 자리를 알려 준다 (합친 칸 글을 덮던 것)', () => {
+    const doc = blank(['앞']);
+    const t = ops.insertTable(doc, { after: '0.0', rows: [['구분', '세부', '금액'], ['인건비', '수당', '100'], ['', '여비', '50']] }) as { table: string };
+    const p = ops.parseTable(t.table);
+    doc.mergeTableCells(p.sec, p.para, p.ctrl, 1, 0, 2, 0);
+    expect(() => ops.fillCells(doc, { table: t.table, cells: [{ row: 2, col: 0, text: '' }] })).toThrow(/\(1, 0\)/);
+    expect((ops.readTable(doc, { table: t.table }) as { cells: unknown[][] }).cells[1][0]).toBe('인건비');
+  });
+});
