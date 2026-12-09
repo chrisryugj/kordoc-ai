@@ -504,3 +504,35 @@ describe('한글 명단형 표 제출물', () => {
     expect(md.markdown).toContain('| 신청명단_복지정책과.hwpx | 복지정책과 | 1 | 한바다 | 주무관 | AI 활용 |');
   }, 60_000);
 });
+
+describe('엑셀 위쪽 정보 줄', () => {
+  it('"부서명: 총무과 | 작성자: …" 줄은 열 이름이 아니다 (그 줄을 머리로 읽어 부서마다 열이 갈리던 것)', async () => {
+    const d = join(dir, '정보줄');
+    mkdirSync(d, { recursive: true });
+    const depts: Array<[string, string[][]]> = [['총무과', [['1', '김가온', '엑셀 실무', '3'], ['2', '이나라', 'AI 활용', '2']]], ['기획예산과', [['1', '최라온', '예산 실무', '4']]]];
+    const paths: string[] = [];
+    for (const [dept, rows] of depts) {
+      const p = join(d, `수요조사_${dept}.xlsx`);
+      writeFileSync(p, await buildXlsx([{ name: 'Sheet1', merges: [{ r: 0, c: 0, rs: 1, cs: 4 }], rows: [['2026년 직무교육 수요조사', '', '', ''], [`부서명: ${dept}`, '', `작성자: 담당${dept}`, ''], ['연번', '성명', '희망 과정', '인원'], ...rows] }]));
+      paths.push(p);
+    }
+    const r = await call('collect_gather', { paths, roster: ['총무과', '기획예산과'] });
+    expect(r.columns.map((c: { label: string }) => c.label)).toEqual(['연번', '성명', '희망 과정', '인원']);
+    expect(r.rows).toBe(3);
+  }, 60_000);
+});
+
+describe('엑셀 고친 판', () => {
+  it('첫 줄 사람이 바뀐 고친 판도 같은 부서 판으로 보아 나중 판만 합계에 넣는다 (2명 + 3명 = 7 로 더하던 것)', async () => {
+    const d = join(dir, '엑셀판');
+    mkdirSync(d, { recursive: true });
+    const a = join(d, '신청명단_총무과.xlsx');
+    const b = join(d, '신청명단_총무과_수정.xlsx');
+    writeFileSync(a, await buildXlsx([{ name: '명단', rows: [['부서', '성명', '희망 과정', '인원'], ['총무과', '김가온', '엑셀 실무', '1'], ['총무과', '이나라', 'AI 활용', '1']] }]));
+    writeFileSync(b, await buildXlsx([{ name: '명단', rows: [['부서', '성명', '희망 과정', '인원'], ['총무과', '박다온', '보고서 작성', '1'], ['총무과', '김가온', '엑셀 실무', '1'], ['총무과', '이나라', 'AI 활용', '1']] }]));
+    const past = new Date(Date.now() - 3600_000);
+    utimesSync(a, past, past);
+    const r = await call('collect_gather', { paths: [a, b], roster: ['총무과'] });
+    expect(r.columns.find((c: { label: string }) => c.label === '인원').total).toBe(3);
+  }, 60_000);
+});

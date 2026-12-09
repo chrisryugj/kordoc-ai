@@ -101,7 +101,10 @@ export const GUIDE_SHEET = /예시|작성\s*(?:요령|방법|안내)|기재\s*�
 /** 칸 격자 → 머리(열 이름)·자료 줄 */
 function sheetRows(grid: string[][], merges: NonNullable<ReturnType<typeof tableMerges>>): { header: string[]; rows: string[][] } {
   const filled = (r: string[]) => r.filter((c) => c.trim()).length;
-  const hi = grid.findIndex((r) => filled(r) >= 2);
+  // "부서명: 총무과 | 작성자: 홍길동" 처럼 "이름: 값" 칸으로만 된 위쪽 정보 줄은 머리 줄이 아니다: 그 줄을 열 이름으로 읽어 부서마다 열이
+  // 갈리고("부서명: 총무과"·"부서명: 기획예산과") 진짜 머리 줄은 자료 줄로 들어갔다
+  const info = (r: string[]) => r.filter((c) => c.trim()).every((c) => /^[^:：]{1,15}[:：]\s*\S/.test(c.trim()));
+  const hi = grid.findIndex((r) => filled(r) >= 2 && !info(r));
   if (hi < 0) throw new Error('엑셀에 열 이름 줄이 없습니다. 첫 줄에 열 이름을 적어 주세요.');
   // 머리가 두 줄이면(희망인원 > 남·여) 아랫줄을 열 이름으로: 한 줄로만 보면 "남 | 여" 줄이 부서마다 자료 줄로 들어갔다
   const head = headerNames(grid, merges, hi);
@@ -336,13 +339,15 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   // 한 문서의 판으로 보아 마지막 것만 셌다(6+3+2 중 2). 사람이 다르면 판이 아니다
   const personKeys = columns.filter((c) => /담당자|작성자|성\s*명|이\s*름|담\s*당/.test(c.label)).map((c) => c.key);
   const personOf = (list: GatherRow[]) => personKeys.map((k) => norm(list[0]?.cells.get(k) ?? '')).join('/');
-  const addVersion = async (dept: string, path: string, list: GatherRow[]) => {
+  // 엑셀·명단 파일은 한 파일에 여러 사람이 정상이라 사람 열쇠를 쓰지 않는다: 첫 줄 성명이 바뀐 고친 판(첫 줄에 새 사람)을 다른 사람의
+  // 문서로 보아 옛 판과 함께 합계에 넣었다(2명 + 3명 = 7, 맞는 값 5)
+  const addVersion = async (dept: string, path: string, list: GatherRow[], byPerson = true) => {
     const at = (await stat(path).catch(() => null))?.mtimeMs ?? 0;
-    const key = `${dept}|${splitName(path).core}|${personOf(list)}`;
+    const key = `${dept}|${splitName(path).core}|${byPerson ? personOf(list) : ''}`;
     byDept.set(key, [...(byDept.get(key) ?? []), { rows: list, file: basename(path), at }]);
   };
   for (const [row, path] of docRows) if (!row.skip && row.dept) await addVersion(row.dept, path, [row]);
-  for (const x of excelFiles) await addVersion(x.dept, x.path, x.rows);
+  for (const x of excelFiles) await addVersion(x.dept, x.path, x.rows, false);
   for (const list of byDept.values()) {
     if (list.length < 2) continue;
     list.sort((a, b) => b.at - a.at);
