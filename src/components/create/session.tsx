@@ -18,6 +18,7 @@ import { useApp, type AgentTask } from "../../state/app";
 import { Button } from "../ui/Button";
 import { Modal } from "../ui/Modal";
 import { onQuitGuard } from "../../lib/quit";
+import { writeWithToken } from "../../lib/editor-write";
 
 export type Step = "compose" | "edit" | "output";
 export type EditorState = "idle" | "starting" | "ready" | "unavailable" | "error";
@@ -269,7 +270,8 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       const s = sessionRef.current;
       // HWPX 도 다시 받는다: 표가 없으면 엔진이 "연 뒤 바깥에서 고친 파일" 을 가리지 못해 묻지 않고 덮었다
       if (s?.token && (extOf(s.path) === "hwp" || extOf(s.path) === "hwpx")) {
-        // 그사이 바깥에서 고쳤으면 엔진이 그 수정 시각을 표에 적어 두어 다음 저장이 덮어쓸지 묻는다 (바깥 고침을 말없이 덮지 않게)
+        // 그사이 바깥에서 고쳤으면 엔진이 그 수정 시각을 표에 적어 두어 다음 저장이 덮어쓸지 묻는다 (바깥 고침을 말없이 덮지 않게).
+        // 여기서 못 받으면 저장할 때 엔진이 거절하고 saveTo 가 다시 받는다(lib/editor-write)
         const r = await rpc("editor_open", { path: s.path, ...(s.diskMtime !== undefined ? { expect_mtime_ms: s.diskMtime } : {}) }).catch(() => null);
         if (r?.token) setSession((x) => (x && x.path === s.path ? { ...x, token: r.token } : x));
       }
@@ -312,21 +314,26 @@ export function CreateProvider({ children }: { children: ReactNode }) {
         const data_b64 = bytesToB64(bytes.buffer as ArrayBuffer);
         // 앱 작업 사본(새로 쓰기 초안)을 다시 쓸 때는 .bak 을 남기지 않는다
         const backup = !(session.working && path === session.path);
-        const write = (force = false) => rpc("editor_write", { path, data_b64, overwrite, backup, ...(session.token ? { token: session.token } : {}), ...(force ? { force: true } : {}) });
-        let r: Awaited<ReturnType<typeof write>>;
-        try {
-          r = await write();
-        } catch (e) {
+        const r = await writeWithToken({
+          token: session.token,
+          write: (token, force) => rpc("editor_write", { path, data_b64, overwrite, backup, ...(token ? { token } : {}), ...(force ? { force: true } : {}) }),
+          // 엔진이 다시 켜져 표가 없다(다시 켜질 때 다시 받기가 실패했거나 다른 문서를 열었다): 지금 디스크 파일로 새 표를 받는다.
+          // 앱이 마지막으로 본 수정 시각을 넘겨 그사이 바깥에서 고친 판이면 다음 저장이 묻게 한다
+          reopen: async () => {
+            const o = await rpc("editor_open", { path: session.path, ...(session.diskMtime !== undefined ? { expect_mtime_ms: session.diskMtime } : {}) });
+            setSession((x) => (x && x.path === session.path ? { ...x, token: o.token } : x));
+            return o.token;
+          },
           // 편집기로 연 뒤 한/글 같은 다른 프로그램이 고쳐 저장한 파일: 묻고 덮는다 (말없이 덮으면 그쪽 고침이 백업에만 남았다)
-          if (!/다른 프로그램에서 고쳐 저장한 파일/.test(errorText(e))) throw e;
-          const a = await askUser({
-            title: "다른 프로그램에서 고친 파일",
-            body: <p className="kd-text" style={{ overflowWrap: "anywhere" }}>{baseName(path)}을 편집기로 연 뒤 다른 프로그램에서 고쳐 저장했습니다. 덮어쓰면 그쪽에서 고친 판은 백업 파일로만 남습니다. 둘 다 남기려면 취소한 뒤 다른 이름으로 저장하세요.</p>,
-            choices: [{ id: "cancel", label: "취소", variant: "ghost" }, { id: "overwrite", label: "덮어쓰기" }],
-          });
-          if (a !== "overwrite") throw new Error("저장하지 않았습니다. 다른 이름으로 저장하면 두 판을 모두 남길 수 있습니다.");
-          r = await write(true);
-        }
+          confirm: async () => {
+            const a = await askUser({
+              title: "다른 프로그램에서 고친 파일",
+              body: <p className="kd-text" style={{ overflowWrap: "anywhere" }}>{baseName(path)}을 편집기로 연 뒤 다른 프로그램에서 고쳐 저장했습니다. 덮어쓰면 그쪽에서 고친 판은 백업 파일로만 남습니다. 둘 다 남기려면 취소한 뒤 다른 이름으로 저장하세요.</p>,
+              choices: [{ id: "cancel", label: "취소", variant: "ghost" }, { id: "overwrite", label: "덮어쓰기" }],
+            });
+            if (a !== "overwrite") throw new Error("저장하지 않았습니다. 다른 이름으로 저장하면 두 판을 모두 남길 수 있습니다.");
+          },
+        });
         if (r.backup_path) toast(`덮어쓰기 전 파일을 ${baseName(r.backup_path)} 이름으로 남겼습니다`, "info");
         // 쓰는 사이 편집기에 다른 문서를 열었으면 그 문서의 세션·저장 표시를 이 저장으로 바꾸지 않는다: 바꾸면 B 문서가 A 의 저장 경로·형식을
         // 물려받아 다음 저장이 B 내용을 A_수정.hwp 에 덮었다

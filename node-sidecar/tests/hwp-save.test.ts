@@ -8,7 +8,7 @@ import * as CFB from 'cfb';
 import init, { HwpDocument } from '@rhwp/core';
 import { TAG, ctrlId, inlineControls, readHwp5, readRecords, writeHwp5, writeRecord, type Hwp5 } from '../src/core/hwp-save/hwp5.js';
 import { fillTabWidths, hasZeroWidthTabs, restoreFieldKinds, restoreSectionTails, tailStart } from '../src/core/hwp-save/fixups.js';
-import { CHANGED_OUTSIDE, EDITOR_REOPEN_NEEDED, editorOpen, editorWrite, fixHwp, nameByBytes } from '../src/core/hwp-save/index.js';
+import { CHANGED_OUTSIDE, EDITOR_RECHECK_NEEDED, EDITOR_REOPEN_NEEDED, editorOpen, editorWrite, fixHwp, nameByBytes } from '../src/core/hwp-save/index.js';
 import { BACKUP_FAILED, writeWithBackup } from '../src/core/files/backup.js';
 
 const require = createRequire(import.meta.url);
@@ -266,15 +266,20 @@ describe('editor_open·editor_write (실제 엔진)', () => {
     expect(readFileSync(b, 'utf-8')).toBe('PK한글에서 고친 판');
   });
 
-  it('엔진이 다시 켜져 열 때 받은 표가 없어도 HWPX 를 원본 자리에 저장하면 원본을 .bak 으로 남긴다', async () => {
+  it('엔진이 다시 켜져 열 때 받은 표가 없으면 HWPX 도 있는 파일을 덮지 않고, 표를 다시 받아 원본 자리에 저장하면 원본을 .bak 으로 남긴다', async () => {
     const path = join(dir, '다시 켜짐.hwpx');
     writeFileSync(path, 'PK원본');
-    const w = await editorWrite({ path, data_b64: b64('PK고친 것'), token: 'gone-after-restart', overwrite: true });
+    const known = statSync(path).mtimeMs;
+    // 표 없이 덮으면 그사이 바깥에서 고친 판을 묻지 않고 덮었다(50차 리뷰): 화면이 표를 다시 받아 한 번 더 저장한다
+    await expect(editorWrite({ path, data_b64: b64('PK고친 것'), token: 'gone-after-restart', overwrite: true })).rejects.toThrow(EDITOR_RECHECK_NEEDED);
+    expect(readFileSync(path, 'utf-8')).toBe('PK원본');
+    const re = await editorOpen(path, false, known);
+    const w = await editorWrite({ path, data_b64: b64('PK고친 것'), token: re.token, overwrite: true });
     expect(w.backup_path).toBe(`${path}.bak`);
     expect(readFileSync(`${path}.bak`, 'utf-8')).toBe('PK원본');
     expect(readFileSync(path, 'utf-8')).toBe('PK고친 것');
     // 편집기가 쓴 판을 다시 덮을 때는 더 만들지 않는다
-    expect((await editorWrite({ path, data_b64: b64('PK또 고침'), token: 'gone-after-restart', overwrite: true })).backup_path).toBeUndefined();
+    expect((await editorWrite({ path, data_b64: b64('PK또 고침'), token: re.token, overwrite: true })).backup_path).toBeUndefined();
   });
 
   it('수정 시각과 크기가 같은 외부 수정도 백업한다', async () => {

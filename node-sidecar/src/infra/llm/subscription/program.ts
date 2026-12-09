@@ -13,6 +13,7 @@ import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import { abortError, SubscriptionError, type SubscriptionProviderId } from './errors.js';
+import { noteChild } from '../../child-ledger.js';
 
 export interface Program {
   provider: SubscriptionProviderId;
@@ -187,6 +188,8 @@ function launch(program: Program, args: string[], o: { cwd: string; env: Record<
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   live.add(child);
+  // 엔진이 SIGKILL 로 끝나면 아래 exit 정리가 돌지 않는다: 장부에 적어 다음 엔진이 끈다 (표지는 JS 입구, 없으면 실행 파일)
+  noteChild(child, program.lead[0] ?? program.command);
   child.once('exit', () => live.delete(child));
   child.once('error', () => live.delete(child));
   return child;

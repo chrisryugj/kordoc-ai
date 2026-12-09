@@ -11,9 +11,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { cleanMessage } from './errors.js';
 import { stopTree } from '../infra/llm/subscription/program.js';
+import { noteChild } from '../infra/child-ledger.js';
 
 /** 돌고 있는 CLI 자식. 엔진이 꺼지면(앱 끄기 = stdin 닫힘 → process.exit) 트리째 끝낸다: 그대로 두면 고아로 끝까지 돌며
- *  가리기 작업 사본 같은 파일을 썼다 */
+ *  가리기 작업 사본 같은 파일을 썼다. 엔진이 SIGKILL 로 끝나면 이 처리가 돌지 않아 자식 장부(infra/child-ledger)로 다음 엔진이 끈다 */
 const live = new Set<ChildProcess>();
 process.once('exit', () => { for (const c of live) stopTree(c); });
 
@@ -46,6 +47,7 @@ export function runKordocCli(args: string[], opts: { input?: string; signal?: Ab
       detached: process.platform !== 'win32', // 그룹째 끝내려고 (stopTree)
     });
     live.add(child);
+    noteChild(child, kordocCliPath());
     child.once('exit', () => live.delete(child));
     child.once('error', () => live.delete(child));
     const err: Buffer[] = [];

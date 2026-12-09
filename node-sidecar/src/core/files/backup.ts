@@ -8,15 +8,21 @@
 
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
-import { copyFile, constants, mkdir, readFile, rm, stat } from 'node:fs/promises';
+import { copyFile, constants, link, mkdir, readFile, rm, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { dataDir } from '../../infra/config.js';
 import { serial } from '../../infra/list-file.js';
 import { logger } from '../../infra/logger.js';
 import { fitFileName } from '../output/index.js';
-import { atomicWriteFile } from './io.js';
+import { atomicWriteFile, tempPathIn } from './io.js';
 
 const writtenFile = () => join(dataDir(), 'editor-written.json');
+/** 경로 표의 열쇠: 한글 이름의 조합 방식(NFC·NFD)과 Windows 대소문자 차이는 같은 파일 (복구 사본 idOf 와 같은 규칙).
+ *  글자열 그대로 견주면 맥에서 끌어 놓아 연(NFD) 파일을 저장 창에서 친 이름(NFC)으로 저장할 때 바깥 고침·앱이 쓴 판 확인을 건너뛰었다 */
+export function pathKey(path: string): string {
+  const p = resolve(path).normalize('NFC');
+  return process.platform === 'win32' ? p.toLowerCase() : p;
+}
 type WrittenMark = { size: number; mtimeMs: number; sha256?: string };
 /** 표 고치기는 하나씩 (두 저장이 겹치면 한쪽 기록이 사라져 다음 저장이 백업을 또 만든다) */
 const marks = serial();
@@ -25,7 +31,7 @@ async function readWritten(): Promise<Record<string, WrittenMark>> {
   try { return JSON.parse(await readFile(writtenFile(), 'utf-8')) as Record<string, WrittenMark>; } catch { return {}; }
 }
 export async function sameAsLastWritten(path: string): Promise<boolean> {
-  const mark = (await readWritten())[resolve(path)];
+  const mark = (await readWritten())[pathKey(path)];
   if (!mark?.sha256) return false; // 이전 버전의 기록은 다음 저장에서 한 번 백업한다
   const st = await stat(path);
   if (st.size !== mark.size || Math.abs(st.mtimeMs - mark.mtimeMs) >= 2) return false;
@@ -41,8 +47,8 @@ function rememberWritten(path: string, bytes: Uint8Array): Promise<void> {
   return marks(async () => {
     const st = await stat(path);
     const all = await readWritten();
-    delete all[resolve(path)];
-    all[resolve(path)] = { size: bytes.byteLength, mtimeMs: st.mtimeMs, sha256: createHash('sha256').update(bytes).digest('hex') };
+    delete all[pathKey(path)];
+    all[pathKey(path)] = { size: bytes.byteLength, mtimeMs: st.mtimeMs, sha256: createHash('sha256').update(bytes).digest('hex') };
     // 최근 500개만
     const keep = Object.fromEntries(Object.entries(all).slice(-500));
     await mkdir(dataDir(), { recursive: true });
@@ -59,16 +65,31 @@ function stamp(): string {
 export const BACKUP_FAILED = '덮어쓰기 전에 지금 파일을 백업(.bak)하지 못해 저장하지 않았습니다. 지금 파일은 그대로 있습니다. 다른 이름으로 저장하세요.';
 const BACKUP_NO_SPACE = '디스크 공간이 모자라 덮어쓰기 전 백업(.bak)을 만들지 못해 저장하지 않았습니다. 지금 파일은 그대로 있습니다. 공간을 비우거나 다른 드라이브에 다른 이름으로 저장하세요.';
 
-/** 없던 자리에만 사본을 만든다. Windows에서는 원본이 잠겨 있으면 기존 사본이 있어도 EBUSY가 올 수 있다. */
+/** 없던 자리에만 사본을 만든다. Windows에서는 원본이 잠겨 있으면 기존 사본이 있어도 EBUSY가 올 수 있다.
+ *  임시 이름에 다 복사한 뒤 최종 이름에 붙인다(그 이름이 비어 있을 때만): 최종 이름으로 바로 복사하다 엔진이 꺼지면 반쪽 `.bak` 이
+ *  "처음 원본" 자리에 남고, 다음 저장은 그 이름이 있다고 다시 만들지 않았다. 꺼져 남은 임시 파일은 다음 저장이 치운다(io sweepTemps) */
 async function copyNew(from: string, to: string): Promise<boolean> {
   if (existsSync(to)) return false;
+  const tmp = tempPathIn(dirname(to));
   try {
-    await copyFile(from, to, constants.COPYFILE_EXCL);
+    await copyFile(from, tmp, constants.COPYFILE_EXCL);
+    try {
+      await link(tmp, to);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
+      // 하드 링크를 못 쓰는 곳(FAT USB·일부 공유 폴더): 빈 이름에만 복사한다. 옮기기(rename)는 그사이 생긴 .bak 을 덮어
+      // "있는 .bak 은 덮지 않는다"가 깨진다. 이런 곳에서는 복사 도중 꺼지면 반쪽이 남을 수 있다
+      try {
+        await copyFile(tmp, to, constants.COPYFILE_EXCL);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false;
+        throw e;
+      }
+    }
     return true;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
-    // copyFile이 자신이 만든 부분 사본을 정리한다. 여기서 경로를 지우면 다른 작업의 백업을 지울 수 있다.
-    throw err;
+  } finally {
+    // 이번에 만든 임시 이름만 지운다 (다른 작업의 백업은 건드리지 않는다. 링크로 붙였으면 .bak 은 그대로 남는다)
+    await unlink(tmp).catch(() => undefined);
   }
 }
 
@@ -82,11 +103,12 @@ async function makeBackup(path: string): Promise<string> {
     // 이름이 길어 .bak 을 못 붙여도 날짜 백업은 한도에 맞춰 줄인 이름으로 된다
     logger.warn(`[backup] ${bak} 를 만들지 못해 날짜 백업으로: ${err}`);
   }
-  // 이름 한도(255바이트)에 맞춘다 — 긴 이름에 날짜 꼬리(20바이트)를 붙이면 넘어 저장 자체가 실패했다
-  const dated = `${basename(path)}.${stamp()}`;
+  // 이름 한도(255바이트)에 맞춘다: 긴 이름에 날짜 꼬리(20바이트)를 붙이면 넘어 저장 자체가 실패했다.
+  // 줄이는 것은 원래 이름(확장자 앞)뿐이고 원래 확장자·날짜는 꼬리로 남긴다: 다 붙인 뒤 줄였더니 .hwp 와 "1차·2차" 같은 이름 끝이 빠졌다
+  const at = stamp();
   for (let n = 1; ; n++) {
-    const suffix = n === 1 ? '' : ` (${n})`;
-    const candidate = join(dirname(path), fitFileName(`${dated}${suffix}.bak`));
+    const tail = `.${at}${n === 1 ? '' : ` (${n})`}.bak`;
+    const candidate = join(dirname(path), fitFileName(basename(path), Buffer.byteLength(tail)) + tail);
     try {
       if (await copyNew(path, candidate)) return candidate;
     } catch (err) {

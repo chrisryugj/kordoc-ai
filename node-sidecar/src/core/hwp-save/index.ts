@@ -8,12 +8,11 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { logger } from '../../infra/logger.js';
 import { basename } from 'node:path';
-import { writeWithBackup } from '../files/backup.js';
+import { pathKey, writeWithBackup } from '../files/backup.js';
 import { readFileB64, writeFileB64 } from '../files/io.js';
 import { recoveryBytes } from '../recovery/index.js';
 import { loadRhwp } from '../render/rhwp.js';
@@ -24,8 +23,11 @@ import { headerFlags, isHwp5, readHwp5, writeHwp5 } from './hwp5.js';
 interface OpenedDoc {
   /** 원본 HWP 바이트 (보정 기준). HWPX·원본 없음·변경 추적 문서는 null */
   original: Uint8Array | null;
+  /** 편집기에 다른 문서를 열어 원본 바이트를 놓았다: 이 표로 HWP 를 저장하면 표를 다시 받게 한다 */
+  released?: boolean;
   /** 연 파일·이 편집기가 쓴 파일마다 그때 디스크의 크기·수정 시각 (다른 프로그램이 그 뒤 고쳐 저장했는지 본다).
-   *  다른 이름으로 저장한 파일도 적어 둔다: 처음 연 경로만 보면 새 파일을 한/글에서 고친 판을 묻지 않고 덮었다 */
+   *  다른 이름으로 저장한 파일도 적어 둔다: 처음 연 경로만 보면 새 파일을 한/글에서 고친 판을 묻지 않고 덮었다.
+   *  열쇠는 pathKey (연 경로와 저장 경로의 글자 꼴(NFD·NFC)이 달라도 같은 파일) */
   files: Map<string, Disk>;
 }
 /** size -1: 크기를 모른다(엔진이 다시 켜지기 전 앱이 본 수정 시각만 안다). sha256: 내용 지문(크기·수정 시각이 같은 바깥 고침을 가린다) */
@@ -42,7 +44,7 @@ async function changedSince(path: string, known: Disk): Promise<boolean> {
 
 /** 편집기로 연 뒤 다른 프로그램이 고쳐 저장한 파일 — 화면이 이 문장을 보고 덮어쓸지 묻는다 */
 export const CHANGED_OUTSIDE = '편집기로 연 뒤 다른 프로그램에서 고쳐 저장한 파일입니다. 덮어쓰면 그 판은 백업으로만 남습니다. 다른 이름으로 저장하거나, 덮어쓰기를 골라 다시 저장하세요.';
-const diskOf = (path: string) => { try { const st = statSync(path); return { path: resolve(path), size: st.size, mtimeMs: st.mtimeMs }; } catch { return undefined; } };
+const diskOf = (path: string) => { try { const st = statSync(path); return { path: pathKey(path), size: st.size, mtimeMs: st.mtimeMs }; } catch { return undefined; } };
 
 /** 편집기에 연 문서마다 하나. 편집기는 한 번에 한 문서라 몇 개만 남긴다 */
 const opened = new Map<string, OpenedDoc>();
@@ -50,6 +52,8 @@ const KEEP = 8;
 const TRACKED = 0x4000;
 
 export const EDITOR_REOPEN_NEEDED = '편집기 엔진이 다시 시작돼 이 문서의 저장 보정 정보가 없어졌습니다. 원본을 지키려고 저장하지 않았습니다. 잠시 뒤 다시 저장하세요. 같은 알림이 또 나오면 HWPX로 저장하세요.';
+/** 표가 없는 HWPX 를 있는 파일에 쓰려 함. 화면은 두 문장의 앞머리("편집기 엔진이 다시 시작돼")를 보고 표를 다시 받아 한 번 더 저장한다 */
+export const EDITOR_RECHECK_NEEDED = '편집기 엔진이 다시 시작돼 이 문서를 연 뒤 다른 프로그램에서 고쳤는지 확인하지 못해 저장하지 않았습니다. 다시 저장하세요. 같은 알림이 또 나오면 다른 이름으로 저장하세요.';
 export const RECOVERY_GONE = '되살릴 사본이 없습니다. 이미 저장했거나 버린 문서입니다. 문서를 그냥 여세요.';
 
 /** 바이트가 말하는 형식의 이름 (ZIP → .hwpx, 복합 문서 → .hwp, 그 밖은 그대로) */
@@ -79,8 +83,11 @@ export async function editorOpen(path: string, recover = false, expectMtime?: nu
   const token = randomUUID();
   const files = new Map<string, Disk>();
   const at = copy ? undefined : diskOf(path);
-  if (outside) files.set(resolve(path), { size: -1, mtimeMs: expectMtime! });
+  if (outside) files.set(pathKey(path), { size: -1, mtimeMs: expectMtime! });
   else if (at) files.set(at.path, { ...at, ...(original ? { sha256: sha(original) } : {}) });
+  // 편집기는 한 번에 한 문서: 앞 문서들의 원본 바이트는 놓는다(101MB 문서 8개를 차례로 열면 809MB 를 쥐고 있었다).
+  // 바깥 고침 확인 기록(files)은 남긴다. 놓은 표로 HWP 를 저장하면 EDITOR_REOPEN_NEEDED → 화면이 표를 다시 받아 저장한다(PDF 가져오기 취소로 앞 문서에 돌아온 때)
+  for (const d of opened.values()) if (d.original) { d.original = null; d.released = true; }
   // 바깥에서 고친 판은 저장 보정 기준으로 쓰지 않는다(그쪽 메모·바탕쪽이 우리 저장본에 섞인다)
   opened.set(token, { original: original && isHwp5(original) && !tracked && !outside ? original : null, files });
   while (opened.size > KEEP) opened.delete(opened.keys().next().value!);
@@ -150,11 +157,14 @@ export async function editorWrite(p: { path: string; data_b64: string; token?: s
     throw new Error(`${hwp ? 'HWP' : 'HWPX'} 형식이 아닌 내용을 ${hwp ? '.hwp' : '.hwpx'} 파일로 저장하려 했습니다. 확장자를 맞춰 다시 저장하세요.`);
   }
   const doc = p.token ? opened.get(p.token) : undefined;
-  // 열 때 받은 표가 없다 = 엔진이 다시 켜졌다. 보정 없이 쓰면 메모·바탕쪽이 빠진 HWP 가 원본 자리에 남는다
-  if (p.token && !doc && hwp) throw new Error(EDITOR_REOPEN_NEEDED);
+  // 열 때 받은 표가 없다 = 엔진이 다시 켜졌다. 보정 없이 쓰면 메모·바탕쪽이 빠진 HWP 가 원본 자리에 남는다 (원본 바이트를 놓은 표도 같다)
+  if (p.token && hwp && (!doc || doc.released)) throw new Error(EDITOR_REOPEN_NEEDED);
+  // HWPX 도 있는 파일에 쓸 때는 거절한다: 표가 없으면 그사이 바깥에서 고친 판을 묻지 않고 덮었다(다시 켜질 때 표 다시 받기가 한 번 실패한 세션).
+  // 화면이 editor_open(expect_mtime_ms)으로 새 표를 받아 한 번 더 저장하고, 그 표가 바깥 고침을 묻는다. 없는 이름에 새로 쓰는 것은 그대로
+  if (p.token && !doc && existsSync(p.path)) throw new Error(EDITOR_RECHECK_NEEDED);
   // 연(또는 이 편집기가 쓴) 파일에 다시 쓰는데 그사이 다른 프로그램(한/글)이 고쳐 저장했다: 묻지 않고 덮으면 그쪽 고침이 .bak 에만 남았다.
   // 앱의 다른 도구(문서 편집 자동 저장 등)가 쓴 판도 묻는다: 앱 어디서든 쓴 판이면 넘기던 때는 그 고침이 백업도 없이 사라졌다
-  const known = doc?.files.get(resolve(p.path));
+  const known = doc?.files.get(pathKey(p.path));
   const outside = !!known && (await changedSince(p.path, known));
   if (!p.force && outside) throw new Error(CHANGED_OUTSIDE);
   let lost = false;

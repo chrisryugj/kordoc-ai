@@ -350,7 +350,9 @@ export interface RpcMethods {
   /** 편집기 내보내기 저장 — HWP 는 token 의 원본으로 구역 끝 묶음·필드 글자 종류·새 탭 폭을 메우고, 편집기가 쓴 판이 아닌 파일을 덮기 전엔
    *  `.bak`(이미 있으면 날짜 백업)을 남긴다(token 이 없어도, core/files/backup).
    *  tails_lost: 되붙이지 못한 묶음이 있다 (한글에서 열어 확인하라고 알린다). backup: false 면 .bak 을 만들지 않는다 (앱 작업 사본) */
-  /** force: 연 뒤 다른 프로그램이 고친 파일이라도 덮는다 (사용자가 덮어쓰기를 고른 뒤) */
+  /** force: 연 뒤 다른 프로그램이 고친 파일이라도 덮는다 (사용자가 덮어쓰기를 고른 뒤).
+   *  엔진에 없는 token(엔진이 다시 켜짐, 다른 문서를 열어 원본 바이트를 놓음)으로 HWP 나 있는 파일을 쓰면 "편집기 엔진이 다시 시작돼" 로 거절한다:
+   *  화면이 editor_open expect_mtime_ms 로 새 표를 받아 한 번 더 저장한다(src/lib/editor-write) */
   editor_write: [{ path: string; data_b64: string; token?: string; overwrite?: boolean; backup?: boolean; force?: boolean }, { path: string; backup_path?: string; tails_lost?: boolean; mtime_ms?: number }];
   /** 한글 편집기 복구 사본 (앱 데이터 폴더 recovery/, 문서 경로마다 하나) — 저장하지 않은 채 앱이 꺼져도 다음에 되살린다.
    *  되살리기는 editor_open recover. 지우는 건 저장했거나 사용자가 버렸을 때(recovery_discard). 목록으로 처음 보여 준 뒤 14일 지난 사본은 목록에서 지운다 */

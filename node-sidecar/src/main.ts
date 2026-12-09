@@ -23,6 +23,7 @@ import { sweepAgyLeftovers } from './infra/llm/gemini-cli.js';
 import { sweepWorkDir } from './core/pdf-pages/index.js';
 import { sweepRedactLeftovers } from './core/redact/index.js';
 import { removeMcpConfig } from './core/mcp-setup/index.js';
+import { enableChildLedger, sweepOrphanChildren } from './infra/child-ledger.js';
 
 /** 짝 없는 서로게이트(글을 글자 중간에서 자른 확장 한자·이모지)를 U+FFFD 로 — Rust(serde_json)가 그 응답을 버려 호출이 시간 초과까지 멈춘다 */
 const wellFormed = (_k: string, v: unknown): unknown => (typeof v === 'string' ? (v as string & { toWellFormed(): string }).toWellFormed() : v);
@@ -84,7 +85,12 @@ async function main(): Promise<void> {
     void sweepAgyLeftovers().catch(() => {});
     // 엔진이 꺼지며 남은 가리기 작업 사본 (임시 폴더, 예전 판은 결과 폴더의 숨은 .kordoc-redact-*)
     void sweepRedactLeftovers().then((n) => { if (n) logger.info(`[main] 남은 가리기 작업 사본 ${n}개를 지웠습니다`); }).catch(() => {});
+    // 앞 엔진이 SIGKILL 로 끝나며(멈춤 감시의 다시 켜기) 남긴 자식(kordoc CLI·구독 프로그램): 고아로 일을 끝까지 했다.
+    // 장부는 이 줄에서 바로 읽는다(이 엔진이 자식을 띄워 제 장부를 적기 전에)
+    void sweepOrphanChildren().then((n) => { if (n) logger.info(`[main] 앞 엔진이 남긴 자식 프로세스 ${n}개를 껐습니다`); }).catch(() => {});
   }
+  // 띄우는 자식을 장부에 적는다 (MCP 엔진도: 바깥 AI 프로그램이 그 엔진을 죽이면 다음 앱 엔진이 남은 자식을 끈다)
+  enableChildLedger();
 
   const router = new RpcRouter();
   registerAllMethods(router);

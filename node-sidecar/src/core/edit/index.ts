@@ -238,12 +238,14 @@ export async function editSave(params: EditSaveParams): Promise<{ success: boole
   const output_path = params.fresh ? uniquePath(params.output_path) : params.output_path;
   // 이 세션이 쓴 뒤 바깥에서 고쳐 저장했으면 묻지 않고 덮지 않는다: 30초 자동 저장이 한/글에서 고친 판을 백업으로만 남기고 덮었다
   const mine = entry.written?.get(output_path), now = mine && statOf(output_path);
-  if (!params.force && mine && now && (now.size !== mine.size || Math.abs(now.mtimeMs - mine.mtimeMs) >= 2)) throw new Error(EDIT_CHANGED_OUTSIDE);
+  const outside = !!mine && !!now && (now.size !== mine.size || Math.abs(now.mtimeMs - mine.mtimeMs) >= 2);
+  if (!params.force && outside) throw new Error(EDIT_CHANGED_OUTSIDE);
   await mkdir(dirname(output_path), { recursive: true });
   // 임시 파일에 다 쓴 뒤 바꿔 넣는다 (쓰다 끊기면 반쯤 쓴 파일이 남지 않게). 앱이 마지막으로 쓴 판이 아니면(첫 저장 뒤 한글에서 고친 판)
-  // 옆에 백업을 남긴다: 30초 자동 저장이 한글에서 고친 내용을 말없이 덮었다
+  // 옆에 백업을 남긴다: 30초 자동 저장이 한글에서 고친 내용을 말없이 덮었다.
+  // 바깥에서 고친 판을 덮어쓰기로 덮을 때는 늘 남긴다(editor_write 와 같다): 앱의 한글 편집기가 저장한 판은 "앱이 쓴 판"으로 적혀 백업 없이 사라졌다
   const bytes = entry.session.bytes;
-  const backup = await writeWithBackup(output_path, bytes, () => atomicWriteFile(output_path, bytes));
+  const backup = await writeWithBackup(output_path, bytes, () => atomicWriteFile(output_path, bytes), true, outside);
   const after = statOf(output_path);
   if (after) (entry.written ??= new Map()).set(output_path, after);
   logger.info(`[edit_save] 세션 ${session_id} → ${output_path}${backup ? ` (백업 ${backup})` : ''}`);

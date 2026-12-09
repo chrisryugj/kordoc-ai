@@ -11,6 +11,8 @@ import { win32 } from 'node:path';
 const TOOLS = {
   powershell: ['System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'],
   explorer: ['explorer.exe'],
+  attrib: ['System32', 'attrib.exe'],
+  taskkill: ['System32', 'taskkill.exe'],
 } as const;
 
 export function winTool(name: keyof typeof TOOLS, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = existsSync): string {

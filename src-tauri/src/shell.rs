@@ -1031,6 +1031,21 @@ pub struct MenuStatus {
     kind: &'static str,
 }
 
+/// macOS 빠른 동작 파일(~/Library/Services)을 못 쓴 까닭을 화면 문장으로. 운영체제 글 그대로("Permission denied (os error 13)")는
+/// 영어라 무엇을 할지 몰랐다. 화면은 앞에 "메뉴를 넣지 못했습니다: " 를 붙인다
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+fn menu_io_error(e: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    match e.kind() {
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => "내 계정이 라이브러리의 Services 폴더에 쓸 권한이 없습니다. Finder에서 이동 › 폴더로 이동에 ~/Library/Services 를 넣어 연 뒤, 그 폴더의 정보 가져오기에서 내 계정을 읽기 및 쓰기로 바꾸고 다시 넣으세요.".into(),
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "디스크 공간이 모자라 메뉴 파일을 쓰지 못했습니다. 공간을 비운 뒤 다시 넣으세요.".into(),
+        _ => match e.raw_os_error() {
+            Some(n) => format!("메뉴 파일을 쓰지 못했습니다(오류 번호 {n}). 앱을 다시 켠 뒤 다시 넣으세요."),
+            None => "메뉴 파일을 쓰지 못했습니다. 앱을 다시 켠 뒤 다시 넣으세요.".into(),
+        },
+    }
+}
+
 #[cfg(windows)]
 mod platform {
     use super::*;
@@ -1238,13 +1253,13 @@ mod platform {
         let token = new_token()?;
         for a in mac_actions() {
             let root = dir.join(bundle_name(a.label)).join("Contents");
-            std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(&root).map_err(|e| menu_io_error(&e))?;
             let script = format!(
                 r#"/usr/bin/osascript -l JavaScript -e 'function run(argv){{var a=Application.currentApplication();a.includeStandardAdditions=true;argv.forEach(function(p){{a.openLocation("kordoc://{}?k={}&path="+encodeURIComponent(p))}})}}' "$@""#,
                 a.id, token
             );
             std::fs::write(root.join("document.wflow"), WFLOW.replace("__COMMAND__", &xml_escape(&script)))
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| menu_io_error(&e))?;
             let plist = format!(
                 r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -1267,10 +1282,10 @@ mod platform {
 "#,
                 xml_escape(a.label)
             );
-            std::fs::write(root.join("Info.plist"), plist).map_err(|e| e.to_string())?;
+            std::fs::write(root.join("Info.plist"), plist).map_err(|e| menu_io_error(&e))?;
         }
-        std::fs::write(token_file(&dir), &token).map_err(|e| e.to_string())?;
-        std::fs::write(version_file(&dir), MENU_VERSION).map_err(|e| e.to_string())?;
+        std::fs::write(token_file(&dir), &token).map_err(|e| menu_io_error(&e))?;
+        std::fs::write(version_file(&dir), MENU_VERSION).map_err(|e| menu_io_error(&e))?;
         let _ = std::process::Command::new("/System/Library/CoreServices/pbs").arg("-flush").status();
         Ok(())
     }
@@ -1401,6 +1416,29 @@ pub fn cli_shell_menu(args: &[String]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 50차 리뷰: 맥 메뉴 넣기가 막히면 운영체제 영어 문장("Permission denied (os error 13)") 대신 까닭과 할 일을 한국어로
+    #[cfg(unix)]
+    #[test]
+    fn menu_write_errors_say_what_to_do_in_korean() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("kordoc-r50-menu-{}", std::process::id()));
+        let lib = home.join("Library");
+        std::fs::create_dir_all(&lib).unwrap();
+        // install_unlocked 와 같은 꼴: 읽기 전용 라이브러리 아래에 빠른 동작 묶음 폴더를 만든다
+        std::fs::set_permissions(&lib, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let r = std::fs::create_dir_all(lib.join("Services").join("KorDoc - KorDoc AI에게 맡기기….workflow").join("Contents"));
+        std::fs::set_permissions(&lib, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&home);
+        let hangul = |s: &str| s.chars().any(|c| ('가'..='힣').contains(&c));
+        // root 로 돌면 막히지 않는다: 그때는 권한 문장만 따로 본다
+        let denied = r.err().unwrap_or_else(|| std::io::Error::from_raw_os_error(13));
+        for (e, word) in [(denied, "권한"), (std::io::Error::from_raw_os_error(28), "공간"), (std::io::Error::from_raw_os_error(5), "오류 번호 5")] {
+            let msg = menu_io_error(&e);
+            assert!(hangul(&msg) && msg.contains(word) && msg.ends_with("넣으세요."), "{msg}");
+            assert!(!msg.contains("denied") && !msg.contains("os error"), "{msg}");
+        }
+    }
 
     #[test]
     fn parses_shell_args() {

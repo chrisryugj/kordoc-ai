@@ -1,10 +1,12 @@
 /** 바이트 저장·읽기 (write_file·read_file_b64) — 편집기 내보내기 등. 확장자 허용 목록 + 크기 상한 */
 
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, chmod, copyFile, link, lstat, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { access, chmod, copyFile, link, lstat, mkdir, open, readdir, readFile, realpath, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import { renameRetry } from '../../infra/rename.js';
+import { winTool } from '../../infra/win-tools.js';
 import { showFieldGuides } from '../render/guides.js';
 
 const MAX_BYTES = 200 * 1024 * 1024;
@@ -16,19 +18,70 @@ function checkExt(path: string, allowed: Set<string>, verb: string): void {
   if (!allowed.has(ext)) throw new Error(`${ext || '확장자 없는'} 파일은 ${verb} 수 없습니다. 허용: ${[...allowed].join(' ')}`);
 }
 
+/** 같은 폴더에 쓰는 임시 파일 이름. 엔진이 쓰다 꺼지면(멈춤 감시의 다시 켜기·앱 끄기 3초 뒤 죽이기·정전) 사용자 폴더에 남는다 */
+export const tempPathIn = (dir: string) => join(dir, `.kordoc-${randomUUID()}.tmp`);
+const TEMP_NAME = /^\.kordoc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
+/** 이만큼 지난 임시 파일만 치운다: 다른 엔진(MCP 엔진·다시 켜진 앱 엔진)이 지금 쓰는 것은 건드리지 않게 */
+const STALE_TEMP_MS = 60 * 60_000;
+
+/** 폴더마다 마지막으로 치운 때: 한 폴더는 한 시간에 한 번만 훑는다 (일괄 작업이 같은 폴더에 수백 개를 쓸 때 쓸 때마다 폴더 전체를 읽지 않게) */
+const swept = new Map<string, number>();
+
+/** 그 폴더에 남은 우리 임시 파일(한 시간 넘은 것)을 하나씩 지운다. 저장하며 부른다: 꺼진 엔진이 남긴 것을 치울 곳이 따로 없었다.
+ *  ref: 그 폴더 쪽 시계의 지금(방금 쓴 우리 임시 파일의 수정 시각). 이 PC 시계로 재면 파일 서버 시계가 한 시간 넘게 늦을 때 다른 저장이 지금 쓰는 것을 지운다 */
+export async function sweepTemps(dir: string, ref: number): Promise<void> {
+  const now = Date.now();
+  if (now - (swept.get(dir) ?? -Infinity) < STALE_TEMP_MS) return;
+  swept.set(dir, now);
+  const cut = ref - STALE_TEMP_MS;
+  for (const name of await readdir(dir).catch(() => [] as string[])) {
+    if (!TEMP_NAME.test(name)) continue;
+    const p = join(dir, name);
+    try {
+      const st = await lstat(p);
+      if (st.isFile() && st.mtimeMs < cut) await unlink(p);
+    } catch { /* 그새 지워졌거나 잠김: 다음 저장 때 */ }
+  }
+}
+
+/** Windows 숨김 속성 켜기·끄기. 된 것만 true (막힌 PC 면 false: 숨기지 못해도 저장은 한다) */
+function setHidden(path: string, on: boolean): Promise<boolean> {
+  return new Promise((res) => {
+    execFile(winTool('attrib'), [on ? '+h' : '-h', path], { windowsHide: true, timeout: 15_000 }, (err) => res(!err));
+  });
+}
+/** 숨길 크기: 쓰는 데 시간이 걸려 그사이 꺼질 수 있는 파일만 (작은 앱 데이터 파일마다 attrib 을 두 번 띄우지 않게) */
+const HIDE_FROM_BYTES = 1024 * 1024;
+const UNHIDE_FAILED = '저장할 내용을 다 썼지만 임시 파일의 숨김 속성을 풀지 못해 바꿔 넣지 않았습니다. 지금 파일은 그대로 있습니다. 다시 저장하세요.';
+
 /** 옆에 다 쓴 뒤 바꿔 넣는다 — 제자리로 쓰다 끊기면(매핑 드라이브 끊김·디스크 참) 원래 파일까지 잃는다. 임시 이름은 호출마다 달라
  *  같은 파일을 잇달아 저장해도(검토 받기 → PDF 로 저장) 두 쓰기가 한 임시 파일에 섞이지 않는다. 못 바꿔 넣으면 임시 파일을 남기지 않는다.
  *  임시 이름은 파일 이름에 꼬리로 붙이지 않고 짧게 따로 짓는다: 한도에 맞춘 긴 이름(240바이트)에 19바이트를 붙이면 255바이트를 넘어
- *  저장이 실패했다(SMB NAS 등). 덮는 파일의 권한(0600 등)은 그대로 두고, 심볼릭 링크면 가리키는 파일 자리에 쓴다(링크가 일반 파일이 되지 않게) */
+ *  저장이 실패했다(SMB NAS 등). 덮는 파일의 권한(0600 등)은 그대로 두고, 심볼릭 링크면 가리키는 파일 자리에 쓴다(링크가 일반 파일이 되지 않게).
+ *  쓰는 도중 엔진이 죽으면 임시 파일이 남는다: 바꿔 넣기 전에 그 폴더의 한 시간 넘은 것을 치우고, Windows 는 큰 파일을 쓰는 동안 숨겨 둔다
+ *  (바꿔 넣기·링크는 속성을 그대로 가져가 문서가 숨은 파일이 되므로 다 쓴 뒤 푼다) */
 export async function atomicWriteFile(path: string, data: Uint8Array | string, overwrite = true): Promise<void> {
   const symlink = overwrite && await lstat(path).then((s) => s.isSymbolicLink(), () => false);
   const target = symlink ? await realpath(path).catch(() => path) : path;
   const mode = overwrite ? await stat(target).then((s) => s.mode & 0o777, () => undefined) : undefined;
-  const tmp = join(dirname(target), `.kordoc-${randomUUID()}.tmp`);
+  const tmp = tempPathIn(dirname(target));
   try {
-    await writeFile(tmp, data, mode === undefined ? undefined : { mode });
+    if (process.platform === 'win32' && Buffer.byteLength(data) >= HIDE_FROM_BYTES) {
+      const fh = await open(tmp, 'wx', mode);
+      let hidden = false;
+      try {
+        hidden = await setHidden(tmp, true);
+        await fh.writeFile(data);
+      } finally {
+        await fh.close();
+      }
+      if (hidden && !(await setHidden(tmp, false))) throw new Error(UNHIDE_FAILED);
+    } else {
+      await writeFile(tmp, data, mode === undefined ? undefined : { mode });
+    }
     // 만들 때 준 권한은 umask 가 깎는다 (0664 → 0644)
     if (mode !== undefined) await chmod(tmp, mode);
+    await stat(tmp).then((s) => sweepTemps(dirname(target), s.mtimeMs), () => undefined);
     if (overwrite) {
       await renameRetry(tmp, target);
     } else {

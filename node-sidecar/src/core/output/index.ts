@@ -144,15 +144,17 @@ export function outputDir(opts: { output_dir?: string; source?: string }): strin
 }
 
 /** 파일 이름 한도(macOS·Windows 255바이트 안팎)에 맞춘다 — 긴 한글 이름(84자 = 252바이트)에 "_용량줄임" 같은 뒷말을 붙이면 넘어
- *  ENAMETOOLONG 으로 실패했다. 뒷말·확장자가 남게 앞부분 뒤를 줄이고 "…" 를 넣는다. " (2)" 를 붙일 자리를 남긴다 */
+ *  ENAMETOOLONG 으로 실패했다. 뒷말·확장자가 남게 앞부분 뒤를 줄이고 "…" 를 넣는다. " (2)" 를 붙일 자리를 남긴다.
+ *  reserve: 줄인 이름 뒤에 부른 쪽이 더 붙일 바이트 (날짜 백업의 ".날짜.bak": 붙인 뒤에 줄이면 꼬리 16자가 날짜로 채워져 원래 확장자와 이름 끝이 빠졌다) */
 const NAME_MAX_BYTES = 240;
-export function fitFileName(name: string): string {
-  if (Buffer.byteLength(name) <= NAME_MAX_BYTES) return name;
+export function fitFileName(name: string, reserve = 0): string {
+  const max = NAME_MAX_BYTES - reserve;
+  if (Buffer.byteLength(name) <= max) return name;
   const ext = extname(name);
   const chars = [...name.slice(0, name.length - ext.length)];
   const tail = chars.slice(-16).join('');
   let head = chars.slice(0, -16);
-  while (head.length && Buffer.byteLength(`${head.join('')}…${tail}${ext}`) > NAME_MAX_BYTES) head = head.slice(0, -1);
+  while (head.length && Buffer.byteLength(`${head.join('')}…${tail}${ext}`) > max) head = head.slice(0, -1);
   return `${head.join('')}…${tail}${ext}`;
 }
 
