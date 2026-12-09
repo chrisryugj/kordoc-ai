@@ -170,10 +170,11 @@ export function CompareScreen({ active }: { active: boolean }) {
 
   const outDir = settings?.convert.output_dir || dirName(newPath);
   const title = `${stem(newPath || oldPath)} 신구대조표`;
-  const save = (kind: "hwpx" | "html" | "md" | "xlsx") => void exp.run(async () => {
+  // 저장도 멈출 수 있게 신호를 넘긴다: 넘기지 않으면 파일을 바꿔 화면이 저장을 지운 뒤에도 엔진이 옛 짝으로 대조표를 썼다
+  const save = (kind: "hwpx" | "html" | "md" | "xlsx") => void exp.run(async ({ signal }) => {
     const output_path = joinPath(outDir, `${title}.${kind}`);
-    if (kind === "hwpx") return (await rpc("compare_hwpx", { old_path: oldPath, new_path: newPath, title, output_path })).output_path;
-    return (await rpc("compare", { old_path: oldPath, new_path: newPath, export: kind, output_path })).output_path ?? output_path;
+    if (kind === "hwpx") return (await rpc("compare_hwpx", { old_path: oldPath, new_path: newPath, title, output_path }, { signal })).output_path;
+    return (await rpc("compare", { old_path: oldPath, new_path: newPath, export: kind, output_path }, { signal })).output_path ?? output_path;
   });
 
   const fresh = ranFor === pairKey(oldPath, newPath);
@@ -303,7 +304,7 @@ export function CompareScreen({ active }: { active: boolean }) {
                 <Button size="sm" variant="secondary" onClick={() => save("html")} disabled={exp.busy}>HTML</Button>
                 <Button size="sm" variant="secondary" onClick={() => save("md")} disabled={exp.busy}>글(마크다운)</Button>
               </div>
-              {exp.busy && <Working label="저장하는 중" />}
+              {exp.busy && <Working label="저장하는 중" onCancel={exp.cancel} />}
               <ErrorLine message={exp.error} />
               {exp.result && <SavedFile path={exp.result} />}
 

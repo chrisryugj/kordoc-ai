@@ -364,6 +364,7 @@ export async function compareDocs(
       rows: [['구분', '현 행', '개 정 안'], ...rows.map((r) => [TYPE_LABEL[r.type], r.old, r.new])],
     }]);
   }
+  signal?.throwIfAborted();
   const outPath = outputFile({ output_path: p.output_path, source: p.new_path, name: `${stemOf(p.new_path)}_신구대조표.${p.export}` });
   await writeFile(outPath, data);
   return { stats: diff.stats, rows, output_path: outPath };
@@ -391,6 +392,8 @@ export async function compareHwpx(
   const md = `# ${escCell(title)}\n\n| 현 행 | 개 정 안 |\n| --- | --- |\n${lines.join('\n')}\n`;
   const profile = { tables: [{ table_index: 0, rows: rows.length + 1, cols: 2, col_widths_hwpunit: [HALF_WIDTH, HALF_WIDTH], cells: [], used_border_fills: {} }] };
   const buf = await markdownToHwpx(md, { gongmun: { preset: 'official', endMark: false }, profile });
+  // 멈췄으면 쓰지 않는다 (화면은 저장을 지웠는데 엔진이 파일을 썼다)
+  signal?.throwIfAborted();
   const outPath = outputFile({ output_path: p.output_path, source: p.new_path, name: `${stemOf(p.new_path)}_신구조문대비표.hwpx` });
   await writeFile(outPath, Buffer.from(buf));
   return { output_path: outPath, stats: diff.stats };
