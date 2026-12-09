@@ -39,9 +39,11 @@ const NOT_DECIMAL = String.raw`(?:(?<=(?:부터|[~∼～-])\s*)|(?!\d\.\d(?![\d.
 export const UNTIL_SRC = `${RANGE_HEAD}${NOT_DECIMAL}${DATE}${WDAY_C}${TIME}\\s*까\\s?지(?!의(?![가-힣]))`;
 /** 물결 기한 "~10.16." · "~ 2026. 10. 16." — 앞에 날짜·요일 괄호가 없는 물결만 (있으면 "10. 1.(목) ~ 10. 5." 같은 기간).
  *  괄호 속 물결("확정통보(~10월 28일)" · "과제공고(~5월4주)")은 보내는 쪽 일정이 많아 기한으로 보지 않는다 */
-const TILDE_SRC = `(?<![\\d.)(]\\s*)[~∼～]\\s*${DATE}${WDAY_C}${TIME}(?![\\d.가-힣]|\\s*까\\s?지)`;
+// "11월 2일 ~ 11월 6일 교육에 참석"처럼 "일" 로 끝난 날짜 뒤 물결도 기간이다(교육 기간 끝을 기한으로 잡았다)
+const TILDE_SRC = `(?<![\\d.)(]\\s*|\\d\\s*일\\s*)[~∼～]\\s*${DATE}${WDAY_C}${TIME}(?![\\d.가-힣]|\\s*까\\s?지)`;
 /** "제출기한: 날짜" · "기한 : 날짜" · "마감일: 날짜" (까지는 있어도 없어도) — 1묶음이 앞말(제출·납부…) */
-const LABEL_SRC = String.raw`(?:^|[\s(·:])([가-힣]{0,6}?)\s*(?:기\s*한|마감(?:\s*일(?:시)?)?)\s*(?:은|는)?\s*[:：]?\s*${DATE}${WDAY_C}`;
+// "제출기한: 10. 12.(월) ~ 10. 23.(금)" 처럼 범위로 적었으면 끝 날짜가 기한(앞 날짜를 기한으로 잡았다)
+const LABEL_SRC = String.raw`(?:^|[\s(·:])([가-힣]{0,6}?)\s*(?:기\s*한|마감(?:\s*일(?:시)?)?)\s*(?:은|는)?\s*[:：]?\s*(?:${DATE_NC}${WDAY}${TIME}\s*[~∼～-]\s*)?${DATE}${WDAY_C}`;
 /** "설문조사: ~10.23." — 쌍점 뒤 물결 날짜, 1묶음이 앞말 */
 const TILDE_LABEL_SRC = String.raw`^(?:[가-하]\.\s*|\d{1,2}\)\s*|[-·○ㅇ]\s*)?([가-힣A-Za-z0-9·]{2,12}(?:\s[가-힣A-Za-z0-9·]{1,12}){0,2})\s*[:：]\s*[~∼～]\s*${DATE}${WDAY_C}`;
 /** "신청기간: 10. 1. ~ 10. 23." — 끝 날짜가 기한 */
@@ -114,12 +116,22 @@ export function untilDates(text: string, ref: string): string[] {
       if (iso) out.push(iso);
     }
   }
+  // 끝 날짜를 일만 적은 범위: 앞 날짜의 달(끝 일이 앞 일보다 작으면 다음 달은 드물어 넘긴다)
+  for (const m of text.matchAll(new RegExp(DAY_END_SRC, 'g'))) {
+    if (Number(m[5]) <= Number(m[4])) continue;
+    const iso = isoOf(m[1], m[2], m[3], m[5], ref, m[6] ?? m[7]);
+    if (iso) out.push(iso);
+  }
   return out;
 }
 
+/** 끝 날짜를 일만 적은 범위 "10월 19일부터 23일까지" · "10. 19.(월) ~ 23.(금)까지": 1~4묶음 앞 날짜, 5묶음 끝 일, 6·7묶음 요일.
+ *  끝 일 뒤에 숫자가 오면("~ 11. 6.") 월·일 날짜라 이 꼴이 아니다 */
+const DAY_END_SRC = String.raw`${DATE}${WDAY}${TIME}\s*(?:부터|[~∼～-])\s*(\d{1,2})\s*(?:일|\.)(?!\s*\d)${WDAY_C}${TIME}\s*까\s?지(?!의(?![가-힣]))`;
+
 /** "~까지"·"~10.16." 기한 표현을 지운 글 (요청 문장 다듬기) */
 export function stripUntil(text: string): string {
-  return text.replace(new RegExp(`${UNTIL_SRC}\\s*`, 'g'), '').replace(new RegExp(`${TILDE_SRC}\\s*`, 'g'), '');
+  return text.replace(new RegExp(`${DAY_END_SRC}\\s*`, 'g'), '').replace(new RegExp(`${UNTIL_SRC}\\s*`, 'g'), '').replace(new RegExp(`${TILDE_SRC}\\s*`, 'g'), '');
 }
 
 /** 상대 쪽 일정을 뜻하는 기한 앞말. 이행·검수·사용은 넣지 않는다: 감사 처분요구·시정의 "이행기한"은 받은 기관이 할 일이다 */

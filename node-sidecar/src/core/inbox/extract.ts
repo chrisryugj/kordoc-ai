@@ -131,7 +131,8 @@ function header(lines: string[], today: string): Pick<Extracted, 'sender' | 'doc
 }
 
 /** 요청 문장 찾기 — found: 할 일 요청, general: "협조하여 주시기 바랍니다" 같은 일반 요청 */
-function findRequests(lines: string[], ref: string): { found: Found[]; general: Found[] } {
+/** sent: 시행일(있을 때만). 그보다 앞선 "…까지"는 지난 일을 가리킨다 */
+function findRequests(lines: string[], ref: string, sent?: string): { found: Found[]; general: Found[] } {
   const found: Found[] = [];
   const general: Found[] = [];
   for (const p of paragraphs(lines)) {
@@ -143,7 +144,11 @@ function findRequests(lines: string[], ref: string): { found: Found[]; general: 
       const asks = ASK.test(s);
       const formal = !asks && FORMAL.test(s);
       if ((asks || formal) && isChore(s)) continue;
-      const dues = untilDates(s, ref).sort();
+      // "9. 30.까지 제출된 신청서를 검토한 결과 … 10. 30.까지 제출" 처럼 시행일 앞 날짜는 지난 일이다: 가장 이른 것을 고르면 그 날짜가 기한이 됐다.
+      // 시행일 뒤(같은 날 포함) 날짜가 있으면 그것들만 본다
+      const all = untilDates(s, ref).sort();
+      const ahead = sent ? all.filter((d) => d >= sent) : all;
+      const dues = ahead.length ? ahead : all;
       const entry = (): Found => ({ text: requestText(s), due: dues[0], line: p.line, item: p.item });
       if (asks && (WANT.test(s) || dues.length)) found.push(entry());
       else if (!asks && !formal && dues.length && WANT.test(s) && !/다\.?$/.test(s)) found.push(entry()); // 개조식 "~까지 … 제출"
@@ -159,7 +164,7 @@ export function extractInbox(markdown: string, today = todayIso()): Extracted {
   const head = header(lines, today);
   const title = titleOf(lines, head.sender);
   const ref = head.sent_date ?? today;
-  const { found, general } = findRequests(lines, ref);
+  const { found, general } = findRequests(lines, ref, head.sent_date);
   const requests = lines.some((l) => INTERNAL.test(l)) ? [] : mergeDeadlines(found.length ? found : general, looseDeadlines(lines, ref, title));
   return { ...head, ...(title ? { title } : {}), requests };
 }
