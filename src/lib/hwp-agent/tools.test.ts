@@ -99,7 +99,8 @@ describe("tools", () => {
 
   it("도구 없이 고쳤다고 말하면 한 번 되묻는다", () => {
     const { skill } = createHwpSkill({ bridge: fakeBridge().bridge });
-    expect(skill.verifyResponse!("제목을 바꿨습니다.", [])).toMatch(/도구를 실제로/);
+    // 한 번 되묻고(retry), 또 그러면 멈추는 말(failure)로 끝낸다
+    expect(skill.verifyResponse!("제목을 바꿨습니다.", [])).toMatchObject({ retry: expect.stringMatching(/도구를 실제로/), failure: expect.stringMatching(/바꾼 곳이 없습니다/) });
     expect(skill.verifyResponse!("제목을 바꿨습니다.", [{ name: "replace_text", ok: true }])).toBeNull();
     expect(skill.verifyResponse!("무엇으로 바꿀까요?", [])).toBeNull();
   });

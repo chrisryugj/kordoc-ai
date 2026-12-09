@@ -56,6 +56,15 @@ describe("runAgent — 되묻기", () => {
       { role: "user", text: "실제로 고친 것이 없습니다. 다시 답하세요.", auto: true },
     ]);
   });
+
+  it("되물어도 또 고쳤다고만 하면 그 말을 답으로 내지 않고 멈춘다 (두 번째 거짓 '바꿨습니다' 가 사용자에게 가던 것)", async () => {
+    step.mockReset().mockResolvedValue({ text: "제목을 바꿨습니다", redacted: 0, calls: [] });
+    const { createHwpSkill } = await import("./tools");
+    const { skill } = createHwpSkill({ bridge: {} as never });
+    const r = await runAgent({ skill, events: [], request: "제목 바꿔", signal: new AbortController().signal, hooks: { onText: vi.fn(), onTool: vi.fn() } });
+    expect(r.text).toMatch(/바꾼 곳이 없습니다/);
+    expect(r.cut).toBe(true);
+  });
 });
 
 describe("runAgent — 멈춘 요청", () => {
@@ -119,6 +128,14 @@ describe("runAgent — 헛도는 모델", () => {
     expect(run).toHaveBeenCalledTimes(3);
     expect(r.text).toMatch(/되풀이/);
     expect(r.cut).toBe(true);
+  });
+
+  it("덮어쓰기(같은 문단을 같은 글로 고쳐 쓰기)는 문서를 바꿨다고 해도 세 번 이어지면 멈춘다 (상한까지 돌던 것)", async () => {
+    step.mockReset().mockResolvedValue({ text: "", redacted: 0, calls: [{ id: "1", name: "rewrite_paragraph", input: { id: "0.3", text: "같은 글" } }] });
+    const run = vi.fn(async () => ({ output: "0.3 문단을 바꿨습니다", summary: "바꿈", mutated: true }));
+    const r = await runAgent({ skill: skill(run), events: [], request: "다듬어", signal: ac(), hooks: hooks() });
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(r.text).toMatch(/되풀이/);
   });
 
   it("같은 번호로 한 줄씩 지우는 것(뒤 줄이 당겨 온다)은 되풀이로 세지 않는다", async () => {

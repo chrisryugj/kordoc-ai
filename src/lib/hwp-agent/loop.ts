@@ -14,6 +14,8 @@ export type AgentEvent = RpcParams<"ai_agent_step">["events"][number];
 export const MAX_STEPS = 24;
 /** 같은 도구 호출(이름·값이 모두 같음)이 이만큼 이어지면 멈춘다 */
 export const SAME_CALLS = 3;
+/** 같은 값을 다시 써도 문서가 그대로인 도구 (되풀이 판정) */
+const OVERWRITES = new Set(["rewrite_paragraph", "fill_cells", "fill_field", "format_text", "format_paragraphs", "apply_style", "edit_style"]);
 /** 부른 도구가 모두 실패한 차례가 이만큼 이어지면 멈춘다 */
 export const FAILED_STEPS = 5;
 /** 이어 보내는 대화의 글자 상한 — 로컬 모델은 맥락이 짧아(4K~8K 토큰) 넘치면 지시문이 잘려 답 형식이 깨진다 */
@@ -160,7 +162,10 @@ export async function runAgent(opts: {
       // 단, 더하는 호출(문단 넣기·새 파일)은 문서를 바꿨어도 같은 값이면 센다: 결과 글은 새 번호·새 파일 이름이라 매번 달라
       // 약한 모델이 같은 넣기를 차례마다 보내면 상한(24번)까지 같은 문단·파일이 쌓였다
       const callSig = JSON.stringify(turn.calls.map((c) => [c.name, c.input]));
-      const sig = additive ? `+${callSig}` : changed && !blocked ? "" : JSON.stringify([turn.calls.map((c) => [c.name, c.input]), results.map((r) => r.output)]);
+      // 덮어쓰기 도구(같은 값을 다시 써도 문서가 그대로)는 문서를 바꾼 차례라도 이름·인자·결과가 같으면 센다: 같은 rewrite_paragraph 를
+      // 차례마다 보내면 상한(24번)까지 돌았다. 첫 곳 바꾸기·같은 번호 줄 지우기는 같은 호출로 차례차례 나아가니 세지 않는다
+      const overwrite = turn.calls.every((c) => OVERWRITES.has(c.name));
+      const sig = additive ? `+${callSig}` : changed && !blocked && !overwrite ? "" : JSON.stringify([turn.calls.map((c) => [c.name, c.input]), results.map((r) => r.output)]);
       sameCalls = sig && sig === lastCalls ? sameCalls + 1 : 1;
       lastCalls = sig;
       failedSteps = results.every((r) => r.isError) ? failedSteps + 1 : 0;

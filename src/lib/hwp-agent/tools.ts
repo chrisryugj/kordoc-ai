@@ -204,7 +204,11 @@ export function createHwpSkill(deps: { bridge: AgentBridge; onChange?: (change: 
     buildContext: () => context,
     verifyResponse(text: string, executed: ExecutedToolCall[]) {
       if (executed.some((e) => e.ok && RUN[e.name]?.mutates)) return null;
-      return CLAIMS.test(text) ? "문서를 바꾸는 도구를 실제로 부르지 않았습니다. 말한 변경을 도구로 하거나, 하지 못했다면 하지 못했다고 답하세요." : null;
+      // 다시 물어도 또 바꿨다고만 하면 그 말을 답으로 내지 않고 멈춘다 (두 번째 거짓 "바꿨습니다" 가 바꾼 곳 없이 사용자에게 갔다)
+      return CLAIMS.test(text) ? {
+        retry: "문서를 바꾸는 도구를 실제로 부르지 않았습니다. 말한 변경을 도구로 하거나, 하지 못했다면 하지 못했다고 답하세요.",
+        failure: "AI가 문서를 바꿨다고 했지만 실제로 바꾼 곳이 없습니다. 요청을 조금 바꿔 다시 시도하세요.",
+      } : null;
     },
     async executeTool(call: AgentToolCall): Promise<ToolExecution> {
       if (call.name === "org_format") return runOrgFormat(deps.org, call.input ?? {});
