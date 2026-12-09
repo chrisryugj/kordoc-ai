@@ -199,7 +199,10 @@ export function jsonRowHits(text: string, opts: Opts = {}): RedactHit[] {
 /** 외부 AI 로 보낼 글 가리기 — 문서 가리기·결재 전 점검과 같은 범위: 칸에 나눠 적은 번호(마크다운 표·JSON 칸 배열)와
  *  칸 안 줄바꿈(<br>, JSON 의 \n)으로 끊긴 번호까지. 끊긴 곳은 붙인 글로 보낸다(되돌리기 대응표도 같은 글로 만든다) */
 export function redactForCloud(text: string, opts: Opts = {}): ReturnType<typeof kordocMarkdown> & { source: string } {
-  const source = text.replace(/(?<=[\d@-])\s*<br\s*\/?>\s*(?=[\d@-])/gi, '').replace(/(?<=[\d@-])\\n(?=[\d@-])/g, '');
+  // 강제 줄바꿈(hp:lineBreak)은 문서 읽기에서 실제 줄바꿈으로 온다: "900101-⏎1234568" 이 원문 그대로 나갔다.
+  // 줄표가 붙은 쪽("숫자-⏎숫자"·"숫자⏎-숫자")과 @ 앞뒤만 붙인다 (목록 줄 "- 항목" 을 앞 줄에 붙이지 않게)
+  const source = text.replace(/(?<=[\d@-])\s*<br\s*\/?>\s*(?=[\d@-])/gi, '').replace(/(?<=[\d@-])\\n(?=[\d@-])/g, '')
+    .replace(/(?<=\d-)\r?\n(?=\d)|(?<=\d)\r?\n(?=-\d)|(?<=@)\r?\n|\r?\n(?=@)/g, '');
   const base = redactMarkdownCells(source, opts);
   const more = notOverlapping(jsonRowHits(source, opts), base.hits);
   if (!more.length) return { ...base, source };

@@ -5,7 +5,7 @@
  */
 
 import { lintGongmunText, lintMuncheText } from 'kordoc';
-import { ask, contextCharBudget } from '../../infra/llm/index.js';
+import { ask, contextCharBudget, UNRESOLVED_NOTE } from '../../infra/llm/index.js';
 import { sendProgress, sendToken } from '../../infra/progress.js';
 import { chunkText } from './docs.js';
 import { asksToMaskText } from './agent-step.js';
@@ -74,7 +74,7 @@ function instructionFor(mode: RewriteMode, instruction: string | undefined, text
 export async function rewriteText(
   params: { text: string; mode: RewriteMode; instruction?: string },
   signal: AbortSignal,
-): Promise<{ text: string; redacted: number }> {
+): Promise<{ text: string; redacted: number; note?: string }> {
   const text = params.text ?? '';
   if (!text.trim()) throw new Error('고칠 글이 비어 있습니다. 편집기에서 글을 고른 뒤 다시 시도하세요.');
   const mode = params.mode;
@@ -89,6 +89,8 @@ export async function rewriteText(
   const pieces = chunks.map((c) => c.text);
 
   let redacted = 0;
+  /** 되돌리지 못한 가림 꼴이 남은 조각이 있다 (그대로 넣으면 개인정보 자리가 ● 로 바뀐다: 알린다) */
+  let unsure = false;
   const keepMasks = asksToMaskText(params.instruction ?? '');
   const outs: string[] = [];
   for (let i = 0; i < pieces.length; i++) {
@@ -108,7 +110,9 @@ export async function rewriteText(
     // 보내기 전에 가린 전화·전자우편·주소는 답에서 원래 값으로 되돌린다 (가린 채로 문서에 바꿔 넣지 않게).
     // 가려서 써 달라는 지시면 모델이 쓴 ● 는 일부러 가린 것이라 둔다 (되돌리면 가려 달라던 번호가 그대로 문서에 들어갔다)
     // 되돌리기 표는 보낸 글 전체(지시문 포함)로: 지시문에 적은 번호("02-450-7777로 바꿔")도 가린 채 갔다가 그대로 남았다
-    outs.push(cleanOutput(r.redacted && !keepMasks ? r.restore(r.text) : r.text, pieces[i]).replace(/[ \t]+$/gm, ''));
+    const back = r.redacted && !keepMasks ? r.restore(r.text) : r.text;
+    if (r.redacted && !keepMasks && r.unresolved?.(back)) unsure = true;
+    outs.push(cleanOutput(back, pieces[i]).replace(/[ \t]+$/gm, ''));
   }
   // 원문에서 조각 사이에 있던 구분자(빈 줄·줄바꿈·빈칸) 그대로 잇는다
   let result = outs.map((o, i) => o + (i < outs.length - 1 ? chunks[i].sep : '')).join('').trim();
@@ -136,5 +140,5 @@ export async function rewriteText(
   // 고른 글 앞뒤의 빈칸·줄바꿈은 그대로 (편집기에 바꿔 넣을 때 문단이 붙지 않게)
   const lead = text.match(/^\s*/)?.[0] ?? '';
   const trail = text.match(/\s*$/)?.[0] ?? '';
-  return { text: `${lead}${result}${trail}`, redacted };
+  return { text: `${lead}${result}${trail}`, redacted, ...(unsure ? { note: UNRESOLVED_NOTE } : {}) };
 }

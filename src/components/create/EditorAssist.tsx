@@ -185,6 +185,8 @@ function RewriteTab() {
     void rewrite.run(async ({ signal }) => {
       const r = await rpc("ai_rewrite", { text: source, mode }, { signal, onToken: (t) => setOut((o) => o + t) });
       setOut(r.text);
+      // 되돌리지 못한 가림 꼴(●)이 남았으면 바꿔 넣기 전에 알린다
+      if (r.note) toast(r.note, "error");
     });
   };
   /** 바꿔 넣기·되돌리기 뒤: 커서가 아직 그 문단에 있으면 그 문단의 지금 글로 기억을 고친다 (다른 방식으로 다시 다듬어 또 바꿔 넣을 수 있게) */

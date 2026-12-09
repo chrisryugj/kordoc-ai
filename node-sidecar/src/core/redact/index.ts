@@ -83,13 +83,42 @@ export function blindSpots(warnings: readonly string[] = []): { count: number; n
 
 const norm = (s: string) => s.replace(/[\s\-–.()·,|]/g, '').toLowerCase();
 
-/** 남길 것인가 — 같은 글이거나(띄어쓰기·하이픈 무시) 남길 글 안에 들어 있으면 */
-export function keepMatcher(keep?: string[]): (s: string) => boolean {
-  const list = (keep ?? []).map(norm).filter((k) => k.length >= 2);
+const SEP = /[\s\-–.()·,|]/g;
+const esc = (c: string) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** 남길 글 안에 걸린 글이 낱말째 들어 있나 (앞뒤가 글자·숫자가 아님). 전자우편은 점·밑줄도 낱말 글자다 */
+function unitIn(keep: string, hit: string): boolean {
+  const chars = [...hit.replace(SEP, '')];
+  if (chars.length < 2) return false;
+  const word = hit.includes('@') ? /[가-힣A-Za-z0-9._%+-]/ : /[가-힣A-Za-z0-9]/;
+  for (const m of keep.matchAll(new RegExp(chars.map(esc).join('[\\s\\-–.()·,|]*'), 'gi'))) {
+    const before = keep[m.index - 1];
+    const after = keep[m.index + m[0].length];
+    if ((!before || !word.test(before)) && (!after || !word.test(after))) return true;
+  }
+  return false;
+}
+
+/** 원문에서 남길 글이 나온 자리가 걸린 곳(at, len)을 덮나 (띄어쓰기·하이픈 무시) */
+function coveredIn(keep: string, text: string, at: number, len: number): boolean {
+  const chars = [...keep.replace(SEP, '')];
+  const from = Math.max(0, at - keep.length * 3);
+  const re = new RegExp(chars.map(esc).join('[\\s\\-–.()·,|]*'), 'gi');
+  for (const m of text.slice(from, at + len + keep.length * 3).matchAll(re)) {
+    const start = from + m.index;
+    if (start <= at && start + m[0].length >= at + len) return true;
+  }
+  return false;
+}
+
+/** 남길 것인가: 같은 글이거나(띄어쓰기·하이픈 무시) 남길 글 안에 낱말째 들어 있으면("가온시청 031-123-4567" 안의 번호).
+ *  글자 일부만 겹치면 남기지 않는다: 남길 것 "김민수" 가 남의 이름 "김민"을, "시청로 123" 이 이웃 주소 "시청로 1" 을 남겼다.
+ *  원문(text)과 자리(at)를 주면 원문에서 남길 글이 나온 자리가 걸린 곳을 덮을 때도 남긴다(주소 찾기가 "시청로 123" 의 "시청로 1" 만 잡은 것) */
+export function keepMatcher(keep?: string[]): (s: string, text?: string, at?: number) => boolean {
+  const list = (keep ?? []).map((raw) => ({ raw, n: norm(raw) })).filter((k) => k.n.length >= 2);
   if (!list.length) return () => false;
-  return (s: string) => {
+  return (s: string, text?: string, at?: number) => {
     const n = norm(s);
-    return n.length >= 2 && list.some((k) => k === n || k.includes(n));
+    return n.length >= 2 && list.some((k) => k.n === n || (k.n.includes(n) && (unitIn(k.raw, s) || (text !== undefined && at !== undefined && coveredIn(k.raw, text, at, s.length)))));
   };
 }
 
@@ -122,14 +151,14 @@ interface KeptForm { orig: string; count: number; shared: boolean }
 /** 남길 원문 → 가린 모양. views[0] 은 되살리기 패치에 쓰는 출력(keep), 나머지는 엔진(CLI)이 가릴 곳을 찾는 기본 출력:
  *  테두리 없는 틀 표 속 명단처럼 기본 출력에서만 머리글 문맥이 보여 가려지는 이름이 있다. 남길 원문이 둘인 모양은 되살리지 않고,
  *  남기지 않을 원문도 가진 모양(shared)은 통째로 되살리면 그것까지 드러나거나 남의 자리에 남길 글이 들어간다 */
-function keptForms(views: readonly string[], rules: readonly RedactRule[], maskChar: string, keep: (s: string) => boolean): Map<string, KeptForm> {
+function keptForms(views: readonly string[], rules: readonly RedactRule[], maskChar: string, keep: (s: string, text?: string, at?: number) => boolean): Map<string, KeptForm> {
   const forms = new Map<string, KeptForm | null>();
   const shared = new Set<string>();
   views.forEach((markdown, v) => {
     for (const h of redactMarkdown(markdown, { rules, maskChar }).hits) {
       const orig = markdown.slice(h.index, h.index + h.length);
       const cur = forms.get(h.masked);
-      if (!keep(orig)) { shared.add(h.masked); continue; }
+      if (!keep(orig, markdown, h.index)) { shared.add(h.masked); continue; }
       if (cur === null) continue;
       if (cur && cur.orig !== orig) forms.set(h.masked, null);
       else forms.set(h.masked, { orig, count: (cur?.count ?? 0) + (v === 0 ? 1 : 0), shared: false });
@@ -230,7 +259,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
     const target = report.output ?? p.path;
     const isMd = target.toLowerCase().endsWith('.md');
     const md = isMd ? await readFile(target, 'utf-8') : await parse(await readFile(target), { layoutTables: 'keep' }).then((r) => (r.success ? r.markdown : ''), () => '');
-    const extra = missedAddressHits(md, maskChar).filter((h) => !keep(md.slice(h.index, h.index + h.length)));
+    const extra = missedAddressHits(md, maskChar).filter((h) => !keep(md.slice(h.index, h.index + h.length), md, h.index));
     if (extra.length) {
       listed = [...listed, ...extra.map((h) => ({ rule: h.rule, masked: h.masked }))];
       // 엔진 규칙에 걸린 것이 없으면 엔진은 사본을 만들지 않는다 → 원본을 복사해 거기서 가린다 (안 그러면 찾았다고만 하고 파일이 없다)
@@ -248,7 +277,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
           if (imageLeft) { leftover++; more.push('첫 쪽 미리보기 그림에 주소가 남아 있을 수 있습니다. 한글에서 다시 저장하면 새로 만들어집니다.'); }
           // 본문·표가 아닌 곳(머리말·글상자 등)에 있어 패치가 닿지 않은 주소
           const back = await parse(await readFile(report.output), { layoutTables: 'keep' }).then((r) => (r.success ? r.markdown : ''), () => '');
-          const still = missedAddressHits(back, maskChar).filter((h) => !keep(back.slice(h.index, h.index + h.length))).length;
+          const still = missedAddressHits(back, maskChar).filter((h) => !keep(back.slice(h.index, h.index + h.length), back, h.index)).length;
           if (still) { leftover += still; more.push(`주소 ${still}곳은 가리지 못했습니다. 눈으로 확인하세요.`); }
         }
       }
@@ -262,7 +291,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
   if (report.output && !p.dry_run && outFormat === 'hwp' && rules.includes('name')) await clearHwpAuthors(report.output);
   if (report.output && !p.dry_run && (outFormat === 'hwpx' || outFormat === 'hwp')) {
     if (outFormat === 'hwpx' && rules.includes('name')) await clearAuthors(report.output);
-    const find = (text: string) => redactText(text, { rules, maskChar }).hits.map((h) => text.slice(h.index, h.index + h.length)).filter((o) => !keep(o));
+    const find = (text: string) => redactText(text, { rules, maskChar }).hits.filter((h) => !keep(text.slice(h.index, h.index + h.length), text, h.index)).map((h) => text.slice(h.index, h.index + h.length));
     // HWP 는 사본을 다시 읽은 글과 줄이 바뀌어 끊긴 번호를 이은 글로 센다: 엔진이 강제 줄바꿈·칸 안 두 문단으로 끊긴 주민번호를
     // 못 가렸는데 HWP 는 이 검사가 없어 "남은 곳 0" 으로 나갔다
     const found = outFormat === 'hwpx' ? await leftInHwpx(report.output, find).catch(() => 0)
@@ -356,11 +385,11 @@ export async function redact(p: RedactParams, signal?: AbortSignal): Promise<Red
   const keep = keepMatcher(p.keep);
   // 워드·엑셀 표 칸에 나눠 적은 번호(| 900101 | - | 1234567 |)도 가린다: 이 길은 가린 뒤 다시 훑는 단계가 없어 "남은 곳 0"으로 나갔다
   const masked = redactMarkdownCells(r.markdown, { rules, maskChar });
-  const hits = masked.hits.filter((h) => !keep(r.markdown.slice(h.index, h.index + h.length)));
+  const hits = masked.hits.filter((h) => !keep(r.markdown.slice(h.index, h.index + h.length), r.markdown, h.index));
   // 남길 것은 원문으로 되돌린다 (같은 길이라 자리 그대로)
   let text = masked.text;
   for (const h of masked.hits) if (!hits.includes(h)) text = text.slice(0, h.index) + r.markdown.slice(h.index, h.index + h.length) + text.slice(h.index + h.length);
-  const residual: RedactHit[] = hits.length ? redactMarkdownCells(text, { rules, maskChar }).hits.filter((h) => !keep(text.slice(h.index, h.index + h.length))) : [];
+  const residual: RedactHit[] = hits.length ? redactMarkdownCells(text, { rules, maskChar }).hits.filter((h) => !keep(text.slice(h.index, h.index + h.length), text, h.index)) : [];
   let outPath: string | undefined;
   if (!p.dry_run && hits.length) {
     outPath = outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: p.path, name: `${stem}_${p.suffix || '가림'}.md` });
@@ -387,8 +416,8 @@ async function maskOutputNames(p: RedactParams, r: RedactResult, rules: readonly
   const mark = /[*?\\/:"<>|]/.test(maskChar) ? '●' : maskChar;
   // 조각으로 나눠 보는 것은 이름만 ("신청인 홍길동" 의 홍길동). 주소·번호까지 나누면 "광진구"·"3층"·"010" 같은 흔한 낱말이 파일 이름에서 가려졌다
   const found = [...new Set(redactText(doc.markdown, { rules, maskChar }).hits
-    .map((h) => ({ rule: h.rule, o: doc.markdown.slice(h.index, h.index + h.length) }))
-    .filter(({ o }) => !keep(o))
+    .map((h) => ({ rule: h.rule, o: doc.markdown.slice(h.index, h.index + h.length), at: h.index }))
+    .filter(({ o, at }) => !keep(o, doc.markdown, at))
     .flatMap(({ rule, o }) => (rule === 'name' ? [o, ...o.split(/[\s,]+/).filter((x) => !/\d/.test(x))] : [o]))
     .filter((o) => o.replace(/\s/g, '').length >= 2))].sort((a, b) => b.length - a.length);
   const rename = async (path: string): Promise<string> => {

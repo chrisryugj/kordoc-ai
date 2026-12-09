@@ -28,7 +28,7 @@ const FILE_COL = '파일';
 export async function extractTable(
   params: { paths: string[]; columns: string[]; output_path?: string },
   signal: AbortSignal,
-): Promise<{ rows: Array<Record<string, string>>; output_path: string; failed: BatchItemResult[]; partial?: string[] }> {
+): Promise<{ rows: Array<Record<string, string>>; output_path: string; failed: BatchItemResult[]; partial?: string[]; masked?: string[] }> {
   const columns = [...new Set((params.columns ?? []).map((c) => String(c).trim()).filter(Boolean))];
   if (!params.paths?.length) throw new Error('표로 만들 문서를 하나 이상 고르세요.');
   if (!columns.length) throw new Error('뽑을 항목(열 이름)을 하나 이상 적으세요.');
@@ -48,6 +48,8 @@ export async function extractTable(
   const failed: BatchItemResult[] = [];
   /** 길어서 항목과 가까운 대목만 읽은 문서 — 빈칸이 "문서에 없음"이 아니라 "보지 못함"일 수 있다 */
   const partial: string[] = [];
+  /** 되돌리지 못한 가림 꼴(●)이 칸에 남은 문서 */
+  const masked: string[] = [];
   for (let i = 0; i < params.paths.length; i++) {
     const path = params.paths[i];
     signal.throwIfAborted();
@@ -70,6 +72,7 @@ export async function extractTable(
       for (const c of columns) {
         const v = raw[c];
         row[c] = r.restore(unescapeMd(typeof v === 'string' ? v : v == null ? '' : String(v))).trim();
+        if (r.unresolved?.(row[c]) && !masked.includes(path)) masked.push(path);
       }
       rows.push(row);
     } catch (err) {
@@ -90,5 +93,5 @@ export async function extractTable(
   await writeFile(outPath, data);
   sendProgress({ current: params.paths.length, total: params.paths.length, message: `${rows.length}건 저장 완료` });
   const read = partial.filter((p) => !failed.some((f) => f.path === p));
-  return { rows, output_path: outPath, failed, ...(read.length ? { partial: read } : {}) };
+  return { rows, output_path: outPath, failed, ...(read.length ? { partial: read } : {}), ...(masked.length ? { masked } : {}) };
 }

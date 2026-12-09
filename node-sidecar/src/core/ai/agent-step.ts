@@ -77,8 +77,13 @@ export function toMessages(events: AgentEvent[], resultChars = RESULT_CHARS, lat
       const cap = Math.max(1_000, Math.floor((at === lastTool ? latestChars : resultChars) / Math.max(1, e.results.length)));
       const lines = e.results.map((r) => {
         // 잘렸으면 얼마나 실었는지·이어 읽는 법을 적는다 (전체를 본 것처럼 문서를 다시 써 저장하지 않게)
+        // 낱말·번호 가운데서 자르지 않는다: "010-2345-67" 처럼 반쪽 번호는 가리기 규칙에 안 걸려 원문 그대로 나갔다
+        let end = cap;
+        const glued = (c?: string) => !!c && /[\w@.\-·가-힣]/.test(c);
+        while (r.output.length > cap && end > cap - 40 && glued(r.output[end - 1]) && glued(r.output[end])) end--;
+        if (end <= cap - 40) end = cap;
         const body = r.output.length > cap
-          ? `${r.output.slice(0, cap)}\n(결과가 길어 전체 ${r.output.length.toLocaleString('ko-KR')}자 가운데 앞 ${cap.toLocaleString('ko-KR')}자만 실었습니다. 뒤는 쪽 범위(pages)나 from 으로 나눠 다시 읽으세요. 일부만 보고 문서 전체를 고쳐 쓰거나 저장하지 마세요)`
+          ? `${r.output.slice(0, end)}\n(결과가 길어 전체 ${r.output.length.toLocaleString('ko-KR')}자 가운데 앞 ${end.toLocaleString('ko-KR')}자만 실었습니다. 뒤는 쪽 범위(pages)나 from 으로 나눠 다시 읽으세요. 일부만 보고 문서 전체를 고쳐 쓰거나 저장하지 마세요)`
           : r.output;
         return `### ${r.name}${r.isError ? ' (실패)' : ''}\n${body}`;
       });
@@ -111,9 +116,14 @@ export function checkArgs(tool: AgentToolDef, args: unknown): string | undefined
 // "가려져 안 보여"(가려진 것을 탓하는 말)와 쪽·문단 번호는 개인정보를 가리라는 말이 아니다("쪽 번호 숨겨 줘"): 그 차례에 다듬은 문단의 연락처가 ● 로 남았다.
 // "가려지게·가려진 채로"·"폰번호·사업자등록번호" 는 가리라는 말이다
 // "가려져 있으니·숨겨져 있어"(문서 상태를 말하는 말)도 가리라는 말이 아니다: 사용자가 직접 적은 번호가 02-●●●-1234 로 들어갔다
-const MASK_REQUEST = /(?:가려(?!져\s*(?:서\s*)?(?:안\s*보|잘\s*안|보이지|있))|가리(?!키|봉)|가림|감춰(?!져\s*있)|감추|숨겨(?!져\s*있)|숨기|마스킹|비식별|익명)/;
+// "빼고·지워·별표 처리·●로" 처럼 다른 말로 시켜도 가리라는 말이다: 그 차례에 되돌려 결과에 원래 번호가 들어갔다(44차)
+const MASK_REQUEST = /(?:가려(?!져\s*(?:서\s*)?(?:안\s*보|잘\s*안|보이지|있))|가리(?!키|봉)|가림|감춰(?!져\s*있)|감추|숨겨(?!져\s*있)|숨기|마스킹|비식별|익명|가명|블라인드|별표\s*(?:처리|로)|●|\*{3,}|지워|지우|빼고|빼서|제외하고)/;
+/** 무엇을 가릴지 말하지 않아도 가리라는 말 ("가명처리해 줘" · "비공개 처리" · "공개용으로") */
+const MASK_STRONG = /(?:가명\s*처리|비식별|익명\s*처리|마스킹|블라인드|비\s?공개\s*처리|공개\s*용)/;
+/** 공개할 곳을 말하면 무엇을 가릴지 말하지 않아도 가리기 ("게시판에 올릴 거라 가려서") */
+const PUBLIC = /(?:공개|게시|배포|외부|올릴)/;
 const PERSONAL = /(?:개인정보|주민|전화|휴대|연락처|(?<!(?:쪽|페이지|문단|개요|각주|미주|일련|순|차례|목차|장|절|항목)\s*)번호|주소|이메일|메일|이름|성명|계좌|생년월일)/;
-export const asksToMaskText = (text: string) => MASK_REQUEST.test(text) && PERSONAL.test(text);
+export const asksToMaskText = (text: string) => MASK_STRONG.test(text) || (MASK_REQUEST.test(text) && (PERSONAL.test(text) || PUBLIC.test(text)));
 /** 앞 요청을 이어 시키는 말 ("아래 표도 똑같이 해 줘") — 앞 요청이 가리기였으면 이 차례도 가리기다 */
 const FOLLOW_UP = /(?:똑같이|마찬가지|같은\s*(?:식|방식|방법)|도\s*(?:해|부탁|적용|처리)|도요?\s*[.!]?\s*$)/;
 /** 마지막 사용자 글 하나만 보면 안 된다: 루프가 넣은 되묻는 글(auto)과 이어 시키는 말에는 가리기 낱말이 없어

@@ -120,7 +120,7 @@ function Rewrite() {
   const [mode, setMode] = useState<Mode>("polish");
   const [instruction, setInstruction] = useState("");
   const [out, setOut] = useState("");
-  const task = useTask<{ text: string; redacted: number }>();
+  const task = useTask<{ text: string; redacted: number; note?: string }>();
   const handled = useRef(0);
 
   useEffect(() => {
@@ -163,6 +163,7 @@ function Rewrite() {
             {!!task.result?.redacted && <span className="kd-small kd-muted self-center">개인정보 {task.result.redacted}건을 가리고 보냈습니다</span>}
           </div>
         )}
+        {!task.busy && !task.error && task.result?.note && <p className="kd-small kd-muted" role="status">{task.result.note}</p>}
       </section>
     </div>
   );

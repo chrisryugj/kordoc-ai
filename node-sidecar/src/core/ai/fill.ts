@@ -5,7 +5,7 @@
  * 긴 칸은 그 숫자만 "○○" 로 바꾼다.
  */
 
-import { ask, contextCharBudget, maskTable, parseJsonLoose, restoreWith, type JsonSchema } from '../../infra/llm/index.js';
+import { ask, contextCharBudget, maskTable, parseJsonLoose, restoreWith, UNRESOLVED_NOTE, type JsonSchema } from '../../infra/llm/index.js';
 import { sendProgress } from '../../infra/progress.js';
 import { loadDocs, selectPassages, unescapeMd } from './docs.js';
 import { GREETING_RULE } from './draft-guides.js';
@@ -99,16 +99,19 @@ export async function suggestFill(params: FillParams, signal: AbortSignal): Prom
   const keepGreeting = /인사|기원/.test(asked);
   const values: Record<string, string> = {};
   const table = r.redacted ? maskTable(content) : [];
+  let unsure = false;
   for (const f of fields) {
     const v = raw[f];
     const s = typeof v === 'string' ? v : v == null ? '' : Array.isArray(v) ? v.join('\n') : String(v);
     // 보내기 전에 가린 값(기관 전화·전자우편)은 답에서 원래 값으로 되돌린 뒤 본다
     const got = restoreWith(table, s);
+    if (r.redacted && r.unresolved?.(got)) unsure = true;
     let value = groundNumbers(unescapeMd(got.replace(/\r\n/g, '\n')).trim(), known);
     if (!keepGreeting) value = dropGreeting(value);
     values[f] = fixRelated ? fixRelatedLine(value, received) : value;
   }
   sendProgress({ current: 2, total: 2, message: '완료' });
   // 참고 문서가 길어 일부만 읽었으면 알린다 (빈 칸이 "문서에 없음"이 아니라 "보지 못함"일 수 있다)
-  return { values, redacted: r.redacted, ...(docs.length && !whole ? { note: '참고 문서가 길어 칸과 가까운 대목 일부만 읽고 채웠습니다. 빈 칸과 채운 값을 원문과 견주세요.' } : {}) };
+  const notes = [docs.length && !whole ? '참고 문서가 길어 칸과 가까운 대목 일부만 읽고 채웠습니다. 빈 칸과 채운 값을 원문과 견주세요.' : '', unsure ? UNRESOLVED_NOTE : ''].filter(Boolean);
+  return { values, redacted: r.redacted, ...(notes.length ? { note: notes.join(' ') } : {}) };
 }

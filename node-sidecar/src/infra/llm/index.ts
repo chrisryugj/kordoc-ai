@@ -134,8 +134,9 @@ export function restoreWith(table: Array<[string, string]>, answer: string): str
   if (!answer.includes('●')) return answer;
   let out = answer;
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // 더 긴 가림 모양의 일부로 든 것은 바꾸지 않는다("●●● ●●●" 안의 "●●● ●●"): 앞뒤가 가림 글자가 아닌 자리만
-  for (const [masked, original] of table) out = out.replace(new RegExp(`(?<!●)${esc(masked)}(?!●)`, 'g'), () => original);
+  // 더 긴 가림 모양의 일부로 든 것은 바꾸지 않는다("●●● ●●●" 안의 "●●● ●●"): 앞뒤가 가림 글자가 아닌 자리만.
+  // 빈칸·쉼표·괄호를 사이에 둔 ● 도 같은 덩이다: 주소 "●●● ●● ●●●● ●●●●●" 의 앞부분을 다른 사람 주소 "●●● ●●" 로 되돌렸다
+  for (const [masked, original] of table) out = out.replace(new RegExp(`(?<!●[\\s,()]*)${esc(masked)}(?![\\s,()]*●)`, 'g'), () => original);
   return out;
 }
 
@@ -218,10 +219,15 @@ export async function ask(opts: AskOptions): Promise<{ text: string; redacted: n
   let table: Array<[string, string]> | undefined;
   let unsure: string[] | undefined;
   const restore = (answer: string) => (redacted && answer.includes('●') ? restoreWith((table ??= maskTable(source, literal)), answer) : answer);
-  /** 되돌린 글에 어느 값인지 알 수 없는 가림 모양이 남았다 — 그 글을 문서에 쓰면 개인정보 자리가 ● 로 바뀐다(부르는 쪽이 거절·알림) */
-  const unresolved = (restored: string) => redacted > 0 && restored.includes('●') && (unsure ??= ambiguousMasks(source, literal)).some((m) => restored.includes(m));
+  /** 되돌린 글에 원래 값으로 바꾸지 못한 가림 꼴이 남았다. 그 글을 문서에 쓰면 개인정보 자리가 ● 로 바뀐다(부르는 쪽이 거절·알림).
+   *  같은 모양이 둘인 것뿐 아니라, 모델이 꼴을 조금 바꿔 옮긴 것("０１０－●●●●"·"●●●●-6789")도: 사용자 글에 없던 ● 덩이가 남으면 */
+  const unresolved = (restored: string) => redacted > 0 && restored.includes('●')
+    && ((unsure ??= ambiguousMasks(source, literal)).some((m) => restored.includes(m)) || (restored.match(/●+/g) ?? []).some((run) => !literal.includes(run)));
   return { text, redacted, restore, unresolved, ...(truncated ? { truncated: true } : {}) };
 }
+
+/** 되돌리지 못한 가림 꼴이 남았을 때 알림 (고쳐 쓰기·칸 채우기·대화·초안) */
+export const UNRESOLVED_NOTE = '외부 AI 로 보낼 때 가린 개인정보(주소·전화 등) 가운데 일부를 원래 값으로 되돌리지 못했습니다. ● 로 남은 자리를 원문을 보고 직접 고치세요.';
 
 export const ANSWER_TOO_LONG = 'AI 답이 끝없이 길어져 멈췄습니다. 같은 말을 되풀이했을 수 있습니다. 다시 시도하거나 다른 모델로 바꿔 보세요.';
 

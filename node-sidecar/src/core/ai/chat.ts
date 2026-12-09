@@ -5,8 +5,9 @@
  * 인용 검증(verify.ts): 문장마다 숫자·날짜·금액·비율이 그 문장이 단 조각 원문에 있는지 대조해 verified·mismatch·unsupported 로.
  */
 
+import { asksToMaskText } from './agent-step.js';
 import type { ChatMessage, Citation } from '../../types/rpc-contract.js';
-import { ask, contextCharBudget } from '../../infra/llm/index.js';
+import { ask, contextCharBudget, UNRESOLVED_NOTE } from '../../infra/llm/index.js';
 import { sendProgress } from '../../infra/progress.js';
 import { bm25Scores, tokenize } from './bm25.js';
 import { loadDocs, passageLabel, selectPassages, type Passage } from './docs.js';
@@ -111,8 +112,11 @@ export async function chatWithDocs(params: ChatParams, signal: AbortSignal): Pro
     signal,
   });
 
-  // 보여 주는 답의 가린 값(●)은 원래 값으로 (근거 조각은 원문이라 맞춰 찾을 수 있게)
-  const extracted = extractCitations(r.restore(r.text.trim()), selected);
+  // 보여 주는 답의 가린 값(●)은 원래 값으로 (근거 조각은 원문이라 맞춰 찾을 수 있게). 사용자가 가려 달라고 한 차례는 그대로:
+  // "게시판에 올릴 거라 가려서 요약해 줘" 에 주민번호 전체를 보였다
+  const keepMasks = asksToMaskText(question);
+  const shown = keepMasks ? r.text.trim() : r.restore(r.text.trim());
+  const extracted = extractCitations(shown, selected);
   const answer = extracted.answer;
   let citations = extracted.citations;
   const fallback = !citations.length && Boolean(answer) && !/찾지 못했/.test(answer);
@@ -135,5 +139,7 @@ export async function chatWithDocs(params: ChatParams, signal: AbortSignal): Pro
   // 검증은 원문 표기로 하고, 돌려줄 때만 줄 첫머리 날짜를 이스케이프(마크다운 렌더에서 순서 목록이 되지 않게)
   // 길이 한도에서 끊긴 답은 끊겼다고 알린다 (근거 검증은 알림을 붙이기 전의 답으로 했다)
   const cut = r.truncated ? '\n\n※ 답이 길이 한도에서 끊겼습니다. 질문을 좁혀 다시 물어 보세요.' : '';
-  return { answer: escapeLineDates(answer) + cut, citations: checked.citations, redacted: r.redacted, ...(checked.unsupported.length ? { unsupported: checked.unsupported } : {}) };
+  // 되돌리지 못한 가림 꼴이 남았으면 답 끝에 알린다
+  const unsure = !keepMasks && r.redacted > 0 && r.unresolved?.(shown) ? `\n\n※ ${UNRESOLVED_NOTE}` : '';
+  return { answer: escapeLineDates(answer) + cut + unsure, citations: checked.citations, redacted: r.redacted, ...(checked.unsupported.length ? { unsupported: checked.unsupported } : {}) };
 }
