@@ -5,7 +5,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import JSZip from 'jszip';
 import { hwpxToHwp, markdownToHwpx, parse, renderDocumentToScene, validateHwpx } from 'kordoc';
-import { fitBytes, scanBytes } from '../src/core/page-fit/index.js';
+import { fitBytes, pageFitScan, scanBytes } from '../src/core/page-fit/index.js';
 import { runWorkTool, type Dispatch } from '../src/core/agent-tools/index.js';
 import { call, setupEnv } from './doc-helpers.js';
 
@@ -255,5 +255,14 @@ describe('파일과 결재 전 점검', () => {
     expect(r.checked).toContain('쪽 나눔');
     expect(r.page_fit).toBe(1);
     expect(r.items).toContainEqual(expect.objectContaining({ rule: 'PAGE_SPILL', category: '쪽 나눔', severity: 'warning', page: 2 }));
+  });
+  it('같은 파일을 다시 점검하면 쪽 나눔 결과를 다시 짜지 않고, 파일이 바뀌면 다시 잰다', async () => {
+    const path = join(env.work, '다시 점검할 문서.hwpx');
+    writeFileSync(path, await spillDoc());
+    const a = await pageFitScan(path);
+    expect(await pageFitScan(path)).toBe(a);
+    // 내용이 바뀌면(크기·수정 시각) 새로 잰다
+    writeFileSync(path, new Uint8Array(await markdownToHwpx('# 짧은 문서\n\n한 줄.')));
+    expect(await pageFitScan(path)).not.toBe(a);
   });
 });

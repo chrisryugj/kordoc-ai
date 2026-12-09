@@ -9,7 +9,7 @@
  * 지운 뒤 다시 잰 쪽 수가 한컴과 같은 문서는 kordoc 187·rhwp 159 였다(지우기 전 kordoc 187·rhwp 185). 계획: .claude/plans/page-fit.md
  */
 
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { hwpToHwpx, renderDocumentToScene } from 'kordoc';
 import type { PageFitChange, PageFitFinding, PageFitResult, PageFitScan } from '../../types/rpc-contract.js';
@@ -503,10 +503,21 @@ function assertHangul(path: string): void {
   if (fmt !== 'hwp' && fmt !== 'hwpx') throw new Error('쪽 다듬기는 한글 문서(HWP·HWPX)만 됩니다. 한글 문서를 골라 다시 하세요.');
 }
 
+/** 쪽 나눔 점검 결과 — 같은 파일(경로·수정 시각·크기)이면 다시 짜지 않는다. 다시 점검할 때마다 새 작업자를 띄워 문서를 두 번씩 다시 짰다 */
+const scanCache = new Map<string, PageFitScan>();
+const SCAN_CACHE_MAX = 16;
+
 /** 결재 전 점검: 쪽 나눔에서 손볼 곳 */
 export async function pageFitScan(path: string, signal?: AbortSignal): Promise<PageFitScan> {
   assertHangul(path);
-  return runJob<PageFitScan>('page-fit', { bytes: new Uint8Array(await readFile(path)), scan: true }, { signal }).result;
+  const st = await stat(path);
+  const key = `${path}\0${st.mtimeMs}\0${st.size}`;
+  const hit = scanCache.get(key);
+  if (hit) return hit;
+  const r = await runJob<PageFitScan>('page-fit', { bytes: new Uint8Array(await readFile(path)), scan: true }, { signal }).result;
+  scanCache.set(key, r);
+  if (scanCache.size > SCAN_CACHE_MAX) scanCache.delete(scanCache.keys().next().value!);
+  return r;
 }
 
 /** 쪽 다듬기: 고친 사본을 "이름_쪽맞춤.hwpx" 로 (고칠 곳이 없으면 사본을 만들지 않는다) */
