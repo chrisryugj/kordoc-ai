@@ -116,7 +116,8 @@ async function measure(w: Work): Promise<Layout> {
     w.zip.file(w.names[s], stripLinesegs(editTags(xml, edits)));
   });
   w.zip.file('Contents/header.xml', w.shapes.output());
-  const { scene } = await renderDocumentToScene(Buffer.from(await pack(w.zip, 1)), {});
+  // 장면만 쓴다: 쪽 SVG 는 1쪽만 만들게 해 문서 전체의 SVG 글(큰 문서는 수 MB)을 만들지 않는다 (장면은 같다)
+  const { scene } = await renderDocumentToScene(Buffer.from(await pack(w.zip, 1)), { pages: [1] });
 
   const byPara = new Map<string, Frag[]>();
   const tables = new Map<string, Frag[]>();
@@ -388,7 +389,7 @@ async function start(bytes: Uint8Array): Promise<{ w: Work; L: Layout }> {
   try {
     const { w, hwpx } = await open(bytes);
     // 줄 배치 정보가 있으면 한글이 저장한 쪽 그대로 잰 수. 지운 뒤 다시 조판한 수와 다르면 이 문서는 쪽 계산을 믿을 수 없다
-    const saved = (await renderDocumentToScene(Buffer.from(hwpx), {})).scene.pages.length;
+    const saved = (await renderDocumentToScene(Buffer.from(hwpx), { pages: [1] })).scene.pages.length;
     if (saved > MAX_PAGES) throw new Error(`문서가 ${MAX_PAGES}쪽보다 길어 쪽 다듬기를 하지 않았습니다. 한글에서 줄 간격이나 문단 모양으로 맞추세요.`);
     const L = await measure(w);
     if (L.pages !== saved) throw new Error(UNSURE);
