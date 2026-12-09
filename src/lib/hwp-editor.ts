@@ -15,8 +15,10 @@ import type { EditorEvent, EditorOp, EditorOps } from "../../node-sidecar/src/ty
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
 type Incoming = { kd: "res"; id: number; ok: boolean; result?: unknown; error?: string } | EditorEvent;
 
-/** 동작별 기본 시간 제한 — 열기·내보내기는 큰 문서에서 오래 걸린다 */
-const TIMEOUT: Partial<Record<EditorOp, number>> = { load: 120_000, export: 120_000, find: 30_000, replace_selection: 30_000 };
+/** 동작별 기본 시간 제한: 열기·내보내기는 큰 문서에서 오래 걸린다.
+ *  편집기 AI 의 문서 연산(agent)도: 1.2MB 문서에서 82곳 모두 바꾸기가 21초 걸려 20초 제한에 실패로 끊겼는데 편집은 끝까지 들어갔다
+ *  (모델이 다시 하거나 되돌리기 단계 수가 어긋났다) */
+const TIMEOUT: Partial<Record<EditorOp, number>> = { load: 120_000, export: 120_000, find: 30_000, replace_selection: 30_000, agent: 120_000 };
 
 /** PDF 열기 — 가져오기 창(처리 설정, 필요하면 열기 암호)에서 사용자를 기다린다 */
 const PDF_LOAD_TIMEOUT = 600_000;

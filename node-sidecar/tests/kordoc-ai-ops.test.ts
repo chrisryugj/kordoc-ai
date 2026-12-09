@@ -309,6 +309,17 @@ describe('39차: 누름틀 경계·합친 칸', () => {
     expect(texts(doc)).toEqual(['신청인 : 김철수끝']);
   });
 
+  it('400자 넘는 문단을 훨씬 짧은 글로 통째로 고쳐 쓰면 거절한다 (본 앞부분만으로 고쳐 써 뒷문장이 사라지던 것)', () => {
+    const long = Array.from({ length: 30 }, (_, i) => `${i + 1}번째 문장은 사업 추진 근거를 설명합니다.`).join(' ');
+    const doc = blank(['제목', long]);
+    expect(() => ops.setParagraph(doc, { id: '0.1', text: long.slice(0, 399) })).toThrow(/replace_text/);
+    expect(texts(doc)[1]).toBe(long);
+    // 길이가 비슷한 고쳐 쓰기·짧은 문단은 그대로 된다
+    ops.setParagraph(doc, { id: '0.1', text: long.replace('1번째', '첫째') });
+    ops.setParagraph(doc, { id: '0.0', text: '새 제목' });
+    expect(texts(doc)[0]).toBe('새 제목');
+  });
+
   it('빈 누름틀 바로 앞 글을 바꾸면 그 글이 값으로 들어가므로 거절한다', () => {
     const doc = blank(['가나다라']);
     doc.insertClickHereField(0, 0, 2, '안내', '', 'f', true);

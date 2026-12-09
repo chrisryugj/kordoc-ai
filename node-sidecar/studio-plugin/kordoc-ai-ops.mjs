@@ -379,6 +379,8 @@ export function setParagraph(doc, { id, text }) {
   if (hasObjects(doc, p.sec, p.para)) fail(`문단 ${id} 에는 표나 그림이 있어 통째로 바꿀 수 없습니다. replace_text 로 글만 바꾸세요.`);
   if (/\n/.test(text)) fail('문단 하나에 줄바꿈을 넣을 수 없습니다. 여러 문단은 insert_paragraphs 로 넣으세요.');
   const len = doc.getParagraphLength(p.sec, p.para);
+  // 긴 문단(400자 넘음)은 문맥·read_document 에 앞부분만 실린다: 본 만큼으로 통째로 고쳐 쓰면 뒷문장이 말없이 사라졌다(770자 → 399자)
+  if (len > 400 && [...String(text)].length < len * 0.6) fail(`문단 ${id} 는 ${len}자로 길어 앞부분만 보였을 수 있습니다. 통째로 고쳐 쓰면 뒷부분이 사라지니, 바꿀 부분만 replace_text 로 바꾸세요.`);
   if (len) doc.deleteText(p.sec, p.para, 0, len);
   if (text) doc.insertText(p.sec, p.para, 0, text);
   return { id };
