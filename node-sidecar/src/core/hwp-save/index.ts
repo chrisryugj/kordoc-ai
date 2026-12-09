@@ -7,8 +7,9 @@
  * 되살리기(recover)는 복구 사본 바이트를 주되 보정 기준은 원래 경로의 파일이다.
  */
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { logger } from '../../infra/logger.js';
 import { basename } from 'node:path';
@@ -25,7 +26,18 @@ interface OpenedDoc {
   original: Uint8Array | null;
   /** 연 파일·이 편집기가 쓴 파일마다 그때 디스크의 크기·수정 시각 (다른 프로그램이 그 뒤 고쳐 저장했는지 본다).
    *  다른 이름으로 저장한 파일도 적어 둔다: 처음 연 경로만 보면 새 파일을 한/글에서 고친 판을 묻지 않고 덮었다 */
-  files: Map<string, { size: number; mtimeMs: number }>;
+  files: Map<string, Disk>;
+}
+/** size -1: 크기를 모른다(엔진이 다시 켜지기 전 앱이 본 수정 시각만 안다). sha256: 내용 지문(크기·수정 시각이 같은 바깥 고침을 가린다) */
+type Disk = { size: number; mtimeMs: number; sha256?: string };
+const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+/** 디스크 파일이 그때(known)와 다른가: 크기·수정 시각이 같으면 내용 지문까지 */
+async function changedSince(path: string, known: Disk): Promise<boolean> {
+  const now = diskOf(path);
+  if (!now) return false;
+  if (now.size !== known.size || Math.abs(now.mtimeMs - known.mtimeMs) >= 2) return true;
+  if (!known.sha256) return false;
+  try { return sha(await readFile(path)) !== known.sha256; } catch { return false; }
 }
 
 /** 편집기로 연 뒤 다른 프로그램이 고쳐 저장한 파일 — 화면이 이 문장을 보고 덮어쓸지 묻는다 */
@@ -48,11 +60,10 @@ export function nameByBytes(name: string, bytes: Uint8Array): string {
 }
 
 export async function editorOpen(path: string, recover = false, expectMtime?: number): Promise<{ data_b64: string; name: string; size: number; token: string; tracked: boolean; mtime_ms?: number }> {
-  // 엔진이 다시 켜져 표를 다시 받는 경우: 그사이 바깥(한/글)에서 고친 판을 새 원본으로 잡으면 바깥 고침을 묻지 않고 덮었다
-  if (expectMtime !== undefined) {
-    const now = diskOf(path);
-    if (!now || Math.abs(now.mtimeMs - expectMtime) >= 2) throw new Error(CHANGED_OUTSIDE);
-  }
+  // 엔진이 다시 켜져 표를 다시 받는 경우: 그사이 바깥(한/글)에서 고친 판을 새 원본으로 잡으면 바깥 고침을 묻지 않고 덮었다.
+  // 거절하면 HWP 는 세션 내내 "잠시 뒤 다시 저장하세요"로 실패했다 → 앱이 알던 수정 시각을 적은 표를 주어 다음 저장이 평소처럼 묻게 한다
+  const now0 = expectMtime !== undefined ? diskOf(path) : undefined;
+  const outside = expectMtime !== undefined && (!now0 || Math.abs(now0.mtimeMs - expectMtime) >= 2);
   const copy = recover ? recoveryBytes(path) : null;
   if (recover && !copy) throw new Error(RECOVERY_GONE);
   let original: Buffer | null = null;
@@ -66,10 +77,12 @@ export async function editorOpen(path: string, recover = false, expectMtime?: nu
     original = null;
   }
   const token = randomUUID();
-  const files = new Map<string, { size: number; mtimeMs: number }>();
+  const files = new Map<string, Disk>();
   const at = copy ? undefined : diskOf(path);
-  if (at) files.set(at.path, at);
-  opened.set(token, { original: original && isHwp5(original) && !tracked ? original : null, files });
+  if (outside) files.set(resolve(path), { size: -1, mtimeMs: expectMtime! });
+  else if (at) files.set(at.path, { ...at, ...(original ? { sha256: sha(original) } : {}) });
+  // 바깥에서 고친 판은 저장 보정 기준으로 쓰지 않는다(그쪽 메모·바탕쪽이 우리 저장본에 섞인다)
+  opened.set(token, { original: original && isHwp5(original) && !tracked && !outside ? original : null, files });
   while (opened.size > KEEP) opened.delete(opened.keys().next().value!);
   const shown = (copy ?? original)!;
   return {
@@ -110,6 +123,7 @@ async function fixHere(saved: Uint8Array, original: Uint8Array, measure: boolean
     getCursorRect(s: number, p: number, o: number): string;
     getTextRange(s: number, p: number, o: number, n: number): string;
     getParagraphLength(s: number, p: number): number;
+    textToLogicalOffset(s: number, p: number, o: number): number;
     free?(): void;
   };
   try {
@@ -117,6 +131,8 @@ async function fixHere(saved: Uint8Array, original: Uint8Array, measure: boolean
       try { return JSON.parse(doc.getCursorRect(s, p, o)) as Caret; } catch { return null; }
     }, (s, p) => {
       try { const n = doc.getParagraphLength(s, p); return n ? doc.getTextRange(s, p, 0, n) : ''; } catch { return ''; }
+    }, (s, p, o) => {
+      try { return doc.textToLogicalOffset(s, p, o); } catch { return o; }
     });
   } finally {
     doc.free?.();
@@ -139,10 +155,8 @@ export async function editorWrite(p: { path: string; data_b64: string; token?: s
   // 연(또는 이 편집기가 쓴) 파일에 다시 쓰는데 그사이 다른 프로그램(한/글)이 고쳐 저장했다: 묻지 않고 덮으면 그쪽 고침이 .bak 에만 남았다.
   // 앱의 다른 도구(문서 편집 자동 저장 등)가 쓴 판도 묻는다: 앱 어디서든 쓴 판이면 넘기던 때는 그 고침이 백업도 없이 사라졌다
   const known = doc?.files.get(resolve(p.path));
-  const now = known ? diskOf(p.path) : undefined;
-  if (!p.force && now && known && (now.size !== known.size || Math.abs(now.mtimeMs - known.mtimeMs) >= 2)) {
-    throw new Error(CHANGED_OUTSIDE);
-  }
+  const outside = !!known && (await changedSince(p.path, known));
+  if (!p.force && outside) throw new Error(CHANGED_OUTSIDE);
   let lost = false;
   if (doc?.original && hwp) {
     const r = await fixHwp(bytes, doc.original);
@@ -151,9 +165,10 @@ export async function editorWrite(p: { path: string; data_b64: string; token?: s
   }
   // 백업은 열 때 받은 표가 없어도(엔진이 다시 켜짐) 편집기가 쓴 판 기록으로 가린다
   const data_b64 = Buffer.from(bytes).toString('base64');
-  const backup = await writeWithBackup(p.path, bytes, () => writeFileB64({ path: p.path, data_b64, overwrite: p.overwrite }), p.backup !== false);
+  // 바깥에서 고친 판을 덮어쓰기로 덮을 때는 늘 백업한다: 앱의 다른 도구(문서 편집 자동 저장)가 쓴 판은 "앱이 쓴 판"이라 백업 없이 사라졌다
+  const backup = await writeWithBackup(p.path, bytes, () => writeFileB64({ path: p.path, data_b64, overwrite: p.overwrite }), p.backup !== false, outside);
   // 이제 디스크의 판은 앱이 쓴 것: 다음 저장은 이것과 견준다
   const written = diskOf(p.path);
-  if (doc && written) doc.files.set(written.path, written);
+  if (doc && written) doc.files.set(written.path, { ...written, sha256: sha(bytes) });
   return { path: p.path, ...(backup ? { backup_path: backup } : {}), ...(lost ? { tails_lost: true } : {}), ...(written ? { mtime_ms: written.mtimeMs } : {}) };
 }

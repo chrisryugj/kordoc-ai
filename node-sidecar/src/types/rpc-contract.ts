@@ -341,7 +341,7 @@ export interface RpcMethods {
   read_file_b64: [{ path: string; preview?: boolean }, { data_b64: string; name: string; size: number }];
   /** 내장 편집기로 열 바이트. token 은 editor_write 에 넘겨 HWP 저장 때 rhwp 가 빠뜨린 것을 원본에서 메운다(core/hwp-save).
    *  tracked: 변경 추적 문서 (rhwp 는 검토 기록이 섞인 화면용 본문을 읽는다. 저장하면 보이는 그대로 본문이 되고 추적 기록은 남지 않으며, 저장 보정을 하지 않는다). recover: 그 경로의 복구 사본을 연다 */
-  /** expect_mtime_ms: 엔진이 다시 켜져 표를 다시 받을 때, 앱이 마지막으로 본 파일 수정 시각. 그사이 바깥에서 고쳤으면 거절한다 */
+  /** expect_mtime_ms: 엔진이 다시 켜져 표를 다시 받을 때, 앱이 마지막으로 본 파일 수정 시각. 그사이 바깥에서 고쳤으면 그 시각을 표에 적어 다음 저장이 묻게 한다 */
   editor_open: [{ path: string; recover?: boolean; expect_mtime_ms?: number }, { data_b64: string; name: string; size: number; token: string; tracked: boolean; mtime_ms?: number }];
   /** 편집기 내보내기 저장 — HWP 는 token 의 원본으로 구역 끝 묶음·필드 글자 종류·새 탭 폭을 메우고, 편집기가 쓴 판이 아닌 파일을 덮기 전엔
    *  `.bak`(이미 있으면 날짜 백업)을 남긴다(token 이 없어도, core/files/backup).
@@ -350,7 +350,8 @@ export interface RpcMethods {
   editor_write: [{ path: string; data_b64: string; token?: string; overwrite?: boolean; backup?: boolean; force?: boolean }, { path: string; backup_path?: string; tails_lost?: boolean; mtime_ms?: number }];
   /** 한글 편집기 복구 사본 (앱 데이터 폴더 recovery/, 문서 경로마다 하나) — 저장하지 않은 채 앱이 꺼져도 다음에 되살린다.
    *  되살리기는 editor_open recover. 지우는 건 저장했거나 사용자가 버렸을 때(recovery_discard). 목록으로 처음 보여 준 뒤 14일 지난 사본은 목록에서 지운다 */
-  recovery_write: [{ path: string; data_b64: string; title?: string; working?: boolean }, { ok: boolean }];
+  /** base_mtime_ms: 앱이 마지막으로 본 원본 수정 시각(열 때·저장할 때). 목록이 원본이 그 뒤 바뀌었는지(original_newer) 이것과 견준다 */
+  recovery_write: [{ path: string; data_b64: string; title?: string; working?: boolean; base_mtime_ms?: number }, { ok: boolean }];
   /** path: 그 문서의 사본만 (한글 이름 조합 방식·Windows 대소문자는 같은 파일로 본다) */
   recovery_list: [{ path?: string }, { entries: RecoveryEntry[] }];
   recovery_discard: [{ path: string }, boolean];
@@ -527,7 +528,7 @@ export interface RecoveryEntry {
   size: number;
   /** 원본 파일이 아직 있다 */
   exists: boolean;
-  /** 원본을 사본보다 나중에 고쳤다 (앱이 꺼진 뒤 한글 등에서 저장). 사본으로 열면 그 고침이 빠진다 */
+  /** 앱이 마지막으로 본 뒤 원본이 바뀌었다 (한글 등에서 저장). 사본으로 열면 그 고침이 빠진다 */
   original_newer?: boolean;
 }
 

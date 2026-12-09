@@ -228,11 +228,15 @@ describe('editor_open·editor_write (실제 엔진)', () => {
     expect(readFileSync(w.backup_path!)).toEqual(Buffer.from(blankHwp('한글에서 고친 판')));
     // 다른 이름으로 저장은 견주지 않는다
     await editorWrite({ path: join(dir, '바깥_수정.hwp'), data_b64, token: o.token, overwrite: true });
-    // 엔진이 다시 켜져 표를 다시 받을 때: 앱이 마지막으로 본 판이면 받고, 그사이 바깥에서 고쳤으면 거절
+    // 엔진이 다시 켜져 표를 다시 받을 때: 앱이 마지막으로 본 판이면 받고, 그사이 바깥에서 고쳤으면 표는 주되 다음 저장이 묻는다
+    // (거절하면 HWP 는 세션 내내 "잠시 뒤 다시 저장하세요"로 실패했다)
     expect((await editorOpen(path, false, w.mtime_ms)).token).toBeTruthy();
     writeFileSync(path, blankHwp('또 한글에서 고친 판'));
     utimesSync(path, new Date(), new Date(Date.now() + 9000));
-    await expect(editorOpen(path, false, w.mtime_ms)).rejects.toThrow(CHANGED_OUTSIDE);
+    const re = await editorOpen(path, false, w.mtime_ms);
+    await expect(editorWrite({ path, data_b64, token: re.token, overwrite: true })).rejects.toThrow(CHANGED_OUTSIDE);
+    const w2 = await editorWrite({ path, data_b64, token: re.token, overwrite: true, force: true });
+    expect(readFileSync(w2.backup_path!)).toEqual(Buffer.from(blankHwp('또 한글에서 고친 판')));
   });
 
   const b64 = (s: string) => Buffer.from(s).toString('base64');

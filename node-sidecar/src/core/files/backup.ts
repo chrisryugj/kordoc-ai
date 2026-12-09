@@ -57,6 +57,7 @@ function stamp(): string {
 }
 
 export const BACKUP_FAILED = '덮어쓰기 전에 지금 파일을 백업(.bak)하지 못해 저장하지 않았습니다. 지금 파일은 그대로 있습니다. 다른 이름으로 저장하세요.';
+const BACKUP_NO_SPACE = '디스크 공간이 모자라 덮어쓰기 전 백업(.bak)을 만들지 못해 저장하지 않았습니다. 지금 파일은 그대로 있습니다. 공간을 비우거나 다른 드라이브에 다른 이름으로 저장하세요.';
 
 /** 없던 자리에만 사본을 만든다. Windows에서는 원본이 잠겨 있으면 기존 사본이 있어도 EBUSY가 올 수 있다. */
 async function copyNew(from: string, to: string): Promise<boolean> {
@@ -90,15 +91,17 @@ async function makeBackup(path: string): Promise<string> {
       if (await copyNew(path, candidate)) return candidate;
     } catch (err) {
       logger.warn(`[backup] ${candidate} 도 만들지 못함: ${err}`);
-      throw new Error(BACKUP_FAILED);
+      // 디스크가 찼으면 그렇다고 알린다: "다른 이름으로 저장" 만 보고 같은 디스크에 또 저장하다 실패했다
+      throw new Error((err as NodeJS.ErrnoException).code === 'ENOSPC' ? BACKUP_NO_SPACE : BACKUP_FAILED);
     }
   }
 }
 
 /** write 로 path 를 덮는다. 디스크 판이 앱이 쓴 판이 아니면 먼저 백업하고, 쓰기가 실패하면 이번에 만든 백업은 지운다
- *  (지금 파일이 그대로 남으니 필요 없다 — 지우지 않았더니 못 쓴 채 다시 누를 때마다 날짜 백업이 하나씩 쌓였다). 만든 백업 경로를 돌려준다 */
-export async function writeWithBackup(path: string, bytes: Uint8Array, write: () => Promise<unknown>, backup = true): Promise<string | undefined> {
-  const made = backup && existsSync(path) && !(await sameAsLastWritten(path)) ? await makeBackup(path) : undefined;
+ *  (지금 파일이 그대로 남으니 필요 없다. 지우지 않았더니 못 쓴 채 다시 누를 때마다 날짜 백업이 하나씩 쌓였다). 만든 백업 경로를 돌려준다.
+ *  always: 앱이 쓴 판이어도 남긴다(편집기로 연 뒤 앱의 다른 도구가 고친 판을 "덮어쓰기"로 덮을 때: 앱이 쓴 판이라 백업 없이 사라졌다) */
+export async function writeWithBackup(path: string, bytes: Uint8Array, write: () => Promise<unknown>, backup = true, always = false): Promise<string | undefined> {
+  const made = backup && existsSync(path) && (always || !(await sameAsLastWritten(path))) ? await makeBackup(path) : undefined;
   try {
     await write();
   } catch (err) {

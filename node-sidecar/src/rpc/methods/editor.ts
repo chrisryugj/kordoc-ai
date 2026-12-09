@@ -14,7 +14,7 @@ export function registerEditor(router: RpcRouter): void {
   reg('editor_write', (p) => editorWrite({
     path: reqPath(p.path), data_b64: String(p.data_b64 ?? ''), token: str(p.token), overwrite: bool(p.overwrite), backup: bool(p.backup), force: bool(p.force),
   }));
-  reg('recovery_write', (p) => recoveryWrite({ path: reqPath(p.path), data_b64: String(p.data_b64 ?? ''), title: str(p.title), working: bool(p.working) }));
+  reg('recovery_write', (p) => recoveryWrite({ path: reqPath(p.path), data_b64: String(p.data_b64 ?? ''), title: str(p.title), working: bool(p.working), ...(typeof p.base_mtime_ms === 'number' ? { base_mtime_ms: p.base_mtime_ms } : {}) }));
   reg('recovery_list', (p) => recoveryList(str(p.path)));
   reg('recovery_discard', (p) => recoveryDiscard(reqPath(p.path)));
   router.register('wipe_traces', () => wipeTraces());

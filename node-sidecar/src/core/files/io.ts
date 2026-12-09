@@ -2,7 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { chmod, copyFile, link, lstat, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { access, chmod, copyFile, link, lstat, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import { renameRetry } from '../../infra/rename.js';
 import { showFieldGuides } from '../render/guides.js';
@@ -51,12 +51,20 @@ export async function atomicWriteFile(path: string, data: Uint8Array | string, o
   }
 }
 
+export const READ_ONLY = '읽기 전용 파일이라 덮어쓰지 않았습니다. 다른 이름으로 저장하거나, 파일 속성에서 읽기 전용을 끈 뒤 다시 저장하세요.';
+
 export async function writeFileB64(p: { path: string; data_b64: string; overwrite?: boolean }): Promise<{ path: string }> {
   checkExt(p.path, WRITE_EXT, '저장할');
   if (typeof p.data_b64 !== 'string') throw new Error('저장할 내용이 없습니다.');
   if (p.data_b64.length > (MAX_BYTES / 3) * 4 + 4) throw new Error('파일이 너무 큽니다 (200MB까지).');
   const data = Buffer.from(p.data_b64, 'base64');
   await mkdir(dirname(p.path), { recursive: true });
+  // 읽기 전용 파일: 옆에 쓰고 바꿔 넣으면 폴더 권한만 보아 말없이 덮였다(권한은 읽기 전용 그대로)
+  if (p.overwrite) {
+    await access(p.path, constants.W_OK).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === 'EACCES' || err.code === 'EPERM') throw new Error(READ_ONLY);
+    });
+  }
   try {
     await atomicWriteFile(p.path, data, !!p.overwrite);
   } catch (err) {

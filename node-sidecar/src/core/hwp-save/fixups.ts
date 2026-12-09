@@ -147,6 +147,8 @@ export interface Caret { pageIndex: number; x: number; y: number }
 /** 본문 문단 글자 자리의 커서 — 엔진(rhwp)에 물어 채운다 */
 export type CaretAt = (sec: number, para: number, charOffset: number) => Caret | null;
 export type ParaText = (sec: number, para: number) => string;
+/** 글 자리 → 커서 자리. 엔진 글(getTextRange)은 각주·수식·표를 빼고, 커서는 그것들을 한 칸씩 센다 */
+export type LogicalAt = (sec: number, para: number, textOffset: number) => number;
 
 /** HWPUNIT = 1/7200 인치, 96dpi px 하나 = 75 */
 const PX_TO_HWPUNIT = 75;
@@ -163,7 +165,7 @@ export function hasZeroWidthTabs(out: Hwp5, changed: Map<string, Buffer>): boole
 
 /** 폭 0 탭이 든 문단은 탭 폭을 모두 다시 잰다: rhwp 0.8.7 은 탭을 넣으면 뒤 탭들의 폭이 한 칸씩 밀린다(rhwp PR #8224).
  *  새 탭의 종류 바이트가 비어 있으면 한컴이 쓰는 왼쪽 탭(종류 1)으로 둔다 */
-export function fillTabWidths(out: Hwp5, changed: Map<string, Buffer>, caret: CaretAt, textOf: ParaText): number {
+export function fillTabWidths(out: Hwp5, changed: Map<string, Buffer>, caret: CaretAt, textOf: ParaText, logical: LogicalAt = (_s, _p, o) => o): number {
   let filled = 0;
   [...out.sections.keys()].forEach((name, sec) => {
     const buf = Buffer.from(changed.get(name) ?? out.sections.get(name)!);
@@ -183,8 +185,10 @@ export function fillTabWidths(out: Hwp5, changed: Map<string, Buffer>, caret: Ca
       if (offsets.length !== tabs.length) continue; // 짝이 안 맞으면 건드리지 않는다
       const base = data.byteOffset - buf.byteOffset;
       tabs.forEach((t, k) => {
-        const a = caret(sec, para, offsets[k]);
-        const b = caret(sec, para, offsets[k] + 1);
+        // 글 자리 그대로 물으면 같은 문단 각주·수식 뒤의 탭에서 앞 글자 폭을 탭 폭으로 적었다
+        const at = logical(sec, para, offsets[k]);
+        const a = caret(sec, para, at);
+        const b = caret(sec, para, at + 1);
         if (!a || !b || a.pageIndex !== b.pageIndex || Math.abs(a.y - b.y) > 1 || b.x <= a.x) return;
         const pos = base + t.at + 2;
         const width = Math.round((b.x - a.x) * PX_TO_HWPUNIT);
