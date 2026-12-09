@@ -223,7 +223,7 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
   const toAgent = sentPoints(items);
   const fixedCopy = target !== doc.path;
   /** 점검한 사본이 무엇인지 (사본 미리보기 위 띠) */
-  const copyOf = (path: string) => ({ path: doc.path, what: fit.result?.output_path === path ? "쪽을 다듬은 사본" : "표기를 고친 사본" });
+  const copyOf = (path: string) => ({ path: doc.path, what: fit.result?.output_path === path ? "쪽을 다듬은 사본" : "표기를 고친 사본", review: true });
 
   const jump = (x: Item) => {
     if (x.page == null) return;

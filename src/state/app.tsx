@@ -23,7 +23,8 @@ export type ThemePref = "light" | "dark" | "system";
 export type UiMode = "easy" | "full";
 
 /** 도구가 만든 사본이면 어느 원본에서 무엇을 했는지 (미리보기 위 "사본입니다" 띠) */
-export interface CopyOf { path: string; what: string }
+/** review: 결재 전 점검이 만든 사본 (점검 결과 목록은 원본 탭에 남는다) */
+export interface CopyOf { path: string; what: string; review?: boolean }
 
 export interface OpenDoc {
   path: string;

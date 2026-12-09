@@ -29,7 +29,10 @@ function CopyBanner({ copyOf }: { copyOf: CopyOf }) {
     <div className="kd-copy-banner" role="note">
       <Copy size={14} aria-hidden="true" className="flex-none" />
       <span className="kd-small min-w-0 text-pretty"><b>{copyOf.what}</b>입니다. 원본({stem(copyOf.path)})은 그대로 있습니다.</span>
-      <button type="button" className="kd-link kd-small flex-none" onClick={() => openDocs([copyOf.path])}>원본 보기</button>
+      {/* 점검 지적을 눌러 연 사본이면 지적 목록이 원본 탭의 점검에 있다: 그리로 돌아가는 길로 알린다 */}
+      {copyOf.review
+        ? <button type="button" className="kd-link kd-small flex-none" data-tip="원본 탭의 점검 결과 목록으로 갑니다. 다음 지적을 누르면 이 사본의 그 쪽으로 다시 옵니다" onClick={() => openDocs([copyOf.path], { tool: "review" })}>점검 결과로 돌아가기</button>
+        : <button type="button" className="kd-link kd-small flex-none" onClick={() => openDocs([copyOf.path])}>원본 보기</button>}
     </div>
   );
 }
