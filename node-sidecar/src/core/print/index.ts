@@ -160,12 +160,21 @@ export async function printFiles(
       if (signal.aborted) throw e;
       logger.warn(`[print_files] 실패 ${safePath}: ${e instanceof Error ? e.message : String(e)}`);
       // 화면엔 명령줄 원문 대신 할 일을 (기본 PDF 프로그램이 인쇄를 못 받는 PC 가 많다)
-      failed.push({ file: safePath, reason: /Command failed|powershell|Start-Process|lp:/i.test(String(e)) ? '프린터로 보내지 못했습니다. PDF로 저장한 뒤 PDF 프로그램에서 인쇄하세요.' : errorText(e) });
+      failed.push({ file: safePath, reason: printFailReason(e) });
       done(failed[failed.length - 1].reason);
     }
   }
 
   return { queued: jobIds.length, jobIds, failed, ...(warnings.length ? { warnings } : {}) };
+}
+
+/** 인쇄 명령 실패를 할 일로: lp(LANG=C) 의 흔한 까닭은 따로 알린다 (모두 "PDF로 저장" 으로 뭉치면 기본 프린터만 정하면 될 일을 놓친다) */
+export function printFailReason(e: unknown): string {
+  const s = String(e);
+  if (/No default destination/i.test(s)) return '기본 프린터가 정해져 있지 않습니다. 인쇄 창에서 프린터를 고르거나 시스템 설정에서 기본 프린터를 정하세요.';
+  if (/does not exist|Unknown destination|No such destination/i.test(s)) return '고른 프린터를 찾을 수 없습니다. 프린터 목록을 새로 읽어 다시 고르세요.';
+  if (/not accepting jobs|is not accepting/i.test(s)) return '프린터가 인쇄를 받지 않는 상태입니다. 시스템 설정의 프린터 대기열에서 다시 켜세요.';
+  return /Command failed|powershell|Start-Process|lp:/i.test(s) ? '프린터로 보내지 못했습니다. PDF로 저장한 뒤 PDF 프로그램에서 인쇄하세요.' : errorText(e);
 }
 
 // Get-Printer PrinterStatus 코드 (CIM_Printer.PrinterStatus)

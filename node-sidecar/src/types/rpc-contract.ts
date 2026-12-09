@@ -170,7 +170,8 @@ export interface RpcMethods {
   /** 폴더 감시 — 새 문서가 들어오면 자동 변환. 알림 `watch_event` { id, path, ok, output_path?, error? }.
    *  out_dir 없으면 설정 출력 폴더 → 감시 폴더 안 '변환 결과'. 하위 폴더 구조 그대로, 같은 원본은 덮어씀.
    *  결과 이름은 원래 확장자를 넣어 <이름>_<확장자>.<형식> (공문_hwpx.md). out_dir 가 감시 폴더와 같거나 그 위면 거절 */
-  watch_start: [{ dir: string; out_dir?: string; format?: 'md' | 'html' | 'txt' }, { id: string }];
+  /** since: 다시 걸 때 처음 건 시각(started_at). 그 뒤 들어온 문서 가운데 결과가 없거나 낡은 것을 바꾼다 */
+  watch_start: [{ dir: string; out_dir?: string; format?: 'md' | 'html' | 'txt'; since?: string }, { id: string }];
   watch_stop: [{ id: string }, boolean];
   watch_list: [Record<string, never>, Array<{ id: string; dir: string; out_dir: string; format: string; processed: number; started_at: string }>];
   /** failed: 합치지 못한 파일과 이유 (없으면 빈 배열). 하나도 못 합치면 오류. file_count 는 실제로 합친 파일 수 */

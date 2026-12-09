@@ -114,7 +114,7 @@ export function registerDocuments(router: RpcRouter): void {
   reg('validate_hwpx', (p) => validateHwpxFile(reqPath(p.path)));
 
   // ── 폴더 감시 ──
-  reg('watch_start', (p) => watchStart({ dir: reqPath(p.dir), out_dir: optPath(p.out_dir), format: oneOf(p.format, ['md', 'html', 'txt'] as const) }));
+  reg('watch_start', (p) => watchStart({ dir: reqPath(p.dir), out_dir: optPath(p.out_dir), format: oneOf(p.format, ['md', 'html', 'txt'] as const), since: typeof p.since === 'string' ? p.since : undefined }));
   reg('watch_stop', (p) => watchStop(String(p.id ?? '')));
   reg('watch_list', () => watchList());
 

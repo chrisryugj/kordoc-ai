@@ -57,7 +57,7 @@ describe('watch 다시 훑기', () => {
     mkdirSync(b, { recursive: true });
     const { id } = await call('watch_start', { dir: a, out_dir: out, format: 'md' });
     try {
-      await expect(call('watch_start', { dir: b, out_dir: out, format: 'md' })).rejects.toThrow(/이미 이 결과 폴더/);
+      await expect(call('watch_start', { dir: b, out_dir: out, format: 'md' })).rejects.toThrow(/결과 폴더와 같거나 안팎으로 겹칩니다/);
     } finally {
       await call('watch_stop', { id });
     }
@@ -111,7 +111,7 @@ describe('watch 다시 훑기', () => {
       renameSync(dir, away);
       await until(async () => !(await listed(id)), 15_000);
       expect(await listed(id)).toBe(false);
-      expect(events().at(-1)).toMatchObject({ ok: false, path: dir, error: expect.stringMatching(/네트워크 드라이브라면 연결을 확인/) });
+      expect(events().at(-1)).toMatchObject({ ok: false, path: dir, stopped: true, error: expect.stringMatching(/네트워크 드라이브라면 연결을 확인/) });
     } finally {
       Object.assign(watchRetry, saved);
       await call('watch_stop', { id });

@@ -71,12 +71,13 @@ export function useQuickActions() {
         const label = QUICK_LABEL[action];
         current.current = { label, count: paths.length };
         const back = quickFallback(action, paths);
-        const openInApp = async (why: string) => {
+        // files: 화면에 넘길 파일 (파일마다 따로 하는 일이 일부만 실패했으면 그 파일만: 다 넘기면 시작을 누를 때 된 파일의 사본을 또 만든다)
+        const openInApp = async (why: string, files = paths) => {
           await invokeCmd("shell_show").catch(() => undefined);
           const { startPdf, startBatch, go, toast } = appRef.current;
           if (back.screen === "pdf") startPdf({ paths });
           else if (back.screen === "inbox") go("inbox");
-          else startBatch({ paths, task: back.task, fallback: true });
+          else startBatch({ paths: files, task: back.task, fallback: true });
           if (why) toast(why, "error");
         };
         const slow = setTimeout(() => void notifyQuick(`KorDoc AI: ${label}`, `${paths.length > 1 ? `${paths.length}개를 ` : ""}처리하는 중입니다. 끝나면 다시 알립니다.`), 1500);
@@ -92,7 +93,10 @@ export function useQuickActions() {
             // (목록 화면용 안내 "(목록의 경고 줄)"은 뺀다: 이어 열리는 화면에는 그 목록이 없다)
             const done = r.ok && r.message ? ` 된 것: ${r.message.replace("(목록의 경고 줄)", "")}.` : "";
             if (r.review) void notifyQuick(`KorDoc AI: ${label} 확인 필요`, r.review);
-            await openInApp(`${label}: ${r.ok ? `${r.ok}개는 했고 ` : ""}${r.failed.length}개는 못 했습니다. ${baseName(first.path)}: ${first.error}.${done}${r.review ? ` ${r.review}` : ""}`);
+            // 합치기·그림 모아 한글은 한 결과에 다 들어가야 하므로 전부 넘긴다
+            const perFile = back.screen === "batch" && back.task !== "merge" && back.task !== "imghwpx";
+            await openInApp(`${label}: ${r.ok ? `${r.ok}개는 했고 ` : ""}${r.failed.length}개는 못 했습니다. ${baseName(first.path)}: ${first.error}.${done}${r.review ? ` ${r.review}` : ""}`,
+              perFile ? r.failed.map((f) => f.path) : paths);
             continue;
           }
           if (r.review) {

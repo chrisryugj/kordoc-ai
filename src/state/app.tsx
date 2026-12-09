@@ -5,7 +5,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AiStatus, DeepPartial, DocFormat, DocInfo, Settings, SystemInfo } from "../lib/contract";
-import { rpc, errorText, listenEvent } from "../lib/rpc";
+import { rpc, errorText, listenEvent, onNotify } from "../lib/rpc";
 import { baseName, formatOf, pathKey } from "../lib/format";
 import { notifySystem } from "../lib/native";
 import { loadRecent, pushRecent, readPref, saveRecent, writePref, type RecentDoc } from "../lib/recent";
@@ -114,7 +114,7 @@ interface AppValue {
   noteWatches: (list: WatchRef[]) => void;
 }
 
-type WatchRef = { dir: string; out_dir: string; format: string };
+type WatchRef = { dir: string; out_dir: string; format: string; started_at?: string };
 
 const AppContext = createContext<AppValue | null>(null);
 
@@ -257,7 +257,7 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
   // 폴더 지켜보기는 엔진 메모리에만 있다. 엔진이 죽었다 다시 켜지면(화면이 스스로 다시 켠다) 목록이 비는데, 화면은
   // "창을 닫아도 계속 지켜봅니다"라고 안내한다 → 화면이 기억한 목록으로 다시 걸고, 못 걸면 멈췄다고 알린다
   const watches = useRef<WatchRef[]>([]);
-  const noteWatches = useCallback((list: WatchRef[]) => { watches.current = list.map((w) => ({ dir: w.dir, out_dir: w.out_dir, format: w.format })); }, []);
+  const noteWatches = useCallback((list: WatchRef[]) => { watches.current = list.map((w) => ({ dir: w.dir, out_dir: w.out_dir, format: w.format, started_at: w.started_at })); }, []);
   const wasReady = useRef(false);
   const rearming = useRef(false);
   const rearm = useCallback(async () => {
@@ -273,7 +273,8 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
       if (!gone.length) return;
       let failed = 0;
       for (const w of gone) {
-        try { await rpc("watch_start", { dir: w.dir, out_dir: w.out_dir, format: w.format as "md" | "html" | "txt" }); } catch { failed++; }
+        // 처음 건 시각을 넘겨 꺼져 있던 동안 들어온 문서도 바꾸게 한다
+        try { await rpc("watch_start", { dir: w.dir, out_dir: w.out_dir, format: w.format as "md" | "html" | "txt", ...(w.started_at ? { since: w.started_at } : {}) }); } catch { failed++; }
       }
       const after = await rpc("watch_list", {}).catch(() => null);
       if (after) noteWatches(after);
@@ -302,6 +303,17 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
   }, [rearm]);
   // 멈춘 엔진을 Rust 가 스스로 다시 켠 경우(manager.rs watchdog): 걸려 있던 호출이 다시 보내지 않는 것뿐이면 위 두 길 모두 모르고 지나간다
   useEffect(() => listenEvent("sidecar:restarted", () => void rearm()), [rearm]);
+  // 폴더를 오래 못 봐 엔진이 지켜보기를 스스로 멈춘 경우: 여러 파일 화면을 열어 두지 않았어도 알린다(창을 닫고 알림 영역에서 돌리는 기능).
+  // 기억한 목록에서도 빼서 엔진이 다시 켜질 때 몰래 되살리지 않는다(멈췄다고 알렸으니 사용자가 다시 고른다)
+  useEffect(() => onNotify("watch_event", (p) => {
+    if (!p.stopped) return;
+    const dir = String(p.path);
+    watches.current = watches.current.filter((w) => w.dir !== dir);
+    const msg = `${baseName(dir)} 폴더 지켜보기를 멈췄습니다. ${String(p.error ?? "")}`.trim();
+    toast(msg, "error");
+    void notifySystem("KorDoc AI: 폴더 지켜보기가 멈췄습니다", msg);
+    window.dispatchEvent(new Event("kordoc:watches"));
+  }), [toast]);
 
   const saveSettings = useCallback(async (patch: DeepPartial<Settings>) => {
     try {
