@@ -7,6 +7,7 @@
 
 import { atomicWriteFile } from '../files/io.js';
 import { existsSync, statSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { fillHwpx, fillWithUniqueGuard, markdownToHwpx } from 'kordoc';
 import type { ReceiptRow } from '../../types/rpc-contract.js';
@@ -14,7 +15,7 @@ import { getSettings } from '../../infra/config.js';
 import { outputFile, safeFileName, stemOf } from '../output/index.js';
 import { formatOf } from '../files/format.js';
 import { sampleBytes } from '../style/extract.js';
-import { fillTemplate, formColumns, headerKey, receiptTableLabels, templateTotalAt } from './template.js';
+import { fillTemplate, formColumns, headerKey, receiptTableLabels, templateTotalAt, thousandsHeads } from './template.js';
 import { dateIn } from './parse.js';
 import { neutral } from '../excel/csv.js';
 
@@ -40,22 +41,23 @@ export function dateText(s: string): string {
   return m ? `${m[1]}. ${Number(m[2])}. ${Number(m[3])}.` : s.trim();
 }
 
-/** 머리 칸이 천원 단위("금액(천원)"·"금액 (단위: 천원)")면 1,000 으로 나눠 쓴다: 원 단위를 그대로 넣어 1,000배가 됐다 */
-const thousands = (header = '') => /천\s*원/.test(header);
+/** 머리 칸이 천원 단위("금액(천원)"·"금액 (단위: 천원)", 또는 윗칸이 천원 단위인 갈린 칸 units)면 1,000 으로 나눠 쓴다:
+ *  원 단위를 그대로 넣어 1,000배가 됐다 */
+const thousands = (header = '', units?: Set<string>) => /천\s*원/.test(header) || !!units?.has(header);
 /** 금액 글: 천원 칸은 나눈 값(원 단위 끝자리를 잃지 않게 소수 셋째 자리까지) */
-const money = (n: number, header = '') => (thousands(header) ? (n / 1000).toLocaleString('en-US', { maximumFractionDigits: 3 }) : comma(n));
+const money = (n: number, header = '', units?: Set<string>) => (thousands(header, units) ? (n / 1000).toLocaleString('en-US', { maximumFractionDigits: 3 }) : comma(n));
 
 /** 칸 글 (field → 그 줄 값) */
-function cellOf(row: ReceiptRow, field: string, i: number, header = ''): string {
+function cellOf(row: ReceiptRow, field: string, i: number, header = '', units?: Set<string>): string {
   if (field === 'seq') return String(i + 1);
   if (field === 'date') return dateText(row.date);
   const v = (row as unknown as Record<string, string | undefined>)[field] ?? '';
-  if (MONEY_FIELDS.has(field)) return v.trim() ? money(toNumber(v), header) : '';
+  if (MONEY_FIELDS.has(field)) return v.trim() ? money(toNumber(v), header, units) : '';
   return v.replace(/\s+/g, ' ').trim();
 }
 
-function warnThousands(columns: Array<{ header?: string; field: string }>, warnings: string[]): void {
-  const hit = columns.filter((c) => MONEY_FIELDS.has(c.field) && thousands(c.header)).map((c) => c.header);
+function warnThousands(columns: Array<{ header?: string; field: string }>, warnings: string[], units?: Set<string>): void {
+  const hit = columns.filter((c) => MONEY_FIELDS.has(c.field) && thousands(c.header, units)).map((c) => c.header);
   if (hit.length) warnings.push(`${hit.join('·')} 칸은 천원 단위라 금액을 1,000으로 나눠 넣었습니다(원 단위 끝자리는 소수로). 서식의 반올림 규칙에 맞게 고치세요.`);
 }
 
@@ -70,12 +72,12 @@ export interface ReportTable {
 }
 
 /** template: 기관 서식. 서식의 합계 줄에는 금액만 들어가므로 "영수증 N장" 은 넣지 않는다 */
-export function buildTable(rows: ReceiptRow[], columns = DEFAULT_COLUMNS, totalAt: ReportTable['totalAt'] = 'top', template = false): ReportTable {
+export function buildTable(rows: ReceiptRow[], columns = DEFAULT_COLUMNS, totalAt: ReportTable['totalAt'] = 'top', template = false, units?: Set<string>): ReportTable {
   const fields = columns.map((c) => c.field);
-  const body = rows.map((r, i) => columns.map((c) => cellOf(r, c.field, i, c.header)));
+  const body = rows.map((r, i) => columns.map((c) => cellOf(r, c.field, i, c.header, units)));
   const sums = Object.fromEntries([...MONEY_FIELDS].map((f) => [f, rows.reduce((s, r) => s + toNumber((r as unknown as Record<string, string>)[f]), 0)]));
   const total = fields.map((f, k) => {
-    if (MONEY_FIELDS.has(f)) return f === 'amount' || sums[f] ? money(sums[f], columns[k].header) : '';
+    if (MONEY_FIELDS.has(f)) return f === 'amount' || sums[f] ? money(sums[f], columns[k].header, units) : '';
     if (f === 'purpose' && !template) return `영수증 ${rows.length}장`;
     return k === 0 ? '합계' : '';
   });
@@ -192,12 +194,34 @@ const SIGN_TITLES = ['담당', '담당자', '주무관', '주임', '계장', '�
 
 /** 표 밖 칸 채우기 (양식 채우기와 같은 칸 찾기: 같은 이름 칸이 여러 곳이면 넣지 않는다). 영수증 표 안의 칸(합계 줄 "총액" 옆 등)과
  *  결재란 직위 칸은 막는다(blocked). 채운 칸 이름 */
-async function fillOutside(bytes: Uint8Array, values: Record<string, string>, tableLabels: string[]): Promise<{ bytes: Uint8Array; filled: string[] }> {
+async function fillOutside(bytes: Uint8Array, values: Record<string, string>, tableLabels: string[], warnings?: string[]): Promise<{ bytes: Uint8Array; filled: string[] }> {
   if (!Object.keys(values).length) return { bytes, filled: [] };
   const mine = new Set([...SIGN_TITLES, ...tableLabels].map(labelKey).filter(Boolean));
   const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-  const r = await fillWithUniqueGuard(values, (v, blocked) => fillHwpx(buf, v, new Set([...(blocked ?? []), ...mine])));
+  const fill = (v: Record<string, string>) => fillWithUniqueGuard(v, (x, blocked) => fillHwpx(buf, x, new Set([...(blocked ?? []), ...mine])));
+  let r = await fill(values);
+  // 들어간 칸 이름이 천원 단위("지급총액(천원)")면 그 금액을 1,000 으로 나눠 다시 채운다: 표는 96.8 인데 표 밖 칸은 96,800 이었다
+  const unitKeys = new Set<string>();
+  const unitLabels = new Set<string>();
+  for (const x of r.filled) {
+    if (!/천\s*원/.test(x.label)) continue;
+    for (const [k, v] of Object.entries(values)) if (v === x.value && /^-?[\d,]+$/.test(v)) { unitKeys.add(k); unitLabels.add(x.label.replace(/\s+/g, ' ').trim()); }
+  }
+  if (unitKeys.size) {
+    r = await fill({ ...values, ...Object.fromEntries([...unitKeys].map((k) => [k, money(toNumber(values[k]), '천원')])) });
+    warnings?.push(`${[...unitLabels].join('·')} 칸은 천원 단위라 금액을 1,000으로 나눠 넣었습니다. 서식의 반올림 규칙에 맞게 고치세요.`);
+  }
   return { bytes: new Uint8Array(r.buffer), filled: [...new Set(r.filled.map((x) => x.label.replace(/\s+/g, ' ').trim()).filter(Boolean))] };
+}
+
+/** 이름을 잡아 둔 결과 파일에 쓴다. 쓰다 실패하면 잡아 둔 빈 파일을 지운다(디스크가 차면 "지출조서_날짜.hwpx" 0바이트가 남았다) */
+async function writeClaimed(path: string, bytes: Uint8Array): Promise<void> {
+  try {
+    await atomicWriteFile(path, bytes);
+  } catch (err) {
+    await rm(path, { force: true }).catch(() => undefined);
+    throw err;
+  }
 }
 
 export async function receiptReport(p: { rows: ReceiptRow[]; save?: boolean; template?: boolean; form_path?: string; output_path?: string; output_dir?: string; title?: string }, signal: AbortSignal): Promise<{
@@ -225,42 +249,44 @@ export async function receiptReport(p: { rows: ReceiptRow[]; save?: boolean; tem
   if (tpl && !columns.length) warnings.push('서식의 칸 대응표가 비어 있습니다. 설정 › 내 기관 정보의 지출조서 서식에서 칸을 고르세요.');
   const fromTpl = !!tpl && columns.length > 0;
   const totalAt = tpl && fromTpl ? await templateTotalAt(tpl.template_path).catch(() => 'top' as const) : 'top';
-  const table = buildTable(p.rows, fromTpl ? columns : DEFAULT_COLUMNS, totalAt, fromTpl);
-  if (fromTpl) warnThousands(columns, warnings);
+  const units = fromTpl ? await thousandsHeads(tpl!.template_path).catch(() => new Set<string>()) : undefined;
+  const table = buildTable(p.rows, fromTpl ? columns : DEFAULT_COLUMNS, totalAt, fromTpl, units);
+  if (fromTpl) warnThousands(columns, warnings, units);
   const total = p.rows.reduce((sum, r) => sum + toNumber(r.amount), 0);
   const out = { tsv: toTsv(table), html: toHtml(table), total, count: p.rows.length, ...(tpl ? { template: tpl.template_name } : {}), warnings };
   if (p.save === false) return out;
   signal.throwIfAborted();
   let bytes: Uint8Array;
   if (tpl) {
-    const values = p.rows.map((r, i) => Object.fromEntries(tpl.columns.filter((c) => c.field).map((c) => [c.field, cellOf(r, c.field, i, c.header)])));
+    const values = p.rows.map((r, i) => Object.fromEntries(tpl.columns.filter((c) => c.field).map((c) => [c.field, cellOf(r, c.field, i, c.header, units)])));
     const totals = Object.fromEntries(table.fields.map((f, k) => [f, table.total[k]]).filter(([f]) => MONEY_FIELDS.has(f)));
     const r = await fillTemplate(tpl.template_path, tpl.columns, values, totals);
     warnings.push(...r.warnings);
     // 표 밖 칸(작성일·부서·지급총액 등)도
-    const o = await fillOutside(r.bytes, outsideValues(p.rows, tpl.columns.map((c) => c.header), false), await receiptTableLabels(r.bytes));
+    const o = await fillOutside(r.bytes, outsideValues(p.rows, tpl.columns.map((c) => c.header), false), await receiptTableLabels(r.bytes), warnings);
     bytes = o.bytes;
     if (o.filled.length) warnings.push(`표 밖 칸도 채웠습니다: ${o.filled.join('·')}. 맞는지 확인하세요.`);
   } else {
     bytes = await defaultHwpx(table, p.title?.trim() || '지출조서');
   }
   const output_path = outputFile({ output_path: p.output_path, output_dir: p.output_dir, name: `지출조서_${stamp()}.hwpx`, claim: true });
-  await atomicWriteFile(output_path, bytes);
+  await writeClaimed(output_path, bytes);
   return { ...out, output_path };
 }
 
 /** 고른 서식에 채우기: 영수증 표가 있으면 영수증마다 한 줄, 표 밖 칸(지급총액·건수·기간·작성일·부서)도. 표가 없으면 표 밖 칸만 */
 async function formReport(p: Parameters<typeof receiptReport>[0], form: Form, warnings: string[], signal: AbortSignal): Promise<Awaited<ReturnType<typeof receiptReport>>> {
   const columns = form.columns?.filter((c) => c.field) ?? [];
-  const table = buildTable(p.rows, columns.length ? columns : DEFAULT_COLUMNS, columns.length ? form.totalAt : 'top', columns.length > 0);
-  warnThousands(columns, warnings);
+  const units = columns.length ? await thousandsHeads(form.bytes, true).catch(() => new Set<string>()) : undefined;
+  const table = buildTable(p.rows, columns.length ? columns : DEFAULT_COLUMNS, columns.length ? form.totalAt : 'top', columns.length > 0, units);
+  warnThousands(columns, warnings, units);
   const total = p.rows.reduce((sum, r) => sum + toNumber(r.amount), 0);
   const out = { tsv: toTsv(table), html: toHtml(table), total, count: p.rows.length, template: form.name, warnings };
   if (p.save === false) return out;
   signal.throwIfAborted();
   let bytes = form.bytes;
   if (columns.length) {
-    const values = p.rows.map((r, i) => Object.fromEntries(columns.map((c) => [c.field, cellOf(r, c.field, i, c.header)])));
+    const values = p.rows.map((r, i) => Object.fromEntries(columns.map((c) => [c.field, cellOf(r, c.field, i, c.header, units)])));
     const totals = Object.fromEntries(table.fields.map((f, k) => [f, table.total[k]]).filter(([f]) => MONEY_FIELDS.has(f)));
     const r = await fillTemplate(form.bytes, form.columns!, values, totals, true);
     bytes = r.bytes;
@@ -268,10 +294,10 @@ async function formReport(p: Parameters<typeof receiptReport>[0], form: Form, wa
   } else if (!form.columns && p.rows.length > 1) {
     warnings.push(`서식에 영수증을 한 줄씩 넣을 표가 없어 표 밖 칸(합계·건수·기간 등)만 채웠습니다. 영수증 ${p.rows.length}장의 내역은 [표 복사]로 붙여 넣으세요.`);
   }
-  const o = await fillOutside(bytes, outsideValues(p.rows, form.columns?.map((c) => c.header) ?? [], !form.columns), form.columns ? await receiptTableLabels(bytes, true) : []);
+  const o = await fillOutside(bytes, outsideValues(p.rows, form.columns?.map((c) => c.header) ?? [], !form.columns), form.columns ? await receiptTableLabels(bytes, true) : [], warnings);
   if (o.filled.length) warnings.push(`표 밖 칸도 채웠습니다: ${o.filled.join('·')}. 맞는지 확인하세요.`);
   else if (!columns.length) warnings.push('서식에서 채울 칸을 찾지 못했습니다. 칸 이름(지급처·금액·작성일 등) 옆에 빈칸이 있는 서식인지 확인하세요.');
   const output_path = outputFile({ output_path: p.output_path, output_dir: p.output_dir, name: `${safeFileName(stemOf(form.name))}_작성.hwpx`, claim: true });
-  await atomicWriteFile(output_path, o.bytes);
+  await writeClaimed(output_path, o.bytes);
   return { ...out, output_path };
 }

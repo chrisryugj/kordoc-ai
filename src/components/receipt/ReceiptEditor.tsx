@@ -43,7 +43,8 @@ interface Line {
 }
 
 // 맨 앞 빼기 표시(취소·반품 전표 "-45,000"·"△12,000")는 지킨다: 숫자만 남기면 화면과 고친 값에서 부호가 사라졌다
-const digits = (s: string) => { const d = s.replace(/[^\d]/g, ""); return /^\s*[-−△▲]/.test(s) ? `-${d}` : d; };
+// 괄호 말("(VAT 1,136 포함)")과 소수 둘째 자리까지(".00")는 먼저 뗀다: 숫자만 남기면 "12,500.00" 이 1,250,000, "12,500원(VAT 1,136 포함)" 이 125,001,136 이 됐다
+const digits = (s: string) => { const d = s.replace(/\([^)]*\)/g, "").replace(/(\d)\.\d{1,2}(?!\d)/g, "$1").replace(/[^\d]/g, ""); return /^\s*[-−△▲]/.test(s) ? `-${d}` : d; };
 const comma = (s: string) => { const d = digits(s); return d === "-" ? "-" : d ? Number(d).toLocaleString("en-US") : ""; };
 
 function lineOf(r: ReceiptRead, i: number): Line {

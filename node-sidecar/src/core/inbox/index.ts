@@ -6,7 +6,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { IRBlock } from 'kordoc';
 import type { InboxItem } from '../../types/rpc-contract.js';
@@ -40,14 +40,26 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
 async function locked<T>(fn: () => Promise<T>): Promise<T> {
   await mkdir(dataDir(), { recursive: true });
   const lock = `${file()}.lock`;
+  // 잠금마다 고유 표지: 오래된 잠금을 치울 때·풀 때 남의 새 잠금을 지우지 않게 (두 엔진이 같은 죽은 잠금을 보고 앞 엔진이 새로 쥔 잠금을
+  // 뒤 엔진이 지워 둘 다 썼다: 한쪽 메모가 사라지고도 성공으로 알렸다)
+  const token = `${process.pid}:${randomBytes(8).toString('hex')}`;
   for (let i = 0; ; i++) {
     try {
-      await writeFile(lock, String(process.pid), { flag: 'wx' });
+      await writeFile(lock, token, { flag: 'wx' });
       break;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      const seen = await readFile(lock, 'utf-8').catch(() => '');
       const since = await stat(lock).then((st) => Date.now() - st.mtimeMs, () => 0);
-      if (since > 10_000) { await unlink(lock).catch(() => undefined); continue; }
+      if (since > 10_000) {
+        // 고유 이름으로 옮긴 뒤(옮기기는 한 엔진만 된다) 아까 본 잠금이면 지우고, 그새 새로 쥔 잠금이면 되돌려 놓는다(link 는 덮어쓰지 않는다)
+        const dead = `${lock}.${randomBytes(4).toString('hex')}`;
+        if (await rename(lock, dead).then(() => true, () => false)) {
+          if ((await readFile(dead, 'utf-8').catch(() => '')) !== seen) await link(dead, lock).catch(() => undefined);
+          await unlink(dead).catch(() => undefined);
+        }
+        continue;
+      }
       // 죽은 엔진의 잠금(10초 뒤 치움)보다 오래 기다린다: 5초에 그만두면 MCP 엔진이 꺼진 뒤 10초 동안 받은 공문을 못 고쳤다
       if (i >= 240) throw new Error('받은 공문 목록을 다른 곳(AI 연결)에서 고치는 중입니다. 잠시 뒤 다시 시도하세요.');
       await new Promise((r) => setTimeout(r, 50));
@@ -56,7 +68,8 @@ async function locked<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } finally {
-    await unlink(lock).catch(() => undefined);
+    // 내 잠금일 때만 푼다 (오래 걸려 남이 죽은 잠금으로 치우고 새로 쥐었으면 그 잠금은 두고)
+    if ((await readFile(lock, 'utf-8').catch(() => '')) === token) await unlink(lock).catch(() => undefined);
   }
 }
 const mutate = <T>(fn: () => Promise<T>) => serial(() => locked(fn));

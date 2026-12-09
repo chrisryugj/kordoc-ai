@@ -85,6 +85,7 @@ export function amountsIn(text: string): number[] {
   const clean = text.normalize('NFKC')
     .replace(/\d{3}-\d{2}-\d{5}/g, ' ')
     .replace(/[\d*]{4}-[\d*]{2,4}-[\d*]{4}-[\d*]{3,4}/g, ' ')
+    .replace(/[\d*]{4}-[\d*]{6}-[\d*]{5}/g, ' ')
     .replace(/\d{2,4}\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2}(?!\d)일?/g, ' ')
     .replace(/\d{1,2}:\d{2}(:\d{2})?/g, ' ')
     .replace(/\d{2,4}-\d{3,4}-\d{4}/g, ' ');
@@ -271,15 +272,25 @@ function findTotal(lines: ReceiptLine[], hints: number[], paid: number[] = []): 
   // 이름표가 없으면 가장 큰 금액 (받은금액·거스름돈 줄은 빼고)
   let max: { amount: number; line: ReceiptLine } | undefined;
   for (const line of lines) {
-    if (/받은|거스름|잔돈|승인|카드번호/.test(squash(line.text))) continue;
+    // 가린 카드번호 꼴("VISA ****1234")의 남은 숫자는 금액이 아니다
+    if (/받은|거스름|잔돈|승인|카드번호/.test(squash(line.text)) || /[*xX#]{3,}\d/.test(line.text)) continue;
     for (const a of amountsIn(line.text)) if (a >= 100 && a < 1e8 && (!max || a > max.amount)) max = { amount: a, line };
   }
   return max ? val(String(max.amount), 0.5, max.line) : undefined;
 }
 
+/** 금액 이름표 (한 조각에 여럿이 읽힌 줄을 이름표마다 가를 때) */
+const AMOUNT_LABEL = /공\s?급\s?가\s?액|공\s?급\s?가|부\s?가\s?세|부가가치세|세\s?액|합\s?계|총\s?액|봉사료|면\s?세|과\s?세/g;
 function findLabeledAmount(lines: ReceiptLine[], re: RegExp): ReceiptValue | undefined {
   for (const line of lines) {
     if (!re.test(head(line))) continue;
+    // OCR 이 "공급가액 41,000 부가세 4,100" 을 한 줄로 읽으면(조각이 하나든 둘이든) 맨 끝 금액이 공급가액이 됐다(4,100, 믿음 0.9) → 다음 이름표 앞까지만
+    const labels = [...line.text.matchAll(AMOUNT_LABEL)];
+    if (labels.length > 1) {
+      const own = line.text.slice(labels[0].index! + labels[0][0].length, labels[1].index);
+      const a = lastAmount({ ...line, text: own, cells: [own] });
+      if (a !== undefined) return val(String(a), 0.9, line);
+    }
     const a = lastAmount(line, 1);
     if (a !== undefined) return val(String(a), 0.9, line);
   }
@@ -289,11 +300,15 @@ function findLabeledAmount(lines: ReceiptLine[], re: RegExp): ReceiptValue | und
 /** 카드번호 꼴 (네 자리 · 2~4 · 4 · 3~4, 가린 글자 *·x·# 포함) */
 const CARD_NO = /(?<!\d)\d{4}[-\s]?[\d*xX#]{2,4}[-\s]?[\d*xX#]{4}[-\s]?[\d*xX#]{3,4}(?!\d)/g;
 
+/** 15자리 카드(아멕스 4-6-5) */
+const CARD_NO15 = /(?<!\d)\d{4}[-\s][\d*xX#]{6}[-\s][\d*xX#]{5}(?!\d)/g;
+
 /** 카드번호는 앞 네 자리만 두고 가린다. 카드 줄(카드 글자·바로 위 "카드번호")이거나 이미 가린 꼴·네 자리씩 띄운 꼴만 카드번호로 본다 */
 function maskCardText(text: string, cardLine: boolean): string {
-  return text.replace(CARD_NO, (m) => (cardLine || /[*xX#]/.test(m) || /^\d{4}[-\s]\d{4}[-\s]\d{4}[-\s]\d{3,4}$/.test(m)
-    ? m.slice(0, 4) + m.slice(4).replace(/[\dxX#]/g, '*')
-    : m));
+  const hide = (m: string) => m.slice(0, 4) + m.slice(4).replace(/[\dxX#]/g, '*');
+  return text.replace(CARD_NO, (m) => (cardLine || /[*xX#]/.test(m) || /^\d{4}[-\s]\d{4}[-\s]\d{4}[-\s]\d{3,4}$/.test(m) ? hide(m) : m))
+    // 4-6-5 로 띄운 꼴은 날짜·전화와 겹치지 않아 카드 줄이 아니어도 가린다
+    .replace(CARD_NO15, hide);
 }
 
 /** 읽은 줄의 카드번호 가리기 (근거 줄·화면·AI 로 가는 줄 모두 이것을 거친다) */
@@ -447,6 +462,9 @@ export function looksRefund(lines: readonly string[], totalLine = ''): boolean {
   return /(?<![\dA-Za-z-−–])(?:[-−–△▽](?=[₩￦\\]?\d)|(?<![\d개건명매장]\s+)[-−–△▽]\s*)[₩￦\\]?\s*\d{1,3}(?:[,.]?\d{3})*(?!\d)\s*원?\s*$/.test(totalLine.trim());
 }
 
+/** 외화 표시나 소수점 둘째 자리 금액 */
+const FOREIGN = /USD|US\$|\$|€|EUR|¥|JPY|CNY|元|(?<![\d.])\d{1,3}(?:,\d{3})*\.\d{2}(?!\d)/;
+
 export function parseReceipt(raw: ReceiptLine[]): { fields: ReceiptFields; items: ReceiptItem[] } {
   // 카드번호는 처음부터 가린 줄로 (근거 줄에 남지 않게)
   const lines = maskCardLines(raw);
@@ -472,7 +490,9 @@ export function parseReceipt(raw: ReceiptLine[]): { fields: ReceiptFields; items
   const paid = pay.paid.length ? [paidSum, ...(change ? [paidSum - Number(change.value)] : [])] : [];
   const total = findTotal(lines, hints, paid);
   // 취소·환불 전표의 금액은 부호 없이 읽힌다 → 그대로 더하면 지출 합계가 늘어난다. 사람이 보게 낮은 믿음으로
-  set('total', total && looksRefund(lines.map((l) => l.text), total.source) ? { ...total, confidence: Math.min(total.confidence, 0.6) } : total);
+  // 취소·환불 전표, 외화·소수 금액("합계 USD 1,234.56": 원으로 읽으면 1,234)은 사람이 보게 낮은 믿음으로
+  const foreign = total && FOREIGN.test(total.source ?? '');
+  set('total', total && (foreign || looksRefund(lines.map((l) => l.text), total.source)) ? { ...total, confidence: Math.min(total.confidence, 0.6) } : total);
   set('supply', supply);
   set('vat', vat);
   set('payment', pay.payment);

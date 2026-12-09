@@ -62,7 +62,7 @@ interface Located {
   /** 머리줄 (rows 차례) */
   header: number;
   /** 머리 칸 (colAddr 차례) */
-  heads: Array<{ col: number; text: string }>;
+  heads: Array<{ col: number; text: string; thousands?: boolean }>;
 }
 
 function allTables(tables: ScanTable[], out: ScanTable[] = [], depth = 0): ScanTable[] {
@@ -117,6 +117,12 @@ export async function formColumns(bytes: Uint8Array): Promise<Array<{ header: st
   });
 }
 
+/** 윗칸이 천원 단위인 갈린 머리 칸 이름 (아랫칸 이름에는 단위가 없다) */
+export async function thousandsHeads(src: string | Uint8Array, strict = false): Promise<Set<string>> {
+  const at = await locate(await openTemplate(src), strict);
+  return new Set(at ? at.heads.filter((h) => h.thousands).map((h) => h.text) : []);
+}
+
 /** 영수증 표 안의 모든 칸 글 (머리·합계 줄 이름 등). 표 밖 칸 채우기가 이 이름의 칸을 건드리지 않게 막는다 */
 export async function receiptTableLabels(src: string | Uint8Array, strict = false): Promise<string[]> {
   const at = await locate(await openTemplate(src), strict);
@@ -128,18 +134,20 @@ const openTemplate = async (src: string | Uint8Array) => JSZip.loadAsync(typeof 
 
 /** 머리 칸: 머리가 두 줄이면(금액 칸이 공급가액·부가세·합계금액으로 갈림) 아랫줄 칸으로.
  *  윗줄만 보면 영수증 합계가 "금액" 아래 첫 칸(공급가액)에 들어가고 합계금액 칸은 비었다 */
-function leafHeads(t: ScanTable, header: number): Array<{ col: number; text: string }> {
+function leafHeads(t: ScanTable, header: number): Array<{ col: number; text: string; thousands?: boolean }> {
   const next = t.rows[header + 1] ?? [];
   const split = t.rows[header].filter((c) => (c.colSpan || 1) > 1 && (c.rowSpan || 1) === 1);
   const under = (n: ScanCell, c: ScanCell) => (n.colAddr ?? 0) >= (c.colAddr ?? 0) && (n.colAddr ?? 0) < (c.colAddr ?? 0) + (c.colSpan || 1);
   // 아랫줄이 갈린 머리인가: 그 줄 칸이 모두 갈린 머리 칸 아래에 있고, 두 칸 이상으로 갈린 머리가 있다.
   // 자료 줄(지난달 조서)·세로로 합친 비고 칸("일괄") 줄은 다른 열에도 칸이 있어, 그 글이 머리 이름("적요"·"비고")을 밀어냈다
   const twoRow = next.length > 0 && next.every((n) => split.some((c) => under(n, c))) && split.some((c) => next.filter((n) => under(n, c)).length > 1);
-  const out: Array<{ col: number; text: string }> = [];
+  const out: Array<{ col: number; text: string; thousands?: boolean }> = [];
   for (const c of t.rows[header]) {
     const col = c.colAddr ?? 0;
     const subs = twoRow && split.includes(c) ? next.filter((n) => under(n, c) && cellText(n)) : [];
-    if (subs.length) out.push(...subs.map((n) => ({ col: n.colAddr ?? 0, text: cellText(n) })));
+    // 윗칸 "금액(단위: 천원)" 아래 갈린 칸(부가세·합계금액)도 천원 단위다: 아랫칸 이름만 보면 51,700 이 그대로 들어갔다(51.7)
+    const unit = /천\s*원/.test(cellText(c));
+    if (subs.length) out.push(...subs.map((n) => ({ col: n.colAddr ?? 0, text: cellText(n), ...(unit ? { thousands: true } : {}) })));
     else out.push({ col, text: cellText(c) });
   }
   return out.sort((a, b) => a.col - b.col);

@@ -21,11 +21,27 @@ export interface Extracted {
   requests: Array<{ text: string; due?: string }>;
 }
 
+/** HTML 표 → "| 칸 | 칸 |" 줄. 칸 안의 표(중첩 표)는 안쪽부터 칸 글로 편다: 바깥 표를 첫 "</table>" 에서 끊으면
+ *  안쪽 표의 태그가 요청 글로 새고("<tr><td>파트3 취업훈련…") 바깥 표 뒤쪽 칸(제출기한)을 잃었다 */
+function tablesToRows(md: string): string {
+  const rows = (t: string) => (t.match(/<tr[\s\S]*?<\/tr>/gi) ?? [])
+    .map((tr) => `| ${(tr.match(/<t[hd][^>]*>[\s\S]*?<\/t[hd]>/gi) ?? []).map((c) => c.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).join(' | ')} |`);
+  // 안쪽 표(다른 표를 품지 않은 표)부터: 바깥 표 안에 있으면 칸 글 한 줄로, 아니면 표 줄로
+  const inner = /<table\b(?:(?!<table\b)[\s\S])*?<\/table>/i;
+  for (let guard = 0; guard < 200; guard++) {
+    const m = inner.exec(md);
+    if (!m) break;
+    const before = md.slice(0, m.index);
+    const nested = (before.match(/<table\b/gi)?.length ?? 0) > (before.match(/<\/table>/gi)?.length ?? 0);
+    const out = nested ? rows(m[0]).map((r) => r.replace(/^\|\s*|\s*\|$/g, '').replace(/\s*\|\s*/g, ' ')).join(' ') : rows(m[0]).join('\n');
+    md = md.slice(0, m.index) + out + md.slice(m.index + m[0].length);
+  }
+  return md;
+}
+
 /** 마크다운 → 읽기 좋은 줄: 이스케이프·강조·그림·제목 표지를 걷고 HTML 표는 "| 칸 | 칸 |" 줄로 */
 export function cleanLines(md: string): string[] {
-  const rows = md.replace(/<table[\s\S]*?<\/table>/gi, (t) => (t.match(/<tr[\s\S]*?<\/tr>/gi) ?? [])
-    .map((tr) => `| ${(tr.match(/<t[hd][^>]*>[\s\S]*?<\/t[hd]>/gi) ?? []).map((c) => c.replace(/<[^>]+>/g, ' ').trim()).join(' | ')} |`)
-    .join('\n'));
+  const rows = tablesToRows(md);
   return rows
     .replace(/\r\n?/g, '\n')
     .replace(/<br\s*\/?>/gi, ' ')
@@ -123,9 +139,11 @@ function header(lines: string[], today: string): Pick<Extracted, 'sender' | 'doc
   const sender = agency ?? signer(lines) ?? firstLine(lines);
   const sentRaw = ref ? /\(([^()]*)\)\s*$/.exec(ref.ref)?.[1] : undefined;
   const sent = sentRaw ? dateAtStart(sentRaw, today, true) : undefined;
+  // 문서번호가 이미 기관 이름으로 시작하면 또 붙이지 않는다("광진구긴급구조통제단 광진구긴급구조통제단-613")
+  const number = ref && agency && !ref.number.startsWith(agency) ? `${agency} ${ref.number}` : ref?.number;
   return {
     ...(sender ? { sender } : {}),
-    ...(ref ? { doc_number: agency ? `${agency} ${ref.number}` : ref.number } : {}),
+    ...(number ? { doc_number: number } : {}),
     ...(sent ? { sent_date: sent } : {}),
   };
 }
@@ -181,13 +199,28 @@ function findRequests(lines: string[], ref: string, sent?: string): { found: Fou
   return { found, general };
 }
 
+/** 앞 공문만: 본문 "끝." 뒤 첫 "시행" 줄과 그 아래 결문 줄(접수·우편·전화·공개 구분)까지. 그 뒤는 붙임(올려 보내는 윗기관 공문·내부결재 문서)이다.
+ *  합친 PDF 에서 붙임 공문의 시행 줄·기한이 앞 공문 것으로 섞여 도착하자마자 기한이 지났다고 떴고, 붙임이 내부결재면 요청을 모두 버렸다 */
+const FOOTER = /^(?:접\s?수|우\s?\d|전화|전송|팩스|공개|\/|주소|https?:|www\.|[가-힣A-Za-z0-9._-]+@)/;
+function firstLetter(lines: string[]): string[] {
+  const end = lines.findIndex((l) => /끝\.?\s*$/.test(l));
+  if (end < 0) return lines;
+  const at = lines.findIndex((l, i) => i > end && /^(?:\|\s*)?시\s?행[\s:：|]+[^-|]{1,40}?-\s?\d/.test(l));
+  if (at < 0) return lines;
+  let stop = at + 1;
+  while (stop < lines.length && stop <= at + 6 && FOOTER.test(lines[stop])) stop++;
+  return lines.slice(0, stop);
+}
+
 /** 공문 글 → 뽑은 값. today(YYYY-MM-DD)는 시행일이 없을 때 연도 기준 */
 export function extractInbox(markdown: string, today = todayIso()): Extracted {
-  const lines = cleanLines(markdown);
+  const lines = firstLetter(cleanLines(markdown));
   const head = header(lines, today);
   const title = titleOf(lines, head.sender);
   const ref = head.sent_date ?? today;
   const { found, general } = findRequests(lines, ref, head.sent_date);
-  const requests = lines.some((l) => INTERNAL.test(l)) ? [] : mergeDeadlines(found.length ? found : general, looseDeadlines(lines, ref, title));
+  // 시행일보다 앞선 따로 적힌 날짜(표의 접수일자·신청일 등)는 지난 일이다
+  const loose = looseDeadlines(lines, ref, title).filter((d) => !head.sent_date || d.due >= head.sent_date);
+  const requests = lines.some((l) => INTERNAL.test(l)) ? [] : mergeDeadlines(found.length ? found : general, loose);
   return { ...head, ...(title ? { title } : {}), requests };
 }
