@@ -20,7 +20,7 @@ import { articleFull, findLevel, josa, ro } from './article.js';
 import { documentDate, koDate, sameText, wordDiff, ymd } from './asof.js';
 import { findCitations, normalizeText, normName, type FoundCitation } from './cite.js';
 import { aiMatch, citingSentence, wordMatch } from './match.js';
-import { LawAuthError, LawNetError, articleKey, lawArticles, searchLaws, type ArticleInfo, type DrfOptions, type LawRow } from './drf.js';
+import { LawAuthError, LawNetError, LawNoticeError, articleKey, lawArticles, searchLaws, type ArticleInfo, type DrfOptions, type LawRow } from './drf.js';
 
 export const NOTE_OFFLINE = '폐쇄망 모드라 법제처에 묻지 않았습니다. 인용만 찾았습니다.';
 export const NOTE_NO_OC = '설정 › 법령 확인에서 법제처 Open API 아이디(OC)를 넣으면 현행 법령과 대조합니다.';
@@ -28,6 +28,8 @@ const NOTE_NONE = '법령 인용이 없어 확인할 것이 없습니다.';
 const NOTE_AUTH = '법제처가 아이디(OC)를 확인하지 못해 대조하지 않았습니다. 설정 › 법령 확인에서 아이디를 고치고 연결 확인을 눌러 보세요.';
 const NOTE_NET = '법제처에 연결하지 못한 인용은 확인하지 못했습니다. 인터넷 연결을 확인하고 다시 확인하세요.';
 const NOTE_MAINT = '법제처 누리집이 점검 중이라(점검 안내로 넘겨짐) 대조하지 못한 인용이 있습니다. 점검이 끝난 뒤 다시 확인하세요.';
+/** 법제처가 연결은 됐는데 오류 안내(요청 한도 등)를 줬다: 인터넷 탓이 아니니 법제처가 준 까닭을 그대로 */
+const noteNotice = (reason: string) => `법제처가 "${reason}"라고 답해 대조하지 못한 인용이 있습니다. 법제처 안내대로 한 뒤 다시 확인하세요.`;
 const NOTE_LOCAL = '조례 같은 자치법규는 법제처 현행 법령 목록에 없어 대조하지 않았습니다.';
 /** 문서 하나에서 법제처에 물을 법령 수 상한 */
 const MAX_LAWS = 30;
@@ -36,6 +38,7 @@ const NOTE_LIMIT = `법령이 많아 앞의 ${MAX_LAWS}개만 대조했습니다
 const ERR_AUTH = '법제처가 아이디(OC)를 확인하지 못했습니다. open.law.go.kr에 신청한 아이디가 맞는지, 신청할 때 등록한 IP 주소·도메인이 이 PC와 맞는지 확인하세요.';
 const ERR_NET = '법제처에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시험하세요.';
 const ERR_MAINT = '법제처 누리집이 점검 중입니다(점검 안내로 넘겨짐). 점검이 끝난 뒤 다시 시험하세요.';
+const errNotice = (reason: string) => `법제처가 "${reason}"라고 답했습니다. 법제처 안내대로 한 뒤 다시 시험하세요.`;
 
 type Options = Pick<DrfOptions, 'base' | 'timeoutMs'> & { /** 오늘 (시험용, YYYY-MM-DD) */ today?: string };
 type Params = { text?: string; path?: string; ai?: boolean; as_of?: string };
@@ -168,6 +171,12 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
   let netFails = 0;
   /** 법제처 점검 안내를 받았다 */
   let maint = false;
+  /** 법제처가 준 오류 안내(연결은 됨) */
+  let notice = '';
+  const sawNetError = (err: LawNetError) => {
+    if (err.maintenance) maint = true;
+    if (err instanceof LawNoticeError) notice = err.reason;
+  };
   let histAsked = 0;
   const thenOf = async (name: string, row: LawRow): Promise<Then | undefined> => {
     if (!asOf || (row.ef && ymd(asOf.date) >= row.ef)) return undefined; // 그날 시행 중이던 판이 현행
@@ -181,7 +190,7 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
       return { arts: pick.mst === row.mst ? await lawArticles(row.mst, o) : await lawArticles(pick.mst, o, { efYd: pick.ef }) };
     } catch (err) {
       if (!(err instanceof LawNetError)) throw err;
-      if (err.maintenance) maint = true;
+      sawNetError(err);
       return { fail: 'net' };
     }
   };
@@ -223,7 +232,7 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
           arts = await lawArticles(hit.row.mst, o);
         } catch (err) {
           if (!(err instanceof LawNetError)) throw err;
-          if (err.maintenance) maint = true;
+          sawNetError(err);
           netFails++;
           return { kind: 'found', ...hit, arts: null };
         }
@@ -242,7 +251,7 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
       return { kind: 'missing', name: first, suggestion: closest(first, seen) };
     } catch (err) {
       if (!(err instanceof LawNetError)) throw err;
-      if (err.maintenance) maint = true;
+      sawNetError(err);
       netFails++;
       return { kind: 'unchecked', name: first, reason: 'net' };
     }
@@ -363,7 +372,7 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
   }).map((x) => x.c);
 
   const notes = [
-    ...(reasons.has('net') ? [maint ? NOTE_MAINT : NOTE_NET] : []),
+    ...(reasons.has('net') ? [maint ? NOTE_MAINT : notice ? noteNotice(notice) : NOTE_NET] : []),
     ...(reasons.has('local') ? [NOTE_LOCAL] : []),
     ...(reasons.has('limit') ? [NOTE_LIMIT] : []),
   ];
@@ -385,7 +394,7 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
       if (histFails.has('limit')) checks.skipped.push(`${asOfLabel} 당시 조문: 법령이 많아 앞의 ${MAX_HISTORY}개 법령만 비교했습니다`);
     }
   }
-  if (reasons.has('net')) checks.skipped.push('법제처에 연결하지 못한 인용은 법령 이름부터 확인하지 못했습니다');
+  if (reasons.has('net')) checks.skipped.push(notice && !maint ? '법제처가 오류 안내로 답한 인용은 법령 이름부터 확인하지 못했습니다' : '법제처에 연결하지 못한 인용은 법령 이름부터 확인하지 못했습니다');
   if (reasons.has('local')) checks.skipped.push('조례 같은 자치법규는 법제처 현행 법령 목록에 없어 대조하지 않았습니다');
 
   return {
@@ -406,7 +415,7 @@ export async function lawTest(signal?: AbortSignal, opts: Options = {}): Promise
     return exactRow(rows, '민법') ? { ok: true } : { ok: false, error: '법제처 응답에서 민법을 찾지 못했습니다. 잠시 뒤 다시 시험하세요.' };
   } catch (err) {
     if (err instanceof LawAuthError) return { ok: false, error: ERR_AUTH };
-    if (err instanceof LawNetError) return { ok: false, error: err.maintenance ? ERR_MAINT : ERR_NET };
+    if (err instanceof LawNetError) return { ok: false, error: err.maintenance ? ERR_MAINT : err instanceof LawNoticeError ? errNotice(err.reason) : ERR_NET };
     if (err instanceof OfflineBlockedError) return { ok: false, error: err.message };
     throw err;
   } finally {

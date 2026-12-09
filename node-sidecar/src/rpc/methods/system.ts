@@ -11,6 +11,7 @@ import { unloadEmbedded } from '../../infra/llm/embedded.js';
 import { logger } from '../../infra/logger.js';
 import { detectMcpEnv, installMcpConfig } from '../../core/mcp-setup/index.js';
 import { modelsImport, modelsStatus, selftest, systemInfo } from '../../core/system/index.js';
+import { downloadHandwritingModel } from '../../core/ai/models.js';
 import { scanPaths } from '../../core/files/index.js';
 import { optPath, registrar, reqPath, reqPaths, strList } from './params.js';
 import { winTool } from '../../infra/win-tools.js';
@@ -107,6 +108,7 @@ export function registerSystem(router: RpcRouter): void {
 
   reg('models_status', () => modelsStatus());
   reg('models_import', (p) => modelsImport(reqPath(p.dir)));
+  reg('models_handwriting_download', async (_p, signal) => ({ path: await downloadHandwritingModel(signal) }));
 
   // kordoc-launcher(우클릭 메뉴)가 남긴 %TEMP%/kordoc-batch-*.json — 임시 폴더 + 파일 이름 패턴만
   reg('read_batch_manifest', async (p) => {

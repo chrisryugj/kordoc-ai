@@ -15,6 +15,7 @@ vi.mock('../src/infra/progress.js', async (importOriginal) => ({
 
 import { updateSettings } from '../src/infra/config.js';
 import { catalog, deleteModel, downloadModel, importModel, listModels, llmDir, type CatalogEntry } from '../src/core/ai/models.js';
+import { ggufBytes } from './gguf-fixture.js';
 import { tempDir } from './tmp-dirs.js';
 
 const dir = tempDir('kordoc-ai-models-');
@@ -130,10 +131,12 @@ describe('llm_import · llm_list · llm_delete', () => {
     mkdirSync(outside, { recursive: true });
     writeFileSync(join(outside, 'note.gguf'), 'not a model');
     await expect(importModel(join(outside, 'note.gguf'), signal())).rejects.toThrow(/GGUF/);
-    writeFileSync(join(outside, 'sha256-abc'), blob);
+    // 머리 4바이트만 GGUF 인 파일은 이제 거른다(52차 M4): 텐서 자료까지 온전한 합성 모델로
+    const model = ggufBytes(150_000);
+    writeFileSync(join(outside, 'sha256-abc'), model);
     const p = await importModel(join(outside, 'sha256-abc'), signal());
     expect(p).toBe(join(llmDir(), 'sha256-abc.gguf'));
-    expect(readFileSync(p).equals(blob)).toBe(true);
+    expect(readFileSync(p).equals(model)).toBe(true);
     expect(listModels().map((m) => m.name)).toContain('sha256-abc.gguf');
     // 같은 파일을 다시 가져오면 그대로
     expect(await importModel(join(outside, 'sha256-abc'), signal())).toBe(p);

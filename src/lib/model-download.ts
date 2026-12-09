@@ -32,3 +32,29 @@ export function stopModelDownload(): void {
 export function useModelDownload(): ModelDownload | null {
   return useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => cur);
 }
+
+/** 가진 모델 파일 가져오기(수 GB 복사)도 화면 밖에 둔다. 화면의 작업(useTask)에 두었을 때는 설정 갈래를 옮겼다 돌아오면
+ *  진행·멈추기가 사라지고 단추가 다시 풀려 같은 파일을 또 가져올 수 있었다. 갈래를 옮길 때 끊지 않는 것은 받기와 같다(사용자가 맡긴 복사가 말없이 멈추지 않게) */
+export interface ModelImport { path: string; p: Progress | null }
+
+let imp: (ModelImport & { ctrl: AbortController }) | null = null;
+
+export function importModelFile(path: string): Promise<{ path: string }> {
+  if (imp) return Promise.reject(new Error("모델 파일을 가져오는 중입니다. 그 가져오기가 끝나거나 멈춘 뒤 다시 하세요."));
+  const ctrl = new AbortController();
+  const mine = () => imp?.ctrl === ctrl;
+  const done = rpc("llm_import", { path }, { signal: ctrl.signal, onProgress: (p) => { if (mine()) { imp = { ...imp!, p }; emit(); } } })
+    .finally(() => { if (mine()) { imp = null; emit(); } });
+  imp = { path, p: null, ctrl };
+  emit();
+  return done;
+}
+
+/** 멈추기: 엔진은 임시 파일을 지우고 모델을 넣지 않는다 */
+export function stopModelImport(): void {
+  imp?.ctrl.abort();
+}
+
+export function useModelImport(): ModelImport | null {
+  return useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => imp);
+}

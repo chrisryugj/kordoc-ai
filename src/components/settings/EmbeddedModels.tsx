@@ -5,7 +5,7 @@ import { Download, FileUp, Flame, Square, Trash2 } from "lucide-react";
 import type { LlmCatalogItem } from "../../lib/contract";
 import { useApp } from "../../state/app";
 import { rpc, errorText, isAbort } from "../../lib/rpc";
-import { downloadModel, stopModelDownload, useModelDownload } from "../../lib/model-download";
+import { downloadModel, importModelFile, stopModelDownload, stopModelImport, useModelDownload, useModelImport } from "../../lib/model-download";
 import { FILTERS, pickFiles } from "../../lib/native";
 import { baseName, fileSize, num } from "../../lib/format";
 import { useTask } from "../../hooks/useTask";
@@ -33,8 +33,10 @@ export function EmbeddedModels({ modelPath, contextSize, gpu, onChange, saved }:
   const down = useModelDownload();
   const [error, setError] = useState("");
   const warm = useTask<{ gpu: string | false; context_size: number }>();
-  // 가져오기는 수 GB 를 복사한다: 도는 동안 단추를 막고 진행·멈추기를 보인다 (또 누르면 같은 임시 파일에 겹쳐 써 실패했다)
-  const imp = useTask<string>();
+  // 가져오기는 수 GB 를 복사한다: 도는 동안 단추를 막고 진행·멈추기를 보인다 (또 누르면 같은 임시 파일에 겹쳐 써 실패했다).
+  // 받기처럼 화면 밖에 둔다: 갈래를 옮겼다 돌아와도 진행이 보이고 단추가 막혀 있게
+  const imp = useModelImport();
+  const [impError, setImpError] = useState("");
 
   const refresh = useCallback(async () => {
     try {
@@ -43,9 +45,10 @@ export function EmbeddedModels({ modelPath, contextSize, gpu, onChange, saved }:
       setFiles(l);
     } catch (e) { setError(errorText(e)); }
   }, []);
-  // 처음 열 때, 받기가 시작·끝날 때마다 (이 칸이 내려간 사이에 끝났거나 다른 곳에서 받은 것도 목록에 보이게)
+  // 처음 열 때, 받기·가져오기가 시작·끝날 때마다 (이 칸이 내려간 사이에 끝났거나 다른 곳에서 받은 것도 목록에 보이게)
   const downId = down?.id;
-  useEffect(() => { void refresh(); }, [refresh, downId]);
+  const impPath = imp?.path;
+  useEffect(() => { void refresh(); }, [refresh, downId, impPath]);
 
   const pathOf = (item: LlmCatalogItem) => files.find((f) => f.name === item.file)?.path;
 
@@ -65,8 +68,13 @@ export function EmbeddedModels({ modelPath, contextSize, gpu, onChange, saved }:
     const [p] = await pickFiles({ multiple: false, filters: FILTERS.gguf });
     if (!p) return;
     setError("");
-    const path = await imp.run(async ({ signal, onProgress }) => (await rpc("llm_import", { path: p }, { signal, onProgress })).path);
-    if (path) { onChange({ model_path: path }); void refresh(); }
+    setImpError("");
+    try {
+      const r = await importModelFile(p);
+      onChange({ model_path: r.path });
+    } catch (e) {
+      setImpError(isAbort(e) ? "멈췄습니다" : errorText(e));
+    }
   };
 
   const remove = async (path: string) => {
@@ -125,9 +133,9 @@ export function EmbeddedModels({ modelPath, contextSize, gpu, onChange, saved }:
         ))}
       </div>
       {offline && <Note tone="info">폐쇄망 모드라 인터넷에서 받지 않습니다. 인터넷이 되는 PC에서 받은 모델 파일을 USB로 옮겨 가져오세요.</Note>}
-      <div><Button variant="secondary" disabled={imp.busy} onClick={() => void importFile()} data-tip="다른 PC에서 받아 USB로 옮긴 모델 파일(.gguf)을 씁니다"><FileUp size={14} /> 가진 모델 파일 가져오기</Button></div>
-      {imp.busy && <Working label="모델 파일 가져오는 중" progress={imp.progress} onCancel={imp.cancel} />}
-      <ErrorLine message={imp.error} />
+      <div><Button variant="secondary" disabled={!!imp} onClick={() => void importFile()} data-tip="다른 PC에서 받아 USB로 옮긴 모델 파일(.gguf)을 씁니다"><FileUp size={14} /> 가진 모델 파일 가져오기</Button></div>
+      {imp && <Working label="모델 파일 가져오는 중" progress={imp.p} onCancel={stopModelImport} />}
+      <ErrorLine message={impError} />
       {modelPath && <p className="kd-small kd-muted">고른 모델: {baseName(modelPath)}</p>}
       <ErrorLine message={error} />
 

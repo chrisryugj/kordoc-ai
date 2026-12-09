@@ -1,7 +1,7 @@
 /** 마. 엔진과 모델 · 바. 저장과 연결(저장 위치·우클릭 메뉴·AI 도구 연결) · 사. 화면과 정보 */
 
 import { useCallback, useEffect, useState } from "react";
-import { Activity, BarChart3, FileText, FolderInput, FolderOpen, MousePointerClick, Plug, Stethoscope } from "lucide-react";
+import { Activity, BarChart3, Download, FileText, FolderInput, FolderOpen, MousePointerClick, Plug, Stethoscope } from "lucide-react";
 import { resolveResource } from "@tauri-apps/api/path";
 import type { RpcResult } from "../../lib/contract";
 import { useApp, type ThemePref, type UiMode } from "../../state/app";
@@ -31,12 +31,15 @@ const STEP_LABEL: Record<string, string> = {
 
 export function EngineSection() {
   const mark = useSectionMark("set-engine");
-  const { system } = useApp();
+  const { system, settings } = useApp();
+  const offline = settings?.privacy.offline;
   const [ocr, setOcr] = useState(true);
   const [llama, setLlama] = useState(false);
   const test = useTask<RpcResult<"engine_selftest">>();
   const [models, setModels] = useState<RpcResult<"models_status"> | null>(null);
   const imp = useTask<string[]>();
+  // 손글씨 모델은 앱이 받는다(관문·통신 기록을 거침): 글자 읽기가 스스로 인터넷에서 받지 않게 했다
+  const hw = useTask<string>();
 
   const loadModels = useCallback(() => { rpc("models_status", {}).then(setModels).catch(() => setModels(null)); }, []);
   useEffect(loadModels, [loadModels]);
@@ -82,6 +85,7 @@ export function EngineSection() {
         <dl className="kd-dl kd-dl-wide">
           <div><dt>한글 글자 읽기</dt><dd>{models.ocr.ready ? <StatusLine tone="ok">준비됨</StatusLine> : <StatusLine tone="warn">없음</StatusLine>}</dd></div>
           <div><dt>수식 읽기</dt><dd>{models.formula.ready ? <StatusLine tone="ok">준비됨</StatusLine> : <span className="kd-small kd-muted">없음 (필요할 때 가져오기)</span>}</dd></div>
+          <div><dt>손글씨 다시 읽기</dt><dd>{models.handwriting.ready ? <StatusLine tone="ok">준비됨</StatusLine> : <span className="kd-small kd-muted">없음 (손글씨 쪽도 기본 글자 읽기로 읽음)</span>}</dd></div>
         </dl>
       )}
       <p className="kd-small kd-muted mt-2">인터넷이 없는 PC는 글자 읽기 모델 파일이 든 폴더를 USB로 옮겨 가져오세요.</p>
@@ -93,9 +97,22 @@ export function EngineSection() {
           loadModels();
           return r.imported;
         })}><FolderInput size={14} /> 폴더에서 가져오기</Button>
+        {models && !models.handwriting.ready && !hw.busy && (
+          <Button variant="secondary" disabled={offline} title={offline ? "폐쇄망 모드에서는 받지 않습니다" : undefined}
+            data-tip={offline ? undefined : `손글씨로 보이는 쪽을 한 번 더 읽는 모델(약 ${models.handwriting.size_mb}MB)을 한 번 받습니다`}
+            onClick={() => void hw.run(async ({ signal, onProgress }) => {
+              const r = await rpc("models_handwriting_download", {}, { signal, onProgress });
+              loadModels();
+              return r.path;
+            })}><Download size={14} /> 손글씨 모델 받기</Button>
+        )}
       </div>
       <ErrorLine message={imp.error} />
       {imp.result && imp.result.length > 0 && <Note tone="ok">{imp.result.join(", ")} 파일을 가져왔습니다.</Note>}
+      {hw.busy && <Working label="손글씨 모델 받는 중" progress={hw.progress} onCancel={hw.cancel} />}
+      <ErrorLine message={hw.error} />
+      {hw.result && <Note tone="ok">손글씨 모델을 받았습니다. 손글씨로 보이는 쪽은 이 모델로 한 번 더 읽습니다.</Note>}
+      {offline && models && !models.handwriting.ready && <p className="kd-small kd-muted">폐쇄망 PC는 인터넷 PC에서 받은 손글씨 모델 파일을 {models.handwriting.path} 자리에 복사하세요.</p>}
       <Advanced title="고급: 버전과 모델 파일">
         <dl className="kd-dl kd-dl-wide">
           {techRows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}

@@ -37,6 +37,10 @@ export class LawAuthError extends Error {}
 export class LawNetError extends Error {
   constructor(message: string, readonly maintenance = false) { super(message); }
 }
+/** 연결은 됐는데 법제처가 HTTP 200 으로 오류 안내를 줬다(아이디 오류 밖의 까닭: 요청 한도 등). reason 은 법제처가 준 글 그대로(아이디는 가림) */
+export class LawNoticeError extends LawNetError {
+  constructor(readonly reason: string) { super(reason); }
+}
 
 export interface LawRow {
   name: string;
@@ -91,9 +95,13 @@ async function drfGet(path: 'lawSearch.do' | 'lawService.do', params: Record<str
   } catch {
     throw new LawNetError('JSON이 아닌 응답', /^\s*</.test(body));
   }
+  // null·숫자·배열(JSON 이지만 객체가 아님): 그대로 두면 아래 j.result 에서 원문 TypeError 로 끝났다
+  if (!j || typeof j !== 'object' || Array.isArray(j)) throw new LawNetError('알 수 없는 응답');
   if (typeof j.result === 'string' && !j.LawSearch && !j['법령']) {
     if (/검증에 실패/.test(j.result)) throw new LawAuthError(j.result);
-    throw new LawNetError(j.result);
+    const said = [j.result, typeof j.msg === 'string' ? j.msg : ''].join(' ').split(o.oc).join('●').replace(/\s+/g, ' ').trim().slice(0, 200);
+    logger.warn(`[law] ${path} ${params.target}: 법제처 안내 ${said}`);
+    throw new LawNoticeError(said);
   }
   return j;
 }

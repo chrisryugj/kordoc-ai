@@ -5,10 +5,11 @@
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, copyFileSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { VERSION, markdownToHwpx, parse, renderDocument } from 'kordoc';
+import type { RpcResult } from '../../types/rpc-contract.js';
 import { dataDir, getSettings } from '../../infra/config.js';
 import { logger } from '../../infra/logger.js';
 import { cliErrorMessage, runKordocCli } from '../kordoc-cli.js';
@@ -16,13 +17,11 @@ import { parseInWorker } from '../converter/index.js';
 import { runJob } from '../../infra/worker.js';
 import '../comparator/index.js';
 import { pdfCompose, pdfThumbs } from '../pdf-pages/index.js';
+import { gatedOcr, handwritingPath, handwritingReady, HANDWRITING_REC, modelCacheDir } from '../ocr/models.js';
+
+export { modelCacheDir };
 
 export const OCR_MODEL_FILES = ['det.onnx', 'rec_korean.onnx', 'rec_korean.yml'];
-
-export function modelCacheDir(): string {
-  const env = process.env.KORDOC_MODEL_CACHE;
-  return env && env.trim() ? env : join(homedir(), '.cache', 'kordoc', 'models');
-}
 
 export function ocrModelsReady(): boolean {
   return OCR_MODEL_FILES.every((f) => existsSync(join(modelCacheDir(), 'ppocr', f)));
@@ -31,11 +30,12 @@ export function ocrModelsReady(): boolean {
 /** 수식 OCR(Pix2Text) 모델 — 설치본에 싣지 않고 가져오기만 */
 export const FORMULA_MODEL_FILES = ['mfd.onnx', 'encoder_model.onnx', 'decoder_model.onnx', 'tokenizer.json'];
 
-export function modelsStatus(): { ocr: { ready: boolean; dir: string }; formula: { ready: boolean; dir: string } } {
+export async function modelsStatus(): Promise<RpcResult<'models_status'>> {
   const formulaDir = join(modelCacheDir(), 'pix2text');
   return {
     ocr: { ready: ocrModelsReady(), dir: join(modelCacheDir(), 'ppocr') },
     formula: { ready: FORMULA_MODEL_FILES.every((f) => existsSync(join(formulaDir, f))), dir: formulaDir },
+    handwriting: { ready: await handwritingReady(), path: handwritingPath(), size_mb: HANDWRITING_REC.size_mb },
   };
 }
 
@@ -224,7 +224,7 @@ export async function selftest(opts: { ocr?: boolean; llama?: boolean } = {}): P
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="120"><rect width="100%" height="100%" fill="white"/><text x="20" y="78" font-size="56" font-family="Arial, Helvetica, sans-serif" fill="black">KORDOC 2026</text></svg>`;
       const png = await sharp(Buffer.from(svg)).png().toBuffer();
       // 이 PC 스레드와 작업자 스레드(큰 스캔 PDF) 둘 다
-      for (const r of [await parse(png, { ocr: true }), await parseInWorker(png, { ocr: true })]) {
+      for (const r of [await parse(png, await gatedOcr({ ocr: true })), await parseInWorker(png, { ocr: true })]) {
         if (!r.success) throw new Error(r.error);
         if (!/KORDOC|2026/i.test(r.markdown)) throw new Error(`인식 실패: "${r.markdown.slice(0, 60)}"`);
       }

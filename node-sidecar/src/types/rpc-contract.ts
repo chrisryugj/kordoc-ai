@@ -110,9 +110,12 @@ export interface RpcMethods {
   /** 동봉 Node + 동봉 kordoc/dist/mcp.js 경로로 등록 (npx 불필요). env: 폐쇄망 모드면 KORDOC_OFFLINE=1, root_dir 이면 KORDOC_ROOT, 늘 KORDOC_MODEL_CACHE(앱의 OCR 모델).
    *  wider: 지금 폴더 제한(root)이 걸린 등록을 더 넓게(제한 없음·그 밖의 폴더) 바꾸려 해 쓰지 않은 것. 화면이 사용자에게 물은 뒤 allow_wider 로 다시 부른다 */
   install_mcp_config: [{ clients: string[]; root_dir?: string; allow_wider?: boolean }, { installed: string[]; failed: Array<{ client: string; error: string }>; wider?: Array<{ client: string; root: string }> }];
-  models_status: [Record<string, never>, { ocr: { ready: boolean; dir: string }; formula: { ready: boolean; dir: string } }];
+  /** handwriting: 손글씨 다시 읽기 모델(검사값까지 맞는지). 없으면 kordoc 에 손글씨 모델 없이 맡긴다(core/ocr/models.ts gatedOcr) */
+  models_status: [Record<string, never>, { ocr: { ready: boolean; dir: string }; formula: { ready: boolean; dir: string }; handwriting: { ready: boolean; path: string; size_mb: number } }];
   /** 폐쇄망 반입: 폴더에서 OCR 모델 파일(det.onnx·rec_korean.onnx·rec_korean.yml) 가져오기 */
   models_import: [{ dir: string }, { imported: string[] }];
+  /** 손글씨 다시 읽기 모델 받기 (인터넷 필요, 약 15MB, 앱의 관문·통신 기록을 거친다). 진행률은 progress 알림 */
+  models_handwriting_download: [Record<string, never>, { path: string }];
 
   // ── 문서 (methods/documents.ts, 전부 로컬) ──
   doc_info: [{ path: string; password?: string }, DocInfo];

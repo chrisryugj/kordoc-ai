@@ -74,6 +74,7 @@ pub const ALLOWED_METHODS: &[&str] = &[
     "mail_merge",
     "mail_merge_plan",
     "merge_files",
+    "models_handwriting_download",
     "models_import",
     "models_status",
     "ocr",

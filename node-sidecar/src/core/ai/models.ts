@@ -4,7 +4,7 @@
  * 받기는 앱 모델 폴더에 `.part` 로 받다가 크기·GGUF 머리·sha256 을 확인한 뒤 이름을 바꾼다. 취소하면 `.part` 를 남겨 다음에 이어 받는다.
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, statSync } from 'node:fs';
 import { copyFile, mkdir, open, readdir, rename, rm, stat, statfs } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -14,10 +14,12 @@ import { pipeline } from 'node:stream/promises';
 import type { LlmCatalogItem } from '../../types/rpc-contract.js';
 import { dataDir, getSettings } from '../../infra/config.js';
 import { unloadEmbedded } from '../../infra/llm/embedded.js';
+import { checkGguf, ggufProblem } from '../../infra/llm/gguf.js';
 import { assertAllowed } from '../../infra/net-guard.js';
 import { sendProgress } from '../../infra/progress.js';
 import { listLocalLlmModels } from '../system/index.js';
 import { safeName, uniquePath } from './output.js';
+import { HANDWRITING_REC, handwritingPath, handwritingReady } from '../ocr/models.js';
 
 export interface CatalogEntry {
   id: string;
@@ -216,11 +218,17 @@ export async function downloadModel(item: CatalogEntry, signal: AbortSignal): Pr
 /** 그 번호의 프로세스가 아직 있나 (권한이 없어 못 물어도 있는 것) */
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; } };
 
-/** 폐쇄망 반입 — 가진 GGUF 파일을 앱 모델 폴더로 복사 (확장자가 없어도 GGUF 머리면 받는다) */
+/** 가져오는 중인 모델 이름(앱 모델 폴더 안, 소문자). 같은 이름을 또 가져오면 거절한다: 예전에는 두 가져오기가 임시 파일 하나를
+ *  같이 써서, 하나는 먼저 끝난 쪽이 옮겨 간 임시 파일을 못 찾아 "찾을 수 없습니다"(실제로는 모델이 들어가 있음)로 끝났고 하나를 멈추면 다른 것도 실패했다 */
+const importing = new Set<string>();
+
+/** 폐쇄망 반입: 가진 GGUF 파일을 앱 모델 폴더로 복사 (확장자가 없어도 GGUF 머리면 받는다).
+ *  머리를 읽어 텐서 자료가 파일 안에 다 있는지 보고(덜 복사된 파일), 추천 목록과 이름이 같으면 크기·검사값까지 맞춰 본다 */
 export async function importModel(src: string, signal: AbortSignal): Promise<string> {
   const st = await stat(src).catch(() => null);
   if (!st?.isFile()) throw new Error('모델 파일을 찾을 수 없습니다.');
-  if (!(await isGguf(src))) throw new Error('GGUF 모델 파일이 아닙니다. .gguf 파일을 고르세요.');
+  const problem = ggufProblem(await checkGguf(src));
+  if (problem) throw new Error(problem);
   const dir = llmDir();
   if (resolve(dirname(src)) === resolve(dir)) return src;
   await mkdir(dir, { recursive: true });
@@ -228,27 +236,100 @@ export async function importModel(src: string, signal: AbortSignal): Promise<str
   if (!name.toLowerCase().endsWith('.gguf')) name += '.gguf';
   let dest = join(dir, name);
   if (existsSync(dest) && statSync(dest).size === st.size) return dest;
-  dest = uniquePath(dest);
-  // 받기의 이어받기 파일(이름.gguf.part)과 다른 이름: 같으면 가져오기가 실패할 때 멈춰 둔 받기를 지웠고, 받는 중이면 둘이 한 파일에 썼다
-  const part = `${dest}.import-${process.pid}.tmp`;
-  // 엔진이 가져오기 도중 꺼져 남은 임시 파일(목록에 안 보이고 화면에서 못 지운다)은 그 엔진이 더 없을 때 치운다
-  for (const f of await readdir(dir).catch(() => [] as string[])) {
-    const m = /\.import-(\d+)\.tmp$/.exec(f);
-    if (m && !alive(Number(m[1]))) await rm(join(dir, f), { force: true }).catch(() => {});
+  const item = CATALOG.find((c) => c.file.toLowerCase() === name.toLowerCase());
+  if (item && st.size !== item.size) {
+    throw new Error(`추천 목록의 ${item.name} 파일(${gb(item.size)})과 크기가 다릅니다(이 파일 ${gb(st.size)}). 덜 복사되었으면 원본 PC에서 다시 복사하고, 다른 판이면 파일 이름을 바꿔 가져오세요.`);
   }
-  sendProgress({ current: 0, total: st.size, message: `${basename(src)} 가져오는 중 (${gb(st.size)})` });
+  const key = name.toLowerCase();
+  if (importing.has(key)) throw new Error('같은 이름의 모델 파일을 가져오는 중입니다. 그 가져오기가 끝나면 목록에서 고르세요.');
+  importing.add(key);
   try {
-    if (st.size < 64 * 1024 ** 2) {
-      await copyFile(src, part);
-    } else {
-      await pipeline(createReadStream(src), counter(0, st.size, (got) => `가져오는 중 ${gb(got)} / ${gb(st.size)}`), createWriteStream(part), { signal });
+    // 받기처럼 복사하기 전에 남은 공간을 본다 (모자라면 수 GB 를 복사하다 디스크가 차서 실패했다)
+    const free = await statfs(dir).then((s) => s.bavail * s.bsize).catch(() => undefined);
+    const need = st.size + 200 * 1024 ** 2;
+    if (free !== undefined && free < need) throw new Error(`디스크 공간이 부족합니다 (필요 ${gb(need)}, 남은 ${gb(free)}). 공간을 비운 뒤 다시 가져오세요.`);
+    dest = uniquePath(dest);
+    // 받기의 이어받기 파일(이름.gguf.part)과 다른 이름: 같으면 가져오기가 실패할 때 멈춰 둔 받기를 지웠고, 받는 중이면 둘이 한 파일에 썼다.
+    // 호출마다 다른 이름(pid 만 붙이면 같은 엔진의 두 가져오기가 한 임시 파일을 같이 썼다)
+    const part = `${dest}.import-${process.pid}-${randomUUID().slice(0, 8)}.tmp`;
+    // 엔진이 가져오기 도중 꺼져 남은 임시 파일(목록에 안 보이고 화면에서 못 지운다)은 그 엔진이 더 없을 때 치운다
+    for (const f of await readdir(dir).catch(() => [] as string[])) {
+      const m = /\.import-(\d+)(?:-[0-9a-f]+)?\.tmp$/.exec(f);
+      if (m && !alive(Number(m[1]))) await rm(join(dir, f), { force: true }).catch(() => {});
     }
+    sendProgress({ current: 0, total: st.size, message: `${basename(src)} 가져오는 중 (${gb(st.size)})` });
+    try {
+      signal.throwIfAborted();
+      if (st.size < 64 * 1024 ** 2) {
+        await copyFile(src, part);
+      } else {
+        await pipeline(createReadStream(src), counter(0, st.size, (got) => `가져오는 중 ${gb(got)} / ${gb(st.size)}`), createWriteStream(part), { signal });
+      }
+      if (item?.sha256) {
+        sendProgress({ current: st.size, total: st.size, message: '가져온 파일을 확인하는 중' });
+        if ((await sha256Of(part, signal)) !== item.sha256) {
+          throw new Error(`추천 목록의 ${item.name} 파일과 내용이 다릅니다(검사값 불일치). 복사하다 손상되었을 수 있으니 원본 PC에서 다시 복사하고, 다른 판이면 파일 이름을 바꿔 가져오세요.`);
+        }
+      }
+      // 멈춤은 바꿔 넣기 전에 본다: 64MB 아래는 copyFile 이 신호를 보지 않아 멈춰도 모델이 들어갔다
+      signal.throwIfAborted();
+      await rename(part, dest);
+    } catch (err) {
+      await rm(part, { force: true });
+      throw err;
+    }
+    return dest;
+  } finally {
+    importing.delete(key);
+  }
+}
+
+const mb = (n: number) => `${(n / 1024 ** 2).toFixed(1)}MB`;
+let handwritingBusy = false;
+
+/** 손글씨 다시 읽기 모델(약 15MB) 받기. kordoc 이 스스로 받지 않게 막은 대신(core/ocr/models.ts gatedOcr) 여기서 받는다:
+ *  넘겨주기마다 관문(assertAllowed)·통신 기록을 지나고, 검사값이 맞을 때만 모델 캐시에 넣는다. src 는 시험용(가짜 서버) */
+export async function downloadHandwritingModel(signal: AbortSignal, src: { url: string; sha256: string } = HANDWRITING_REC): Promise<string> {
+  const dest = handwritingPath();
+  if (getSettings().privacy.offline) {
+    throw new Error(`폐쇄망 모드에서는 손글씨 모델을 받을 수 없습니다. 인터넷이 되는 PC에서 받은 ${HANDWRITING_REC.file} 파일을 이 PC의 ${dirname(dest)} 폴더에 복사하세요.`);
+  }
+  if (await handwritingReady()) return dest;
+  if (handwritingBusy) throw new Error('손글씨 모델을 이미 받는 중입니다. 다 받은 뒤 다시 확인하세요.');
+  handwritingBusy = true;
+  const part = `${dest}.part-${process.pid}-${randomUUID().slice(0, 8)}`;
+  try {
+    await mkdir(dirname(dest), { recursive: true });
+    const res = await getFollow(src.url, {}, signal).catch((err: NodeJS.ErrnoException) => {
+      // 이름 풀기·연결 실패(ENOTFOUND 등)는 운영체제 영어 대신 할 일로. 폐쇄망 차단·멈춤은 그대로
+      if (signal.aborted || !err.code) throw err;
+      throw new Error('손글씨 모델을 받지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.');
+    });
+    if (res.statusCode !== 200) {
+      res.resume();
+      throw new Error(`손글씨 모델을 받지 못했습니다 (${res.statusCode}). 인터넷 연결을 확인하고 다시 시도하세요.`);
+    }
+    const total = Number(res.headers['content-length']) || HANDWRITING_REC.size_mb * 1024 ** 2;
+    // 엉뚱한 큰 응답을 끝없이 받지 않게 (모델은 약 15MB)
+    const cap = async function* (source: AsyncIterable<Buffer>) {
+      let n = 0;
+      for await (const c of source) {
+        n += c.length;
+        if (n > 64 * 1024 ** 2) throw new Error('받는 파일이 손글씨 모델보다 훨씬 큽니다. 잠시 후 다시 받으세요.');
+        yield c;
+      }
+    };
+    await pipeline(res, counter(0, total, (got) => `손글씨 모델 받는 중 ${mb(got)} / ${mb(total)}`), cap, createWriteStream(part), { signal });
+    if ((await sha256Of(part, signal)) !== src.sha256) throw new Error('받은 손글씨 모델이 손상되었습니다(검사값 불일치). 다시 받으세요.');
     await rename(part, dest);
+    sendProgress({ current: total, total, message: '손글씨 모델 받기 완료' });
+    return dest;
   } catch (err) {
     await rm(part, { force: true });
     throw err;
+  } finally {
+    handwritingBusy = false;
   }
-  return dest;
 }
 
 /** 앱 모델 폴더 안의 .gguf(또는 받다 만 .part)만 지운다 */

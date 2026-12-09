@@ -8,7 +8,8 @@ import type { Progress } from "../../lib/rpc";
 
 vi.mock("../../state/app", () => ({ useApp: () => ({ settings: { privacy: { offline: false } }, toast: () => {} }) }));
 vi.mock("../../lib/native", () => ({ FILTERS: { gguf: [] }, pickFiles: async () => ["/USB/가온-모델.gguf"] }));
-vi.mock("../../lib/model-download", () => ({ downloadModel: async () => ({ path: "" }), stopModelDownload: () => {}, useModelDownload: () => null }));
+// 가져오기는 진짜 모듈(화면 밖 상태)로, 받기만 흉내
+vi.mock("../../lib/model-download", async (orig) => ({ ...(await orig<typeof import("../../lib/model-download")>()), downloadModel: async () => ({ path: "" }), stopModelDownload: () => {}, useModelDownload: () => null }));
 /** 엔진 흉내: llm_import 는 끝내기 전까지 기다리고, 받은 진행 알림 함수·멈춤 신호를 남긴다 */
 const imports: Array<{ onProgress?: (p: Progress) => void; signal?: AbortSignal; done: (v: { path: string }) => void }> = [];
 vi.mock("../../lib/rpc", () => ({

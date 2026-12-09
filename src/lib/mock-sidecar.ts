@@ -269,8 +269,10 @@ const handlers: Handlers = {
     ],
   }),
   install_mcp_config: async (p) => { await wait(400); return { installed: p.clients, failed: [] }; },
-  models_status: () => ({ ocr: { ready: true, dir: "/Users/kim/Library/Application Support/com.kordoc-ai.app/models/ocr" }, formula: { ready: false, dir: "" } }),
+  models_status: () => ({ ocr: { ready: true, dir: "/Users/kim/Library/Application Support/com.kordoc-ai.app/models/ocr" }, formula: { ready: false, dir: "" },
+    handwriting: { ready: false, path: "/Users/kim/Library/Application Support/com.kordoc-ai.app/models/ppocr/rec_korean_hw.onnx", size_mb: 15 } }),
   models_import: async () => { await wait(300); return { imported: ["det.onnx", "rec_korean.onnx", "rec_korean.yml"] }; },
+  models_handwriting_download: async () => { await wait(400); return { path: "/Users/kim/Library/Application Support/com.kordoc-ai.app/models/ppocr/rec_korean_hw.onnx" }; },
 
   doc_info: async (p) => { await wait(120); return infoOf(p.path); },
   convert: async (p) => {

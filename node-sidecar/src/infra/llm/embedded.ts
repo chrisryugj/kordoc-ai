@@ -9,6 +9,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { logger } from '../logger.js';
 import { sendProgress } from '../progress.js';
+import { checkGguf, ggufProblem } from './gguf.js';
 import type { ChatRequest, LlmProvider } from './types.js';
 
 export interface EmbeddedConfig {
@@ -82,7 +83,9 @@ async function load(cfg: EmbeddedConfig): Promise<Loaded> {
   } catch (err) {
     await llama.dispose().catch(() => {});
     logger.warn(`[llm.embedded] 모델 로드 실패: ${err instanceof Error ? err.message : String(err)}`);
-    failed = { key: fileKey, error: new Error('이 모델 파일은 내장 AI가 읽을 수 없습니다(Ollama 전용 형식이거나 지원하지 않는 구조). 설정 › AI 연결에서 추천 모델을 받으세요.') };
+    // 덜 복사된(잘린)·깨진 파일이면 그렇게 알린다: 형식 탓으로 알리면 다른 모델을 찾아 헤맸다
+    const problem = ggufProblem(await checkGguf(cfg.model_path).catch(() => ({ ok: true }) as const));
+    failed = { key: fileKey, error: new Error(problem ?? '이 모델 파일은 내장 AI가 읽을 수 없습니다(Ollama 전용 형식이거나 지원하지 않는 구조). 설정 › AI 연결에서 추천 모델을 받으세요.') };
     throw failed.error;
   }
   let context: Loaded['context'];

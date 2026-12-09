@@ -12,6 +12,7 @@ import { logger } from '../../infra/logger.js';
 import { outputFile, stemOf } from '../output/index.js';
 import { cleanMessage } from '../errors.js';
 import { assertPageSpec, kordocPages } from '../render/index.js';
+import { gatedOcr } from './models.js';
 
 export interface OcrParams {
   input_path: string;
@@ -65,7 +66,7 @@ export async function ocr(params: OcrParams, signal: AbortSignal): Promise<OcrRe
 
   const result = await parse(new Uint8Array(buffer).buffer, {
     pages: pages?.trim() ? kordocPages(pages) : undefined,
-    ocr: engine === 'ai' ? aiOcrProvider(signal) : params.force ? 'force' : true,
+    ...(await gatedOcr({ ocr: engine === 'ai' ? aiOcrProvider(signal) : params.force ? 'force' : true })),
     onProgress: (current, total) => { signal.throwIfAborted(); sendProgress({ current, total, message: `${current}/${total}쪽 읽는 중` }); },
   });
   signal.throwIfAborted();
