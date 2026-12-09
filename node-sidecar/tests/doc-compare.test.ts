@@ -105,8 +105,8 @@ describe('compare', () => {
     const B = [...A.slice(0, 10), { type: 'paragraph', text: '제10조의2 새로 넣은 조문이다.' } as IRBlock, ...A.slice(10, 1999),
       { type: 'paragraph', text: `${A[1999].text} 다만, 긴급한 경우에는 그러하지 아니하다.` } as IRBlock, ...A.slice(2000, 3990),
       { type: 'paragraph', text: '제3990조의2 새로 넣은 조문이다.' } as IRBlock, ...A.slice(3990)];
-    // 재현: 엔진 혼자 비교하면 끼운 자리 뒤가 줄줄이 "변경"
-    expect(diffBlocks(A, B).stats.modified).toBeGreaterThan(1000);
+    // kordoc 4.25.69 부터는 엔진 혼자서도 같은 글 블록을 기준점으로 맞춘다(그 전엔 끼운 자리 뒤가 줄줄이 "변경")
+    expect(diffBlocks(A, B).stats).toEqual({ added: 2, removed: 0, modified: 1, unchanged: 3999 });
     const d = diffBlockLists(A, B);
     expect(d.stats).toEqual({ added: 2, removed: 0, modified: 1, unchanged: 3999 });
     expect(d.diffs.length).toBe(4002);
