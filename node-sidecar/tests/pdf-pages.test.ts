@@ -209,13 +209,13 @@ describe('pdf_compose', () => {
     // 그사이 다른 프로그램이 맨 앞에 표지를 넣은 판으로 바꿔 저장했다
     await pdf('바뀔원본.pdf', ['COVER', 'X1', 'SECRET2', 'X3']);
     await expect(call('pdf_compose', { source: src, outputs: [{ name: '1·3쪽', pages: [{ path: src, page: 1 }, { path: src, page: 3 }] }] }))
-      .rejects.toThrow(/원본 파일이 바뀌었습니다/);
+      .rejects.toThrow(/원본 ".+" 이\(가\) 바뀌었습니다/);
     // 다시 넣으면 새 칩은 그 판의 사본(source)을 쓴다. 앞서 넣은 칩(옛 판)은 여전히 막는다: 기억을 새 판으로 덮으면 옛 칩의 "X1" 이
     // 새 판 1쪽(COVER)으로 저장됐다 (41차 리뷰)
     const again = await call('pdf_open', { path: src });
     expect(again.source).not.toBe(src);
     expect(again.page_count).toBe(4);
-    await expect(call('pdf_compose', { source: src, outputs: [{ name: '옛 칩', pages: [{ path: src, page: 2 }] }] })).rejects.toThrow(/원본 파일이 바뀌었습니다/);
+    await expect(call('pdf_compose', { source: src, outputs: [{ name: '옛 칩', pages: [{ path: src, page: 2 }] }] })).rejects.toThrow(/원본 ".+" 이\(가\) 바뀌었습니다/);
     const r = await call('pdf_compose', { source: src, outputs: [{ name: '1·3쪽', pages: [{ path: again.source, page: 1 }, { path: again.source, page: 3 }] }] });
     expect(r.outputs[0].page_count).toBe(2);
     const { PDFDocument: Doc } = await import('pdf-lib');

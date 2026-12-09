@@ -17,13 +17,14 @@ import { aiConfigured, ask, parseJsonLoose } from '../../infra/llm/index.js';
 import { logger } from '../../infra/logger.js';
 import { errorText } from '../errors.js';
 import { atomicWriteFile } from '../files/io.js';
+import { entryText } from '../files/zip-read.js';
 import { sampleBytes } from '../style/extract.js';
 
 export const FIELDS: ReceiptColumn[] = ['seq', 'date', 'vendor', 'brn', 'purpose', 'amount', 'supply', 'vat', 'payment', 'approval', 'owner', 'address', 'note'];
 
 /** 머리 칸 이름 → 값 (공백·괄호 속 단위를 뺀 이름으로, 먼저 같은 것 다음 포함) */
 const SYNONYMS: Array<[ReceiptColumn, string[]]> = [
-  ['seq', ['연번', '번호', '순번', '순', 'no']],
+  ['seq', ['연번', '번호', '순번', '순', 'no', '일련번호']],
   ['brn', ['사업자등록번호', '사업자번호', '등록번호']],
   ['date', ['지출일자', '지출일', '일자', '날짜', '거래일', '거래일자', '사용일', '사용일자', '집행일', '집행일자', '결제일', '결제일자', '구입일', '구입일자', '연월일', '년월일', '지급일', '지급일자']],
   ['vendor', ['거래처', '거래처명', '상호', '상호명', '지급처', '업체', '업체명', '가맹점', '가맹점명', '사용처', '판매처', '채주', '구입처']],
@@ -77,7 +78,8 @@ function allTables(tables: ScanTable[], out: ScanTable[] = [], depth = 0): ScanT
 async function sections(zip: JSZip): Promise<Array<{ name: string; index: number; xml: string }>> {
   const names = Object.keys(zip.files).filter((n) => /[Ss]ection\d+\.xml$/i.test(n))
     .sort((a, b) => Number(a.match(/(\d+)\.xml$/i)?.[1] ?? 0) - Number(b.match(/(\d+)\.xml$/i)?.[1] ?? 0));
-  return Promise.all(names.map(async (name, index) => ({ name, index, xml: await zip.file(name)!.async('text') })));
+  // 상한을 세며 푼다: 받은 서식이 압축 폭탄이면 끝까지 풀어 엔진 메모리가 폭주했다 (files/zip-read)
+  return Promise.all(names.map(async (name, index) => ({ name, index, xml: (await entryText(zip, name)) ?? '' })));
 }
 
 /** 머리 칸 이름이 가장 많이 맞는 표·줄 (두 칸 이상). 없으면 칸 이름이 낯선 서식도 쓰게(AI·사용자가 대응표를 고른다)
@@ -442,8 +444,11 @@ export async function fillTemplate(templatePath: string | Uint8Array, columns: A
     zip.file(at.section, insertRows(at.xml, at.table, src, need, after, extra));
     at = await locate(zip, strict);
     if (!at) throw new Error('서식 표에 줄을 더하지 못했습니다.');
-    if (slots.length) ({ rows: slots, old, total } = fillRows(at, fields));
-    else {
+    if (slots.length) {
+      ({ rows: slots, old, total } = fillRows(at, fields));
+      // 복제한 줄은 대응표에 없는 칸 글도 비운다: 인쇄된 연번 "2" 를 그대로 복제해 연번이 1·2·2 가 됐다
+      for (let i = 1; i <= need; i++) old.add(after + i);
+    } else {
       total = bodyRows(at.table, at.header).total;
       slots = Array.from({ length: need }, (_, i) => after + 1 + i);
       old = new Set(slots);

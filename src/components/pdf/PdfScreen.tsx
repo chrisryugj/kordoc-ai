@@ -26,6 +26,7 @@ import {
   EMPTY, NO_SELECTION, addFile, duplicate, fileOf, imageItems, insertBlank, interleave, invert, keysFromSpec, looksBlank, move, nudge, oddEven,
   planAll, planCuts, planEvery, planSelected, positionsOf, pruneSelection, remove, removeFile, reverse, rotate, selectKeys, selectedName, toggleCut,
   baseName as boardName, type Board, type Selection,
+  typedFileName,
 } from "./model";
 import { useThumbs } from "./useThumbs";
 import { PageGrid } from "./PageGrid";
@@ -258,14 +259,14 @@ export function PdfScreen({ active }: { active: boolean }) {
       const common = { source: b.files[0]?.path, ...(opts.outDir ? { output_dir: opts.outDir } : {}) };
       if (kind === "images") {
         // 이름 칸에 적은 이름이 있으면 그 이름으로 (<이름>_그림 폴더). 엔진은 source 의 이름·폴더를 쓴다
-        const typed = opts.name.trim().replace(/\.pdf$/i, "");
+        const typed = typedFileName(opts.name);
         const source = typed && b.files[0] ? joinPath(dirName(b.files[0].path), `${typed}.pdf`) : common.source;
         const r = await rpc("pdf_to_images", { ...common, source, items: imageItems(b, keys), format: opts.imageFormat, dpi: opts.dpi }, { signal, onProgress });
         void notifySystem("KorDoc AI: PDF 작업 끝", `그림 ${r.files.length}장을 저장했습니다`);
         return { kind: "images", dir: r.output_dir, count: r.files.length };
       }
       // 고른 쪽 이름은 지금 고른 것으로 다시 짓는다: 우클릭 메뉴는 고르기를 바꾼 그 자리에서 저장을 불러, 미리 지어 둔 이름은 바뀌기 전 것이다
-      const typedName = opts.name.trim().replace(/\.pdf$/i, "");
+      const typedName = typedFileName(opts.name);
       const outputs = kind === "all" ? planAll(b, names.all)
         : kind === "selected" ? planSelected(b, keys, selectedName(typedName || boardName(b), b.items, keys))
         : opts.split === "cuts" ? planCuts(b, names.split)

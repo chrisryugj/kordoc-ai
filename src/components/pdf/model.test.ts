@@ -3,6 +3,7 @@ import {
   EMPTY, addFile, clickSelect, duplicate, imageItems, insertBlank, interleave, invert, keysFromSpec, looksBlank, move, nudge, oddEven,
   planAll, planCuts, planEvery, planSelected, positionsOf, pruneSelection, remove, removeFile, reverse, rotate, selectKeys,
   shownSize, toggleCut, NO_SELECTION, type Board,
+  typedFileName,
 } from "./model";
 
 const A4 = { width: 595, height: 842 };
@@ -198,5 +199,14 @@ describe("빈 쪽 찾기", () => {
     // 어두운 바탕에 흰 글자, 온통 검은 쪽은 빈 쪽이 아님
     expect(looksBlank(Array.from({ length: 2000 }, (_, i) => (i < 100 ? 250 : 20)))).toBe(false);
     expect(looksBlank(Array(2000).fill(0))).toBe(false);
+  });
+});
+
+describe("typedFileName (46차: 이름 칸의 / 와 ../ 가 그림·나누기 저장에서 폴더를 만들거나 위 폴더에 썼다)", () => {
+  it("경로 글자를 빈칸으로, 앞뒤 점을 떼고 .pdf 를 뗀다", () => {
+    expect(typedFileName("2026/11 정산.pdf")).toBe("2026 11 정산");
+    expect(typedFileName("../밖")).toBe("밖");
+    expect(typedFileName("  보고‮slx.exe ")).toBe("보고 slx.exe");
+    expect(typedFileName("")).toBe("");
   });
 });

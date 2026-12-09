@@ -111,13 +111,14 @@ function restoreWorkCopy(path: string, signal?: AbortSignal): Promise<void> {
 /** PDF 작업에 넣을 때 본 원본 PDF 의 크기·수정 시각. 저장할 때 그사이 바뀌었으면 멈춘다. 바뀐 판에서 쪽 번호로 뽑으면
  *  다른 쪽이 저장됐다(3쪽 중 2쪽을 지웠는데 그사이 맨 앞에 표지가 든 판으로 바뀌어 "표지, 지운 쪽"이 저장됨, 화면 그림은 옛 판) */
 const seenSources = new Map<string, { size: number; mtimeMs: number }>();
-export const SOURCE_CHANGED = 'PDF 작업에 넣은 뒤 원본 파일이 바뀌었습니다. 화면의 쪽이 지금 파일과 다를 수 있어 저장하지 않았습니다. 그 파일을 빼고 다시 넣으세요.';
 
+/** 어느 원본인지 이름을 넣는다: 셋 가운데 하나만 바뀌어도 어느 칩을 빼야 하는지 몰랐고, 지우거나 옮긴 파일도 "바뀌었습니다" 라 했다 */
 async function checkSource(path: string): Promise<void> {
   const seen = seenSources.get(resolve(path));
   if (!seen) return;
   const now = await stat(path).catch(() => null);
-  if (!now || now.size !== seen.size || Math.abs(now.mtimeMs - seen.mtimeMs) >= 2) throw new Error(SOURCE_CHANGED);
+  if (!now) throw new Error(`PDF 작업에 넣은 원본 "${basename(path)}" 을(를) 찾을 수 없습니다. 옮겼거나 지웠으면 그 칩을 빼고 새 자리의 파일을 넣으세요.`);
+  if (now.size !== seen.size || Math.abs(now.mtimeMs - seen.mtimeMs) >= 2) throw new Error(`PDF 작업에 넣은 뒤 원본 "${basename(path)}" 이(가) 바뀌었습니다. 화면의 쪽이 지금 파일과 다를 수 있어 저장하지 않았습니다. 그 칩을 빼고 다시 넣으세요.`);
 }
 
 export async function pdfOpen(p: { path: string }, signal?: AbortSignal): Promise<PdfWorkSource> {
@@ -128,7 +129,7 @@ export async function pdfOpen(p: { path: string }, signal?: AbortSignal): Promis
     const st = statSync(source);
     const seen = seenSources.get(resolve(source));
     if (seen && (seen.size !== st.size || Math.abs(seen.mtimeMs - st.mtimeMs) >= 2)) {
-      // 넣은 뒤 바뀐 파일을 다시 넣었다: 처음 본 판은 그대로 두고(그 판의 쪽은 저장 때 SOURCE_CHANGED 로 멈춘다) 이 판은 임시 사본으로 떠서
+      // 넣은 뒤 바뀐 파일을 다시 넣었다: 처음 본 판은 그대로 두고(그 판의 쪽은 저장 때 checkSource 가 멈춘다) 이 판은 임시 사본으로 떠서
       // 그 사본을 쓴다. 기억을 새 판으로 덮으면 앞서 넣은 쪽이 새 판의 같은 번호 쪽으로 저장됐다(표지를 넣은 판에서 "A2" 칩이 A1)
       const snap = join(WORK_DIR, workName(resolve(source), st));
       if (!existsSync(snap)) { mkdirSync(WORK_DIR, { recursive: true }); await atomicWriteFile(snap, await readFile(source)); }
@@ -303,11 +304,14 @@ async function buildPdf(pages: PdfComposePage[], src: ReturnType<typeof sources>
     uniq.set(it.path, a);
   }
   const copied = new Map<string, Map<number, PDFPage>>();
+  /** 옮긴 쪽의 원래 각: 같은 쪽을 또 넣으면(복제) 이미 돌린 사본을 복제해 각이 두 번 더해졌다([90, 90] → [90, 180]) */
+  const baseAngle = new Map<PDFPage, number>();
   for (const [path, idx] of uniq) {
     const doc = await src.open(path);
     markLinkTargets(doc);
     const got = await out.copyPages(doc, idx);
     copied.set(path, new Map(idx.map((x, k) => [x, got[k]])));
+    for (const pg of got) baseAngle.set(pg, pg.getRotation().angle);
   }
   const used = new Set<PDFPage>();
   const placed: Array<{ page: PDFPage; path: string }> = [];
@@ -316,10 +320,11 @@ async function buildPdf(pages: PdfComposePage[], src: ReturnType<typeof sources>
       out.addPage([Math.max(72, it.blank.width), Math.max(72, it.blank.height)]);
       return;
     }
-    let page = copied.get(it.path)!.get(it.page - 1)!;
-    if (used.has(page)) page = clonePage(out, page);
-    used.add(page);
-    if (it.rotate) page.setRotation(degrees(norm(page.getRotation().angle + it.rotate)));
+    const first = copied.get(it.path)!.get(it.page - 1)!;
+    const page = used.has(first) ? clonePage(out, first) : first;
+    used.add(first);
+    // 각은 원래 각에서 회차마다 (복제한 사본이 앞 회차에서 돌린 각을 물려받는다)
+    page.setRotation(degrees(norm((baseAngle.get(first) ?? 0) + (it.rotate ?? 0))));
     out.addPage(page);
     placed.push({ page, path: it.path });
   });
@@ -503,6 +508,8 @@ async function buildFitted(out: PDFDocument, pages: PdfComposePage[], src: Retur
     for (const pg of new Set(pgs)) {
       const c = flattenAnnots(pg);
       if (annots) { annots.drawn += c.drawn; annots.dropped += c.dropped; annots.links += c.links; }
+      // 내용(/Contents)이 없는 쪽(이 화면이 넣은 빈 쪽)은 빈 내용을 넣어 둔다: embedPages 가 "Can't embed page with missing Contents" 로 실패했다
+      if (!pg.node.get(PDFName.of('Contents'))) pg.node.set(PDFName.of('Contents'), doc.context.register(doc.context.stream('')));
     }
     const boxes = pgs.map((pg) => { const c = pageBox(pg); return { left: c.x, bottom: c.y, right: c.x + c.width, top: c.y + c.height }; });
     embedded.set(path, await out.embedPages(pgs, boxes));
@@ -575,13 +582,14 @@ export async function pdfCompose(p: PdfComposeParams, signal: AbortSignal): Prom
         }
         const name = `${safeFileName(o.name?.replace(/\.pdf$/i, '') ?? '', p.source ? stemOf(p.source) : 'PDF')}.pdf`;
         // 앞 결과를 이미 써 두었으니 같은 이름은 outputFile 이 (2) 로 피한다
+        // 폴더에 지어 쓰는 이름은 잡아 두고(빈 파일) 쓴다: 다 만든 뒤 쓰기 직전에 고르면 동시에 한 저장이 같은 이름을 골라 한 파일을 덮었다
         const path = o.output_path
           ? outputFile({ output_path: o.output_path, name, overwrite: p.overwrite })
-          : outputFile({ output_dir: group?.path ?? dir, source: p.source, name });
-        const fresh = !existsSync(path);
+          : outputFile({ output_dir: group?.path ?? dir, source: p.source, name, claim: true });
+        const fresh = !o.output_path || !existsSync(path);
+        if (fresh) created.push(path);
         signal.throwIfAborted();
         await atomicWriteFile(path, bytes);
-        if (fresh) created.push(path);
         const notice = [annotNotice(annots), await bookmarkNote(o.pages, src)].filter(Boolean).join(' ');
         results.push({ output_path: path, page_count: out.getPageCount(), bytes: bytes.length, ...(notice ? { notice } : {}) });
       };

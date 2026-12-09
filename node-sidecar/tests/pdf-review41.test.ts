@@ -46,7 +46,7 @@ describe('41차: PDF 작업', () => {
     const again = await call('pdf_open', { path: src });
     const r = await call('pdf_compose', { source: src, outputs: [{ name: '새칩', pages: [{ path: again.source, page: 3 }] }] });
     expect(pageText(await load(r.outputs[0].output_path), 0)).toContain(hex('A2'));
-    await expect(call('pdf_compose', { source: src, outputs: [{ name: '옛칩', pages: [{ path: src, page: 2 }] }] })).rejects.toThrow(/원본 파일이 바뀌었습니다/);
+    await expect(call('pdf_compose', { source: src, outputs: [{ name: '옛칩', pages: [{ path: src, page: 2 }] }] })).rejects.toThrow(/원본 ".+" 이\(가\) 바뀌었습니다/);
   });
 
   it('같은 쪽을 세 번 넣어도 그 쪽의 그림은 한 벌만 싣는다', async () => {

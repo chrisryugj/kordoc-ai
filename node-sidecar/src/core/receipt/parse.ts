@@ -154,10 +154,13 @@ const CHANGE = /^(거스름돈?|잔돈)/;
 const SUPPLY = /^(공급가액|공급가|과세물품가액|과세물품|과세매출|과세금액|물품가액)/;
 // "부가세포함 합계"는 합계다(부가세가 아니다): 부가세를 합계 금액으로 읽었다
 const VAT = /^(부가세|부가가치세|세액|vat)(?!.*(포함|합계))/i;
-const DATE_LABEL = /거래일|거래일시|일자|일시|날짜|작성년월일|작성일|판매일|결제일|승인일|매출일|등록|발행일/;
-const VENDOR_LABEL = /^(가맹점명|가맹점|상호명|상호|업체명|판매처|판매자|매장명|점포명)[:：]?/;
+// "일시불"(할부 칸)은 날짜 이름표가 아니다: 그 다음 줄의 교환 기한이 거래 날짜를 이겼다
+const DATE_LABEL = /거래일|거래일시|일자|일시(?!불)|날짜|작성년월일|작성일|판매일|결제일|승인일|매출일|등록|발행일/;
+// 이름표 뒤가 또 낱말이면("가맹점번호"·"가맹점주소"·"상호주소") 가게 이름 줄이 아니다: 번호·주소를 가게 이름(0.92)으로 읽었다
+const VENDOR_LABEL = /^(가맹점명|가맹점|상호명|상호|업체명|판매처|판매자|매장명|점포명)(?![가-힣])[:：]?/;
 const BRN_LABEL = /사업자|등록번호/;
-const OWNER_LABEL = /(대표자명|대표자|대표|성명)[:：]?\s*([가-힣]{2,4})(?![가-힣])/;
+// "대표번호·대표전화" 는 대표자가 아니다 ("번호"·"전화" 를 대표자 이름으로 읽었다)
+const OWNER_LABEL = /(대표자명|대표자|대표(?!번호|전화|메일|팩스|이메일)|성명)[:：]?\s*(?!번호|전화|메일|팩스)([가-힣]{2,4})(?![가-힣])/;
 const ADDRESS_LABEL = /^(사업장소재지|사업장주소|소재지|주소)[:：]?/;
 const ADDRESS_LIKE = /[가-힣]+(시|도|군|구)\s?[가-힣\d]*?\s?[가-힣\d]+(로|길|동|가|리)\s?\d+/;
 /** 가게 이름이 아닌 머리 글 */
@@ -180,7 +183,9 @@ function findDate(lines: ReceiptLine[]): ReceiptValue | undefined {
   if (!best) return undefined;
   // 두 해 넘게 지난 날짜는 연도를 잘못 읽었을 수 있다("11/04/26" 월/일/연을 2011-04-26 으로) → 사람이 보게
   const stale = Date.now() - Date.parse(best.d) > 2 * 365 * 86_400_000;
-  return val(best.d, stale ? 0.7 : best.score >= 2 ? 0.95 : 0.85, best.line);
+  // 오늘보다 하루 넘게 뒤인 날짜도 잘못 읽었거나 다른 날짜(교환 기한)다
+  const future = Date.parse(best.d) - Date.now() > 86_400_000;
+  return val(best.d, stale || future ? 0.7 : best.score >= 2 ? 0.95 : 0.85, best.line);
 }
 
 /** 가게가 아닌 쪽(카드사·결제대행·가맹점번호)의 사업자번호가 놓이는 줄. "신용카드·체크카드" 같은 결제 수단 이름은 빼고 "한빛카드" 같은 카드사 이름 */
@@ -332,9 +337,10 @@ function findPayment(lines: ReceiptLine[]): { payment?: ReceiptValue; card?: Rec
     const s = squash(line.text);
     const c = /([\d]{4})[-\s]?[\d*xX#]{2,4}[-\s]?[\d*xX#]{4}[-\s]?[\d*xX#]{3,4}/.exec(line.text);
     if (c && (/[*xX#]/.test(c[0]) || /카드/.test(s)) && !card) card = val(`${c[1]}-****-****-****`, 0.9, line);
-    if (/^(신용카드|체크카드|카드결제|카드|현금|현금결제|계좌이체)/.test(head(line))) {
+    // "현금영수증 승인번호 123456789"·"현금영수증 식별번호 ****1234" 는 낸 금액이 아니다 (번호를 낸 금액으로 세어 맞게 읽은 합계가 노란 칸이 됐다)
+    if (/^(신용카드|체크카드|카드결제|카드|현금(?!영수증)|현금결제|계좌이체)/.test(head(line))) {
       const a = lastAmount(line, 1);
-      if (a) paid.push(a);
+      if (a && (/\d{1,3}(?:,\d{3})+/.test(line.text) || a < 100_000)) paid.push(a);
     }
     if (!payment && /신용카드|체크카드|카드결제|카드번호|카드종류|신용승인|^카드/.test(s)) payment = val('카드', 0.92, line);
   }
@@ -474,6 +480,12 @@ export function parseReceipt(raw: ReceiptLine[]): { fields: ReceiptFields; items
   const pay = findPayment(lines);
   const hints = [...pay.paid];
   if (supply && vat) hints.push(Number(supply.value) + Number(vat.value));
+  // 공급가액 줄이 없어도 "판매금액 16,364 · 부가세 1,636" 처럼 어떤 금액 + 부가세가 또 다른 금액이면 그것이 합계다 (같은 등급 앞 후보 16,364 를 골랐다)
+  else if (vat) {
+    const v = Number(vat.value);
+    const amounts = new Set(lines.flatMap((l) => amountsIn(l.text)).filter((n) => n >= 100));
+    for (const a of amounts) if (a !== v && amounts.has(a + v)) hints.push(a + v);
+  }
   const itemSum = items.reduce((s, i) => s + (i.amount ?? 0), 0);
   if (itemSum) hints.push(itemSum);
   const fields: ReceiptFields = {};

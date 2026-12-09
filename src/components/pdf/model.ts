@@ -318,3 +318,11 @@ export function looksBlank(luma: ArrayLike<number>): boolean {
   for (let i = 0; i < sorted.length && sorted[i] < paper - 48; i++) ink++;
   return ink / sorted.length < 0.004;
 }
+
+/** 이름 칸에 친 이름을 파일 이름으로 (엔진 safeFileName 과 같은 글자 거르기). "2026/11 정산"·"../밖" 이 그림·나누기 저장에서
+ *  첫 파일 옆에 폴더를 새로 만들거나 위 폴더에 썼다(그 길은 친 이름으로 원본 경로를 지어 넘긴다) */
+export function typedFileName(name: string): string {
+  return name.trim().replace(/\.pdf$/i, "")
+    .replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, " ")
+    .replace(/\s+/g, " ").trim().replace(/^[.\s]+|[.\s]+$/g, "");
+}

@@ -5,7 +5,7 @@
  * AI 는 선택: 켜져 있으면 적요(용도) 한 줄과 품목 이름 정리만 맡긴다 (금액·날짜는 규칙 값 그대로).
  */
 
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { OcrPageLines } from 'kordoc';
 import type { ReceiptRead } from '../../types/rpc-contract.js';
@@ -85,7 +85,10 @@ export async function readOne(path: string, signal?: AbortSignal, warn?: (messag
   // 모델이 없으면 PDF 의 스캔 쪽은 그림 자리 글만 나온다: 빈 값으로 "읽음" 대신 할 일을
   const emptyError = !ready ? NEEDS_OCR_MODEL : undefined;
   const ocrPages = new Map<number, OcrPageLines>((r.ocrLines ?? []).map((p) => [p.pageNumber, p]));
-  const pages = fmt === 'pdf' && r.pages && r.pages.length > 1 ? r.pages : null;
+  // 여러 장 그림(TIFF)도 장마다 영수증 한 장: PDF 만 나눠 둘째 장부터 한 영수증으로 합쳐 읽혀 건수·합계가 줄었다
+  const pages = fmt === 'pdf' && r.pages && r.pages.length > 1 ? r.pages
+    : fmt === 'image' && ocrPages.size > 1 ? [...ocrPages.keys()].sort((a, b) => a - b).map((n) => ({ pageNumber: n, markdown: r.pages?.find((q) => q.pageNumber === n)?.markdown ?? '' }))
+      : null;
   // 취소·환불 전표는 금액이 부호 없이 읽힌다 → 말없이 지출에 더해지지 않게 알린다
   const flagged = (list: ReceiptRead[]): ReceiptRead[] => {
     for (const one of list) {
@@ -150,6 +153,29 @@ async function aiPolish(list: ReceiptRead[], signal: AbortSignal): Promise<{ use
   }
 }
 
+/** 읽은 영수증을 파일(크기·수정 시각)마다 잠시 둔다: "외부 AI로 적요 제안" 이 같은 영수증을 OCR 부터 다시 읽어 30장이면 수십 초 멈췄고,
+ *  그사이 파일을 옮겼으면 실패했다. 고친 파일은 다시 읽는다 */
+const readCache = new Map<string, { size: number; mtimeMs: number; reads: ReceiptRead[]; warnings: string[] }>();
+const CACHE_MAX = 200;
+
+async function readCached(path: string, signal: AbortSignal, warn: (m: string) => void): Promise<ReceiptRead[]> {
+  const st = await stat(path).catch(() => null);
+  const hit = readCache.get(path);
+  if (hit && (!st || (st.size === hit.size && st.mtimeMs === hit.mtimeMs))) {
+    hit.warnings.forEach(warn);
+    return structuredClone(hit.reads);
+  }
+  const warnings: string[] = [];
+  const reads = await readOne(path, signal, (m) => { warnings.push(m); warn(m); });
+  // 못 읽은 장이 있으면 두지 않는다 (모델을 넣은 뒤 다시 읽어도 옛 실패가 나왔다)
+  if (st && reads.every((r) => r.ok)) {
+    readCache.delete(path);
+    readCache.set(path, { size: st.size, mtimeMs: st.mtimeMs, reads: structuredClone(reads), warnings });
+    if (readCache.size > CACHE_MAX) readCache.delete(readCache.keys().next().value!);
+  }
+  return reads;
+}
+
 export async function receiptRead(p: { paths: string[]; ai?: boolean }, signal: AbortSignal): Promise<{ receipts: ReceiptRead[]; ai_used: boolean; redacted: number; warnings: string[] }> {
   const receipts: ReceiptRead[] = [];
   const warnings: string[] = [];
@@ -157,7 +183,7 @@ export async function receiptRead(p: { paths: string[]; ai?: boolean }, signal: 
     signal.throwIfAborted();
     sendProgress({ current: i + 1, total: p.paths.length, message: `${basename(path)} 읽는 중 (${i + 1}/${p.paths.length})` });
     try {
-      receipts.push(...await readOne(path, signal, (m) => warnings.push(m)));
+      receipts.push(...await readCached(path, signal, (m) => warnings.push(m)));
     } catch (err) {
       if (signal.aborted) throw err;
       receipts.push({ path, ok: false, error: errorText(err), fields: {}, items: [], purpose: { value: '', confidence: 0 }, lines: [] });
