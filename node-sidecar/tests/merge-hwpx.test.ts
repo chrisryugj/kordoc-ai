@@ -405,3 +405,24 @@ describe('39차: 머리 항목 다시 쓰기·변경 추적', () => {
     expect(/<hp:deleteBegin [^>]*TcId="(\d+)"/.exec(last)?.[1]).toBe(del.id);
   });
 });
+
+describe('39차: 나누기 단 설정', () => {
+  it('구역 중간 2단 영역 뒤 쪽 나눔에서 나눈 조각도 2단이다 (구역 첫 문단의 1단만 붙여 한 단 폭으로 퍼지던 것)', async () => {
+    const { markdownToHwpx } = await import('kordoc');
+    const zip = await JSZip.loadAsync(await markdownToHwpx('# 제목\n\n둘째 문단 다단 시작\n\n셋째 문단\n\n넷째 문단 새 쪽'));
+    let sec = await zip.file('Contents/section0.xml')!.async('string');
+    const paras = [...sec.matchAll(/<hp:p\b[^>]*>/g)];
+    // 둘째 문단에 2단 정의, 넷째 문단에 쪽 나눔
+    const second = paras[1];
+    const runAt = sec.indexOf('<hp:run', second.index!);
+    const runEnd = sec.indexOf('>', runAt) + 1;
+    sec = sec.slice(0, runEnd) + '<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="2" sameSz="1" sameGap="1134"/></hp:ctrl>' + sec.slice(runEnd);
+    const fourth = [...sec.matchAll(/<hp:p\b[^>]*>/g)][3];
+    sec = sec.slice(0, fourth.index!) + fourth[0].replace(/\s+pageBreak="[01]"/, '').replace('<hp:p ', '<hp:p pageBreak="1" ') + sec.slice(fourth.index! + fourth[0].length);
+    zip.file('Contents/section0.xml', sec);
+    const parts = (await splitHwpx(new Uint8Array(await zip.generateAsync({ type: 'uint8array' })), 'pagebreak')).parts;
+    expect(parts.length).toBe(2);
+    const last = await (await JSZip.loadAsync(parts[1])).file('Contents/section0.xml')!.async('string');
+    expect([...last.matchAll(/colCount="(\d+)"/g)].map((m) => m[1])).toEqual(['2']);
+  });
+});

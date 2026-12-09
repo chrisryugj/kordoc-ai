@@ -154,6 +154,9 @@ export async function splitHwpx(bytes: Uint8Array, mode: SplitMode = 'auto', sig
   const titles: string[] = [];
   /** 이 조각 앞에서 정해져 아직 살아 있는 머리말·꼬리말·쪽 번호 */
   const live = new Map<string, El>();
+  /** 지금 살아 있는 단 정의(구역 첫 문단 것, 또는 구역 중간 다단 설정 나누기). 구역 중간에서 시작하는 조각은 이것으로 */
+  let liveCols: El | null = null;
+  const isCols = (k: El) => local(k) === 'ctrl' && kids(k).some((x) => local(x) === 'colPr');
   for (const [index, piece] of pieces.entries()) {
     signal?.throwIfAborted();
     const zip = new JSZip();
@@ -163,6 +166,9 @@ export async function splitHwpx(bytes: Uint8Array, mode: SplitMode = 'auto', sig
     const root = doc.documentElement as unknown as El;
     const inherited = [...live.values()];
     trackPageCtrls(piece.paras, live);
+    // 구역 중간에서 시작하는 조각은 그 앞에서 마지막으로 정해진 단을 이어 쓴다: 구역 첫 문단의 단(1단)만 붙여 2단 영역이 한 단 폭으로 퍼졌다
+    const inheritedCols = piece.first ? null : liveCols;
+    for (const p of piece.paras) for (const run of kids(p)) if (local(run) === 'run') for (const k of kids(run)) if (isCols(k)) liveCols = k;
     const settings = piece.first ? null : shell.carrier;
     for (const [i, p] of piece.paras.entries()) {
       // 문단이 아주 많은 조각(6만 개 12초)도 엔진이 다른 요청·멈춤을 받게 사이사이 숨을 돌린다
@@ -171,7 +177,12 @@ export async function splitHwpx(bytes: Uint8Array, mode: SplitMode = 'auto', sig
       if (i === 0) {
         c.setAttribute('pageBreak', '0');
         // 쪽 설정은 조각 첫 문단에 넣는다 (따로 빈 문단을 만들면 조각 맨 위에 빈 줄이 생긴다)
-        if (settings) c.insertBefore(doc.importNode(settings as never, true), c.firstChild);
+        if (settings) {
+          const s = doc.importNode(settings as never, true) as unknown as El;
+          const own = kids(s).find(isCols);
+          if (own && inheritedCols) s.replaceChild(doc.importNode(inheritedCols as never, true) as never, own as never);
+          c.insertBefore(s as never, c.firstChild);
+        }
         const run = kids(c).find((r) => local(r) === 'run' && r.getElementsByTagName('hp:secPr').length > 0);
         if (run && inherited.length) {
           const after = kids(run).find((k) => !isSettings(k)) ?? null;
