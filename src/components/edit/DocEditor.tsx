@@ -114,7 +114,8 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
   const [pageCount, setPageCount] = useState(0);
   const [page, setPage] = useState(0);
   const [docVersion, setDocVersion] = useState(0);
-  const [svg, setSvg] = useState("");
+  /** 그린 쪽 SVG(주석 표시 전). 표시는 아래 svg 에서 입힌다 — 그리기가 주석에 매이면 블록이 바뀔 때마다 옛 문서로 한 번 더 그렸다 */
+  const [rawSvg, setSvg] = useState("");
   const [renderError, setRenderError] = useState("");
   const previewRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<EditingState | null>(null);
@@ -157,7 +158,7 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
     setRenderError("");
     try {
       if (rhwpReady.current && rhwpRef.current) {
-        setSvg(annotateBlocks(await (await rhwpRef.current.render(pageNum)).text(), annotations));
+        setSvg(await (await rhwpRef.current.render(pageNum)).text());
         return;
       }
       if (!docB64Ref.current) return;
@@ -165,12 +166,14 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
         { success: boolean; page_count: number; pages: Array<{ page: number; svg: string }> };
       if (res.success && res.pages[0]) {
         setPageCount(res.page_count);
-        setSvg(annotateBlocks(res.pages[0].svg, annotations));
+        setSvg(res.pages[0].svg);
       }
     } catch (e) {
       setRenderError(`미리보기를 그리지 못했습니다: ${errorText(e)}`);
     }
-  }, [annotations, sidecarCall]);
+  }, [sidecarCall]);
+
+  const svg = useMemo(() => (rawSvg ? annotateBlocks(rawSvg, annotations) : ""), [rawSvg, annotations]);
 
   /** 새 문서 바이트로 미리보기 교체. 일꾼이 제때(8초) 못 열면 사이드카 렌더로 */
   const loadPreviewDoc = useCallback(async (b64: string) => {
