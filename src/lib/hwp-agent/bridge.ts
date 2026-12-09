@@ -27,7 +27,7 @@ export interface AgentBridge {
   applyStyle(a: Record<string, unknown>): Out<{ count: number; style: string }>;
   createStyle(a: Record<string, unknown>): Out<{ name: string; kind: string }>;
   editStyle(a: Record<string, unknown>): Out<{ name: string }>;
-  fillField(a: Record<string, unknown>): Out<{ name: string }>;
+  fillField(a: Record<string, unknown>): Out<{ name: string; filled?: number }>;
   insertFootnote(a: Record<string, unknown>): Out<{ id: Place; number: number }>;
   foreignChanges(): Promise<number>;
   undo(count: number, since: number): Promise<{ ok: boolean; reason?: string }>;

@@ -1,6 +1,6 @@
 /** 한컴 한글 단축키 판정 (editor-host/hangul-keys.js) — 한컴 공식 단축키 일람 기준 */
-import { describe, expect, it } from 'vitest';
-import { CHORDS, MENU_LABELS, SINGLES, TABLE_KEYS, dateText, colName, easyFormula, equalWidthDeltas, keyName, resolveKey } from '../editor-host/hangul-keys.js';
+import { describe, expect, it, vi } from 'vitest';
+import { CHORDS, MENU_LABELS, SINGLES, TABLE_KEYS, dateText, colName, easyFormula, equalWidthDeltas, installHangulKeys, keyName, resolveKey } from '../editor-host/hangul-keys.js';
 
 type K = { key?: string; code?: string; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean; metaKey?: boolean };
 const ev = (k: K) => ({ key: '', code: '', ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, ...k });
@@ -127,5 +127,61 @@ describe('hangul-keys', () => {
 
   it('날짜 문자열은 한컴 기본 꼴', () => {
     expect(dateText(new Date(2026, 9, 5))).toBe('2026년 10월 5일');
+  });
+});
+
+describe('한글 조합 중 단축키', () => {
+  // 스튜디오 자동화·창을 흉내 낸다: 실행된 명령 id 를 적고, 창 이벤트는 직접 보낸다
+  function fakeStudio() {
+    const ran: string[] = [];
+    const on: Record<string, ((e: unknown) => void)[]> = {};
+    const defs = new Map<string, { execute: (s: unknown) => void }>();
+    const auto = {
+      registerCommand: (d: { id: string; execute: (s: unknown) => void }) => { defs.set(d.id, d); },
+      addMenuItem: () => undefined,
+      execute: (id: string) => {
+        if (id === 'ext:kordoc-where') { defs.get(id)!.execute({ getInputHandler: () => null }); return { ok: true }; }
+        ran.push(id);
+        return { ok: true };
+      },
+    };
+    const win = {
+      rhwpStudio: { automation: auto },
+      document: { querySelectorAll: () => [] },
+      navigator: { platform: 'Win32' },
+      addEventListener: (t: string, f: (e: unknown) => void) => { (on[t] ??= []).push(f); },
+      removeEventListener: (t: string, f: (e: unknown) => void) => { on[t] = (on[t] ?? []).filter((x) => x !== f); },
+    };
+    const box = { getAttribute: (n: string) => (n === 'aria-label' ? '문서 편집 입력' : null) };
+    const fire = (t: string, e: Record<string, unknown>) => { for (const f of [...(on[t] ?? [])]) f({ target: box, isTrusted: true, preventDefault() {}, stopImmediatePropagation() {}, ...e }); };
+    expect(installHangulKeys(win)).toBe(true);
+    return { ran, fire };
+  }
+  const ctrlY = { type: 'keydown', key: 'Process', code: 'KeyY', keyCode: 229, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, repeat: false, isComposing: true };
+
+  it('조합 중 Ctrl+Y 는 조합이 확정된 뒤에 한 줄 지우기를 한다 (확정 글자가 옛 자리에 들어가 다른 문단을 바꾸지 않게)', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ran, fire } = fakeStudio();
+      fire('keydown', ctrlY);
+      expect(ran).toEqual([]);
+      fire('compositionend', { type: 'compositionend' });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(ran).toEqual(['ext:kordoc-delete-line']);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('1초 안에 조합이 끝나지 않으면 실행하지 않고, 조합이 아니면 바로 실행한다', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ran, fire } = fakeStudio();
+      fire('keydown', ctrlY);
+      await vi.advanceTimersByTimeAsync(1100);
+      fire('compositionend', { type: 'compositionend' });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(ran).toEqual([]);
+      fire('keydown', { ...ctrlY, key: 'y', keyCode: 89, isComposing: false });
+      expect(ran).toEqual(['ext:kordoc-delete-line']);
+    } finally { vi.useRealTimers(); }
   });
 });

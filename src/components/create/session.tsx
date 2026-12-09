@@ -157,6 +157,8 @@ export function CreateProvider({ children }: { children: ReactNode }) {
   /** 편집기에 문서를 여는 중 — 그동안 편집기 상태는 앞 문서 것이라 믿지 않는다 */
   const opening = useRef(false);
   const savingNow = useRef(false);
+  /** 도는 저장 수 (saveTo): 그동안은 다른 문서를 열지 않는다 */
+  const saveFlights = useRef(0);
   /** 편집기 안 Ctrl/⌘+S 가 부를 최신 저장 함수 (편집기 이벤트 연결은 한 번만 한다) */
   const saveRequest = useRef<() => void>(() => undefined);
   /** 복구 사본: 마지막 변경 알림 시각 · 마지막으로 사본에 쓴 변경 번호와 시각 */
@@ -299,60 +301,71 @@ export function CreateProvider({ children }: { children: ReactNode }) {
   }, [session, editorState]);
 
   const saveTo = useCallback(async (path: string, format?: "hwp" | "hwpx", overwrite = true) => {
-    const fmt = format ?? (extOf(path) === "hwp" ? "hwp" : "hwpx");
-    if (!session) throw new Error("저장할 문서가 없습니다. 작성 단계에서 시작점을 고르세요.");
-    const ed = client.current;
-    if (editorState === "ready" && ed && !opening.current) {
-      // 이 문서의 복구 사본 상태 (내보내는 사이 다른 문서를 열면 바뀐다)
-      const rec = recovery.current;
-      const recGen = rec.gen;
-      const before = await ed.call("state", {}).catch(() => null);
-      const bytes = await ed.save(fmt);
-      const data_b64 = bytesToB64(bytes.buffer as ArrayBuffer);
-      // 앱 작업 사본(새로 쓰기 초안)을 다시 쓸 때는 .bak 을 남기지 않는다
-      const backup = !(session.working && path === session.path);
-      const write = (force = false) => rpc("editor_write", { path, data_b64, overwrite, backup, ...(session.token ? { token: session.token } : {}), ...(force ? { force: true } : {}) });
-      let r: Awaited<ReturnType<typeof write>>;
-      try {
-        if (session.outsideChanged && path === session.path) throw new Error("다른 프로그램에서 고쳐 저장한 파일입니다.");
-        r = await write();
-      } catch (e) {
-        // 편집기로 연 뒤 한/글 같은 다른 프로그램이 고쳐 저장한 파일: 묻고 덮는다 (말없이 덮으면 그쪽 고침이 백업에만 남았다)
-        if (!/다른 프로그램에서 고쳐 저장한 파일/.test(errorText(e))) throw e;
-        const a = await askUser({
-          title: "다른 프로그램에서 고친 파일",
-          body: <p className="kd-text" style={{ overflowWrap: "anywhere" }}>{baseName(path)}을 편집기로 연 뒤 다른 프로그램에서 고쳐 저장했습니다. 덮어쓰면 그쪽에서 고친 판은 백업 파일로만 남습니다. 둘 다 남기려면 취소한 뒤 다른 이름으로 저장하세요.</p>,
-          choices: [{ id: "cancel", label: "취소", variant: "ghost" }, { id: "overwrite", label: "덮어쓰기" }],
-        });
-        if (a !== "overwrite") throw new Error("저장하지 않았습니다. 다른 이름으로 저장하면 두 판을 모두 남길 수 있습니다.");
-        r = await write(true);
+    saveFlights.current++;
+    try {
+      const fmt = format ?? (extOf(path) === "hwp" ? "hwp" : "hwpx");
+      if (!session) throw new Error("저장할 문서가 없습니다. 작성 단계에서 시작점을 고르세요.");
+      const ed = client.current;
+      if (editorState === "ready" && ed && !opening.current) {
+        // 이 문서의 복구 사본 상태 (내보내는 사이 다른 문서를 열면 바뀐다)
+        const rec = recovery.current;
+        const recGen = rec.gen;
+        const before = await ed.call("state", {}).catch(() => null);
+        const bytes = await ed.save(fmt);
+        const data_b64 = bytesToB64(bytes.buffer as ArrayBuffer);
+        // 앱 작업 사본(새로 쓰기 초안)을 다시 쓸 때는 .bak 을 남기지 않는다
+        const backup = !(session.working && path === session.path);
+        const write = (force = false) => rpc("editor_write", { path, data_b64, overwrite, backup, ...(session.token ? { token: session.token } : {}), ...(force ? { force: true } : {}) });
+        let r: Awaited<ReturnType<typeof write>>;
+        try {
+          if (session.outsideChanged && path === session.path) throw new Error("다른 프로그램에서 고쳐 저장한 파일입니다.");
+          r = await write();
+        } catch (e) {
+          // 편집기로 연 뒤 한/글 같은 다른 프로그램이 고쳐 저장한 파일: 묻고 덮는다 (말없이 덮으면 그쪽 고침이 백업에만 남았다)
+          if (!/다른 프로그램에서 고쳐 저장한 파일/.test(errorText(e))) throw e;
+          const a = await askUser({
+            title: "다른 프로그램에서 고친 파일",
+            body: <p className="kd-text" style={{ overflowWrap: "anywhere" }}>{baseName(path)}을 편집기로 연 뒤 다른 프로그램에서 고쳐 저장했습니다. 덮어쓰면 그쪽에서 고친 판은 백업 파일로만 남습니다. 둘 다 남기려면 취소한 뒤 다른 이름으로 저장하세요.</p>,
+            choices: [{ id: "cancel", label: "취소", variant: "ghost" }, { id: "overwrite", label: "덮어쓰기" }],
+          });
+          if (a !== "overwrite") throw new Error("저장하지 않았습니다. 다른 이름으로 저장하면 두 판을 모두 남길 수 있습니다.");
+          r = await write(true);
+        }
+        if (r.backup_path) toast(`덮어쓰기 전 파일을 ${baseName(r.backup_path)} 이름으로 남겼습니다`, "info");
+        // 쓰는 사이 편집기에 다른 문서를 열었으면 그 문서의 세션·저장 표시를 이 저장으로 바꾸지 않는다: 바꾸면 B 문서가 A 의 저장 경로·형식을
+        // 물려받아 다음 저장이 B 내용을 A_수정.hwp 에 덮었다
+        if (recovery.current !== rec) {
+          window.dispatchEvent(new CustomEvent("kordoc:file-written", { detail: [r.path] }));
+          return r.path;
+        }
+        // 작업대에 열린 같은 파일의 미리보기·쪽 수·점검을 다시 읽게 (같은 창이라 창 초점 이벤트가 오지 않아 옛 판이 남았다)
+        window.dispatchEvent(new CustomEvent("kordoc:file-written", { detail: [r.path] }));
+        if (r.tails_lost) toast("바탕쪽이나 메모 일부를 옮기지 못했습니다. 한글에서 열어 확인하세요.", "error");
+        await ed.call("saved", { name: baseName(r.path) }).catch(() => undefined);
+        // 내보낸 뒤에 고친 게 있으면(저장하는 사이 입력) 그건 아직 저장 안 된 것으로 둔다
+        const after = before ? await ed.call("state", {}).catch(() => null) : null;
+        const editedMeanwhile = !!before && !!after && after.changeSeq !== before.changeSeq;
+        // 작업 사본(새로 쓰기 초안)에 쓴 것은 사용자가 저장한 게 아니다: 복구 사본을 지우지 않고 같은 내용으로 새로 쓴다.
+        // 지우면 그 뒤 PC 가 꺼졌을 때 홈 "저장하지 않고 꺼진 문서"에 안 보이고, 초안은 숨은 작업 사본 폴더에만 있다가 14일 뒤 지워진다.
+        // 사용자 자리에 저장했으면 디스크에 지금 내용이 있으니 사본은 지운다 (저장하는 사이 고친 것은 다음 차례에 다시 쓴다)
+        if (session.working && r.path === session.path) void keepRecovery(rec, recGen, session.path, data_b64, session.title, before?.changeSeq);
+        else dropRecovery(session.path);
+        // 작업 사본에 쓴 것은 사용자가 저장한 게 아니다 (작업 사본 표시·저장 창 위치를 그대로 둔다)
+        setSession((s) => (s ? { ...s, path: r.path, name: baseName(r.path), format: fmt, dirty: editedMeanwhile, outsideChanged: false, ...(r.mtime_ms !== undefined ? { diskMtime: r.mtime_ms } : {}), ...(s.working && r.path === s.path ? { parked: true } : { working: false, parked: false, savedAt: Date.now() }) } : s));
+        return r.path;
       }
-      if (r.backup_path) toast(`덮어쓰기 전 파일을 ${baseName(r.backup_path)} 이름으로 남겼습니다`, "info");
-      // 작업대에 열린 같은 파일의 미리보기·쪽 수·점검을 다시 읽게 (같은 창이라 창 초점 이벤트가 오지 않아 옛 판이 남았다)
-      window.dispatchEvent(new CustomEvent("kordoc:file-written", { detail: [r.path] }));
-      if (r.tails_lost) toast("바탕쪽이나 메모 일부를 옮기지 못했습니다. 한글에서 열어 확인하세요.", "error");
-      await ed.call("saved", { name: baseName(r.path) }).catch(() => undefined);
-      // 내보낸 뒤에 고친 게 있으면(저장하는 사이 입력) 그건 아직 저장 안 된 것으로 둔다
-      const after = before ? await ed.call("state", {}).catch(() => null) : null;
-      const editedMeanwhile = !!before && !!after && after.changeSeq !== before.changeSeq;
-      // 작업 사본(새로 쓰기 초안)에 쓴 것은 사용자가 저장한 게 아니다: 복구 사본을 지우지 않고 같은 내용으로 새로 쓴다.
-      // 지우면 그 뒤 PC 가 꺼졌을 때 홈 "저장하지 않고 꺼진 문서"에 안 보이고, 초안은 숨은 작업 사본 폴더에만 있다가 14일 뒤 지워진다.
-      // 사용자 자리에 저장했으면 디스크에 지금 내용이 있으니 사본은 지운다 (저장하는 사이 고친 것은 다음 차례에 다시 쓴다)
-      if (session.working && r.path === session.path) void keepRecovery(rec, recGen, session.path, data_b64, session.title, before?.changeSeq);
-      else dropRecovery(session.path);
-      // 작업 사본에 쓴 것은 사용자가 저장한 게 아니다 (작업 사본 표시·저장 창 위치를 그대로 둔다)
-      setSession((s) => (s ? { ...s, path: r.path, name: baseName(r.path), format: fmt, dirty: editedMeanwhile, outsideChanged: false, ...(r.mtime_ms !== undefined ? { diskMtime: r.mtime_ms } : {}), ...(s.working && r.path === s.path ? { parked: true } : { working: false, parked: false, savedAt: Date.now() }) } : s));
-      return r.path;
+      // 편집기가 없거나 못 열렸으면 고칠 수도 없었으니 디스크의 지금 파일이 곧 문서다: 그대로 복사해 쓴다
+      if ((editorState === "unavailable" || editorState === "error") && !session.withFields) {
+        const src = extOf(session.path);
+        if (src !== fmt) throw new Error(`한글 편집기가 열리지 않아 ${fmt.toUpperCase()}로 바꿔 저장할 수 없습니다. ${src.toUpperCase()}로 저장하세요.`);
+        const r = path === session.path ? { path } : await rpc("write_file", { path, data_b64: (await rpc("read_file_b64", { path: session.path })).data_b64, overwrite });
+        setSession((s) => (s ? { ...s, path: r.path, name: baseName(r.path), dirty: false, ...(s.working && r.path === s.path ? {} : { working: false, parked: false, savedAt: Date.now() }) } : s));
+        return r.path;
+      }
+      throw new Error(editorState === "unavailable" || editorState === "error" ? FIELDS_LOST : NOT_READY);
+    } finally {
+      saveFlights.current--;
     }
-    // 편집기가 없거나 못 열렸으면 고칠 수도 없었으니 디스크의 지금 파일이 곧 문서다: 그대로 복사해 쓴다
-    if ((editorState === "unavailable" || editorState === "error") && !session.withFields) {
-      const src = extOf(session.path);
-      if (src !== fmt) throw new Error(`한글 편집기가 열리지 않아 ${fmt.toUpperCase()}로 바꿔 저장할 수 없습니다. ${src.toUpperCase()}로 저장하세요.`);
-      const r = path === session.path ? { path } : await rpc("write_file", { path, data_b64: (await rpc("read_file_b64", { path: session.path })).data_b64, overwrite });
-      setSession((s) => (s ? { ...s, path: r.path, name: baseName(r.path), dirty: false, ...(s.working && r.path === s.path ? {} : { working: false, parked: false, savedAt: Date.now() }) } : s));
-      return r.path;
-    }
-    throw new Error(editorState === "unavailable" || editorState === "error" ? FIELDS_LOST : NOT_READY);
   }, [session, editorState, toast, dropRecovery, keepRecovery, askUser]);
 
   const suggestedName = useMemo(
@@ -436,10 +449,19 @@ export function CreateProvider({ children }: { children: ReactNode }) {
   }, [session, syncDirty, askUser, saveTo, ensureSaved, toast, dropRecovery]);
 
   const openInEditor = useCallback(async (path: string, opts?: OpenOpts): Promise<boolean> => {
+    // 저장이 도는 동안 다른 문서를 열면 저장 결과가 새 문서 세션에 섞인다 (저장은 탭 폭 다시 재기로 1분 가까이 걸리기도 한다)
+    if (saveFlights.current > 0) { toast("문서를 저장하는 중입니다. 저장이 끝난 뒤 다시 여세요.", "info"); return false; }
     // 앞 열기가 아직 끝나지 않았다 (PDF 가져오기 창은 답을 최대 10분 기다린다): 겹쳐 열면 두 열기가 서로를 끊는다
     if (opening.current) { toast("앞 문서를 여는 중입니다. 편집기의 가져오기 창을 먼저 끝내세요.", "info"); return false; }
     // 열기 준비(쪽 수 확인·묻기)를 기다리는 사이 또 눌렀다: 두 열기가 함께 들어가면 서로를 끊는다
     if (entering.current) { toast("앞 문서를 여는 중입니다. 잠시 뒤 다시 누르세요.", "info"); return false; }
+    // 홈 "되살리기"가 가리킨 사본이 지금 편집기에 열린 문서의 것이다 (엔진이 다시 켜져 "이 실행에서 쓴 사본" 표시를 잃었다).
+    // 다시 열면 앞 문서 묻기에서 "버리기"가 그 사본을 지운 뒤 되살리기가 실패해 고친 내용이 모두 사라졌다: 지금 편집기를 그대로 보인다
+    if (opts?.recover && editorState === "ready" && sessionRef.current?.path === path) {
+      setStep("edit");
+      toast("이 문서는 지금 편집기에 열려 있습니다. 고친 내용은 그대로입니다.", "info");
+      return true;
+    }
     entering.current = true;
     let recover = !!opts?.recover;
     let discardAfterOpen = false;
@@ -542,7 +564,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       setBusyText("");
     }
     return held;
-  }, [askUser, settleCurrent, ensureEditor, stopEditor, toast, dropRecovery, step]);
+  }, [askUser, settleCurrent, ensureEditor, stopEditor, toast, dropRecovery, step, editorState]);
 
   // 트레이 "완전 종료" 전에 편집 중인 문서를 묻는다
   useEffect(() => onQuitGuard(() => settleCurrent("앱을 끄기 전에")), [settleCurrent]);

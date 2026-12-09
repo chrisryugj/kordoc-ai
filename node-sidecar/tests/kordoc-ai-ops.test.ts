@@ -182,6 +182,18 @@ describe('고치기', () => {
     expect(() => ops.replace(fd, { find: ': 홍', replace: ':김' })).toThrow(/누름틀/);
     ops.replace(fd, { find: '홍길동', replace: '김철수' });
     expect(ops.fields(fd)[0].value).toBe('김철수');
+    // 같은 이름 누름틀이 여럿이면 모두 채운다 (이름으로 채우면 첫째만 채우고 성공이라 했다)
+    const two = blank(['성명: 끝', '둘째 성명: 끝']);
+    two.insertClickHereField(0, 0, 4, '이름', '', '성명', true);
+    two.insertClickHereField(0, 1, 7, '이름', '', '성명', true);
+    expect(ops.fillField(two, { name: '성명', value: '홍길동' })).toEqual({ name: '성명', filled: 2 });
+    expect(ops.fields(two).map((f: { value: string }) => f.value)).toEqual(['홍길동', '홍길동']);
+    // 누름틀이 든 표 칸은 통째로 바꾸지 않고 누름틀 채우기로 안내한다
+    const cf = blank(['앞']);
+    const ct = ops.insertTable(cf, { after: '0.0', rows: [['성명', '']] });
+    const cp = ops.parseTable(ct.table);
+    cf.insertClickHereFieldInCell(cp.sec, cp.para, cp.ctrl, 1, 0, 0, false, '이름', '', '성명칸', true);
+    expect(() => ops.fillCells(cf, { table: ct.table, cells: [{ row: 0, col: 1, text: '홍길동' }] })).toThrow(/누름틀 "성명칸".*fill_field/);
     // 빈 누름틀이 찾은 글 사이에 있어도 거절
     const ed = blank(['가나다라']);
     ed.insertClickHereField(0, 0, 2, '안내', '', 'f', true);

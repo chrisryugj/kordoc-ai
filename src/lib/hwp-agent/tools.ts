@@ -98,7 +98,7 @@ export const TOOLS: AgentToolDef[] = [
     description: "스타일의 이름이나 모양을 바꿉니다. 그 스타일을 쓰는 문단이 함께 바뀝니다.",
     inputSchema: obj({ name: { type: "string" }, new_name: { type: "string" }, ...charFmt, ...paraFmt }, ["name"]),
   },
-  { name: "fill_field", description: "서식의 빈칸(누름틀) 하나를 채웁니다.", inputSchema: obj({ name: { type: "string" }, value: { type: "string" } }, ["name", "value"]) },
+  { name: "fill_field", description: "서식의 빈칸(누름틀)을 이름으로 채웁니다. 같은 이름 빈칸이 여럿이면 모두 채웁니다.", inputSchema: obj({ name: { type: "string" }, value: { type: "string" } }, ["name", "value"]) },
   {
     name: "insert_footnote",
     description: "본문 문단에 각주를 넣습니다. after 는 문단 안의 글(그 바로 뒤에 각주 번호가 붙음, 문단 안에서 한 곳이어야 함). 비우면 문단 끝. text 는 각주 글 한 문단.",

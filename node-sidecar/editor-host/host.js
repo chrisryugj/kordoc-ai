@@ -334,7 +334,8 @@ const onMac = /Mac/.test(navigator.platform);
 function forwardSaveKey(win) {
   win.addEventListener('keydown', (e) => {
     const key = String(e.key).toLowerCase();
-    const ctrlS = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (key === 's' || key === 'ㄴ');
+    // 글자를 조합하는 중이면 키 이름이 'Process' 로 온다: 글쇠 자리로 본다 (안 보면 Ctrl+S 가 아무 반응 없이 무시됐다)
+    const ctrlS = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (key === 's' || key === 'ㄴ' || (key === 'process' && e.code === 'KeyS'));
     const altS = !onMac && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyS';
     if (!ctrlS && !altS) return;
     e.preventDefault();

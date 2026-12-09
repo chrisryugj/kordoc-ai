@@ -9,7 +9,7 @@ import init, { HwpDocument } from '@rhwp/core';
 import { TAG, ctrlId, inlineControls, readHwp5, readRecords, writeHwp5, writeRecord, type Hwp5 } from '../src/core/hwp-save/hwp5.js';
 import { fillTabWidths, hasZeroWidthTabs, restoreFieldKinds, restoreSectionTails, tailStart } from '../src/core/hwp-save/fixups.js';
 import { CHANGED_OUTSIDE, EDITOR_REOPEN_NEEDED, editorOpen, editorWrite, fixHwp, nameByBytes } from '../src/core/hwp-save/index.js';
-import { BACKUP_FAILED } from '../src/core/files/backup.js';
+import { BACKUP_FAILED, writeWithBackup } from '../src/core/files/backup.js';
 
 const require = createRequire(import.meta.url);
 beforeAll(async () => {
@@ -237,6 +237,31 @@ describe('editor_open·editor_write (실제 엔진)', () => {
 
   const b64 = (s: string) => Buffer.from(s).toString('base64');
 
+  it('앱의 다른 도구가 같은 파일을 고쳐 쓴 판도 묻지 않고 덮지 않는다', async () => {
+    const path = join(dir, '다른도구.hwpx');
+    writeFileSync(path, 'PK원본');
+    const o = await editorOpen(path);
+    // 문서 편집 자동 저장처럼 앱 안 다른 도구가 같은 파일을 씀
+    const other = Buffer.from('PK다른 도구가 고친 판');
+    await writeWithBackup(path, other, async () => writeFileSync(path, other));
+    await expect(editorWrite({ path, data_b64: Buffer.from('PK편집기 판').toString('base64'), token: o.token, overwrite: true })).rejects.toThrow(CHANGED_OUTSIDE);
+    expect(readFileSync(path, 'utf-8')).toBe('PK다른 도구가 고친 판');
+  });
+
+  it('다른 이름으로 저장한 파일도 그 뒤 바깥에서 고쳤으면 묻는다', async () => {
+    const a = join(dir, '새이름.hwpx');
+    const b = join(dir, '새이름_수정.hwpx');
+    writeFileSync(a, 'PK원본');
+    const o = await editorOpen(a);
+    await editorWrite({ path: b, data_b64: Buffer.from('PK편집기 1').toString('base64'), token: o.token, overwrite: true });
+    // 편집기가 쓴 판 그대로면 다시 저장된다
+    await editorWrite({ path: b, data_b64: Buffer.from('PK편집기 2').toString('base64'), token: o.token, overwrite: true });
+    writeFileSync(b, 'PK한글에서 고친 판');
+    utimesSync(b, new Date(), new Date(Date.now() + 5000));
+    await expect(editorWrite({ path: b, data_b64: Buffer.from('PK편집기 3').toString('base64'), token: o.token, overwrite: true })).rejects.toThrow(CHANGED_OUTSIDE);
+    expect(readFileSync(b, 'utf-8')).toBe('PK한글에서 고친 판');
+  });
+
   it('엔진이 다시 켜져 열 때 받은 표가 없어도 HWPX 를 원본 자리에 저장하면 원본을 .bak 으로 남긴다', async () => {
     const path = join(dir, '다시 켜짐.hwpx');
     writeFileSync(path, 'PK원본');
@@ -338,6 +363,24 @@ describe('editor_open·editor_write (실제 엔진)', () => {
     } finally {
       chmodSync(path, 0o644);
     }
+  });
+
+  it('편집기에서 여러 줄 메모를 줄여 고치면 저장본에 고친 글이 남는다 (원래 메모로 되살아나지 않는다)', async () => {
+    const memoTexts = (b: Uint8Array) => { const d = new HwpDocument(b); const m = JSON.parse(d.getMemoList()); d.free(); return m.map((x: { text: string }) => x.text); };
+    const d0 = HwpDocument.createEmpty();
+    d0.createBlankDocument();
+    d0.insertText(0, 0, 0, '주민자치회 지원 계획을 다음과 같이 보고합니다.');
+    d0.insertMemo(0, 0, 0, 5, JSON.stringify({ author: '팀장', text: '검토: 예산 근거 부족\n담당자 연락처 확인' }));
+    const path = join(dir, '메모고침.hwp');
+    writeFileSync(path, d0.exportHwp());
+    d0.free();
+    const o = await editorOpen(path);
+    const d = new HwpDocument(new Uint8Array(Buffer.from(o.data_b64, 'base64')));
+    d.setMemoText(JSON.parse(d.getMemoList())[0].id, '검토 완료');
+    const exported = d.exportHwp();
+    d.free();
+    const w = await editorWrite({ path, data_b64: Buffer.from(exported).toString('base64'), token: o.token, overwrite: true });
+    expect(memoTexts(readFileSync(w.path))).toEqual(['검토 완료']);
   });
 
   it('편집기에서 메모 달린 글을 지우고 저장하면 메모가 되살아나지 않는다', async () => {

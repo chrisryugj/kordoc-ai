@@ -1,7 +1,7 @@
 /** rhwp 0.8.7 HWP 저장 보정 — 코퍼스 실측(scripts/hwp-save-audit.mjs, 한컴 HWP 1,641개)으로 확인한 손실만 메운다.
  *
  * 1. 구역 끝 묶음: 구역을 다시 쓰면 마지막 최상위 문단 뒤의 수준 1 묶음(메모 목록 MEMO_LIST, 바탕쪽 등 LIST_HEADER 로
- *    시작)을 버린다(여럿이면 일부만 남기도 함). 저장본 묶음이 없거나 원본보다 짧으면 원본 묶음으로 채운다. (rhwp devel 에서는 고쳐짐)
+ *    시작)을 버린다(여럿이면 일부만 남기도 함). 저장본 묶음이 없거나 묶음 머리가 원본보다 적으면 원본 묶음으로 채운다. (rhwp devel 에서는 고쳐짐)
  * 2. 필드 글자 종류: 한컴은 메모 필드를 컨트롤 레코드는 '%unk', 문단 글 안 시작 글자는 '%%me' 로 쓰는데, rhwp 는 글자 쪽을
  *    '%unk' 로 맞춰 쓴다. 컨트롤 레코드 내용(필드 번호 포함)이 같은 짝을 원본에서 찾아 글자 ID 를 되돌린다.
  * 3. 새 탭 폭: rhwp 는 새로 넣은 탭의 폭을 0 으로 쓰고 뒤 탭들의 폭을 한 칸씩 민다(한컴이 쓴 탭은 늘 전진폭이 있다).
@@ -50,6 +50,12 @@ function withoutMemos(tail: Rec[]): Rec[] {
   return out;
 }
 
+/** 끝 묶음 have 가 want 의 묶음 머리(MEMO_LIST·수준 1 LIST_HEADER)를 모두 가졌나 */
+function covers(have: Rec[], want: Rec[]): boolean {
+  const heads = (rs: Rec[], tag: number) => rs.filter((r) => r.level === 1 && r.tag === tag).length;
+  return heads(have, TAG.MEMO_LIST) >= heads(want, TAG.MEMO_LIST) && heads(have, TAG.LIST_HEADER) >= heads(want, TAG.LIST_HEADER);
+}
+
 /** 원본에만 있는 구역 끝 묶음을 저장본에 되붙인다. lost: 구역 수가 달라 되붙이지 못한 묶음이 있다.
  *  메모 묶음은 본문에 메모 필드가 원본과 같은 수로 남았을 때만 붙인다: 편집기에서 지운 메모를 되살리지 않는다 */
 export function restoreSectionTails(orig: Hwp5, out: Hwp5, changed: Map<string, Buffer>): { restored: number; lost: boolean } {
@@ -66,8 +72,9 @@ export function restoreSectionTails(orig: Hwp5, out: Hwp5, changed: Map<string, 
     const memosKept = memoFields(outRecs, ot >= 0 ? ot : outRecs.length) === memoFields(origRecs, t);
     const want = memosKept ? origRecs.slice(t) : withoutMemos(origRecs.slice(t));
     if (!want.length) continue;
-    // 묶음이 여럿이면(바탕쪽 몇 개 + 메모) 일부만 빠지기도 한다: 원본보다 짧을 때만 원본 묶음으로 바꾼다
-    if (ot >= 0 && outRecs.length - ot >= want.length) continue; // 엔진이 지켰다
+    // 묶음이 여럿이면(바탕쪽 몇 개 + 메모) 일부만 빠지기도 한다: 묶음 머리 수가 원본보다 적을 때만 원본 묶음으로 바꾼다.
+    // 레코드 수로 재면 편집기에서 메모 글을 줄인 것(문단 수가 준다)도 빠진 것으로 보여, 고친 메모가 원래 글로 되살아났다
+    if (ot >= 0 && covers(outRecs.slice(ot), want)) continue; // 엔진이 지켰다
     const keep = ot >= 0 ? outRecs.slice(0, ot).map((r) => r.raw) : [outBuf];
     changed.set(name, Buffer.concat([...keep, ...want.map((r) => r.raw)]));
     restored++;

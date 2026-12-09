@@ -185,6 +185,11 @@ function dims(doc, t, table) {
 
 /** 칸 문단에 표·그림 같은 개체가 있나 (칸 경로로 물어 "범위 초과"면 없음) */
 const cellHasObjects = (doc, t, cellIdx) => cellObjects(doc, t, cellApi(doc, t), cellIdx).length > 0;
+/** 본문 표(칸 안 표 아님) 칸에 든 누름틀 이름 */
+const cellFieldNames = (doc, t, cellIdx) => (t.inner.length ? [] : j(doc.getFieldList())
+  .filter((f) => f.name && !INTERNAL_FIELD.test(f.name) && f.location?.sectionIndex === t.sec && f.location.paraIndex === t.para
+    && f.location.path?.length === 1 && f.location.path[0].controlIndex === t.ctrl && f.location.path[0].cellIndex === cellIdx)
+  .map((f) => f.name));
 
 function cells(doc, t) {
   const boxes = cellApi(doc, t).boxes();
@@ -219,17 +224,22 @@ export function find(doc, { text }) {
   if (!text) fail('찾을 글이 비었습니다.');
   const hits = textHits(doc, text);
   const shown = hits.slice(0, 30);
+  // 글상자 안 글도 칸 자리(cellContext)로 온다: 표 칸처럼 알리면 그 자리로 표 읽기·칸 채우기를 불러 실패했다
+  const isTable = (sec, para, ctrl) => { try { doc.getTableDimensions(sec, para, ctrl); return true; } catch { return false; } };
   return {
     count: hits.length,
     ...(hits.length > shown.length ? { note: `앞 ${shown.length}곳만 보입니다. 더 길게 적어 찾으면 좁혀집니다.` } : {}),
     matches: shown.map((h, i) => ({ n: i + 1, ...(h.cellPath
       // 칸 안의 표: 그 안쪽 표 자리와 칸 번호
       ? { at: nestedTableId(h), cell: h.cellPath.at(-1).cellIndex, offset: h.charOffset }
-      : {
-        at: h.cellContext ? `${h.sec}.${h.cellContext.parentPara}.${h.cellContext.ctrlIdx}` : `${h.sec}.${h.para}`,
-        ...(h.cellContext ? { cell: h.cellContext.cellIdx } : {}),
-        offset: h.charOffset,
-      }), ...around(doc, h) })),
+      : h.cellContext && !isTable(h.sec, h.cellContext.parentPara, h.cellContext.ctrlIdx)
+        // 글상자: 글상자가 놓인 본문 문단 자리 (고치기는 replace 로)
+        ? { at: `${h.sec}.${h.cellContext.parentPara}`, textbox: true, offset: h.charOffset }
+        : {
+          at: h.cellContext ? `${h.sec}.${h.cellContext.parentPara}.${h.cellContext.ctrlIdx}` : `${h.sec}.${h.para}`,
+          ...(h.cellContext ? { cell: h.cellContext.cellIdx } : {}),
+          offset: h.charOffset,
+        }), ...around(doc, h) })),
   };
 }
 
@@ -438,7 +448,14 @@ export function fillCells(doc, { table, cells: wanted }) {
   const plan = (wanted ?? []).map((w) => {
     const c = at(w.row, w.col);
     if (!c) fail(`표 ${table} 에 (${w.row}, ${w.col}) 칸이 없습니다. 표는 ${d.rowCount}행 ${d.colCount}열입니다.`);
-    if (cellHasObjects(doc, t, c.cellIdx)) fail(`표 ${table} 의 (${w.row}, ${w.col}) 칸에는 표나 그림이 들어 있어 채우지 않았습니다. 편집기에서 직접 고치세요.`);
+    if (cellHasObjects(doc, t, c.cellIdx)) {
+      // 누름틀도 개체로 잡힌다: 표·그림이라 하면 다른 길(누름틀 채우기)이 있는데도 직접 고치라고 했다
+      const names = cellFieldNames(doc, t, c.cellIdx);
+      if (names.length && names.length === cellObjects(doc, t, cellApi(doc, t), c.cellIdx).length) {
+        fail(`표 ${table} 의 (${w.row}, ${w.col}) 칸에는 누름틀 ${names.map((n) => `"${n}"`).join('·')} 이(가) 있어 칸 글을 통째로 바꾸지 않았습니다. fill_field 로 그 이름에 값을 넣으세요.`);
+      }
+      fail(`표 ${table} 의 (${w.row}, ${w.col}) 칸에는 표나 그림이 들어 있어 채우지 않았습니다. 편집기에서 직접 고치세요.`);
+    }
     return { cellIdx: c.cellIdx, text: String(w.text ?? '') };
   });
   for (const { cellIdx, text } of plan) setCell(doc, t, cellIdx, text);
@@ -657,8 +674,12 @@ export function editStyle(doc, { name, new_name, ...f }) {
 // ── 누름틀 ──
 
 export function fillField(doc, { name, value }) {
-  if (!fields(doc).some((f) => f.name === name)) fail(`"${name}" 칸이 없습니다. list_fields 로 이름을 확인하세요.`);
-  const r = j(doc.setFieldValueByName(name, String(value ?? '')));
-  if (r && r.ok === false) fail(`"${name}" 칸을 채우지 못했습니다.`);
-  return { name };
+  const same = j(doc.getFieldList()).filter((f) => f.name === name && !INTERNAL_FIELD.test(f.name));
+  if (!same.length) fail(`"${name}" 칸이 없습니다. list_fields 로 이름을 확인하세요.`);
+  // 같은 이름 누름틀이 여럿이면(성명 칸이 두 군데) 모두 채운다: 이름으로 채우면 첫째만 채우고 성공이라 알렸다
+  for (const f of same) {
+    const r = j(doc.setFieldValue(f.fieldId, String(value ?? '')));
+    if (r && r.ok === false) fail(`"${name}" 칸을 채우지 못했습니다.`);
+  }
+  return { name, ...(same.length > 1 ? { filled: same.length } : {}) };
 }

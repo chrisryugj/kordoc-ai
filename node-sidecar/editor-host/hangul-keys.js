@@ -446,6 +446,12 @@ export function installHangulKeys(win) {
     if (e.type === 'compositionend') swallowIme = 0;
   };
   for (const t of ['compositionstart', 'compositionupdate', 'compositionend', 'beforeinput', 'input']) win.addEventListener(t, imeGuard, true);
+  /** 조합이 끝나 스튜디오가 확정 글자를 넣은 뒤 fn 을 부른다 (1초 안에 끝나지 않으면 부르지 않는다) */
+  const afterComposition = (fn) => {
+    const onEnd = () => { clearTimeout(timer); win.removeEventListener('compositionend', onEnd, true); setTimeout(fn, 0); };
+    const timer = setTimeout(() => win.removeEventListener('compositionend', onEnd, true), 1000);
+    win.addEventListener('compositionend', onEnd, true);
+  };
 
   win.addEventListener('keydown', (e) => {
     if (!isEditBox(e.target)) { state.chord = null; return; }
@@ -459,12 +465,21 @@ export function installHangulKeys(win) {
     // 조합 막기는 겹글쇠 둘째 글쇠가 새 조합을 연 때만. 한 글쇠 단축키(Ctrl+Shift+C·F2·Ctrl+2 등)에 켜면
     // 치던 글자("결과"의 "과")의 조합 확정이 막혀 글자가 사라지거나, 0.8초 안에 친 다음 글자가 막혔다
     if (second && (e.key === 'Process' || e.isComposing || e.keyCode === 229)) swallowIme = Date.now() + 800;
+    // 칸 블록의 글자 글쇠(W·H·L·C·B·F 등)도 한글 입력 상태면 입력기가 새 조합을 연다: 막지 않으면 칸에 자모가 들어갔다
+    const letter = /^Key[A-Z]$/.test(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (letter && !e.isComposing && (e.key === 'Process' || e.keyCode === 229)) swallowIme = Date.now() + 800;
     if (!r.commands) return;
-    for (const id of r.commands) {
-      const res = auto.execute(id, r.params, { allowDialog: true });
-      // 지금 쓸 수 없거나(disabled) 이 판에 없는(unregistered) 명령이면 다음 후보로
-      if (res?.ok || (res?.reason !== 'disabled' && res?.reason !== 'unregistered')) break;
-    }
+    const run = () => {
+      for (const id of r.commands) {
+        const res = auto.execute(id, r.params, { allowDialog: true });
+        // 지금 쓸 수 없거나(disabled) 이 판에 없는(unregistered) 명령이면 다음 후보로
+        if (res?.ok || (res?.reason !== 'disabled' && res?.reason !== 'unregistered')) break;
+      }
+    };
+    // 글자를 조합하는 중에 누른 단축키는 조합이 확정된 뒤에 실행한다: 바로 실행하면 확정 글자가 옛 커서 자리에 들어가
+    // 다른 문단 글자를 바꿨다(줄 끝에서 "과"를 조합하다 Ctrl+Y). 1초 안에 확정되지 않으면 실행하지 않는다
+    if (!second && e.isComposing) { afterComposition(run); return; }
+    run();
   }, true);
   return true;
 }

@@ -12,7 +12,7 @@ import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { logger } from '../../infra/logger.js';
 import { basename } from 'node:path';
-import { sameAsLastWritten, writeWithBackup } from '../files/backup.js';
+import { writeWithBackup } from '../files/backup.js';
 import { readFileB64, writeFileB64 } from '../files/io.js';
 import { recoveryBytes } from '../recovery/index.js';
 import { loadRhwp } from '../render/rhwp.js';
@@ -23,8 +23,9 @@ import { headerFlags, isHwp5, readHwp5, writeHwp5 } from './hwp5.js';
 interface OpenedDoc {
   /** 원본 HWP 바이트 (보정 기준). HWPX·원본 없음·변경 추적 문서는 null */
   original: Uint8Array | null;
-  /** 연 파일과 그때 디스크의 크기·수정 시각 (다른 프로그램이 그 뒤 고쳐 저장했는지 본다) */
-  file?: { path: string; size: number; mtimeMs: number };
+  /** 연 파일·이 편집기가 쓴 파일마다 그때 디스크의 크기·수정 시각 (다른 프로그램이 그 뒤 고쳐 저장했는지 본다).
+   *  다른 이름으로 저장한 파일도 적어 둔다: 처음 연 경로만 보면 새 파일을 한/글에서 고친 판을 묻지 않고 덮었다 */
+  files: Map<string, { size: number; mtimeMs: number }>;
 }
 
 /** 편집기로 연 뒤 다른 프로그램이 고쳐 저장한 파일 — 화면이 이 문장을 보고 덮어쓸지 묻는다 */
@@ -65,7 +66,10 @@ export async function editorOpen(path: string, recover = false, expectMtime?: nu
     original = null;
   }
   const token = randomUUID();
-  opened.set(token, { original: original && isHwp5(original) && !tracked ? original : null, ...(copy ? {} : { file: diskOf(path) }) });
+  const files = new Map<string, { size: number; mtimeMs: number }>();
+  const at = copy ? undefined : diskOf(path);
+  if (at) files.set(at.path, at);
+  opened.set(token, { original: original && isHwp5(original) && !tracked ? original : null, files });
   while (opened.size > KEEP) opened.delete(opened.keys().next().value!);
   const shown = (copy ?? original)!;
   return {
@@ -132,10 +136,11 @@ export async function editorWrite(p: { path: string; data_b64: string; token?: s
   const doc = p.token ? opened.get(p.token) : undefined;
   // 열 때 받은 표가 없다 = 엔진이 다시 켜졌다. 보정 없이 쓰면 메모·바탕쪽이 빠진 HWP 가 원본 자리에 남는다
   if (p.token && !doc && hwp) throw new Error(EDITOR_REOPEN_NEEDED);
-  // 연 그 파일에 다시 쓰는데 그사이 다른 프로그램(한/글)이 고쳐 저장했다: 묻지 않고 덮으면 그쪽 고침이 .bak 에만 남았다.
-  // 앱이 마지막으로 쓴 판이면(앱 저장 뒤) 그대로 쓴다
-  const now = doc?.file && doc.file.path === resolve(p.path) ? diskOf(p.path) : undefined;
-  if (!p.force && now && doc?.file && (now.size !== doc.file.size || Math.abs(now.mtimeMs - doc.file.mtimeMs) >= 2) && !(await sameAsLastWritten(p.path))) {
+  // 연(또는 이 편집기가 쓴) 파일에 다시 쓰는데 그사이 다른 프로그램(한/글)이 고쳐 저장했다: 묻지 않고 덮으면 그쪽 고침이 .bak 에만 남았다.
+  // 앱의 다른 도구(문서 편집 자동 저장 등)가 쓴 판도 묻는다: 앱 어디서든 쓴 판이면 넘기던 때는 그 고침이 백업도 없이 사라졌다
+  const known = doc?.files.get(resolve(p.path));
+  const now = known ? diskOf(p.path) : undefined;
+  if (!p.force && now && known && (now.size !== known.size || Math.abs(now.mtimeMs - known.mtimeMs) >= 2)) {
     throw new Error(CHANGED_OUTSIDE);
   }
   let lost = false;
@@ -148,7 +153,7 @@ export async function editorWrite(p: { path: string; data_b64: string; token?: s
   const data_b64 = Buffer.from(bytes).toString('base64');
   const backup = await writeWithBackup(p.path, bytes, () => writeFileB64({ path: p.path, data_b64, overwrite: p.overwrite }), p.backup !== false);
   // 이제 디스크의 판은 앱이 쓴 것: 다음 저장은 이것과 견준다
-  if (doc?.file && doc.file.path === resolve(p.path)) doc.file = diskOf(p.path);
   const written = diskOf(p.path);
+  if (doc && written) doc.files.set(written.path, written);
   return { path: p.path, ...(backup ? { backup_path: backup } : {}), ...(lost ? { tails_lost: true } : {}), ...(written ? { mtime_ms: written.mtimeMs } : {}) };
 }
