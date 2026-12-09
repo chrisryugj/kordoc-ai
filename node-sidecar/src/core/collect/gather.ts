@@ -7,10 +7,10 @@
  * 열 이름은 띄어쓰기·괄호 설명을 지우고 맞춘다(희망 인원(명) = 희망인원). 부서·담당자·연락처는 흔한 다른 이름도 같은 열로 친다.
  */
 
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { access, constants, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import type { BatchItemResult, CollectGatherParams, CollectGatherResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
 import { aiStatus } from '../ai/status.js';
@@ -23,7 +23,7 @@ import { buildXlsx } from '../excel/xlsx.js';
 import { readFormDoc } from '../extract/index.js';
 import { writeWithBackup } from '../files/backup.js';
 import { formatOf } from '../files/format.js';
-import { atomicWriteFile } from '../files/io.js';
+import { atomicWriteFile, READ_ONLY } from '../files/io.js';
 import { entryText } from '../files/zip-read.js';
 import { outputFile, safeFileName, stemOf } from '../output/index.js';
 import { buildBook, buildStatus, reminderText, type Column, type GatherRow } from './book.js';
@@ -39,7 +39,8 @@ const SYNONYM: Array<[RegExp, string]> = [
 ];
 /** 표 머리 줄을 칸으로 잘못 읽은 것 (항목 | 내용) */
 const HEADER_VALUE = /^(내용|내역|값|기재란|작성란|기재내용)$/;
-const TOTAL_CELL = /^(합계|총계|소계|계|총합계)$/;
+// "총무과 소계"·"누계" 처럼 이름이 붙은 소계 줄도 (합계 칸과 정확히 같을 때만 빼서 합계가 세 배가 됐다)
+const TOTAL_CELL = /^(?:.{0,20}(?:합계|총계|소계|누계|총합계)|계)$/;
 
 /** 열 맞추기 열쇠 */
 export function colKey(label: string): string {
@@ -79,7 +80,10 @@ function listTable(tables: Awaited<ReturnType<typeof readFormDoc>>['tables']): {
     // 첫 머리 칸이 연번·번호면 자료가 한 줄이어도 명단(한 명만 낸 부서), 아니면 첫 칸이 번호인 자료 줄이 둘 이상일 때만
     const headed = /^(연번|번호|순번|no\.?)$/i.test(norm(grid[0][0]));
     const numbered = data.length >= 2 && data.every((r) => /^\d{1,4}\.?$/.test((r[0] ?? '').trim()));
-    if (!data.length || !(headed || numbered)) continue;
+    // 연번 없는 명단(성명|직급|희망과정|인원)도: 머리 줄 하나에 자료 줄이 둘 이상이고 칸이 다 차 있으면 명단이다.
+    // "이름: 값" 짝으로 읽어 5명이 2줄로 줄고 열이 한 칸씩 밀렸다 (짝 읽기는 2열 표와 누름틀에만)
+    const listy = data.length >= 2 && !grid[0].some((c) => /[:：]/.test(c)) && data.filter((r) => r.filter((c) => c.trim()).length >= Math.ceil(grid[0].length / 2)).length >= 2;
+    if (!data.length || !(headed || numbered || listy)) continue;
     let read: { header: string[]; rows: string[][] };
     try { read = sheetRows(grid, tableMerges(t) ?? []); } catch { continue; }
     if (!best || read.rows.length > best.rows.length) best = read;
@@ -97,6 +101,8 @@ function docTitle(md: string): string {
 
 /** 작성 예시·작성 요령 시트 (기관 서식에 흔하다: 예시 값이 합계에 들어갔다) */
 export const GUIDE_SHEET = /예시|작성\s*(?:요령|방법|안내)|기재\s*요령|sample|example/i;
+/** 다른 시트를 더한 총괄·집계 시트 */
+const SUMMARY_SHEET = /총괄|집계|합계|요약|summary|total/i;
 
 /** 칸 격자 → 머리(열 이름)·자료 줄 */
 function sheetRows(grid: string[][], merges: NonNullable<ReturnType<typeof tableMerges>>): { header: string[]; rows: string[][] } {
@@ -104,13 +110,25 @@ function sheetRows(grid: string[][], merges: NonNullable<ReturnType<typeof table
   // "부서명: 총무과 | 작성자: 홍길동" 처럼 "이름: 값" 칸으로만 된 위쪽 정보 줄은 머리 줄이 아니다: 그 줄을 열 이름으로 읽어 부서마다 열이
   // 갈리고("부서명: 총무과"·"부서명: 기획예산과") 진짜 머리 줄은 자료 줄로 들어갔다
   const info = (r: string[]) => r.filter((c) => c.trim()).every((c) => /^[^:：]{1,15}[:：]\s*\S/.test(c.trim()));
-  const hi = grid.findIndex((r) => filled(r) >= 2 && !info(r));
+  // "제목 | (단위: 명)"·"제목 | 작성일 2026. 10. 15." 처럼 칸 두 개뿐인 위 줄도 정보 줄이다(아래 줄이 더 차 있으면): 그 줄을 열 이름으로 읽어 진짜 머리 줄이 자료가 됐다
+  // 연도만 적힌 진짜 머리 줄("2025년 실적 | 2026년 목표")은 아니다: 단위·작성일·기준일 칸이 있어야 정보 줄
+  const titleRow = (r: string[], next?: string[]) => filled(r) <= 2 && !!next && filled(next) >= filled(r)
+    && r.some((c) => /단위|작성일|기준일|조사일|작성\s*기준/.test(c))
+    && r.filter((c) => c.trim()).every((c) => /단위|작성일|기준일|조사일|작성\s*기준|\d{4}\s*[.년]/.test(c) || c.trim().length >= 8);
+  const hi = grid.findIndex((r, i) => filled(r) >= 2 && !info(r) && !titleRow(r, grid[i + 1]));
   if (hi < 0) throw new Error('엑셀에 열 이름 줄이 없습니다. 첫 줄에 열 이름을 적어 주세요.');
   // 머리가 두 줄이면(희망인원 > 남·여) 아랫줄을 열 이름으로: 한 줄로만 보면 "남 | 여" 줄이 부서마다 자료 줄로 들어갔다
   const head = headerNames(grid, merges, hi);
   if (!head) throw new Error('엑셀 머리 줄이 세 줄 이상으로 합쳐져 있어 어느 열이 무엇인지 정하지 못했습니다. 머리 칸 합치기를 풀고 첫 줄에 열 이름을 한 줄로 적어 주세요.');
   const header = head.names.map((c, i) => c || `열${i + 1}`);
-  const rows = grid.slice(hi + head.depth).filter((r) => filled(r) > 0 && !r.some((c) => TOTAL_CELL.test(norm(c))));
+  // 세로로 합친 자료 칸(부서 칸 등)은 아래 줄에도 그 값: 빈칸으로 남아 아래 줄 부서를 엉뚱하게 짐작했다
+  const from = hi + head.depth;
+  const body = grid.map((r) => [...r]);
+  for (const m of merges) {
+    if (m.r < from || m.rs < 2) continue;
+    for (let rr = m.r + 1; rr < Math.min(body.length, m.r + m.rs); rr++) if (!(body[rr][m.c] ?? '').trim()) body[rr][m.c] = body[m.r][m.c] ?? '';
+  }
+  const rows = body.slice(from).filter((r) => filled(r) > 0 && !r.some((c) => TOTAL_CELL.test(norm(c))));
   return { header, rows };
 }
 
@@ -128,17 +146,19 @@ async function readExcel(path: string, signal: AbortSignal): Promise<{ header: s
     }
   }
   if (!sheets.length) throw new Error('엑셀 시트에서 표를 찾지 못했습니다. 첫 줄에 열 이름이 있는지 확인하세요.');
-  // 작성 예시·요령 시트는 건너뛴다 (그런 시트뿐이면 첫 시트를 쓴다)
-  const use = sheets.filter((x) => !GUIDE_SHEET.test(x.name));
+  // 작성 예시·요령 시트와 총괄·집계 시트(다른 시트를 더한 것: 함께 더해 합계가 두 배가 됐다)는 건너뛴다 (그런 시트뿐이면 첫 시트)
+  const use = sheets.filter((x) => !GUIDE_SHEET.test(x.name) && !SUMMARY_SHEET.test(x.name));
   const picked = use.length ? use : sheets.slice(0, 1);
-  const first = sheetRows(tableGrid(picked[0].t), tableMerges(picked[0].t) ?? []);
+  // 첫 시트가 드롭다운용 코드 목록이면 진짜 제출 시트를 버렸다 → 부서 열·숫자 칸이 있는 시트를 기준으로
+  const read = picked.map((x) => { try { return sheetRows(tableGrid(x.t), tableMerges(x.t) ?? []); } catch { return null; } });
+  const score = (s: { header: string[]; rows: string[][] } | null) => !s ? -1
+    : (s.header.some((h) => colKey(h) === DEPT_KEY) ? 2 : 0) + (s.rows.some((r) => r.some((c) => /^\d[\d,]*(?:\.\d+)?$/.test(c.trim()))) ? 1 : 0);
+  const bestAt = read.map(score).reduce((b, v, i, a) => (v > a[b] ? i : b), 0);
+  if (!read[bestAt]) throw new Error('엑셀 시트에서 열 이름 줄을 찾지 못했습니다. 첫 줄에 열 이름을 적어 주세요.');
+  const first = read[bestAt]!;
   // 머리 줄이 같은 시트는 이어 붙인다 (머리가 다른 시트는 다른 자료라 섞지 않는다)
   const key = (h: string[]) => h.map((c) => norm(c)).join('\u0000');
-  for (const x of picked.slice(1)) {
-    let more: { header: string[]; rows: string[][] };
-    try { more = sheetRows(tableGrid(x.t), tableMerges(x.t) ?? []); } catch { continue; }
-    if (key(more.header) === key(first.header)) first.rows.push(...more.rows);
-  }
+  read.forEach((more, i) => { if (i !== bestAt && more && key(more.header) === key(first.header)) first.rows.push(...more.rows); });
   return first;
 }
 
@@ -148,19 +168,27 @@ export async function collectRoster(p: { text?: string; path?: string }, signal?
   return { names };
 }
 
+/** 이름의 판 표시 순위 (최최종 > 최종·확정·완료 > 수정·변경·보완 > 날짜·번호 > 없음) */
+function versionRank(markers: string[]): number {
+  let r = 0;
+  for (const m of markers) {
+    const t = m.toLowerCase();
+    r = Math.max(r, /최최종/.test(t) ? 4 : /최종|확정|완료|final/.test(t) ? 3 : /수정|변경|보완|교정|rev/.test(t) ? 2 : 1);
+  }
+  return r;
+}
+
 const mostCommon = (xs: string[]) => {
   const n = new Map<string, number>();
   for (const x of xs) if (x) n.set(x, (n.get(x) ?? 0) + 1);
   return [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
 };
 
-/** 앞서 만든 수합 엑셀 (제출물 폴더 옆에 저장돼 폴더째 다시 넣으면 섞여 들어온다) */
-const OWN_OUTPUT = /_수합(?: \(\d+\))?\.xlsx$/;
-
 /** 앞서 앱이 만든 수합 결과인가 — 이름만 보면 부서가 팀별 자료를 모아 "…_총무과_수합.xlsx" 로 낸 제출물까지 말없이 빠졌다.
  *  앱이 쓴 수합 엑셀은 '수합'·'제출 현황' 두 시트다(book.ts) */
+// 이름은 보지 않는다: "…_수합_최종.xlsx"·"… - 복사본.xlsx" 로 바꿔 둔 앞 결과가 제출물로 다시 들어가 합계가 두 배가 됐다
 async function isOwnOutput(path: string): Promise<boolean> {
-  if (!OWN_OUTPUT.test(basename(path).normalize('NFC'))) return false;
+  if (formatOf(path) !== 'xlsx') return false;
   try {
     const zip = await JSZip.loadAsync(await readFile(path));
     const wb = (await entryText(zip, 'xl/workbook.xml')) ?? '';
@@ -190,13 +218,24 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
       else {
         const d = await readFormDoc(path, signal);
         const list = listTable(d.tables);
-        if (list) subs.push({ kind: 'excel', path, ...list, text: d.markdown });
-        else subs.push({ kind: 'doc', path, fields: d.fields.filter((f) => !HEADER_VALUE.test(norm(f.value))), text: d.markdown, title: docTitle(d.markdown) });
+        if (list) {
+          // 위 정보 표의 부서·담당자·연락처 칸은 명단 줄마다 붙인다 (명단 표만 읽어 그 칸이 빠졌다)
+          // 부서 칸은 붙이지 않는다(수합이 맞춘 부서 열과 겹친다)
+          const extra = d.fields.filter((f) => ['담당자', '연락처'].includes(colKey(f.label)) && f.value.trim() && !list.header.some((h) => colKey(h) === colKey(f.label)));
+          subs.push({ kind: 'excel', path, header: [...list.header, ...extra.map((f) => f.label)], rows: list.rows.map((r) => [...r, ...extra.map((f) => f.value)]), text: d.markdown });
+        } else subs.push({ kind: 'doc', path, fields: d.fields.filter((f) => !HEADER_VALUE.test(norm(f.value))), text: d.markdown, title: docTitle(d.markdown) });
       }
+      // 파일마다 알린다: 화면은 끝날 때까지 모든 파일을 "하는 중"으로 두었다
+      sendProgress({ current: i + 1, total, message: `${basename(path)} 읽음 (${i + 1}/${p.paths.length})`, item: { path, ok: true } });
     } catch (err) {
       if (signal.aborted) throw err;
       failed.push({ path, ok: false, error: errorText(err) });
+      sendProgress({ current: i + 1, total, message: `${basename(path)} 읽지 못함`, item: failed[failed.length - 1] });
     }
+  }
+  if (!subs.length) {
+    // 하나도 못 읽었으면 빈 엑셀을 만들지 않는다 ("제출물 0개를 모았습니다"라고 했다)
+    throw new Error(`넣은 파일을 하나도 읽지 못했습니다. ${failed[0]?.error ?? ''} 한글·엑셀에서 열리는지 확인하고, 열리면 다른 이름으로 저장해 다시 넣으세요.`.replace(/\s+/g, ' ').trim());
   }
   const docs = subs.filter((s): s is DocSub => s.kind === 'doc');
   const excels = subs.filter((s): s is ExcelSub => s.kind === 'excel');
@@ -288,7 +327,13 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
       depts.set(m.dept, m.in_roster);
     }
     if (depts.size === 1 && mine[0].dept) excelFiles.push({ path: x.path, dept: mine[0].dept, rows: mine });
-    if (!depts.size) depts.set(fileM.dept, fileM.in_roster);
+    if (!depts.size) {
+      // 머리 줄만 있는 빈 서식은 제출이 아니다: "제출, 빈칸 0" 으로 적혀 독촉에서 빠졌다
+      rows.push({ file, dept: fileM.dept, cells: new Map(), note: '빈 서식(자료 줄 없음)', skip: true });
+      filed.push({ file, path: x.path, dept: fileM.dept, in_roster: fileM.in_roster, failed: true });
+      separate.push({ path: x.path, dept: fileM.dept, reason: '자료 줄이 없는 빈 서식입니다. 그 부서에 작성한 판을 다시 받으세요.' });
+      continue;
+    }
     for (const [dept, in_roster] of depts) filed.push({ file, path: x.path, dept, in_roster });
   }
 
@@ -323,7 +368,7 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   } else {
     for (const d of diff) {
       const m = pushDoc(d, new Map(), '서식이 달라 따로 확인', true);
-      separate.push({ path: d.path, dept: m.dept, reason: d.fields.length ? '서식이 달라 칸을 맞추지 못했습니다' : '표나 누름틀 칸이 없는 문서입니다' });
+      separate.push({ path: d.path, dept: m.dept, reason: d.fields.length ? '서식이 달라 칸을 맞추지 못했습니다. 그 문서를 열어 값을 직접 옮기거나, AI로 뽑기를 켜고 다시 모으세요.' : '표나 누름틀 칸이 없는 문서입니다(스캔한 문서면 글자를 읽지 않았습니다). 서식에 맞춰 작성한 파일을 다시 받으세요.' });
     }
   }
   for (const f of failed) {
@@ -334,7 +379,7 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   // 같은 부서가 고쳐 다시 낸 문서(…_수정.hwpx)는 가장 늦게 고친 판만 합계에 넣는다. 둘 다 넣으면 그 부서가 합계에 두 번 들어갔다.
   // 같은 부서의 같은 문서인지는 판 표시(수정·최종·(2)·날짜)를 뗀 이름으로 본다: 사람마다 따로 낸 문서(…_홍길동)는 모두 센다.
   // 엑셀 제출본은 한 파일에 여러 줄이 정상이라 파일 단위로, 한 부서만 든 파일만 본다 (여러 부서를 모은 표는 판이 아니다)
-  const byDept = new Map<string, Array<{ rows: GatherRow[]; file: string; at: number }>>();
+  const byDept = new Map<string, Array<{ rows: GatherRow[]; file: string; at: number; mark: number; excel: boolean }>>();
   // 담당자·작성자 칸 값도 열쇠에 넣는다: 같은 부서 세 사람이 낸 "조사서.hwpx·조사서 (1).hwpx·조사서 (2).hwpx"(내려받기 번호)를
   // 한 문서의 판으로 보아 마지막 것만 셌다(6+3+2 중 2). 사람이 다르면 판이 아니다
   const personKeys = columns.filter((c) => /담당자|작성자|성\s*명|이\s*름|담\s*당/.test(c.label)).map((c) => c.key);
@@ -343,18 +388,28 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   // 문서로 보아 옛 판과 함께 합계에 넣었다(2명 + 3명 = 7, 맞는 값 5)
   const addVersion = async (dept: string, path: string, list: GatherRow[], byPerson = true) => {
     const at = (await stat(path).catch(() => null))?.mtimeMs ?? 0;
-    const key = `${dept}|${splitName(path).core}|${byPerson ? personOf(list) : ''}`;
-    byDept.set(key, [...(byDept.get(key) ?? []), { rows: list, file: basename(path), at }]);
+    const { core, markers } = splitName(path);
+    const key = `${dept}|${core}|${byPerson ? personOf(list) : ''}`;
+    // 번호만 다른 이름(_1·_2·(1))은 판일 수도, 같은 부서 두 팀이 따로 낸 파일일 수도 있다
+    const numbered = markers.length > 0 && markers.every((m) => /^\(?\d{1,2}\)?$/.test(m));
+    byDept.set(key, [...(byDept.get(key) ?? []), { rows: list, file: basename(path), at, mark: versionRank(markers), excel: !byPerson && (numbered || !markers.length) }]);
   };
   for (const [row, path] of docRows) if (!row.skip && row.dept) await addVersion(row.dept, path, [row]);
   for (const x of excelFiles) await addVersion(x.dept, x.path, x.rows, false);
+  // 이름의 판 표시(최종 > 수정 > 날짜·번호)를 먼저, 같으면 수정 시각: 고친 판을 먼저 내려받아 시각이 옛 판보다 이르면 옛 판이 합계에 들어갔다
+  const rowKey = (r: GatherRow) => [...r.cells.values()].map((v) => norm(v)).join('|');
   for (const list of byDept.values()) {
     if (list.length < 2) continue;
-    list.sort((a, b) => b.at - a.at);
+    list.sort((a, b) => b.mark - a.mark || b.at - a.at);
+    const newest = new Set(list[0].rows.map(rowKey));
     for (const v of list.slice(1)) {
+      // 번호만 다른 엑셀은 줄이 겹칠 때만 같은 문서의 판이다: 같은 부서 두 팀이 낸 _1·_2 파일을 판으로 묶어 한쪽이 빠졌다
+      if (v.excel && list[0].excel && v.rows.filter((r) => newest.has(rowKey(r))).length < Math.ceil(Math.min(v.rows.length, newest.size) * 0.3)) continue;
       for (const row of v.rows) {
         row.skip = true;
         row.note = `같은 부서가 나중에 낸 ${list[0].file}을(를) 합계에 넣고 이 판은 뺐습니다`;
+        // 뺀 판의 값은 비운다: 고친 판에서 지운 주민등록번호 같은 값이 수합 엑셀에 남았다
+        row.cells = new Map();
       }
     }
   }
@@ -370,6 +425,10 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   const name = `${safeFileName(title || stemOf(p.paths[0]), '문서')}_수합.xlsx`;
   const outPath = outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: p.paths[0], name, overwrite: p.overwrite });
   // "같은 파일 바꾸기"(overwrite)는 앞서 만든 엑셀을 덮는다: 그 뒤 엑셀에서 고쳐 저장했으면(크기·수정 시각이 우리가 쓴 것과 다름) 백업을 남긴다
+  // 결과는 엑셀 이름에만, 제출 원본 자리에는 쓰지 않는다 (output_path 에 제출 원본을 주면 원본 한글 파일을 엑셀 바이트로 덮었다)
+  if (formatOf(outPath) !== 'xlsx' || p.paths.some((x) => resolve(x) === resolve(outPath))) throw new Error('수합 결과는 .xlsx 이름으로, 제출 파일과 다른 자리에 저장하세요.');
+  // 읽기 전용으로 잠가 둔 앞 결과는 덮지 않는다 (옆에 쓰고 바꿔 넣으면 권한과 상관없이 덮였다)
+  await access(outPath, constants.W_OK).catch((err: NodeJS.ErrnoException) => { if (err.code === 'EACCES' || err.code === 'EPERM') throw new Error(READ_ONLY); });
   const xlsx = await buildXlsx(book.sheets);
   const backup = await writeWithBackup(outPath, xlsx, () => atomicWriteFile(outPath, xlsx));
   sendProgress({ current: total, total, message: `${rows.length}줄을 모았습니다` });

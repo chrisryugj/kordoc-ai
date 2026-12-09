@@ -213,7 +213,7 @@ describe('collect_gather', () => {
     expect(first.columns.slice(0, 7).map((c: { label: string }) => c.label)).toEqual(['부서명', '담당자', '내선번호', '희망 교육과정', '희망 인원', '희망 시기', '건의 사항']);
     expect(first.columns.find((c: { label: string }) => c.label === '비고')).toMatchObject({ required: false });
     expect(first.columns.find((c: { label: string }) => c.label === '희망 인원').total).toBe(6 + 4 + 9 + 7 + 5 + 3 + 2 + 4);
-    expect(first.separate).toEqual([{ path: files[7], dept: '교통행정과', reason: '표나 누름틀 칸이 없는 문서입니다' }]);
+    expect(first.separate).toEqual([{ path: files[7], dept: '교통행정과', reason: expect.stringMatching(/^표나 누름틀 칸이 없는 문서입니다.*다시 받으세요\.$/) }]);
     expect(first.missing).toEqual(['환경위생과', '문화체육과']);
     expect(first.title).toBe('2026년 하반기 직무교육 수요조사서');
     expect(first.reminder).toContain('「2026년 하반기 직무교육 수요조사서」');
@@ -497,7 +497,8 @@ describe('한글 명단형 표 제출물', () => {
       paths.push(p);
     }
     const r = await call('collect_gather', { paths, roster: ['총무과', '기획예산과', '복지정책과'] });
-    expect(r.columns.map((c: { label: string }) => c.label)).toEqual(['연번', '성명', '직급', '희망 과정']);
+    // 위 정보 표의 담당자 칸은 명단 줄마다 붙인다(45차: 빠졌다)
+    expect(r.columns.map((c: { label: string }) => c.label)).toEqual(['연번', '성명', '직급', '희망 과정', '담당자']);
     expect(r.rows).toBe(6);
     expect(r.by_kind).toMatchObject({ form: 3, excel: 0 });
     const md = (await parse(readFileSync(r.output_path))) as { success: boolean; markdown: string };

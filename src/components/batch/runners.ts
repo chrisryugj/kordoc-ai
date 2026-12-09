@@ -4,7 +4,7 @@ import type { BatchItemResult, FileEntry, RpcResult } from "../../lib/contract";
 import type { BatchTaskId } from "../../state/app";
 import type { TaskCtx } from "../../hooks/useTask";
 import { rpc, errorText, isAbort, type Progress } from "../../lib/rpc";
-import { dirName, joinPath, stem } from "../../lib/format";
+import { baseName, dirName, joinPath, stem } from "../../lib/format";
 import { joinTo, mergeOrgOn, type BatchOpts } from "./tasks";
 import { shrinkParams, shrinkSummary } from "../workbench/tools/ShrinkTool";
 
@@ -283,7 +283,8 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
         paths, roster, use_ai: !!g?.ai && opts.gatherAi,
         ...(opts.deadline.trim() ? { deadline: opts.deadline.trim() } : {}),
         ...(g?.previous ? { output_path: g.previous, overwrite: !!g.overwrite } : opts.outDir ? { output_dir: opts.outDir } : {}),
-      }, o);
+        // 읽은 파일마다 줄을 채운다 (끝날 때까지 모두 "하는 중"이었다)
+      }, live(env, (it: BatchItemResult) => (it.ok ? { status: "run", note: "읽음" } : { status: "fail", error: it.error })));
       // 제출 현황의 전체 경로로 부서를 찾는다 (하위 폴더의 같은 이름 파일도 가른다)
       const dept = new Map(r.status.flatMap((s) => s.paths.map((p) => [p, s.dept] as const)));
       const deptOf = (f: FileEntry) => dept.get(f.path);
@@ -295,8 +296,13 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
         env.setRow(f.path, bad ? { status: "fail", error: bad.error } : { status: "ok", note: own ? "앞 수합 결과라 뺌" : sep ? "따로 확인" : deptOf(f) || "모음" });
       }
       // 사람이 센 것은 낸 파일 수다 ("12줄을"은 무엇의 줄인지 몰랐다)
-      const got = paths.length - r.failed.length - (r.skipped?.length ?? 0);
-      return { kind: "gather", message: `제출물 ${got}개를 엑셀 한 장으로 모았습니다${r.rows !== got ? ` (${r.rows}줄)` : ""}`, result: r };
+      const got = paths.length - r.failed.length - (r.skipped?.length ?? 0) - r.separate.length;
+      // 같은 파일 바꾸기가 엑셀에서 고친 앞 결과를 백업으로 남겼으면 알린다 (손본 내용이 사라진 것처럼 보였다)
+      const kept = r.backup_path ? ` · 덮기 전 앞 결과를 ${baseName(r.backup_path)} 이름으로 남겼습니다` : "";
+      const message = got > 0
+        ? `제출물 ${got}개를 엑셀 한 장으로 모았습니다${r.rows !== got ? ` (${r.rows}줄)` : ""}${r.separate.length ? ` · 따로 볼 문서 ${r.separate.length}개` : ""}`
+        : `모을 수 있는 제출물이 없습니다. 따로 볼 문서 ${r.separate.length}개의 까닭을 확인하세요`;
+      return { kind: "gather", message: message + kept, result: r };
     }
     case "print": {
       startRows(env);

@@ -44,7 +44,8 @@ export function columnTotals(columns: Column[], rows: GatherRow[]): Map<string, 
   const out = new Map<string, number>();
   for (const col of columns) {
     if (NOT_SUMMED.test(labelCore(col.label)) || /[%％]/.test(col.label)) continue;
-    const vals = rows.filter((r) => !r.skip).map((r) => (r.cells.get(col.key) ?? '').trim()).filter(Boolean);
+    // 줄표만 적은 칸("-")은 빈칸이다: 한 칸만 있어도 그 열 합계가 통째로 빠졌다
+    const vals = rows.filter((r) => !r.skip).map((r) => (r.cells.get(col.key) ?? '').trim()).filter((v) => v && !/^[-‐–\u2014\u2015ㅡ]+$/.test(v));
     if (!vals.length) continue;
     const nums = vals.map(numberOf);
     if (nums.some((n) => n === null)) continue;
@@ -63,7 +64,9 @@ const blanksOf = (columns: Column[], r: GatherRow) => (r.skip ? 0 : columns.filt
 export function buildBook(columns: Column[], rows: GatherRow[], status: CollectGatherResult['status'], hasRoster: boolean): { sheets: Sheet[]; totals: Map<string, number>; blanks: number } {
   const noted = rows.some((r) => r.note);
   // 제출물에 '비고' 열이 흔해서 수합이 다는 말은 따로 '확인 사항' 열에
-  const header = ['제출 파일', '부서', ...columns.map((c) => c.label), ...(noted ? ['확인 사항'] : [])];
+  // 제출물 열 이름도 "부서"면 수합이 맞춘 부서 열은 이름을 달리한다 (같은 이름 열이 둘 생겼다)
+  const deptHead = columns.some((c) => c.label.replace(/\s/g, '') === '부서') ? '맞춘 부서' : '부서';
+  const header = ['제출 파일', deptHead, ...columns.map((c) => c.label), ...(noted ? ['확인 사항'] : [])];
   const body: string[][] = [];
   const marks: Array<{ r: number; c: number }> = [];
   let blanks = 0;

@@ -31,7 +31,8 @@ const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 /** 문서 내용·표 값에서 온 글을 파일 이름으로 — 금지 문자 제거, 길이 제한, 윈도 예약어 회피 */
 export function safeFileName(name: string, fallback = '문서'): string {
   let s = name
-    .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, ' ')
+    // 글 방향 바꿈 글자(U+202A~202E·2066~2069·200E·200F)도: "수요조사‮slx.exe" 처럼 확장자를 숨긴 이름이 됐다
+    .replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^[.\s]+|[.\s]+$/g, '');
