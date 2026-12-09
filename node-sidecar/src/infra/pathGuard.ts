@@ -37,13 +37,14 @@ export function validatePath(rawPath: string): string {
     throw new Error(UNC_MESSAGE);
   }
 
+  // 풀기 전에 본다: resolve 는 늘 절대 경로를 내서 뒤에서 보면 상대 경로가 엔진의 현재 폴더(MCP 엔진은 엔진 폴더) 기준으로 그냥 풀렸다
+  if (!isAbsolute(rawPath)) {
+    throw new Error(`상대 경로(${rawPath})는 어느 폴더 기준인지 알 수 없어 쓸 수 없습니다. 파일·폴더의 절대 경로를 주세요.`);
+  }
+
   const resolved = resolve(rawPath);
   if (isUncPath(resolved)) {
     throw new Error(UNC_MESSAGE);
-  }
-
-  if (!isAbsolute(resolved)) {
-    throw new Error('절대 경로만 허용됩니다');
   }
 
   if (isBlockedSystemPath(resolved)) {

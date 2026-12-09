@@ -164,7 +164,7 @@ export function parseWarnings(r: ParseSuccess): string[] {
 const EXT: Record<NonNullable<ConvertParams['format']>, string> = { md: '.md', html: '.html', json: '.json', chunks: '.chunks.json', txt: '.txt' };
 
 /** quiet: 일괄 변환 안에서 쪽 진행률을 보내지 않음 (파일 단위 진행률만) */
-export async function convert(p: ConvertParams & { path: string; save?: boolean }, signal?: AbortSignal, quiet = false): Promise<ConvertResult> {
+export async function convert(p: ConvertParams & { path: string; save?: boolean; page_texts?: boolean }, signal?: AbortSignal, quiet = false): Promise<ConvertResult> {
   const format = p.format ?? 'md';
   const save = p.save !== false;
   const keepImages = save && p.images !== false && (format === 'md' || format === 'html' || format === 'json');
@@ -227,6 +227,7 @@ export async function convert(p: ConvertParams & { path: string; save?: boolean 
     content,
     page_count: r.pageCount ?? r.metadata?.pageCount,
     warnings: parseWarnings(r),
+    ...(p.page_texts && format === 'md' && r.pages?.length ? { page_texts: r.pages.map((x) => ({ page: x.pageNumber, content: linked(x.markdown) })) } : {}),
   };
 }
 

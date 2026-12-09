@@ -102,7 +102,7 @@ export function registerSystem(router: RpcRouter): void {
   reg('install_mcp_config', (p) => {
     const clients = strList(p.clients);
     if (!clients?.length) throw new Error('등록할 프로그램을 하나 이상 고르세요.');
-    return installMcpConfig(clients, optPath(p.root_dir));
+    return installMcpConfig(clients, optPath(p.root_dir), { allowWider: p.allow_wider === true });
   });
 
   reg('models_status', () => modelsStatus());

@@ -5,12 +5,12 @@
  * 밖으로는 아무것도 보내지 않는다.
  */
 
-import { existsSync, readFileSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { existsSync, linkSync, readFileSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { dataDir, getSettings } from './config.js';
 import { logger } from './logger.js';
-import { renameRetry } from './rename.js';
+import { LOCKED } from './rename.js';
 
 type Params = Record<string, unknown>;
 type Counter = (params: Params, result: unknown) => number;
@@ -28,6 +28,9 @@ export const TASKS: Record<string, { key: string; label: string; unit: string; b
   template_fill: { key: 'fill', label: '서식 칸 채우기', unit: '건', baseline: 10, count: () => 1 },
   mail_merge: { key: 'merge_docs', label: '명부로 문서 만들기', unit: '장', baseline: 5, count: (_p, r) => len((r as { outputs?: unknown[] })?.outputs) },
   collect_run: { key: 'collect', label: '문서 수합', unit: '문서', baseline: 5, count: (_p, r) => (r as { rows?: number })?.rows ?? 0 },
+  // 문서 수합 화면·작업 도구(collect_submissions)가 부르는 것. 앞서 만든 수합을 늦게 온 파일까지 넣어 다시 만드는 것(output_path)은
+  // 이미 센 제출물을 또 세므로 세지 않는다
+  collect_gather: { key: 'collect', label: '문서 수합', unit: '문서', baseline: 5, count: (p, r) => (p.output_path ? 0 : (r as { rows?: number })?.rows ?? 0) },
   redact: { key: 'redact', label: '개인정보 가리기', unit: '문서', baseline: 15, count: (p) => (p.dry_run ? 0 : 1) },
   redact_batch: { key: 'redact', label: '개인정보 가리기', unit: '문서', baseline: 15, count: (_p, r) => okCount(r) },
   convert: { key: 'convert', label: '문서를 글로 바꾸기', unit: '문서', baseline: 5, count: (p) => (p.save === false ? 0 : 1) },
@@ -131,49 +134,102 @@ const unsaved = () => cleared || Object.keys(pending).length > 0;
 let failStreak = 0;
 const retryDelay = () => Math.min(2000 * 2 ** failStreak, 60_000);
 
+/** 동기로 잠깐 쉰다 (저장은 읽기부터 바꿔 넣기까지 한 번에 돈다: 사이에 await 가 있으면 다른 저장이 끼었다) */
+const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/** 이 시간이 넘은 잠금은 죽은 엔진 것 (잠금 안의 일은 작은 파일 읽고 쓰기라 몇 ms) */
+const STALE_LOCK_MS = 10_000;
+
+/** usage.json.lock 쥐기 (받은 공문 inbox.json.lock 과 같은 꼴: 고유 표지, 오래된 잠금은 옮겨 본 뒤 치움). 못 쥐면 null */
+function tryLock(): string | null {
+  const lock = `${file()}.lock`;
+  const token = `${process.pid}:${randomBytes(8).toString('hex')}`;
+  for (let i = 0; i < 2; i++) {
+    try { writeFileSync(lock, token, { flag: 'wx' }); return token; } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return null;
+    }
+    let seen = '';
+    try {
+      seen = readFileSync(lock, 'utf-8');
+      if (Date.now() - statSync(lock).mtimeMs <= STALE_LOCK_MS) return null;
+    } catch { continue; }
+    // 옮기기는 한 엔진만 된다. 옮긴 것이 아까 본 잠금이 아니면(그새 남이 새로 쥠) 되돌려 놓는다 (link 는 덮어쓰지 않는다)
+    const dead = `${lock}.${randomBytes(4).toString('hex')}`;
+    try { renameSync(lock, dead); } catch { continue; }
+    try { if (readFileSync(dead, 'utf-8') !== seen) linkSync(dead, lock); } catch { /* 되돌리지 못하면 그대로 */ }
+    try { unlinkSync(dead); } catch { /* 다음 엔진이 다시 본다 */ }
+  }
+  return null;
+}
+
+function unlock(token: string): void {
+  const lock = `${file()}.lock`;
+  try { if (readFileSync(lock, 'utf-8') === token) unlinkSync(lock); } catch { /* 이미 없다 */ }
+}
+
+/** Windows 에서 백신·색인 프로그램이 막 쓴 파일을 잠깐 쥐면 바꿔 넣기가 실패한다 → 잠깐 쉬었다 다시 (renameRetry 의 동기판) */
+function renameSyncRetry(from: string, to: string): void {
+  for (let i = 0; ; i++) {
+    try { renameSync(from, to); return; } catch (err) {
+      if (i >= 5 || !LOCKED.test((err as NodeJS.ErrnoException).code ?? '')) throw err;
+      sleepSync(60 * (i + 1));
+    }
+  }
+}
+
+let lastError: unknown;
+
+/** 잠금을 쥐고 파일의 지금 기록에 더한 몫을 얹어 쓴다. 읽기부터 바꿔 넣기까지 모두 동기라 한 번에 끝난다:
+ *  예전엔 읽은 뒤 await 로 임시 파일을 쓰는 사이 다른 엔진(MCP)이 저장하면 그 몫을 덮어 지웠다(6건이 1건).
+ *  waitMs 동안 잠금을 기다리고, force 면 그래도 못 쥐었을 때 잠금 없이 쓴다(꺼지는 길: 안 쓰면 그 건수가 사라진다) */
+function persist(tmp: string, waitMs: number, force: boolean): 'saved' | 'busy' | 'unreadable' | 'failed' {
+  try { mkdirSync(dataDir(), { recursive: true }); } catch (err) { lastError = err; return 'failed'; }
+  let token = tryLock();
+  for (let i = 0; !token && i < waitMs / 25; i++) { sleepSync(25); token = tryLock(); }
+  if (!token && !force) return 'busy';
+  try {
+    const sent = mergeDisk();
+    if (!sent) return 'unreadable';
+    try {
+      writeFileSync(tmp, JSON.stringify(data), 'utf-8');
+      renameSyncRetry(tmp, file());
+      return 'saved';
+    } catch (err) {
+      try { rmSync(tmp, { force: true }); } catch { /* 지우지 못한 임시 파일은 둔다 */ }
+      keep(sent);
+      lastError = err;
+      return 'failed';
+    }
+  } finally {
+    if (token) unlock(token);
+  }
+}
+
 function scheduleSave(delay = 2000): void {
   if (saveTimer) return;
-  saveTimer = setTimeout(async () => {
+  saveTimer = setTimeout(() => {
     saveTimer = null;
-    const sent = mergeDisk();
-    // 파일을 잠깐 못 읽었다: 더한 몫은 pending 에 남으니 다시 예약한다 (안 하면 그 뒤 기록 없이 꺼질 때 사라졌다)
-    if (!sent) { failStreak++; scheduleSave(retryDelay()); return; }
-    try {
-      mkdirSync(dataDir(), { recursive: true });
-      // 앱 엔진과 MCP 엔진이 같이 저장할 수 있다 — 임시 이름이 같으면 덜 쓴 파일이 바꿔 넣어져 다음 읽기가 기록을 지웠다
-      const tmp = `${file()}.${process.pid}.tmp`;
-      await writeFile(tmp, JSON.stringify(data), 'utf-8');
-      await renameRetry(tmp, file());
-      failStreak = 0;
-    } catch (err) {
-      keep(sent);
-      if (!failStreak) logger.warn(`[usage] 저장 실패(다시 해 봅니다): ${err}`);
-      failStreak++;
-      scheduleSave(retryDelay());
-    }
+    // 앱 엔진과 MCP 엔진이 같이 저장할 수 있다: 임시 이름이 같으면 덜 쓴 파일이 바꿔 넣어져 다음 읽기가 기록을 지웠다
+    const r = persist(`${file()}.${process.pid}.tmp`, 0, false);
+    if (r === 'saved') { failStreak = 0; return; }
+    // 다른 엔진이 저장하는 중: 기다리며 이 엔진을 멈추지 않고 잠깐 뒤 다시
+    if (r === 'busy') { scheduleSave(200); return; }
+    // 파일을 잠깐 못 읽었거나 쓰지 못했다: 더한 몫은 pending 에 남으니 다시 예약한다 (안 하면 그 뒤 기록 없이 꺼질 때 사라졌다)
+    if (r === 'failed' && !failStreak) logger.warn(`[usage] 저장 실패(다시 해 봅니다): ${lastError}`);
+    failStreak++;
+    scheduleSave(retryDelay());
   }, delay);
   saveTimer.unref();
 }
 
 /** 미뤄 둔 저장을 기다리지 않고 지금 한다. 엔진이 꺼지는 길에서 부른다 (기록 2초 안에 꺼지면 그 건수가 사라졌다).
- *  시험도 임시 폴더를 지우기 전에 부른다: 2초 뒤 저장이 지운 폴더를 다시 만들지 않게 */
+ *  시험도 임시 폴더를 지우기 전에 부른다: 2초 뒤 저장이 지운 폴더를 다시 만들지 않게.
+ *  다른 엔진의 저장(몇 ms)이 끝나기를 0.5초까지 기다린다: 앱은 끄기 3초 뒤 엔진을 죽인다 */
 export function flushUsage(): void {
   if (!saveTimer && !unsaved()) return;
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null;
-  const sent = mergeDisk();
-  if (!sent) return;
   // 꺼지는 길이라 쓰다 끊길 수 있다: 파일에 바로 쓰면 반쪽 파일이 남아 다음 시작 때 누적 기록이 통째로 사라졌다 → 옆에 다 쓴 뒤 바꿔 넣기
-  const tmp = `${file()}.${process.pid}.flush.tmp`;
-  try {
-    mkdirSync(dataDir(), { recursive: true });
-    writeFileSync(tmp, JSON.stringify(data), 'utf-8');
-    renameSync(tmp, file());
-  } catch (err) {
-    try { rmSync(tmp, { force: true }); } catch { /* 지우지 못한 임시 파일은 둔다 */ }
-    keep(sent);
-    logger.warn(`[usage] 저장 실패: ${err}`);
-  }
+  if (persist(`${file()}.${process.pid}.flush.tmp`, 500, true) === 'failed') logger.warn(`[usage] 저장 실패: ${lastError}`);
 }
 
 /** 라우터가 성공한 호출마다 부른다 */

@@ -54,7 +54,7 @@ export function registerDocuments(router: RpcRouter): void {
 
   // ── 읽기·보기 ──
   reg('doc_info', (p) => docInfo(reqPath(p.path), str(p.password)));
-  reg('convert', (p, signal) => convert({ ...convertParams(p), path: reqPath(p.path), save: bool(p.save) }, signal), { heavy: true });
+  reg('convert', (p, signal) => convert({ ...convertParams(p), path: reqPath(p.path), save: bool(p.save), page_texts: bool(p.page_texts) }, signal), { heavy: true });
   reg('convert_batch', (p, signal) => convertBatch({ ...convertParams(p), paths: reqPaths(p.paths) }, signal), { heavy: true });
   reg('render_pages', (p, signal) => renderPages({ path: reqPath(p.path), pages: str(p.pages), max_width: num(p.max_width), password: str(p.password) }, signal));
   reg('preview_open', (p, signal) => previewOpen({ path: optPath(p.path), data_b64: str(p.data_b64), password: str(p.password) }, signal));

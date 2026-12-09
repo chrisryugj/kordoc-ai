@@ -12,9 +12,9 @@ import { removeMcpConfig, withTomlServer } from '../src/core/mcp-setup/index.js'
 
 describe('withTomlServer (Codex config.toml)', () => {
   const env = { A: '1' };
-  // 엔진 경로에도 kordoc-ai 가 들어 있어 표 머리만 센다
-  const ours = (t: string) => (t.match(/^\[mcp_servers\.kordoc-ai\]$/gm) ?? []).length;
-  it('머리 뒤 주석·작은따옴표·하위 표·인라인·점 키를 모두 빼고 한 번만 붙인다', () => {
+  // 엔진 경로에도 kordoc-ai 가 들어 있어 표 머리만 센다 (따옴표 키·머리 뒤 주석은 사용자가 쓴 그대로 둔다)
+  const ours = (t: string) => (t.match(/^\[mcp_servers\.(?:kordoc-ai|'kordoc-ai'|"kordoc-ai")\](?:\s*#.*)?$/gm) ?? []).length;
+  it('표는 그 자리에서 command·args·env 만 바꾸고, 표 밖에 따로 적힌 점 키·인라인은 빼서 한 번만 남긴다', () => {
     const src = [
       'model = "o4"',
       'mcp_servers.kordoc-ai.command = "dotted-root"',
@@ -39,10 +39,11 @@ describe('withTomlServer (Codex config.toml)', () => {
     expect(out).toContain('model = "o4"');
     expect(out).toContain('other = { command = "keep-inline" }');
     expect(out).toContain('[mcp_servers.other2]\nargs = ["[x]"]');
-    expect(out).not.toMatch(/dotted-root|"old"|nested|"b",|X = "1"|inline" }\nother/);
+    expect(out).not.toMatch(/dotted-root|"old"|nested|"b",|inline" }\nother/);
     expect(out).not.toContain('command = "inline"');
     expect(ours(out)).toBe(1);
-    expect(out.trimEnd().endsWith('env = { A = "1" }')).toBe(true);
+    // env 하위 표로 적었으면 그 표에 우리 열쇠를 쓰고, 사용자가 넣은 열쇠(X)는 둔다 (51차: 다시 연결이 사용자 설정을 지웠다)
+    expect(out).toContain('[mcp_servers.kordoc-ai.env]\nA = "1"\nX = "1"');
     // 다시 돌려도 우리 표는 하나
     expect(ours(withTomlServer(out, env))).toBe(1);
   });
@@ -112,8 +113,10 @@ describe('detect_mcp_env·install_mcp_config (가짜 HOME)', () => {
       const toml = readFileSync(join(home, '.codex', 'config.toml'), 'utf-8');
       expect(toml).toContain('model = "o4"');
       expect(toml).toContain('[mcp_servers.other]\ncommand = "keep"');
-      expect(toml).not.toMatch(/command = "old"|A = "1"/);
-      expect(toml.match(/\[mcp_servers\.kordoc-ai/g)).toHaveLength(1);
+      expect(toml).not.toMatch(/command = "old"/);
+      // 사용자가 env 하위 표에 넣은 열쇠는 둔다 (51차)
+      expect(toml).toContain('A = "1"');
+      expect(toml.match(/^\[mcp_servers\.kordoc-ai\]$/gm)).toHaveLength(1);
       expect(toml).toContain(`args = [${JSON.stringify(cursor.args[0])}, "--mcp"]`);
       expect(toml).toContain(`KORDOC_ROOT = ${JSON.stringify(env.work)}`);
       expect(existsSync(join(zedDir, 'settings.json.kordoc-backup'))).toBe(true);

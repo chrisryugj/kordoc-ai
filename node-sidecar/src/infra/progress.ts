@@ -29,10 +29,15 @@ function currentId(explicit?: number | string): number | string | null | undefin
  *  둘이 같은 요청으로 섞여 진행 막대가 1/2 → 1/3쪽 → 2/2 로 왔다 갔다 했다 */
 export const progressScope = new AsyncLocalStorage<ProgressData>();
 
+/** 진행을 받아 갈 곳: MCP 엔진은 앱 알림을 끈 채, 바깥 AI 가 진행 알림(progressToken)을 달라고 한 도구 호출의 진행을
+ *  그 호출의 notifications/progress 로 보낸다 (라우터가 요청마다 requestContext 를 새로 걸어도 이것은 그대로 따라간다) */
+export const progressSink = new AsyncLocalStorage<(data: ProgressData) => void>();
+
 /** progress notification: request_id 로 동시 요청 구분 */
 export function sendProgress(data: ProgressData, requestId?: number | string): void {
   const outer = data.item ? undefined : progressScope.getStore();
   if (outer && outer !== data) data = { ...outer, message: `${outer.message} · ${data.message}` };
+  progressSink.getStore()?.(data);
   const id = currentId(requestId);
   const stream = requestContext.getStore()?.stream;
   sendNotification('progress', {

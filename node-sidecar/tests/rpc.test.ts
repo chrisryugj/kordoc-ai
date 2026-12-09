@@ -54,9 +54,11 @@ describe('RpcRouter', () => {
   });
 
   it('list_files — 실제 디렉토리 읽기', async () => {
-    const res = await router.dispatch('list_files', { path: '.' }, 7);
+    const res = await router.dispatch('list_files', { path: process.cwd() }, 7);
     expect(res.error).toBeUndefined();
     expect(Array.isArray(res.result)).toBe(true);
+    // 상대 경로는 엔진의 현재 폴더 기준으로 풀지 않고 거절한다 (51차: MCP 엔진은 엔진 폴더로 옮겨 떠서 엉뚱한 폴더를 읽었다)
+    expect((await router.dispatch('list_files', { path: '.' }, 8)).error?.message).toMatch(/상대 경로.*절대 경로/);
   });
 
   it('등록된 메서드 목록 확인', () => {

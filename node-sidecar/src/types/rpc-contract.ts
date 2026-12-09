@@ -107,15 +107,17 @@ export interface RpcMethods {
   scan_paths: [{ paths: string[] }, { files: FileEntry[]; skipped: number; truncated?: boolean }];
   read_batch_manifest: [{ path: string }, { action: string; files: string[]; created_at?: string }];
   detect_mcp_env: [Record<string, never>, McpEnv];
-  /** 동봉 Node + 동봉 kordoc/dist/mcp.js 경로로 등록 (npx 불필요). env: 폐쇄망 모드면 KORDOC_OFFLINE=1, root_dir 이면 KORDOC_ROOT, 늘 KORDOC_MODEL_CACHE(앱의 OCR 모델) */
-  install_mcp_config: [{ clients: string[]; root_dir?: string }, { installed: string[]; failed: Array<{ client: string; error: string }> }];
+  /** 동봉 Node + 동봉 kordoc/dist/mcp.js 경로로 등록 (npx 불필요). env: 폐쇄망 모드면 KORDOC_OFFLINE=1, root_dir 이면 KORDOC_ROOT, 늘 KORDOC_MODEL_CACHE(앱의 OCR 모델).
+   *  wider: 지금 폴더 제한(root)이 걸린 등록을 더 넓게(제한 없음·그 밖의 폴더) 바꾸려 해 쓰지 않은 것. 화면이 사용자에게 물은 뒤 allow_wider 로 다시 부른다 */
+  install_mcp_config: [{ clients: string[]; root_dir?: string; allow_wider?: boolean }, { installed: string[]; failed: Array<{ client: string; error: string }>; wider?: Array<{ client: string; root: string }> }];
   models_status: [Record<string, never>, { ocr: { ready: boolean; dir: string }; formula: { ready: boolean; dir: string } }];
   /** 폐쇄망 반입: 폴더에서 OCR 모델 파일(det.onnx·rec_korean.onnx·rec_korean.yml) 가져오기 */
   models_import: [{ dir: string }, { imported: string[] }];
 
   // ── 문서 (methods/documents.ts, 전부 로컬) ──
   doc_info: [{ path: string; password?: string }, DocInfo];
-  convert: [ConvertParams & { path: string; save?: boolean }, ConvertResult];
+  /** page_texts: 쪽마다 글도 함께 (작업 도구 read_document 가 긴 문서를 쪽 단위로 잘라 이어 읽을 범위를 알리려고. md 만) */
+  convert: [ConvertParams & { path: string; save?: boolean; page_texts?: boolean }, ConvertResult];
   convert_batch: [ConvertParams & { paths: string[] }, { results: BatchItemResult[]; output_dir: string }];
   /** 쪽 미리보기 — HWP·HWPX(kordoc 렌더), PDF(pdfium), 이미지. 그 밖은 오류 'NO_LAYOUT:' 로 시작 → 프론트는 글 보기로.
    *  pages 없으면 앞 5쪽, 한 번에 20쪽까지. 이미지는 width·height 가 원본 px */
@@ -459,8 +461,9 @@ export interface SystemInfo {
 }
 
 export interface McpEnv {
-  /** stale: 등록은 있지만 지금 앱이 아닌 자리(지운 옛 설치·개발 빌드)를 가리킨다 → 다시 연결해야 한다 */
-  clients: Array<{ id: string; name: string; installed: boolean; configured: boolean; stale?: boolean; config_path: string }>;
+  /** stale: 등록은 있지만 지금 앱이 아닌 자리(지운 옛 설치·개발 빌드)를 가리킨다 → 다시 연결해야 한다.
+   *  root: 그 등록에 걸린 폴더 제한(KORDOC_ROOT). 없으면 제한 없음 */
+  clients: Array<{ id: string; name: string; installed: boolean; configured: boolean; stale?: boolean; root?: string; config_path: string }>;
 }
 
 export type PdfShrinkLevel = 'light' | 'normal' | 'strong';
@@ -580,6 +583,8 @@ export interface ConvertResult {
   content: string;
   page_count?: number;
   warnings: string[];
+  /** 쪽마다 글 (page_texts 를 준 md 변환, 쪽 번호를 매기는 문서만. 글이 없는 쪽은 빠질 수 있다) */
+  page_texts?: Array<{ page: number; content: string }>;
 }
 
 export interface CompareResult {
