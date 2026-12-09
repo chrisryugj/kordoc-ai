@@ -27,6 +27,7 @@ export const NOTE_NO_OC = '설정 › 법령 확인에서 법제처 Open API 아
 const NOTE_NONE = '법령 인용이 없어 확인할 것이 없습니다.';
 const NOTE_AUTH = '법제처가 아이디(OC)를 확인하지 못해 대조하지 않았습니다. 설정 › 법령 확인에서 아이디를 고치고 연결 확인을 눌러 보세요.';
 const NOTE_NET = '법제처에 연결하지 못한 인용은 확인하지 못했습니다. 인터넷 연결을 확인하고 다시 확인하세요.';
+const NOTE_MAINT = '법제처 누리집이 점검 중이라(점검 안내로 넘겨짐) 대조하지 못한 인용이 있습니다. 점검이 끝난 뒤 다시 확인하세요.';
 const NOTE_LOCAL = '조례 같은 자치법규는 법제처 현행 법령 목록에 없어 대조하지 않았습니다.';
 /** 문서 하나에서 법제처에 물을 법령 수 상한 */
 const MAX_LAWS = 30;
@@ -34,6 +35,7 @@ const NOTE_LIMIT = `법령이 많아 앞의 ${MAX_LAWS}개만 대조했습니다
 
 const ERR_AUTH = '법제처가 아이디(OC)를 확인하지 못했습니다. open.law.go.kr에 신청한 아이디가 맞는지, 신청할 때 등록한 IP 주소·도메인이 이 PC와 맞는지 확인하세요.';
 const ERR_NET = '법제처에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시험하세요.';
+const ERR_MAINT = '법제처 누리집이 점검 중입니다(점검 안내로 넘겨짐). 점검이 끝난 뒤 다시 시험하세요.';
 
 type Options = Pick<DrfOptions, 'base' | 'timeoutMs'> & { /** 오늘 (시험용, YYYY-MM-DD) */ today?: string };
 type Params = { text?: string; path?: string; ai?: boolean; as_of?: string };
@@ -125,7 +127,9 @@ const levelOf = (f: FoundCitation) => ({
 async function readText(p: { text?: string; path?: string }, signal?: AbortSignal): Promise<string> {
   if (p.text !== undefined) return p.text;
   if (!p.path) throw new Error('확인할 글이나 파일을 넣으세요.');
-  return (await parseDoc(p.path, { images: false, ocr: 'off', signal })).markdown;
+  const md = (await parseDoc(p.path, { images: false, ocr: 'off', signal })).markdown;
+  // 글자층이 없는 스캔본(받은 공문)은 설정의 글자 읽기로 다시 읽는다: "법령 인용이 없어 확인할 것이 없습니다"로 지나갔다
+  return /[가-힣]/.test(md) ? md : (await parseDoc(p.path, { images: false, signal })).markdown;
 }
 
 /** 시험·화면 검증용 가짜 법제처 주소 — 이 PC(127.0.0.1·localhost)일 때만, 평소엔 꺼져 있다 */
@@ -162,6 +166,8 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
 
   let asked = 0;
   let netFails = 0;
+  /** 법제처 점검 안내를 받았다 */
+  let maint = false;
   let histAsked = 0;
   const thenOf = async (name: string, row: LawRow): Promise<Then | undefined> => {
     if (!asOf || (row.ef && ymd(asOf.date) >= row.ef)) return undefined; // 그날 시행 중이던 판이 현행
@@ -175,6 +181,7 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
       return { arts: pick.mst === row.mst ? await lawArticles(row.mst, o) : await lawArticles(pick.mst, o, { efYd: pick.ef }) };
     } catch (err) {
       if (!(err instanceof LawNetError)) throw err;
+      if (err.maintenance) maint = true;
       return { fail: 'net' };
     }
   };
@@ -197,15 +204,16 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
         // 따옴표 없이 쓴 법령명은 어디서 시작하는지 모른다(후보 = 인용한 글의 끝 어절들). 짧은 후보부터 묻고, 찾아진 법령 가운데
         // 이름(또는 약칭)이 인용한 글의 끝 어절들과 같은 것이 있으면 그 법령이다. 여럿이면 가장 긴 이름
         // ("…하나인 공공기관의 정보공개에 관한 법률" → 공공기관의 정보공개에 관한 법률). 대개 첫 물음에서 끝난다
+        // 법제처에는 가장 짧은 후보(마지막 어절들) 하나만 보낸다: 긴 후보는 앞의 문장 어절("민원인 홍길동이 …")까지 담아 사람 이름이
+        // 검색어로 나갔다. 검색은 이름 일부로도 찾으니 짧은 후보로 받은 법령 가운데 끝 어절이 맞는 것을 고른다
         const words = first.split(/\s+/);
         const tails = new Set(words.map((_, k) => normName(words.slice(k).join(' '))));
         const nameOf = (r: LawRow) => (tails.has(normName(r.name)) ? r.name : r.abbr !== '' && tails.has(normName(r.abbr)) ? r.abbr : '');
-        for (const name of [...names].reverse()) {
-          const rows = await searchLaws('law', name, o);
-          const row = rows.filter((r) => r.current && nameOf(r)).sort((a, b) => normName(nameOf(b)).length - normName(nameOf(a)).length)[0];
-          if (row) { hit = { name: row.name, row }; break; }
-          seen.push(...rows);
-        }
+        const query = names[names.length - 1];
+        const rows = await searchLaws('law', query, o);
+        const row = rows.filter((r) => r.current && nameOf(r)).sort((a, b) => normName(nameOf(b)).length - normName(nameOf(a)).length)[0];
+        if (row) hit = { name: row.name, row };
+        seen.push(...rows);
       }
       netFails = 0;
       if (hit) {
@@ -215,22 +223,26 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
           arts = await lawArticles(hit.row.mst, o);
         } catch (err) {
           if (!(err instanceof LawNetError)) throw err;
+          if (err.maintenance) maint = true;
           netFails++;
           return { kind: 'found', ...hit, arts: null };
         }
         return { kind: 'found', ...hit, arts, then: await thenOf(hit.name, hit.row) };
       }
-      // 옛 이름이면 eflaw 검색이 같은 법령ID 의 현행 행(바뀐 이름)을 함께 준다
-      const n = normName(first);
-      const hist = await searchLaws('eflaw', first, o);
-      const ids = new Set(hist.filter((r) => normName(r.name) === n).map((r) => r.id));
-      const now = hist.find((r) => r.current && ids.has(r.id) && normName(r.name) !== n);
-      if (now) return { kind: 'renamed', name: first, current: now.name };
+      // 옛 이름이면 eflaw 검색이 같은 법령ID 의 현행 행(바뀐 이름)을 함께 준다. 따옴표 없는 이름도 짧은 후보로 묻고 끝 어절로 맞춘다
+      const words = first.split(/\s+/);
+      const tails = names.length === 1 ? new Set([normName(first)]) : new Set(words.map((_, k) => normName(words.slice(k).join(' '))));
+      const hist = await searchLaws('eflaw', names.length === 1 ? first : names[names.length - 1], o);
+      const old = hist.filter((r) => tails.has(normName(r.name)));
+      const ids = new Set(old.map((r) => r.id));
+      const now = hist.find((r) => r.current && ids.has(r.id) && !tails.has(normName(r.name)));
+      if (now) return { kind: 'renamed', name: old[0]?.name ?? first, current: now.name };
       if (looksLocal(first)) return { kind: 'unchecked', name: first, reason: 'local' };
       if (!seen.length && SUB.test(first)) seen.push(...(await searchLaws('law', first.replace(SUB, ''), o)));
       return { kind: 'missing', name: first, suggestion: closest(first, seen) };
     } catch (err) {
       if (!(err instanceof LawNetError)) throw err;
+      if (err.maintenance) maint = true;
       netFails++;
       return { kind: 'unchecked', name: first, reason: 'net' };
     }
@@ -351,7 +363,7 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
   }).map((x) => x.c);
 
   const notes = [
-    ...(reasons.has('net') ? [NOTE_NET] : []),
+    ...(reasons.has('net') ? [maint ? NOTE_MAINT : NOTE_NET] : []),
     ...(reasons.has('local') ? [NOTE_LOCAL] : []),
     ...(reasons.has('limit') ? [NOTE_LIMIT] : []),
   ];
@@ -394,7 +406,7 @@ export async function lawTest(signal?: AbortSignal, opts: Options = {}): Promise
     return exactRow(rows, '민법') ? { ok: true } : { ok: false, error: '법제처 응답에서 민법을 찾지 못했습니다. 잠시 뒤 다시 시험하세요.' };
   } catch (err) {
     if (err instanceof LawAuthError) return { ok: false, error: ERR_AUTH };
-    if (err instanceof LawNetError) return { ok: false, error: ERR_NET };
+    if (err instanceof LawNetError) return { ok: false, error: err.maintenance ? ERR_MAINT : ERR_NET };
     if (err instanceof OfflineBlockedError) return { ok: false, error: err.message };
     throw err;
   } finally {

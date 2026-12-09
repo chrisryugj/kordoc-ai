@@ -33,7 +33,10 @@ export interface DrfOptions {
 /** 법제처가 아이디(OC)를 확인하지 못함 */
 export class LawAuthError extends Error {}
 /** 연결 실패·시간 초과·알 수 없는 응답 */
-export class LawNetError extends Error {}
+/** maintenance: 법제처가 점검 안내로 넘겼다(3xx·HTML 응답). 이 PC 의 인터넷 문제가 아니다 */
+export class LawNetError extends Error {
+  constructor(message: string, readonly maintenance = false) { super(message); }
+}
 
 export interface LawRow {
   name: string;
@@ -72,6 +75,8 @@ async function drfGet(path: 'lawSearch.do' | 'lawService.do', params: Record<str
     // 넘겨주기는 따르지 않는다 — 따라가면 관문(assertAllowed)·통신 기록을 거치지 않은 곳으로 간다(법제처 점검 때는 모든 주소가 안내 쪽으로 넘어간다)
     const res = await fetch(url, { signal: o.signal ? AbortSignal.any([o.signal, timeout]) : timeout, redirect: 'manual' });
     body = await res.text();
+    // 점검 때는 모든 주소가 안내 쪽으로 넘어간다(3xx): "인터넷 연결을 확인"이 아니라 점검으로 알린다
+    if (res.status >= 300 && res.status < 400) throw new LawNetError(`HTTP ${res.status}`, true);
     if (!res.ok) throw new LawNetError(`HTTP ${res.status}`);
   } catch (err) {
     o.signal?.throwIfAborted();
@@ -84,7 +89,7 @@ async function drfGet(path: 'lawSearch.do' | 'lawService.do', params: Record<str
   try {
     j = JSON.parse(body) as Obj;
   } catch {
-    throw new LawNetError('JSON이 아닌 응답');
+    throw new LawNetError('JSON이 아닌 응답', /^\s*</.test(body));
   }
   if (typeof j.result === 'string' && !j.LawSearch && !j['법령']) {
     if (/검증에 실패/.test(j.result)) throw new LawAuthError(j.result);

@@ -22,14 +22,23 @@ interface Seg { text: string; changed: boolean }
 /** 표 칸 속 그림 표지(파일 이름): 이름만 다른 같은 그림이 "바뀜"으로 나왔다 */
 const IMAGE_MARK = /!\[[^\]]*\]\([^)]*\)|!image\s*\([^)]*\)/g;
 
-/** 블록 → 비교용 글 (표는 행마다 한 줄, 칸은 ·). 자소가 갈라진(NFD) 한글은 완성형으로: 같은 글이 다른 글로 보였다 */
+/** 글 표지 걷기: 첨자·밑줄 표지(<sup>·<u>, 표 칸에도 실린다), 마크다운 이스케이프("1\\. 7."), 링크 표기("[주소](http…)" 는 글만).
+ *  걷지 않으면 대조표·신구조문대비표에 "&lt;sup&gt;" 이 글자로 찍히고, HWP(링크 표기)와 HWPX 사이에 가짜 "바뀜"이 나왔다 */
+const plain = (t: string) => t
+  .replace(/(?<!\\)<\/?(?:sup|sub|u)>/g, '')
+  .replace(/(?<!!)\[([^\]]*)\]\((?:https?:|mailto:|tel:)[^)]*\)/g, '$1')
+  .replace(/\\([\\`*_{}[\]()#+\-.!|<>~$])/g, '$1');
+
+/** 블록 → 비교용 글 (표는 행마다 한 줄, 칸은 ·). 자소가 갈라진(NFD) 한글은 완성형으로: 같은 글이 다른 글로 보였다.
+ *  각주 글도 넣는다: 각주만 바꾼 문서를 "두 문서 내용이 같습니다"로 냈다 */
 function blockText(b?: IRBlock): string {
   if (!b) return '';
-  if (b.type === 'paragraph' || b.type === 'heading') return (b.text ?? '').normalize('NFC');
+  const note = b.footnoteText?.trim() ? ` [각주: ${plain(b.footnoteText.trim())}]` : '';
+  if (b.type === 'paragraph' || b.type === 'heading') return (plain(b.text ?? '') + note).normalize('NFC');
   if (b.type === 'image') return '[그림]';
   if (b.type === 'separator') return '';
-  if (b.type === 'table' && b.table) return tableGrid(b.table).map((r) => r.map((c) => c.replace(IMAGE_MARK, '[그림]').replace(/\s*\n\s*/g, ' ')).join(' · ')).join('\n').normalize('NFC');
-  return blocksToMarkdown([b]).trim().normalize('NFC');
+  if (b.type === 'table' && b.table) return tableGrid(b.table).map((r) => r.map((c) => plain(c.replace(IMAGE_MARK, '[그림]')).replace(/\s*\n\s*/g, ' ')).join(' · ')).join('\n').normalize('NFC');
+  return (plain(blocksToMarkdown([b]).trim()) + note).normalize('NFC');
 }
 
 /** 그림 블록의 바이트 지문 (없으면 빈 글) */
@@ -102,6 +111,20 @@ export function diffBlockLists(A: IRBlock[], B: IRBlock[]): DiffResult {
   const same = (i: number, j: number) => { out.diffs.push({ type: 'unchanged', before: A[i], after: B[j], similarity: 1 }); out.stats.unchanged++; };
   const part = (i0: number, i1: number, j0: number, j1: number) => {
     if (i0 === i1 && j0 === j1) return;
+    // 기준점 없이 큰 조각(조 번호가 모두 밀린 규정: 1,000조 31초·2,000조 136초)은 kordoc 짝짓기가 블록 수 곱만큼 느리다 → 차례대로 짝짓는다
+    if ((i1 - i0) * (j1 - j0) > SEQUENTIAL_FROM) {
+      for (let k = 0; i0 + k < i1 || j0 + k < j1; k++) {
+        const a = i0 + k < i1 ? A[i0 + k] : undefined;
+        const b = j0 + k < j1 ? B[j0 + k] : undefined;
+        if (a && b) {
+          const eq = sameText(a) === sameText(b);
+          out.diffs.push({ type: eq ? 'unchanged' : 'modified', before: a, after: b, similarity: eq ? 1 : 0.5 });
+          if (eq) out.stats.unchanged++; else out.stats.modified++;
+        } else if (a) { out.diffs.push({ type: 'removed', before: a }); out.stats.removed++; }
+        else { out.diffs.push({ type: 'added', after: b }); out.stats.added++; }
+      }
+      return;
+    }
     const d = diffBlocks(A.slice(i0, i1), B.slice(j0, j1));
     for (const x of d.diffs) out.diffs.push(x);
     out.stats.added += d.stats.added;
@@ -120,6 +143,38 @@ export function diffBlockLists(A: IRBlock[], B: IRBlock[]): DiffResult {
     part(i, i1, j, j1);
   }
   for (let k = s; k > 0; k--) same(A.length - k, B.length - k);
+  return foldEqualPairs(out);
+}
+
+/** 기준점 없이 이만큼 넘는 조각은 차례대로 짝짓는다 (500 × 500) */
+const SEQUENTIAL_FROM = 250_000;
+
+/** 빈칸·표지만 다른 "뺌 + 새로 넣음" 짝을 같음으로 접는다. 목록·문단·제목·한 칸 표처럼 갈래가 달라 엔진이 짝짓지 않은 같은 글이
+ *  HWPX·PDF 비교에서 쌍마다 수십 개 나왔다. 붙어 있는 변경 묶음 안 가까운 자리(8칸 안)만 본다 */
+function foldEqualPairs(out: DiffResult): DiffResult {
+  const key = (b?: IRBlock) => blockText(b).replace(/[\s·]+/g, '');
+  const ds = out.diffs;
+  const drop = new Set<number>();
+  for (let i = 0; i < ds.length; i++) {
+    const d = ds[i];
+    if (drop.has(i) || (d.type !== 'removed' && d.type !== 'added')) continue;
+    const want = d.type === 'removed' ? 'added' : 'removed';
+    const k = key(d.type === 'removed' ? d.before : d.after);
+    if (!k) continue;
+    // 사이에 같은 블록이 끼면 옮긴 것이다(신설·삭제로 둔다): 붙어 있는 변경 묶음 안에서만 찾는다
+    for (let j = i + 1; j < ds.length && j <= i + 8 && ds[j].type !== 'unchanged'; j++) {
+      const e = ds[j];
+      if (drop.has(j) || e.type !== want || key(want === 'added' ? e.after : e.before) !== k) continue;
+      const [before, after] = d.type === 'removed' ? [d.before, e.after] : [e.before, d.after];
+      ds[i] = { type: 'unchanged', before, after, similarity: 1 };
+      drop.add(j);
+      out.stats.added--;
+      out.stats.removed--;
+      out.stats.unchanged++;
+      break;
+    }
+  }
+  out.diffs = ds.filter((_, i) => !drop.has(i));
   return out;
 }
 

@@ -19,6 +19,8 @@ export function documentDate(text: string, today: string): DocDate | undefined {
   if (sent) return { date: sent, source: '시행일' };
   for (const l of text.split('\n')) {
     const line = l.replace(/\|/g, ' ').replace(/[*#]/g, '').trim();
+    // 표 줄의 날짜는 이름표("| 작성일 | 날짜 |")가 있을 때만: 연혁 표의 "| 2024. 3. 1. | 개정 |" 이 문서 날짜가 됐다
+    if (l.trim().startsWith('|') && !LABEL.test(line)) continue;
     if (!line || line.length > 40) continue;
     const labeled = LABEL.test(line);
     const rest = line.replace(LABEL, '');
