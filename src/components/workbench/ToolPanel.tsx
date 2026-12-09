@@ -68,20 +68,31 @@ const sectionsOf = (g: (typeof GROUPS)[number], aiOn: boolean, i: DocInfo, tool?
   const at = g.id === "read" || !tool ? -1 : list.findIndex((s) => s.id === tool);
   return at > 0 ? [list[at], ...list.filter((_, k) => k !== at)] : list;
 };
-/** 탭 안 도구가 모두 꺼졌으면 탭도 끈다 (이유는 첫 도구의 것).
- *  PDF 의 고치기 탭은 끄지 않고 고칠 길(한글로 바꾸기·쪽 정리)을 안내한다 (꺼진 탭은 말풍선뿐이라 무엇을 하면 되는지 몰랐다). 그 탭을 누르면 첫 도구(꺼져 있음)로 연다 */
-const groupOff = (g: (typeof GROUPS)[number], i: DocInfo) => (g.id === "fix" && i.format === "pdf" ? false : g.sections.every((s) => s.off?.(i)) ? g.sections[0].off!(i) : false);
+/** 바로 고칠 수 없어 한글로 바꿔 고치는 형식 → 이름 */
+const CONVERT_FIX: Partial<Record<DocInfo["format"], string>> = { pdf: "PDF", docx: "워드 문서", pptx: "발표 문서", xlsx: "엑셀 문서", xls: "엑셀 문서", image: "그림" };
 
-/** PDF 고치기: PDF 는 바로 고칠 수 없어 고칠 길 둘을 보인다 */
-function PdfFixHint({ path }: { path: string }) {
+/** 탭 안 도구가 모두 꺼졌으면 탭도 끈다 (이유는 첫 도구의 것).
+ *  PDF·워드·엑셀·그림의 고치기 탭은 끄지 않고 고칠 길(한글로 바꾸기, PDF 는 쪽 정리도)을 안내한다 (꺼진 탭은 말풍선뿐이라 무엇을 하면 되는지 몰랐다). 그 탭을 누르면 첫 도구(꺼져 있음)로 연다 */
+const allOff = (g: (typeof GROUPS)[number], i: DocInfo) => g.sections.every((s) => s.off?.(i));
+/** 고치기 탭 대신 한글로 바꿔 고치는 길을 보일 때 (그 형식에서 쓸 수 있는 고치기 도구가 하나도 없을 때만) */
+const convertFix = (g: (typeof GROUPS)[number], i: DocInfo) => g.id === "fix" && !!CONVERT_FIX[i.format] && allOff(g, i);
+const groupOff = (g: (typeof GROUPS)[number], i: DocInfo) => (convertFix(g, i) ? false : allOff(g, i) ? g.sections[0].off!(i) : false);
+
+/** 바로 고칠 수 없는 문서: 한글로 바꿔 고치는 길(PDF 는 쪽 정리도)을 보인다 */
+function ConvertFixHint({ path, format }: { path: string; format: DocInfo["format"] }) {
   const { startCreate, startPdf } = useApp();
+  const name = CONVERT_FIX[format] ?? "문서";
+  const pdf = format === "pdf";
+  // 받침 있으면 "은"(그림), 없으면 "는"(PDF·문서)
+  const last = name.charCodeAt(name.length - 1);
+  const topic = last >= 0xac00 && last <= 0xd7a3 && (last - 0xac00) % 28 ? "은" : "는";
   return (
-    <section className="kd-tool-sec" aria-label="PDF 고치기">
-      <h3 className="kd-tool-sec-h">PDF 고치기</h3>
-      <p className="kd-small text-pretty">PDF는 한글 문서로 바꾼 뒤 고칩니다. 쪽 순서·나누기·지우기는 PDF 그대로 할 수 있습니다.</p>
+    <section className="kd-tool-sec" aria-label={`${name} 고치기`}>
+      <h3 className="kd-tool-sec-h">{name} 고치기</h3>
+      <p className="kd-small text-pretty">{name}{topic} 한글 문서로 바꾼 뒤 고칩니다.{pdf ? " 쪽 순서·나누기·지우기는 PDF 그대로 할 수 있습니다." : " 원본은 그대로 둡니다."}</p>
       <div className="flex flex-wrap gap-2 mt-2">
         <Button size="sm" onClick={() => startCreate({ route: "convert", references: [path] })}>한글로 바꿔 고치기</Button>
-        <Button size="sm" variant="secondary" onClick={() => startPdf({ paths: [path] })}>쪽 정리·나누기</Button>
+        {pdf && <Button size="sm" variant="secondary" onClick={() => startPdf({ paths: [path] })}>쪽 정리·나누기</Button>}
       </div>
     </section>
   );
@@ -148,7 +159,7 @@ export function ToolPanel({ doc, info, tool, onTool, autoRun, onGoPage }: ToolPr
       <div className="kd-tool-body" role="tabpanel" ref={bodyRef}>
         {GROUPS.filter((g) => opened.includes(g.id) && !groupOff(g, info)).map((g) => (
           <div key={g.id} hidden={g.id !== current}>
-            {g.id === "fix" && info.format === "pdf" ? <PdfFixHint path={doc.path} /> : sectionsOf(g, aiOn, info, tool).map((s) => {
+            {convertFix(g, info) ? <ConvertFixHint path={doc.path} format={info.format} /> : sectionsOf(g, aiOn, info, tool).map((s) => {
               const off = s.off?.(info);
               return (
                 <section key={s.id} className="kd-tool-sec" data-tool={s.id} aria-label={s.title}>

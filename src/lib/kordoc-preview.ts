@@ -24,6 +24,8 @@ export class KordocPreview implements PageEngine {
   private id: string | null = null;
   private source: { path?: string; data_b64?: string; password?: string } | null = null;
   private opening: Promise<RhwpMeta> | null = null;
+  /** 지금 열기 요청 — 다른 문서를 열거나 닫으면 끊는다(엔진이 버린 열기까지 끝까지 짜서 보고 있는 문서의 쪽 요청이 그 뒤에 섰다) */
+  private ctl: AbortController | null = null;
   private disposed = false;
 
   async open(src: PreviewSource, opts: { password?: string } = {}): Promise<RhwpMeta> {
@@ -36,7 +38,9 @@ export class KordocPreview implements PageEngine {
   private reopen(): Promise<RhwpMeta> {
     const source = this.source;
     if (!source) return Promise.reject(new Error("미리 볼 문서가 없습니다."));
-    const p = rpc("preview_open", source).then((r) => {
+    const ctl = new AbortController();
+    this.ctl = ctl;
+    const p = rpc("preview_open", source, { signal: ctl.signal }).then((r) => {
       // 기다리는 동안 닫았거나 다른 문서를 열었으면 엔진에 바로 돌려준다
       if (this.disposed || this.source !== source) { void rpc("preview_close", { id: r.id }).catch(() => {}); throw new Error("미리보기를 닫았습니다"); }
       this.id = r.id;
@@ -64,6 +68,8 @@ export class KordocPreview implements PageEngine {
   }
 
   private release() {
+    this.ctl?.abort();
+    this.ctl = null;
     if (this.id) void rpc("preview_close", { id: this.id }).catch(() => {});
     this.id = null;
     this.opening = null;
