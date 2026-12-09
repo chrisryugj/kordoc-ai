@@ -16,7 +16,7 @@ const DATA = tempDir('kordoc-law43-');
 process.env.KORDOC_AI_DATA_DIR = DATA;
 
 import { updateSettings } from '../src/infra/config.js';
-import { diffBlockLists, diffFiles } from '../src/core/comparator/index.js';
+import { diffBlockLists, diffFiles, settleDiff } from '../src/core/comparator/index.js';
 import { lawCheck, lawTest } from '../src/core/law/index.js';
 import { findCitations } from '../src/core/law/cite.js';
 import { documentDate } from '../src/core/law/asof.js';
@@ -39,6 +39,13 @@ describe('43차: 문서 비교', () => {
       [P('채용기간* 안내'), P('누리집 www.nrich.go.kr 참고'), P('2025. 1. 7. 마감')],
     );
     expect(r.stats).toMatchObject({ added: 0, removed: 0, modified: 0, unchanged: 3 });
+  });
+
+  it('한쪽(PDF)에서만 목록으로 읽힌 같은 글은 멀리 떨어져 있어도 같은 변경 묶음 안이면 같음이다', () => {
+    const items = Array.from({ length: 10 }, (_, i) => `${i + 1}. 가온시 ${i + 1}번째 안내 사항입니다.`);
+    const L = (text: string) => ({ type: 'list', listType: 'ordered', text }) as IRBlock;
+    const r = settleDiff(diffBlockLists([P('머리'), ...items.map(P), P('끝')], [P('머리'), ...items.map(L), P('끝')]));
+    expect(r.stats).toMatchObject({ added: 0, removed: 0, modified: 0, unchanged: 12 });
   });
 
   it('조 번호가 모두 밀린 큰 규정도 금방 비교한다 (1,000조 31초 걸리던 것)', () => {

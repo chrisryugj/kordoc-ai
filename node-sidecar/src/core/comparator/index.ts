@@ -35,6 +35,8 @@ function blockText(b?: IRBlock): string {
   if (!b) return '';
   const note = b.footnoteText?.trim() ? ` [각주: ${plain(b.footnoteText.trim())}]` : '';
   if (b.type === 'paragraph' || b.type === 'heading') return (plain(b.text ?? '') + note).normalize('NFC');
+  // 목록 항목은 마크다운 부호("- ") 없이 원본 부호 + 글: 같은 글이 한쪽(PDF)에서만 목록으로 읽히면 "바뀜"으로 나왔다
+  if (b.type === 'list' && b.text !== undefined) return (plain(`${b.listMarker ? `${b.listMarker} ` : ''}${b.text}`) + note).normalize('NFC');
   if (b.type === 'image') return '[그림]';
   if (b.type === 'separator') return '';
   if (b.type === 'table' && b.table) return tableGrid(b.table).map((r) => r.map((c) => plain(c.replace(IMAGE_MARK, '[그림]')).replace(/\s*\n\s*/g, ' ')).join(' · ')).join('\n').normalize('NFC');
@@ -150,29 +152,34 @@ export function diffBlockLists(A: IRBlock[], B: IRBlock[]): DiffResult {
 const SEQUENTIAL_FROM = 250_000;
 
 /** 빈칸·표지만 다른 "뺌 + 새로 넣음" 짝을 같음으로 접는다. 목록·문단·제목·한 칸 표처럼 갈래가 달라 엔진이 짝짓지 않은 같은 글이
- *  HWPX·PDF 비교에서 쌍마다 수십 개 나왔다. 붙어 있는 변경 묶음 안 가까운 자리(8칸 안)만 본다 */
+ *  HWPX·PDF 비교에서 쌍마다 수십 개 나왔다. 사이에 같은 블록이 없는 변경 묶음 안에서만 짝짓는다(사이에 같은 블록이 끼면 옮긴 것이라 그대로) */
 function foldEqualPairs(out: DiffResult): DiffResult {
   const key = (b?: IRBlock) => blockText(b).replace(/[\s·]+/g, '');
   const ds = out.diffs;
   const drop = new Set<number>();
-  for (let i = 0; i < ds.length; i++) {
-    const d = ds[i];
-    if (drop.has(i) || (d.type !== 'removed' && d.type !== 'added')) continue;
-    const want = d.type === 'removed' ? 'added' : 'removed';
-    const k = key(d.type === 'removed' ? d.before : d.after);
-    if (!k) continue;
-    // 사이에 같은 블록이 끼면 옮긴 것이다(신설·삭제로 둔다): 붙어 있는 변경 묶음 안에서만 찾는다
-    for (let j = i + 1; j < ds.length && j <= i + 8 && ds[j].type !== 'unchanged'; j++) {
-      const e = ds[j];
-      if (drop.has(j) || e.type !== want || key(want === 'added' ? e.after : e.before) !== k) continue;
-      const [before, after] = d.type === 'removed' ? [d.before, e.after] : [e.before, d.after];
-      ds[i] = { type: 'unchanged', before, after, similarity: 1 };
+  for (let start = 0; start < ds.length; ) {
+    let end = start;
+    while (end < ds.length && ds[end].type !== 'unchanged') end++;
+    // 묶음 안의 넣음을 글 열쇠별로 (먼저 나온 것부터 짝)
+    const added = new Map<string, number[]>();
+    for (let k = start; k < end; k++) {
+      if (ds[k].type !== 'added') continue;
+      const kk = key(ds[k].after);
+      if (kk) added.set(kk, [...(added.get(kk) ?? []), k]);
+    }
+    for (let k = start; k < end; k++) {
+      const d = ds[k];
+      if (d.type !== 'removed') continue;
+      const kk = key(d.before);
+      const j = kk ? added.get(kk)?.shift() : undefined;
+      if (j === undefined) continue;
+      ds[k] = { type: 'unchanged', before: d.before, after: ds[j].after, similarity: 1 };
       drop.add(j);
       out.stats.added--;
       out.stats.removed--;
       out.stats.unchanged++;
-      break;
     }
+    start = end + 1;
   }
   out.diffs = ds.filter((_, i) => !drop.has(i));
   return out;
