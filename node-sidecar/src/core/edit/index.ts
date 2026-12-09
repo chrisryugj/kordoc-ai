@@ -36,11 +36,11 @@ interface EditSessionEntry {
   undoStack: Uint8Array[];
   redoStack: Uint8Array[];
   lastAccess: number;
-  /** 이 세션이 쓴 파일마다 쓴 뒤의 크기·수정 시각 — 다음 저장 전에 그사이 바깥(한/글)에서 고쳐 저장했는지 본다 */
+  /** 이 세션이 쓴 파일마다 쓴 뒤의 크기·수정 시각: 다음 저장 전에 그사이 바깥(한/글)에서 고쳐 저장했는지 본다 */
   written?: Map<string, { size: number; mtimeMs: number }>;
 }
 
-/** 문서 편집이 저장하려는 파일을 그사이 다른 프로그램에서 고쳐 저장했다 — 화면이 이 문장을 보고 덮어쓸지 묻는다 */
+/** 문서 편집이 저장하려는 파일을 그사이 다른 프로그램에서 고쳐 저장했다. 화면이 이 문장을 보고 덮어쓸지 묻는다 */
 export const EDIT_CHANGED_OUTSIDE = '저장한 뒤 다른 프로그램에서 고쳐 저장한 파일입니다. 덮어쓰면 그쪽에서 고친 판은 백업으로만 남습니다.';
 const statOf = (path: string): { size: number; mtimeMs: number } | undefined => {
   try { const st = statSync(path); return { size: st.size, mtimeMs: st.mtimeMs }; } catch { return undefined; }

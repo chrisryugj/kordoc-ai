@@ -248,7 +248,7 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
   const saving = useRef<Promise<string | null> | null>(null);
   /** 닫으려는데 저장이 실패했다 — 버리고 닫을 길을 보인다 */
   const [closeFailed, setCloseFailed] = useState(false);
-  /** 저장한 파일을 바깥에서 고쳐 저장했다 — 자동 저장을 멈추고, 직접 저장할 때 묻는다 */
+  /** 저장한 파일을 바깥에서 고쳐 저장했다: 자동 저장을 멈추고, 직접 저장할 때 묻는다 */
   const [outsideChanged, setOutsideChanged] = useState(false);
   const { ask, dialog } = useAsk();
   /** 고친 횟수 — 저장하는 사이 또 고쳤으면 그 저장으로 "저장됨"이 되지 않게 (그 고침은 파일에 안 들어갔을 수 있다) */
