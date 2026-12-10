@@ -6,6 +6,7 @@ import { useApp } from "../../state/app";
 import { rpc, errorText } from "../../lib/rpc";
 import { pickFiles } from "../../lib/native";
 import { num } from "../../lib/format";
+import { rosterFromText } from "../../../node-sidecar/src/core/collect/roster-text";
 import { Button } from "../ui/Button";
 import { Check, Field } from "../common/Field";
 import { ErrorLine } from "../common/Status";
@@ -13,7 +14,8 @@ import type { BatchOpts } from "./tasks";
 
 const ROSTER_FILTER = [{ name: "부서 명단 (엑셀·CSV·한글·글)", extensions: ["xlsx", "xls", "csv", "hwpx", "hwp", "docx", "txt"] }];
 
-export const rosterCount = (text: string) => new Set(text.split("\n").map((x) => x.trim()).filter(Boolean)).size;
+/** 엔진이 독촉 대상을 고르는 명단과 같은 규칙으로 센다 (줄 수만 세어 쉼표로 나눈 줄·머리말·번호 줄에서 수가 달랐다) */
+export const rosterCount = (text: string) => rosterFromText(text).length;
 
 export function GatherOptions({ opts, set }: { opts: BatchOpts; set: (p: Partial<BatchOpts>) => void }) {
   const { ai, openSettings } = useApp();
