@@ -8,6 +8,7 @@
 import { existsSync, linkSync, readFileSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
+import type { UsageReport } from '../types/rpc-contract.js';
 import { dataDir, getSettings } from './config.js';
 import { logger } from './logger.js';
 import { LOCKED } from './rename.js';
@@ -63,8 +64,25 @@ const localDay = (d: Date) => (Number.isNaN(d.getTime()) ? '' : `${localMonth(d)
 interface UsageFile {
   version: 1;
   since: string;
+  /** 기록 지우기 시각: 지우기 전 기록을 들고 있던 다른 엔진(MCP)이 저장해도 시작일을 이보다 앞당기지 않는다 */
+  cleared_at?: string;
   /** 'YYYY-MM' → key → 건수 */
   months: Record<string, Record<string, number>>;
+}
+
+/** 읽은 기록의 꼴을 맞춘다: months 가 빠진 파일(JSON 은 맞음)에서 효과 화면이 영어 TypeError 로 막히고 그 뒤 건수가 하나도 안 쌓였다.
+ *  숫자가 아닌 건수·꼴이 틀린 달은 버린다. 판이 다르면 null */
+function shape(raw: unknown): UsageFile | null {
+  const o = raw as { version?: unknown; since?: unknown; cleared_at?: unknown; months?: unknown } | null;
+  if (!o || typeof o !== 'object' || o.version !== 1) return null;
+  const at = (v: unknown) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : undefined);
+  const months: UsageFile['months'] = {};
+  for (const [mon, counts] of Object.entries(o.months && typeof o.months === 'object' ? o.months : {})) {
+    if (!counts || typeof counts !== 'object') continue;
+    months[mon] = Object.fromEntries(Object.entries(counts as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1])));
+  }
+  const cleared_at = at(o.cleared_at);
+  return { version: 1, since: at(o.since) ?? new Date().toISOString(), ...(cleared_at ? { cleared_at } : {}), months };
 }
 
 const file = () => join(dataDir(), 'usage.json');
@@ -81,12 +99,32 @@ interface Unsaved { counts: Record<string, Record<string, number>>; cleared: boo
 function load(): UsageFile {
   if (data) return data;
   try {
-    if (existsSync(file())) data = JSON.parse(readFileSync(file(), 'utf-8')) as UsageFile;
+    if (existsSync(file())) data = shape(JSON.parse(readFileSync(file(), 'utf-8')));
   } catch (err) {
     logger.warn(`[usage] 기록 파일을 못 읽어 새로 시작: ${err}`);
   }
-  if (!data || data.version !== 1) data = { version: 1, since: new Date().toISOString(), months: {} };
+  data ??= { version: 1, since: new Date().toISOString(), months: {} };
   return data;
+}
+
+/** 파일의 지금 기록. 없거나 깨졌거나 판이 다르면 null, 다른 프로세스가 쥐어 못 읽으면 'busy' */
+function readDisk(): UsageFile | null | 'busy' {
+  try {
+    return existsSync(file()) ? shape(JSON.parse(readFileSync(file(), 'utf-8'))) : null;
+  } catch (err) {
+    return err instanceof SyntaxError ? null : 'busy';
+  }
+}
+
+/** 파일의 기록에 이 엔진이 아직 쓰지 못한 몫(pending)을 얹는다. 시작일은 이 엔진이 먼저 시작했으면 앞당기되 기록 지우기 시각 앞으로는
+ *  당기지 않는다: 지우기 전 기록을 들고 있던 MCP 엔진이 한 번 저장하면 시작일이 지우기 전 날짜로 돌아갔다 */
+function withPending(disk: UsageFile): UsageFile {
+  for (const [mon, counts] of Object.entries(pending)) {
+    const m = (disk.months[mon] ??= {});
+    for (const [k, v] of Object.entries(counts)) m[k] = (m[k] ?? 0) + v;
+  }
+  if (data && data.since < disk.since && !(disk.cleared_at && data.since < disk.cleared_at)) disk.since = data.since;
+  return disk;
 }
 
 /** 저장할 기록 — 파일의 지금 기록(다른 엔진이 그사이 저장한 몫 포함)에 이 엔진이 더한 몫을 얹는다. 파일을 못 읽으면(다른 프로세스가 쥠)
@@ -99,21 +137,9 @@ function mergeDisk(): Unsaved | null {
     pending = {};
     return { counts: {}, cleared: true };
   }
-  let disk: UsageFile | null = null;
-  try {
-    if (existsSync(file())) disk = JSON.parse(readFileSync(file(), 'utf-8')) as UsageFile;
-  } catch (err) {
-    if (!(err instanceof SyntaxError)) return null;
-  }
-  if (disk?.version === 1) {
-    disk.months ??= {};
-    for (const [mon, counts] of Object.entries(pending)) {
-      const m = (disk.months[mon] ??= {});
-      for (const [k, v] of Object.entries(counts)) m[k] = (m[k] ?? 0) + v;
-    }
-    if (data.since < disk.since) disk.since = data.since;
-    data = disk;
-  }
+  const disk = readDisk();
+  if (disk === 'busy') return null;
+  if (disk) data = withPending(disk);
   const counts = pending;
   pending = {};
   return { counts, cleared: false };
@@ -267,8 +293,23 @@ export interface UsageItem {
   saved_min: number;
 }
 
-export function usageReport(range: 'month' | 'all' = 'month'): { range: string; since: string; items: UsageItem[]; total_count: number; total_saved_min: number } {
+/** 효과 화면이 볼 기록: 파일의 지금 기록(MCP 엔진이 그사이 저장한 몫 포함)에 이 엔진이 아직 쓰지 못한 몫만 얹는다(저장과 같은 합치기).
+ *  처음 읽은 기록만 보면 MCP 엔진이 센 건수가 이 엔진이 무엇을 저장하기 전까지 화면·기관 보고용 문서에 안 나왔다.
+ *  읽기만 해서 잠금은 쥐지 않는다(저장은 다 쓴 뒤 바꿔 넣어 반쪽 파일을 읽지 않는다). 기록 지우기를 아직 쓰지 못했으면 파일은 지우기 전 기록이라 보지 않는다 */
+function current(): UsageFile {
   const d = load();
+  if (cleared) return d;
+  const disk = readDisk();
+  if (!disk || disk === 'busy') return d;
+  data = withPending(disk);
+  return data;
+}
+
+/** 단위별 처리 수의 단위: 문서·건은 한 건으로, 쪽·장·파일은 따로 센다(스캔 300쪽 하나가 "처리 문서 300건"이 됐다) */
+const unitOf = (unit: string) => (unit === '문서' ? '건' : unit);
+
+export function usageReport(range: 'month' | 'all' = 'month'): UsageReport {
+  const d = current();
   const month = localMonth();
   const custom = getSettings().impact?.baselines ?? {};
   const sums = new Map<string, number>();
@@ -285,18 +326,24 @@ export function usageReport(range: 'month' | 'all' = 'month'): { range: string; 
     const baseline = typeof custom[t.key] === 'number' ? custom[t.key] : t.baseline;
     items.push({ key: t.key, label: t.label, unit: t.unit, count, baseline_min: baseline, saved_min: count * baseline });
   }
+  // 단위 차례는 TASKS 에 처음 나온 차례 (건 · 장 · 쪽 · 파일)
+  const units = new Map<string, number>();
+  for (const t of Object.values(TASKS)) if (!units.has(unitOf(t.unit))) units.set(unitOf(t.unit), 0);
+  for (const i of items) units.set(unitOf(i.unit), (units.get(unitOf(i.unit)) ?? 0) + i.count);
   items.sort((a, b) => b.saved_min - a.saved_min);
   return {
     range,
     since: range === 'month' ? `${month}-01` : localDay(new Date(d.since)),
     items,
-    total_count: items.reduce((s, i) => s + i.count, 0),
+    unit_counts: [...units].filter(([, count]) => count > 0).map(([unit, count]) => ({ unit, count })),
+    total_count: units.get('건') ?? 0,
     total_saved_min: items.reduce((s, i) => s + i.saved_min, 0),
   };
 }
 
 export async function usageReset(): Promise<void> {
-  data = { version: 1, since: new Date().toISOString(), months: {} };
+  const now = new Date().toISOString();
+  data = { version: 1, since: now, cleared_at: now, months: {} };
   pending = {};
   cleared = true;
   scheduleSave();

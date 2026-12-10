@@ -537,8 +537,10 @@ function defineChecks(f, sc) {
   check('insight', 'usage_report (앞선 작업이 집계됐는가)', async () => {
     const u = await sc.call('usage_report', { range: 'month' });
     const keys = u.items.filter((i) => i.count > 0).map((i) => `${i.key}:${i.count}`);
-    assert(u.total_count >= 10, `집계 ${u.total_count}`);
-    return `${u.total_count}건, ${u.total_saved_min}분: ${keys.join(' ')}`;
+    // total_count 는 건 단위만이라(쪽·장·파일은 unit_counts 에 따로) 모든 단위를 더해 본다
+    const all = u.unit_counts.reduce((s, x) => s + x.count, 0);
+    assert(all >= 10, `집계 ${all}`);
+    return `${u.unit_counts.map((x) => `${x.count}${x.unit}`).join(' · ')}, ${u.total_saved_min}분: ${keys.join(' ')}`;
   });
   check('insight', 'security_status (인터넷 요청 0)', async () => {
     const s = await sc.call('security_status');

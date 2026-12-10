@@ -624,6 +624,9 @@ export interface UsageReport {
   /** 집계 시작일 (YYYY-MM-DD) */
   since: string;
   items: Array<{ key: string; label: string; unit: string; count: number; baseline_min: number; saved_min: number }>;
+  /** 단위별 처리 수 (문서·건은 '건' 하나로, 쪽·장·파일은 따로. 0 은 뺌). 쪽·장을 건수와 더하면 스캔 300쪽 하나가 "처리 문서 300건"이 됐다 */
+  unit_counts: Array<{ unit: string; count: number }>;
+  /** 처리 건수 (unit_counts 의 '건': 문서·건 단위 일만, 쪽·장·파일은 빼고) */
   total_count: number;
   total_saved_min: number;
 }

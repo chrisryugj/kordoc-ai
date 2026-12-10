@@ -615,8 +615,9 @@ const handlers: Handlers = {
       const baseline = settings.impact.baselines[u.key] ?? u.baseline_min;
       return { ...u, count: u.count * k, baseline_min: baseline, saved_min: u.count * k * baseline };
     });
+    const total = items.reduce((a, b) => a + b.count, 0);
     return { range: p.range ?? "month", since: p.range === "all" ? "2026-08-01" : "2026-10-01", items,
-      total_count: items.reduce((a, b) => a + b.count, 0), total_saved_min: items.reduce((a, b) => a + b.saved_min, 0) };
+      unit_counts: [{ unit: "건", count: total }], total_count: total, total_saved_min: items.reduce((a, b) => a + b.saved_min, 0) };
   },
   usage_reset: () => true,
   samples_list: () => {
