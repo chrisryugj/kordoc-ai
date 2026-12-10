@@ -80,6 +80,7 @@ export function PdfScreen({ active }: { active: boolean }) {
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuEntry[]; label?: string; header?: string; keyboard?: boolean; from?: "pick" | "more" } | null>(null);
   const fileMenu = useFileMenu();
   const [preview, setPreview] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [spec, setSpec] = useState<string | null>(null);
   const [keysOpen, setKeysOpen] = useState(false);
   const [opts, setOpts] = useState<SaveOpts>(DEFAULT_SAVE);
@@ -445,6 +446,18 @@ export function PdfScreen({ active }: { active: boolean }) {
     return m;
   }, [board]);
 
+  /** 크게 보기를 닫으면 보던 쪽 카드로 초점을 돌려준다 (안 돌리면 초점이 문서 밖으로 빠져 키보드로 이어 갈 수 없었다).
+   *  초점 쪽 카드는 격자가 화면 밖이어도 그려 둔다 */
+  const closePreview = (key: string) => {
+    setPreview(null);
+    setFocus(key);
+    requestAnimationFrame(() => {
+      const card = rootRef.current?.querySelector<HTMLElement>(`.kd-pg[data-key="${key}"]`);
+      card?.focus({ preventScroll: true });
+      card?.scrollIntoView({ block: "nearest" });
+    });
+  };
+
   const setZoom = (z: Zoom) => { setZoomState(z); writePref("kordoc-pdf-zoom", z); };
   const pick = () => void pickFiles({ filters: [{ name: "PDF·그림·문서", extensions: DOC_EXTENSIONS }] }).then((p) => add(p));
   const picked = sel.keys.size;
@@ -460,7 +473,7 @@ export function PdfScreen({ active }: { active: boolean }) {
   };
 
   return (
-    <div className="kd-screen" hidden={!active}>
+    <div ref={rootRef} className="kd-screen" hidden={!active}>
       <ScreenHeader title="PDF 합치기·나누기" sub="쪽을 고르고 옮긴 뒤 새 PDF로 저장합니다. 원본은 그대로 둡니다."
         actions={!opening && items.length > 0 && <Button variant="secondary" onClick={pick} data-tip="파일을 더 넣으면 쪽이 맨 뒤에 이어 붙습니다"><FilePlus2 size={15} /> 파일 추가</Button>} />
       <div className="kd-pdf" data-side={items.length > 0}>
@@ -560,7 +573,7 @@ export function PdfScreen({ active }: { active: boolean }) {
             const next = boardRef.current.items[Math.min(at, boardRef.current.items.length - 1)]?.key;
             setPreview(next ?? null);
           }}
-          onClose={() => setPreview(null)} />
+          onClose={() => closePreview(preview)} />
       )}
       {dialog}
     </div>
