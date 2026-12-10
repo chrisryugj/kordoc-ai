@@ -78,7 +78,8 @@ export function BatchScreen({ active }: { active: boolean }) {
   const lateRef = useRef({ task, gatherPrev });
   lateRef.current = { task, gatherPrev };
   // 한 번 더 하기를 멈추거나 실패해도 앞 결과는 남긴다: 사람이 고친 영수증 표, 수합 결과 카드, 만든 묶음의 합치기·인쇄 단추가 여기 달려 있다
-  const run = useTask<Outcome | null>({ keepOnFail: true });
+  // 끄기 전 물음은 아래 onQuitGuard 가 따로 한다 (공용 물음에 또 적지 않는다)
+  const run = useTask<Outcome | null>({ keepOnFail: true, name: false });
   const runBusy = run.busy;
   // 줄 동작은 고정한 함수로 넘기고 그때그때 지금 값(메뉴·알림·진행 중·파일 수)을 읽는다: 줄이 다시 그려지지 않게
   const rowLive = useRef({ menu, toast, busy: runBusy, lone: files.length < 2 });

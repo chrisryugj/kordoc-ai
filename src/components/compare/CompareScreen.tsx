@@ -125,8 +125,8 @@ export function CompareScreen({ active }: { active: boolean }) {
   const syncBase = useRef({ old: 1, new: 1 });
   /** 결과에 그 결과를 낸 두 문서를 붙여 둔다 (새 비교가 도는 동안 앞 결과의 상자가 새 문서 위에 겹치지 않게) */
   /** run: 같은 두 문서를 다시 비교해도 두 칸이 파일을 새로 읽게 (한글에서 고쳐 저장한 뒤) */
-  const cmp = useTask<CompareVisualResult & { pair: string; run: number }>();
-  const exp = useTask<string>();
+  const cmp = useTask<CompareVisualResult & { pair: string; run: number }>({ name: "나란히 비교" });
+  const exp = useTask<string>({ name: "비교 결과 저장" });
   // 문서를 바꾸거나 맞바꾸면 앞 비교 결과·저장 결과를 보이지 않는다.
   // 결과는 그 결과를 낸 두 문서가 지금 두 칸과 같을 때만 보인다 (돌던 비교가 늦게 끝나도 섞이지 않게)
   const [ranFor, setRanFor] = useState("");

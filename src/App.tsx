@@ -10,6 +10,7 @@ import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { useToast } from "./hooks/useToast";
 import { useDeepLink, isLinkAction, type DeepLinkPayload, type LinkAction } from "./hooks/useDeepLink";
 import { quickArriving, useQuickActions } from "./hooks/useQuickActions";
+import { useWorkQuitGuard } from "./hooks/useWorkQuitGuard";
 import { isQuick } from "./lib/quick-actions";
 import { installRadioKeys } from "./lib/radio-keys";
 import { AppProvider, useApp, type Screen } from "./state/app";
@@ -91,6 +92,7 @@ function Shell() {
   const app = useApp();
   const { screen, openDocs, startBatch, startPdf, startCreate, startCompare, toast, setDragTarget, dropHandler, firstRun, ai } = app;
   const { run: quick, dialog: quickAsk, doing: quickDoing, stop: quickStop } = useQuickActions();
+  const workAsk = useWorkQuitGuard();
   const [visited, setVisited] = useState<Set<Screen>>(() => new Set<Screen>(["home"]));
   const [collapsed, toggleNav] = useNavCollapsed();
   useInboxReminder();
@@ -275,6 +277,7 @@ function Shell() {
       </main>
       {firstRun && <FirstRunWizard />}
       {quickAsk}
+      {workAsk}
       {/* 창 없이 도는 빠른 동작: 창을 열어 두면 진행과 멈추기를 보인다 */}
       {quickDoing && (
         <section className="fixed bottom-4 right-4 p-3 rounded-xl" aria-label="빠른 동작 진행"

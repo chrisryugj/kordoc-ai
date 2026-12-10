@@ -23,7 +23,7 @@ export function OrgDocsSection() {
   const meta = useGongmunMeta();
   const [corpus, setCorpus] = useState<OrgCorpusView | null>(null);
   const [error, setError] = useState("");
-  const add = useTask<void>();
+  const add = useTask<void>({ name: "우리 기관 문서 넣기" });
   const runAdd = add.run;
   /** 넣는 중에 또 넣으면(끌어 놓기) 앞 작업을 멈추지 않고 알린다 */
   const busy = useRef(false);

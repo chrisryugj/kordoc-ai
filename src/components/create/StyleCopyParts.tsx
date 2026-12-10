@@ -99,7 +99,7 @@ export function SavedStyleList({ styles, selected, onSelect, onDelete }: {
 
 /** 결과 목록 — 편집기에서 열기 · 폴더에서 보기 · PDF로 저장 */
 export function StyleResults({ results, onOpen }: { results: BatchItemResult[]; onOpen: (path: string) => void }) {
-  const pdf = useTask<string>();
+  const pdf = useTask<string>({ name: "서식 맞춘 문서 PDF 저장" });
   const { toast } = useApp();
   const [pdfDone, setPdfDone] = useState<Record<string, string>>({});
   return (

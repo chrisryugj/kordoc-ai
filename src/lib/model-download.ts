@@ -5,6 +5,7 @@
 
 import { useSyncExternalStore } from "react";
 import { rpc, type Progress } from "./rpc";
+import { markWork } from "./quit";
 
 export interface ModelDownload { id: string; p: Progress | null }
 
@@ -21,8 +22,9 @@ export function downloadModel(id: string): Promise<{ path: string }> {
   if (remote) return Promise.reject(new Error(remote.id === id ? "다른 창에서 이 모델을 받는 중입니다. 다 받은 뒤 다시 누르세요." : "다른 모델을 받는 중입니다. 그 받기가 끝나거나 멈춘 뒤 다시 하세요."));
   const ctrl = new AbortController();
   const mine = () => cur?.ctrl === ctrl;
+  const unmark = markWork("AI 모델 받기");
   const done = rpc("llm_download", { id }, { signal: ctrl.signal, onProgress: (p) => { if (mine()) { cur = { ...cur!, p }; emit(); } } })
-    .finally(() => { if (mine()) { cur = null; remote = null; emit(); } });
+    .finally(() => { unmark(); if (mine()) { cur = null; remote = null; emit(); } });
   cur = { id, p: null, ctrl, done };
   emit();
   return done;
@@ -85,8 +87,9 @@ export function importModelFile(path: string): Promise<{ path: string }> {
   if (imp) return Promise.reject(new Error("모델 파일을 가져오는 중입니다. 그 가져오기가 끝나거나 멈춘 뒤 다시 하세요."));
   const ctrl = new AbortController();
   const mine = () => imp?.ctrl === ctrl;
+  const unmark = markWork("AI 모델 파일 가져오기");
   const done = rpc("llm_import", { path }, { signal: ctrl.signal, onProgress: (p) => { if (mine()) { imp = { ...imp!, p }; emit(); } } })
-    .finally(() => { if (mine()) { imp = null; emit(); } });
+    .finally(() => { unmark(); if (mine()) { imp = null; emit(); } });
   imp = { path, p: null, ctrl };
   emit();
   return done;

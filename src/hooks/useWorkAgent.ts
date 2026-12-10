@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { errorText, isAbort } from "../lib/rpc";
+import { markWork } from "../lib/quit";
 import { createWorkSkill } from "../lib/work-agent";
 import { runAgent, stoppedText } from "../lib/hwp-agent/loop";
 import type { AgentSkill } from "../lib/hwp-agent/types";
@@ -150,6 +151,8 @@ export function useWorkAgent({ from, notify }: { from?: "card"; notify?: (messag
     const ac = new AbortController();
     ctrl.current = ac;
     setRunningId(id);
+    // 완전 종료가 맡긴 일을 묻지 않고 끊었다 (본창 공용 물음에 이름을 적는다. 카드 창은 제 물음이 따로 있다)
+    const unmark = markWork("AI에게 맡긴 일");
     const startedAt = Date.now();
     l.meta ??= { id, title: titleOf(request), createdAt: startedAt, updatedAt: startedAt, ...(from ? { from } : {}) };
     const attachments = [...l.body.paths];
@@ -187,6 +190,7 @@ export function useWorkAgent({ from, notify }: { from?: "card"; notify?: (messag
       const aborted = isAbort(e);
       patch((t) => ({ ...t, text: aborted ? stoppedText(e) : errorText(e), state: aborted ? "stopped" : "error", ms: Date.now() - startedAt }), true);
     } finally {
+      unmark();
       ctrl.current = null;
       setRunningId(null);
     }

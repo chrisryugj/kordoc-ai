@@ -30,9 +30,9 @@ export function StyleCopy({ active }: { active: boolean }) {
   const [name, setName] = useState("");
   const [files, setFiles] = useState<string[]>([]);
   const [results, setResults] = useState<BatchItemResult[] | null>(null);
-  const extract = useTask<void>();
-  const save = useTask<void>();
-  const apply = useTask<void>();
+  const extract = useTask<void>({ name: "서식 맞추기(서식 읽기)" });
+  const save = useTask<void>({ name: "서식 맞추기(서식 저장)" });
+  const apply = useTask<void>({ name: "서식 맞추기" });
   const rh = usePagePreview();
   const [preview, setPreview] = useState<"idle" | "busy" | "ready" | "error">("idle");
 

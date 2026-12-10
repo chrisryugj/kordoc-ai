@@ -283,7 +283,8 @@ export function PdfScreen({ active }: { active: boolean }) {
       }, { signal, onProgress });
       void notifySystem("KorDoc AI: PDF 작업 끝", r.outputs.length > 1 ? `PDF ${r.outputs.length}개를 저장했습니다` : `${r.outputs[0].page_count}쪽짜리 PDF를 저장했습니다`);
       return { kind: "pdf", outputs: r.outputs, secured: r.secured };
-    }).then((r) => {
+      // 완전 종료가 물을 일 이름 (책상을 저장한 뒤 "그림으로 저장"이 도는 중이면 책상 물음이 없어 묻지 않고 끊었다)
+    }, kind === "images" ? "PDF 쪽을 그림으로 저장" : "PDF 저장").then((r) => {
       // 책상 전체를 PDF 로 낸 저장(하나로·나누어)만 책상을 저장한 것으로 본다 (고른 쪽만·그림으로 낸 것이면 끌 때 묻는다)
       if (r && (kind === "all" || kind === "split")) savedBoard.current = b;
     });

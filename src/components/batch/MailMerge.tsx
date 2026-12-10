@@ -143,9 +143,9 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
 /** 결과 — 만든 폴더, 줄마다 실패 이유, 이어서 할 일 (한 파일로 합치기·합본 PDF·한꺼번에 인쇄) */
 export function MailMergeResult({ message, result }: { message: string; result: RpcResult<"mail_merge"> }) {
   const { outputs, failed, output_dir: dir, rejected } = result;
-  const merge = useTask<{ path: string; missed: number }>();
-  const pdf = useTask<{ output_path: string; page_count: number; failed?: Array<{ path: string }>; warnings?: string[] }>();
-  const print = useTask<string>();
+  const merge = useTask<{ path: string; missed: number }>({ name: "명부 여러 장 만들기" });
+  const pdf = useTask<{ output_path: string; page_count: number; failed?: Array<{ path: string }>; warnings?: string[] }>({ name: "명부 여러 장 PDF 합본" });
+  const print = useTask<string>({ name: "명부 여러 장 인쇄" });
   const [printer, setPrinter] = useState<string | null>(null);
   // 목록을 읽지 못한 것은 프린터가 없는 것과 다르다: 기본 프린터로는 보낼 수 있다
   const [printerFailed, setPrinterFailed] = useState(false);
