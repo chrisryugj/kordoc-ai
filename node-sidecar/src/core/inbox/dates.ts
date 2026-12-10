@@ -19,10 +19,14 @@ function datePattern(capture: boolean): string {
 
 const DATE = datePattern(true);
 const DATE_NC = datePattern(false);
-/** (금) · (금요일) · 금요일 */
-const WDAY = String.raw`(?:\s*\(\s*[월화수목금토일](?:요일)?\s*\)|\s*[월화수목금토일]요일)?`;
+/** 괄호 속 요일 글자: 한글과 한자("(金)") */
+const WD = '[월화수목금토일月火水木金土日]';
+/** 한자 요일 → 한글 (요일로 해를 고를 때) */
+const HANJA_WDAY: Record<string, string> = { 日: '일', 月: '월', 火: '화', 水: '수', 木: '목', 金: '금', 土: '토' };
+/** (금) · （금） · (金) · (금요일) · 금요일. 전각 괄호·한자 요일은 PDF 글 뽑기·옛 서식에서 나온다(못 받으면 "…까지" 기한이 빠졌다) */
+const WDAY = String.raw`(?:\s*[(（]\s*${WD}(?:요일)?\s*[)）]|\s*[월화수목금토일]요일)?`;
 /** 같은 꼴, 요일 글자를 잡는다 (기한 날짜 바로 뒤, 묶음 둘 중 하나) */
-const WDAY_C = String.raw`(?:\s*\(\s*([월화수목금토일])(?:요일)?\s*\)|\s*([월화수목금토일])요일)?`;
+const WDAY_C = String.raw`(?:\s*[(（]\s*(${WD})(?:요일)?\s*[)）]|\s*([월화수목금토일])요일)?`;
 /** 18:00 · 오후 6시 · 18시 30분 */
 const TIME = String.raw`(?:\s*(?:오전|오후)?\s*\d{1,2}\s*(?::\s*\d{2}|시(?:\s*\d{1,2}\s*분)?))?`;
 /** 범위의 앞 날짜(9월 28일~ · 10. 1.부터) — 지울 때 같이 지운다 */
@@ -34,7 +38,7 @@ const RANGE_HEAD = String.raw`(?:${DATE_NC}${WDAY}${TIME}\s*(?:부터|[~∼～-]
 const REQUEST = '제출|회신|통보|신청|접수|등록|송부|보내|알려|납부|참석|입력|작성|완료|마감|회보|보고|요청|주시기|바랍니다|바람';
 /** "…까지" 앞의 한 자리 두 마디(4.5)는 소수일 때가 많다("평점 4.5까지 인정"). 끝 점·"일"·요일이 없고 앞에 기간 표시(~·부터)도 없으면,
  *  뒤에 요청하는 말이 이어질 때만 날짜로 읽는다("5.9까지 제출하여 주시기 바랍니다"). 기한 이름표·물결 뒤의 날짜에는 이 판정을 쓰지 않는다 */
-const NOT_DECIMAL = String.raw`(?:(?<=(?:부터|[~∼～-])\s*)|(?!\d\.\d(?![\d.]|\s*일|\s*\(\s*[월화수목금토일]|\s*[월화수목금토일]요일)(?!${TIME}\s*까\s?지[^\n]{0,40}?(?:${REQUEST}))))`;
+const NOT_DECIMAL = String.raw`(?:(?<=(?:부터|[~∼～-])\s*)|(?!\d\.\d(?![\d.]|\s*일|\s*[(（]\s*${WD}|\s*[월화수목금토일]요일)(?!${TIME}\s*까\s?지[^\n]{0,40}?(?:${REQUEST}))))`;
 // "9. 30.까지의 실적"은 기한이 아니라 실적의 범위다(붙여 쓴 꾸밈 "의"): 기한으로 잡으면 진짜 기한 "10. 15.까지 제출"이 빠졌다.
 // 띄어 쓴 "까지 의견"은 그대로 기한
 export const UNTIL_SRC = `${RANGE_HEAD}${NOT_DECIMAL}${DATE}${WDAY_C}${TIME}\\s*까\\s?지(?!의(?![가-힣]))`;
@@ -91,7 +95,7 @@ function guessYear(month: number, day: number, refRaw: string, wday?: string): n
 export function isoOf(y4: string | undefined, y2: string | undefined, m: string, d: string, ref: string, wday?: string): string | undefined {
   const month = Number(m);
   const day = Number(d);
-  const year = y4 ? Number(y4) : y2 ? 2000 + Number(y2) : guessYear(month, day, ref, wday);
+  const year = y4 ? Number(y4) : y2 ? 2000 + Number(y2) : guessYear(month, day, ref, wday && (HANJA_WDAY[wday] ?? wday));
   const dt = new Date(Date.UTC(year, month - 1, day));
   if (year < 2000 || year > 2099 || dt.getUTCMonth() !== month - 1 || dt.getUTCDate() !== day) return undefined;
   return `${year}-${pad(month)}-${pad(day)}`;
