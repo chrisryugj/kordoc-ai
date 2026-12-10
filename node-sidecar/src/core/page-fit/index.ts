@@ -26,7 +26,12 @@ import { ParaShapes, cutRanges, editTags, pageMargins, stripLinesegs, topParas, 
 const MAX_PAGES = 200;
 /** 조판 전에 거르는 글자 수: 쪽마다 이만큼(빽빽한 표 수준) 들어도 MAX_PAGES 를 넘는 문서. 조판 한 번이 수 초라 미리 본다 */
 const DENSE_CHARS_PER_PAGE = 3000;
+/** 조판 전에 거르는 문단(칸 안 문단 포함)·표 칸 수. 한컴 PDF 짝 1,552문서 가운데 200쪽 이하에서 가장 많은 문서가 문단 19,994·칸 19,438(67쪽)이라
+ *  그 2.5배 (쪽당 문단·칸이 가장 빽빽한 문서는 쪽당 580개 꼴이라 쪽 수로는 못 거른다. 이 상한은 조판 메모리 몫) */
+const MAX_PARTS = 50_000;
+const countOf = (s: string, re: RegExp) => { let n = 0; for (const _ of s.matchAll(re)) n++; return n; };
 const TOO_LONG = `문서가 ${MAX_PAGES}쪽보다 길어 쪽 다듬기를 하지 않았습니다. 한글에서 줄 간격이나 문단 모양으로 맞추세요.`;
+const TOO_BIG = `문서의 문단이나 표 칸이 ${MAX_PARTS.toLocaleString('ko-KR')}개를 넘어 쪽 다듬기를 하지 않았습니다. 한글에서 줄 간격이나 문단 모양으로 맞추세요.`;
 /** 넘친 쪽: 본문 높이의 이만큼까지만 찬 쪽 (몇 줄) */
 const SPILL_RATIO = 0.15;
 /** 줄 간격을 줄여 보는 단계 (글 문단·빈 줄). 쪽이 줄어드는 첫 단계만 쓴다.
@@ -416,8 +421,18 @@ async function start(bytes: Uint8Array): Promise<{ w: Work; L: Layout }> {
   try {
     const { w } = await open(bytes);
     let chars = 0;
-    for (const x of w.orig) for (const m of x.matchAll(/<hp:t\b[^>]*>([^<]*)/g)) chars += m[1].length;
-    if (chars > MAX_PAGES * DENSE_CHARS_PER_PAGE) throw new Error(TOO_LONG);
+    let paras = 0;
+    let cells = 0;
+    let breaks = 0;
+    for (const x of w.orig) {
+      for (const m of x.matchAll(/<hp:t\b[^>]*>([^<]*)/g)) chars += m[1].length;
+      paras += countOf(x, /<hp:p\b/g);
+      cells += countOf(x, /<hp:tc\b/g);
+      breaks += countOf(x, /<hp:p\b[^>]*\spageBreak="1"/g);
+    }
+    // 글이 적어도 쪽 나누기마다 새 쪽이고, 칸·문단이 많으면 조판 한 번에 메모리를 크게 쓴다(빈 표 1만 2천 줄: 조판 뒤에야 거절, 1.2GB)
+    if (chars > MAX_PAGES * DENSE_CHARS_PER_PAGE || breaks > MAX_PAGES) throw new Error(TOO_LONG);
+    if (paras > MAX_PARTS || cells > MAX_PARTS) throw new Error(TOO_BIG);
     // 줄 배치 정보가 있으면 한글이 저장한 쪽 그대로 잰 것. 지운 뒤 다시 조판한 것과 쪽 수가 다르거나, 쪽 수는 같아도 최상위 문단이
     // 다른 쪽에서 시작하면 이 문서는 쪽 계산을 믿을 수 없다(쪽 수만 보면 표·제목이 미리보기와 다른 쪽에 있다는 지적이 나왔다: 1,029건 중 15건)
     const saved = await measure(w, true);
@@ -441,7 +456,10 @@ export async function scanBytes(bytes: Uint8Array): Promise<PageFitScan> {
   } catch (err) {
     // 결재 전 점검의 "못 본 것" 줄에 쓰는 짧은 까닭
     const msg = err instanceof Error ? err.message : String(err);
-    return { pages: 0, findings: [], unsure: msg === UNSURE ? '앱의 쪽 계산이 한글과 달라 보지 못했습니다' : msg.includes('쪽보다 길어') ? '문서가 길어 보지 않았습니다' : '문서를 조판하지 못했습니다' };
+    return {
+      pages: 0, findings: [],
+      unsure: msg === UNSURE ? '앱의 쪽 계산이 한글과 달라 보지 못했습니다' : msg === TOO_LONG ? '문서가 길어 보지 않았습니다' : msg === TOO_BIG ? '문단·표 칸이 너무 많아 보지 않았습니다' : '문서를 조판하지 못했습니다',
+    };
   }
   const findings: PageFitFinding[] = [
     ...stranded(L, w).map((f) => ({ kind: 'heading' as const, page: f.page, text: f.text, message: `${f.page}쪽 끝에 제목만 남고 내용은 다음 쪽에서 시작합니다.` })),
