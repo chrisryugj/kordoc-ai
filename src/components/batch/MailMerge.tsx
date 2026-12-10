@@ -33,8 +33,10 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
     setPlanError("");
     if (!opts.dataPath) return;
     let stop = false;
+    // 바뀌면(기관 정보 켜기를 두 번 바꿈 등) 앞 짝 맞추기를 엔진에서 멈춘다: 큰 양식이면 한 번에 수십 초라 그대로 쌓였다
+    const ac = new AbortController();
     setPlanBusy(true);
-    rpc("mail_merge_plan", { data_path: opts.dataPath, ...(opts.templatePath ? { template_path: opts.templatePath } : { template: opts.template }), org: mergeOrgOn(opts) })
+    rpc("mail_merge_plan", { data_path: opts.dataPath, ...(opts.templatePath ? { template_path: opts.templatePath } : { template: opts.template }), org: mergeOrgOn(opts) }, { signal: ac.signal })
       .then((p) => {
         if (stop) return;
         setPlan(p);
@@ -42,7 +44,7 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
         if (opts.nameColumn && !p.columns.some((c) => c.name === opts.nameColumn)) set({ nameColumn: "" });
       }, (e) => { if (!stop) setPlanError(errorText(e)); })
       .finally(() => { if (!stop) setPlanBusy(false); });
-    return () => { stop = true; };
+    return () => { stop = true; ac.abort(); };
     // 양식·명부·기관 정보 채우기가 바뀔 때만 (이름 열은 그때의 값으로 본다)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opts.dataPath, opts.template, opts.templatePath, opts.mergeOrg]);

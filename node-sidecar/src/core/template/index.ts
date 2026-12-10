@@ -212,7 +212,7 @@ type MergeParams = { template_path?: string; template?: string; data_path: strin
 
 /** 명부 열 ↔ 양식 칸 짝: 열마다 실제로 채워 보고 어느 칸에 들어가는지 잰다.
  *  blocked: 이름이 앞부분만 같은 다른 칸이라 막은 칸(정규화 이름). 만들기는 이것을 모든 줄에 그대로 넘긴다(줄마다 다시 읽지 않는다) */
-async function planMerge(p: MergeParams, t: LoadedTemplate, header: string[], rows: Array<{ row: number; cells: string[] }>, hidden = 0): Promise<{ plan: MailMergePlan; blocked: Set<string> }> {
+async function planMerge(p: MergeParams, t: LoadedTemplate, header: string[], rows: Array<{ row: number; cells: string[] }>, hidden = 0, signal?: AbortSignal): Promise<{ plan: MailMergePlan; blocked: Set<string> }> {
   const tf = await templateFields({ template: p.template, path: p.template_path });
   const names = tf.fields.map((f) => f.name);
   const valueOf = (name: string) => tf.fields.find((f) => f.name === name)?.value;
@@ -223,6 +223,8 @@ async function planMerge(p: MergeParams, t: LoadedTemplate, header: string[], ro
   const rejected = all.rejected;
   const columns: MailMergePlan['columns'] = [];
   for (const [c, name] of header.entries()) {
+    // 열마다 양식을 채워 본다(열 60개·큰 양식이면 수십 초): 화면이 다시 부르며 앞 것을 멈추면 여기서 끝낸다
+    signal?.throwIfAborted();
     const v = sample(c) ?? name;
     // 꼭 맞는 칸이 하나면 그 칸만(주소 열이 주소지 칸까지 짝으로 보이지 않게). 같은 이름 칸이 여러 곳이라 막이가 뺐으면 그 칸들을 다 보여
     // rejected 로 알린다
@@ -265,10 +267,11 @@ export async function rosterRead(p: { path: string }): Promise<{ header: string[
 }
 
 /** 명부와 양식을 보고 어느 열이 어느 칸에 들어가는지 미리 (mail_merge_plan) */
-export async function mailMergePlan(p: MergeParams): Promise<MailMergePlan> {
+export async function mailMergePlan(p: MergeParams, signal?: AbortSignal): Promise<MailMergePlan> {
   const t = await loadTemplate(p.template, p.template_path);
   const { header, rows, hidden } = await readRoster(p.data_path);
-  return (await planMerge(p, t, header, rows, hidden)).plan;
+  signal?.throwIfAborted();
+  return (await planMerge(p, t, header, rows, hidden, signal)).plan;
 }
 
 export async function mailMerge(
@@ -282,7 +285,7 @@ export async function mailMerge(
   if (p.name_column && nameCol < 0) throw new Error(`명부에 '${p.name_column.trim()}' 열이 없습니다. 파일 이름에 쓸 열은 명부 첫 줄에 있는 이름(${header.slice(0, 6).join(', ')})으로 적으세요.`);
 
   // 미리보기와 같은 짝: 미리보기가 막은 칸(이름이 앞부분만 같은 다른 칸)은 모든 줄에서 막는다
-  const { plan, blocked } = await planMerge(p, t, header, rows);
+  const { plan, blocked } = await planMerge(p, t, header, rows, 0, signal);
   const used = plan.columns.filter((c) => c.fields.length && !plan.rejected.includes(c.name)).map((c) => c.name);
   if (!used.length) {
     const want = plan.fields.filter((f) => !f.org).slice(0, 5).map((f) => f.name);

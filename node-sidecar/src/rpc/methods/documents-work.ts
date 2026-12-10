@@ -63,12 +63,12 @@ export function registerDocumentWork(router: RpcRouter): void {
     output_dir: optPath(p.output_dir),
     org: bool(p.org),
   }, signal), { heavy: true });
-  reg('mail_merge_plan', (p) => mailMergePlan({
+  reg('mail_merge_plan', (p, signal) => mailMergePlan({
     template_path: optPath(p.template_path),
     template: str(p.template),
     data_path: reqPath(p.data_path),
     org: bool(p.org),
-  }), { heavy: true });
+  }, signal), { heavy: true });
   reg('roster_read', (p) => rosterRead({ path: reqPath(p.path) }), { heavy: true });
   reg('working_path', (p) => workingPath(String(p.name ?? '')));
 
