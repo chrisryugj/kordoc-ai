@@ -157,11 +157,33 @@ async function withDrawableImages(r: ParseSuccess, buf: Buffer, base: Omit<Parse
   return { ...r, markdown };
 }
 
-/** kordoc 경고 → 화면 문장 (OCR 필요 경고는 CLI 안내 대신 할 일로) */
-export function parseWarnings(r: ParseSuccess): string[] {
-  const out = (r.warnings ?? []).map((w) => (w.code === 'NEEDS_OCR' || /CLI|ocr: true/.test(w.message)
-    ? '글자 층이 없는 쪽(스캔)이 있습니다. 글자 읽기(OCR)를 켜고 다시 시도하세요.'
-    : cleanMessage(w.message)));
+/** 이 호출이 kordoc 에 OCR 을 켜서 맡기나 (생략하면 설정 convert.ocr). auto 는 kordoc 에 OCR 을 켜지 않는다 */
+export function ocrAsked(mode?: OcrMode): boolean {
+  return (mode ?? getSettings().convert.ocr) === 'force';
+}
+
+/** 개발자용 말: 백틱, kordoc 명령, --옵션, 환경 변수 이름(KORDOC_MODEL_CACHE·OCR_FAILED 같은 대문자_이름), "ocr: true"·CLI */
+const DEV_TEXT = /`|\bkordoc (?:models|--)|(?:^|\s)--[a-z]|\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b|ocr: true|\bCLI\b/;
+/** OCR 을 못 돌린 까닭이 모델(없음·받기 막힘)일 때 */
+const OCR_MODEL_CAUSE = /모델|model|폐쇄망|KORDOC_OFFLINE|KORDOC_MODEL_CACHE|다운로드|download|fetch failed|ENOTFOUND/i;
+const OCR_NO_MODEL = '글자 읽기(OCR) 모델이 없어 스캔한 쪽의 글자를 읽지 못했습니다. 설정 › 엔진과 모델에서 모델을 넣은 뒤 다시 하세요.';
+const OCR_NOT_RUN = '글자 읽기(OCR)를 실행하지 못했습니다. 설정 › 엔진과 모델에서 엔진 점검을 눌러 어디서 막히는지 확인하세요.';
+const OCR_UNREAD = '스캔한 쪽의 글자를 읽지 못했습니다. 그림이 흐리거나 글자가 너무 작을 수 있습니다. 더 또렷하게 스캔해 다시 하세요.';
+
+/** kordoc 경고 → 화면 문장.
+ *  ocr: 이 호출이 OCR 을 켰나(ocrAsked). 켜지 않았으면 OCR 필요 경고는 "켜고 다시"로, 켰는데 못 읽었으면(NEEDS_OCR·OCR_FAILED)
+ *  까닭(모델 없음·실행 못 함·글을 못 찾음)에 맞는 앱 안 할 일로. kordoc 은 이때 CLI 안내(`kordoc models --export`·KORDOC_MODEL_CACHE)를 싣는다.
+ *  OCR 과 상관없는 경고라도 명령·환경 변수 이름이 든 문장은 뺀다 */
+export function parseWarnings(r: ParseSuccess, ocr = false): string[] {
+  // OCR 을 실제로 돌리다 실패했으면(자동 모드 포함) 켠 호출로 본다
+  const tried = ocr || (r.warnings ?? []).some((w) => w.code === 'OCR_FAILED');
+  const out = (r.warnings ?? []).flatMap((w) => {
+    if (tried && (w.code === 'NEEDS_OCR' || w.code === 'OCR_FAILED')) {
+      return [OCR_MODEL_CAUSE.test(w.message) ? OCR_NO_MODEL : /실행 불가/.test(w.message) ? OCR_NOT_RUN : OCR_UNREAD];
+    }
+    if (w.code === 'NEEDS_OCR' || /CLI|ocr: true/.test(w.message)) return ['글자 층이 없는 쪽(스캔)이 있습니다. 글자 읽기(OCR)를 켜고 다시 시도하세요.'];
+    return DEV_TEXT.test(w.message) ? [] : [cleanMessage(w.message)];
+  });
   return [...new Set(out)];
 }
 
@@ -232,7 +254,7 @@ export async function convert(p: ConvertParams & { path: string; save?: boolean;
     ...(outPath ? { output_path: outPath } : {}),
     content,
     page_count: r.pageCount ?? r.metadata?.pageCount,
-    warnings: parseWarnings(r),
+    warnings: parseWarnings(r, ocrAsked(p.ocr)),
     ...(p.page_texts && format === 'md' && r.pages?.length ? { page_texts: r.pages.map((x) => ({ page: x.pageNumber, content: linked(x.markdown) })) } : {}),
   };
 }

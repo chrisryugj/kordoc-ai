@@ -12,7 +12,7 @@ import { rhwpConvert, tooBigForRhwp } from '../render/rhwp.js';
 import type { BatchItemResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
 import { cleanMessage, errorText } from '../errors.js';
-import { parseBytes, parseDoc, parseWarnings, textAsMarkdown, type OcrMode } from '../converter/index.js';
+import { ocrAsked, parseBytes, parseDoc, parseWarnings, textAsMarkdown, type OcrMode } from '../converter/index.js';
 import { formatOf } from '../files/format.js';
 import { AUTO_FIT, guessPreset, PRESETS, presetOf } from '../gongmun/index.js';
 import { outputDir, outputFile, stemOf } from '../output/index.js';
@@ -92,7 +92,7 @@ export async function toHwpx(
   }
   // 일괄(quiet)에서는 "N개 페이지에 OCR 적용" 안내를 뺀다: 확인할 일이 아니라서, 결과 줄에 실으면 경고 줄·빠른 동작 "확인 필요"가 된다
   const parsed = quiet ? { ...r, warnings: r.warnings?.filter((w) => w.code !== 'OCR_APPLIED') } : r;
-  warnings.push(...parseWarnings(parsed), ...genWarnings.map(cleanMessage));
+  warnings.push(...parseWarnings(parsed, ocrAsked(p.ocr)), ...genWarnings.map(cleanMessage));
   const outPath = await save(new Uint8Array(buf));
   const style = preset ? `${PRESETS.find((x) => x.id === preset)?.label ?? preset} 서식` : '꾸밈 없이';
   return { output_path: outPath, warnings: [...new Set(warnings)].slice(0, 20), style };
