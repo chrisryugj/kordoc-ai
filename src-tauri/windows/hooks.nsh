@@ -57,23 +57,98 @@
 
 ; The menu keys go only after the uninstall really went through: the template asks to close a running app after PREUNINSTALL,
 ; and cancelling there kept the app but its right-click menu was already gone.
+; A key goes only when this install wrote it or it carries no mark (written by an old version): the app writes KorDocExe, the hex of
+; its own kordoc-ai.exe path in lower case as UTF-8 bytes (shell.rs exe_mark). A per-machine MSI install that the same user ran
+; later and that put its own menu there keeps it (the MSI fragment follows the same rule). This install's mark ($2) comes from
+; PowerShell, the folder again through KD_DIR. nsExec takes stdout and stderr together, so the script prints nothing else: no
+; progress records, no cmdlet that loads a module (a first start of PowerShell can report "Preparing modules"). Script (UTF-16LE, base64):
+;   $ProgressPreference='SilentlyContinue';$d=$env:KD_DIR;if(!$d){exit};$d=$d.TrimEnd('\')+'\';[Console]::Out.Write(-join([Text.Encoding]::UTF8.GetBytes(($d+'kordoc-ai.exe').ToLowerInvariant())|%{$_.ToString('x2')}))
+; If PowerShell fails or times out, $2 is not a mark and only keys without a mark go.
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
   ${AndIf} $EXEDIR != $INSTDIR
-    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.hwp\shell\KorDoc"
-    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.hwpx\shell\KorDoc"
-    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.hml\shell\KorDoc"
-    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.hwpml\shell\KorDoc"
-    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.pdf\shell\KorDoc"
-    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.docx\shell\KorDoc"
-    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.xls\shell\KorDoc"
-    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.xlsx\shell\KorDoc"
-    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.pptx\shell\KorDoc"
-    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.png\shell\KorDoc"
-    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.jpg\shell\KorDoc"
-    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.jpeg\shell\KorDoc"
-    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.webp\shell\KorDoc"
-    DeleteRegKey HKCU "Software\Classes\Directory\shell\KorDoc"
-    DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\KorDoc"
+    Push $1
+    Push $2
+    System::Call 'Kernel32::SetEnvironmentVariable(t "KD_DIR", t "$INSTDIR")i'
+    nsExec::ExecToStack /TIMEOUT=15000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -EncodedCommand JABQAHIAbwBnAHIAZQBzAHMAUAByAGUAZgBlAHIAZQBuAGMAZQA9ACcAUwBpAGwAZQBuAHQAbAB5AEMAbwBuAHQAaQBuAHUAZQAnADsAJABkAD0AJABlAG4AdgA6AEsARABfAEQASQBSADsAaQBmACgAIQAkAGQAKQB7AGUAeABpAHQAfQA7ACQAZAA9ACQAZAAuAFQAcgBpAG0ARQBuAGQAKAAnAFwAJwApACsAJwBcACcAOwBbAEMAbwBuAHMAbwBsAGUAXQA6ADoATwB1AHQALgBXAHIAaQB0AGUAKAAtAGoAbwBpAG4AKABbAFQAZQB4AHQALgBFAG4AYwBvAGQAaQBuAGcAXQA6ADoAVQBUAEYAOAAuAEcAZQB0AEIAeQB0AGUAcwAoACgAJABkACsAJwBrAG8AcgBkAG8AYwAtAGEAaQAuAGUAeABlACcAKQAuAFQAbwBMAG8AdwBlAHIASQBuAHYAYQByAGkAYQBuAHQAKAApACkAfAAlAHsAJABfAC4AVABvAFMAdAByAGkAbgBnACgAJwB4ADIAJwApAH0AKQApAA=='
+    Pop $2 ; exit code
+    Pop $2 ; printed text: the mark
+    ReadRegStr $1 HKCU "Software\Classes\SystemFileAssociations\.hwp\shell\KorDoc" "KorDocExe"
+    ${If} $1 == ""
+    ${OrIf} $1 == $2
+      DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.hwp\shell\KorDoc"
+    ${EndIf}
+    ReadRegStr $1 HKCU "Software\Classes\SystemFileAssociations\.hwpx\shell\KorDoc" "KorDocExe"
+    ${If} $1 == ""
+    ${OrIf} $1 == $2
+      DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.hwpx\shell\KorDoc"
+    ${EndIf}
+    ReadRegStr $1 HKCU "Software\Classes\SystemFileAssociations\.hml\shell\KorDoc" "KorDocExe"
+    ${If} $1 == ""
+    ${OrIf} $1 == $2
+      DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.hml\shell\KorDoc"
+    ${EndIf}
+    ReadRegStr $1 HKCU "Software\Classes\SystemFileAssociations\.hwpml\shell\KorDoc" "KorDocExe"
+    ${If} $1 == ""
+    ${OrIf} $1 == $2
+      DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.hwpml\shell\KorDoc"
+    ${EndIf}
+    ReadRegStr $1 HKCU "Software\Classes\SystemFileAssociations\.pdf\shell\KorDoc" "KorDocExe"
+    ${If} $1 == ""
+    ${OrIf} $1 == $2
+      DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.pdf\shell\KorDoc"
+    ${EndIf}
+    ReadRegStr $1 HKCU "Software\Classes\SystemFileAssociations\.docx\shell\KorDoc" "KorDocExe"
+    ${If} $1 == ""
+    ${OrIf} $1 == $2
+      DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.docx\shell\KorDoc"
+    ${EndIf}
+    ReadRegStr $1 HKCU "Software\Classes\SystemFileAssociations\.xls\shell\KorDoc" "KorDocExe"
+    ${If} $1 == ""
+    ${OrIf} $1 == $2
+      DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.xls\shell\KorDoc"
+    ${EndIf}
+    ReadRegStr $1 HKCU "Software\Classes\SystemFileAssociations\.xlsx\shell\KorDoc" "KorDocExe"
+    ${If} $1 == ""
+    ${OrIf} $1 == $2
+      DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.xlsx\shell\KorDoc"
+    ${EndIf}
+    ReadRegStr $1 HKCU "Software\Classes\SystemFileAssociations\.pptx\shell\KorDoc" "KorDocExe"
+    ${If} $1 == ""
+    ${OrIf} $1 == $2
+      DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.pptx\shell\KorDoc"
+    ${EndIf}
+    ReadRegStr $1 HKCU "Software\Classes\SystemFileAssociations\.png\shell\KorDoc" "KorDocExe"
+    ${If} $1 == ""
+    ${OrIf} $1 == $2
+      DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.png\shell\KorDoc"
+    ${EndIf}
+    ReadRegStr $1 HKCU "Software\Classes\SystemFileAssociations\.jpg\shell\KorDoc" "KorDocExe"
+    ${If} $1 == ""
+    ${OrIf} $1 == $2
+      DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.jpg\shell\KorDoc"
+    ${EndIf}
+    ReadRegStr $1 HKCU "Software\Classes\SystemFileAssociations\.jpeg\shell\KorDoc" "KorDocExe"
+    ${If} $1 == ""
+    ${OrIf} $1 == $2
+      DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.jpeg\shell\KorDoc"
+    ${EndIf}
+    ReadRegStr $1 HKCU "Software\Classes\SystemFileAssociations\.webp\shell\KorDoc" "KorDocExe"
+    ${If} $1 == ""
+    ${OrIf} $1 == $2
+      DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.webp\shell\KorDoc"
+    ${EndIf}
+    ReadRegStr $1 HKCU "Software\Classes\Directory\shell\KorDoc" "KorDocExe"
+    ${If} $1 == ""
+    ${OrIf} $1 == $2
+      DeleteRegKey HKCU "Software\Classes\Directory\shell\KorDoc"
+    ${EndIf}
+    ReadRegStr $1 HKCU "Software\Classes\Directory\Background\shell\KorDoc" "KorDocExe"
+    ${If} $1 == ""
+    ${OrIf} $1 == $2
+      DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\KorDoc"
+    ${EndIf}
+    Pop $2
+    Pop $1
   ${EndIf}
 !macroend

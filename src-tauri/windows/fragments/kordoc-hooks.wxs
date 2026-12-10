@@ -11,11 +11,16 @@
      are removed from the current user and from every user hive that is loaded at that moment.
   MSI formats these command lines: [NAME] is replaced by a property, so the scripts use no square brackets.
   The command column (CustomAction.Target) holds at most 255 characters (ICE03), so the scripts are
-  property values and the command line refers to them. A property value is not formatted again, so
-  INSTALLDIR goes into the command line itself.
+  property values and the command line refers to them. A property value is not formatted again.
+  The install folder never goes into the command text: put there as '[INSTALLDIR]', a ' or a typographic quote in a folder name
+  ended the PowerShell string and every script failed without a word (Return="ignore"). The component below writes the folder to
+  HKLM\Software\KorDoc\KorDoc AI, value InstallDir, and KordocDirScript reads it from there. An upgrade from a version that did not
+  write it reads the InstallDir value the Tauri template writes under HKCU (where INSTALLDIR itself comes from on an upgrade).
   The menu keys and the kordoc:// key (Software\Classes\kordoc, which the app writes on every start) are removed only when they
   belong to this install (their KorDocExe value is the hex of this install's kordoc-ai.exe path in lower case, as shell.rs exe_mark
-  writes it) or carry no mark (written by an old version): a separate per-user install on the same PC keeps its own menu.
+  writes it): a separate per-user install on the same PC keeps its own menu. A key without a mark (written by an old version or by
+  the NSIS installer) is removed from the current user, and from another loaded user hive only when one of its commands opens this
+  install's kordoc-ai.exe: another user's own per-user install keeps its menu and its kordoc:// key.
   3. On a real uninstall, the bundled engine runs once with the mcp-remove switch: it removes the kordoc-ai MCP entries that point
      at this install from the other AI apps (Claude Desktop, Cursor, Codex ...) of the user running the uninstall, keeping a backup.
      It is started by PowerShell with a hidden window (node.exe is a console program) and given up after 20 seconds (a home folder
@@ -31,22 +36,24 @@
       <!-- Referenced from tauri.conf.json (bundle.windows.wix.componentRefs) so this fragment is linked. -->
       <Component Id="KordocMsiHooks" Guid="6F1C2E8A-6B0D-4C55-9A61-2D8E4B7C9F31">
         <RegistryValue Root="HKLM" Key="Software\KorDoc\KorDoc AI" Name="MsiHooks" Type="integer" Value="1" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\KorDoc\KorDoc AI" Name="InstallDir" Type="string" Value="[INSTALLDIR]" />
       </Component>
     </DirectoryRef>
 
+    <Property Id="KordocDirScript" Value="$d=(Get-ItemProperty -LiteralPath 'HKLM:\Software\KorDoc\KorDoc AI' -Name InstallDir -EA 0).InstallDir;if(!$d){$d=(Get-ItemProperty -LiteralPath 'HKCU:\Software\KorDoc\KorDoc AI' -Name InstallDir -EA 0).InstallDir};if(!$d){exit};" />
     <Property Id="KordocStopScript" Value="if(!$d){exit};$d=$d.TrimEnd('\')+'\';Get-Process node -EA 0|?{$_.Path -and $_.Path.StartsWith($d,5)}|Stop-Process -Force -EA 0" />
-    <Property Id="KordocMenuScript" Value="$d=$d.TrimEnd('\')+'\';$m=-join((New-Object Text.UTF8Encoding).GetBytes(($d+'kordoc-ai.exe').ToLowerInvariant())|%{$_.ToString('x2')});$e='.hwp','.hwpx','.hml','.hwpml','.pdf','.docx','.xls','.xlsx','.pptx','.png','.jpg','.jpeg','.webp';$k=@($e|%{'Software\Classes\SystemFileAssociations\'+$_+'\shell\KorDoc'})+'Software\Classes\Directory\shell\KorDoc','Software\Classes\Directory\Background\shell\KorDoc','Software\Classes\kordoc';foreach($r in @('HKCU:')+@(Get-ChildItem Registry::HKEY_USERS -EA 0|%{'Registry::'+$_.Name})){foreach($x in $k){$p=$r+'\'+$x;$v=(Get-ItemProperty -LiteralPath $p -Name KorDocExe -EA 0).KorDocExe;if(!$v -or $v -eq $m){Remove-Item -LiteralPath $p -Recurse -Force -EA 0}}}" />
+    <Property Id="KordocMenuScript" Value="$d=$d.TrimEnd('\')+'\';$x=($d+'kordoc-ai.exe').ToLowerInvariant();$m=-join((New-Object Text.UTF8Encoding).GetBytes($x)|%{$_.ToString('x2')});$e='.hwp','.hwpx','.hml','.hwpml','.pdf','.docx','.xls','.xlsx','.pptx','.png','.jpg','.jpeg','.webp';$k=@($e|%{'Software\Classes\SystemFileAssociations\'+$_+'\shell\KorDoc'})+'Software\Classes\Directory\shell\KorDoc','Software\Classes\Directory\Background\shell\KorDoc','Software\Classes\kordoc';foreach($r in @('HKCU:')+@(Get-ChildItem Registry::HKEY_USERS -EA 0|%{'Registry::'+$_.Name})){foreach($y in $k){$p=$r+'\'+$y;$v=(Get-ItemProperty -LiteralPath $p -Name KorDocExe -EA 0).KorDocExe;$c=@(Get-ChildItem -LiteralPath $p -Recurse -EA 0|?{$_.PSChildName -eq 'command'}|%{''+$_.GetValue('')})-join'|';if($v -eq $m -or (!$v -and ($r -eq 'HKCU:' -or $c.ToLowerInvariant().Contains($x)))){Remove-Item -LiteralPath $p -Recurse -Force -EA 0}}}" />
 
     <Property Id="KordocMcpScript" Value="$d=$d.TrimEnd('\')+'\';$p=Start-Process -FilePath ($d+'node\node.exe') -ArgumentList 'bundle.mjs','--mcp-remove' -WorkingDirectory ($d+'node-sidecar\dist') -WindowStyle Hidden -PassThru -EA 0;if($p -and !$p.WaitForExit(20000)){$p.Kill()}" />
 
     <CustomAction Id="KordocStopEngines" Directory="TARGETDIR" Execute="immediate" Return="ignore"
-      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;$d='[INSTALLDIR]';[KordocStopScript]&quot;" />
+      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;[KordocDirScript][KordocStopScript]&quot;" />
 
     <CustomAction Id="KordocRemoveMenus" Directory="TARGETDIR" Execute="immediate" Return="ignore"
-      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;$d='[INSTALLDIR]';[KordocMenuScript]&quot;" />
+      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;[KordocDirScript][KordocMenuScript]&quot;" />
 
     <CustomAction Id="KordocRemoveMcp" Directory="TARGETDIR" Execute="immediate" Return="ignore"
-      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;$d='[INSTALLDIR]';[KordocMcpScript]&quot;" />
+      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;[KordocDirScript][KordocMcpScript]&quot;" />
 
     <InstallExecuteSequence>
       <!-- Before the files-in-use check, every time (install, repair, upgrade, uninstall). -->
