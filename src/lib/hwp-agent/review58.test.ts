@@ -25,6 +25,17 @@ function paragraphs(texts: string[]) {
 }
 const rep = (id: string, find: string, replace: string, occurrence?: number) => ({ id, name: "replace_text", input: { find, replace, ...(occurrence ? { occurrence } : {}) } });
 
+describe("L2: 도구 정의 밖 인자는 연산에 넘기지 않는다", () => {
+  it("read_document 의 count·maxChars 는 빼고 from 만 (연산이 앱용 인자를 그대로 먹었다)", async () => {
+    const got: unknown[] = [];
+    const bridge = new Proxy({} as AgentBridge, { get: () => async (a: unknown) => { got.push(a); return { total: 1, from: 0, blocks: [] }; } });
+    const { skill } = createHwpSkill({ bridge });
+    await skill.executeTool({ id: "1", name: "read_document", input: { from: 3, count: 1e9, maxChars: 1e9 } });
+    await skill.executeTool({ id: "2", name: "replace_text", input: { find: "가", replace: "나", occurrence: 1, all: false, reason: "x" } });
+    expect(got).toEqual([{ from: 3 }, { find: "가", replace: "나", occurrence: 1, all: false }]);
+  });
+});
+
 describe("M1: 한 차례에 순번(occurrence) 바꾸기를 여럿 보내면", () => {
   it("앞 바꾸기 뒤 순번이 바뀌었을 수 있는 호출은 하지 않고 다시 찾게 한다 (②·④ 를 바꾸라 했는데 ②·⑤ 가 바뀌었다)", async () => {
     const doc = paragraphs(["①번 가온시", "②번 가온시", "③번 가온시", "④번 가온시", "⑤번 가온시"]);

@@ -24,6 +24,25 @@ const paraText = (doc: HwpDocument, p: number) => { const n = doc.getParagraphLe
 const reopen = (doc: HwpDocument, fmt: 'hwp' | 'hwpx') => new HwpDocument(fmt === 'hwp' ? doc.exportHwp() : doc.exportHwpx());
 const rejects = (fn: () => unknown, re: RegExp) => expect(fn).toThrow(re);
 
+describe('L2: 음수 범위', () => {
+  it('개요 from 이 음수면 거절, null 은 처음부터', () => {
+    const doc = blank(['하나', '둘']);
+    rejects(() => ops.outline(doc, { from: -50 }), /from 은 0 이상/);
+    rejects(() => ops.outline(doc, { from: 1.5 }), /from 은 0 이상/);
+    expect(ops.outline(doc, { from: null }).blocks[0].id).toBe('0.0');
+  });
+
+  it('표 읽기 from_row 음수·row_count 0 이하는 거절', () => {
+    const doc = blank(['하나']);
+    const t = ops.insertTable(doc, { after: '0.0', rows: [['a'], ['b'], ['c']] }).table;
+    rejects(() => ops.readTable(doc, { table: t, from_row: -1 }), /from_row 는 0 이상/);
+    rejects(() => ops.readTable(doc, { table: t, from_row: 1, row_count: -3 }), /row_count 는 1 이상/);
+    rejects(() => ops.readTable(doc, { table: t, row_count: 0 }), /row_count 는 1 이상/);
+    expect(ops.readTable(doc, { table: t, from_row: 1, row_count: 1 }).cells).toEqual([['b']]);
+    expect(ops.readTable(doc, { table: t, from_row: null, row_count: null }).cells).toHaveLength(3);
+  });
+});
+
 describe('L1: 쓰기 인자의 제어 글자', () => {
   it.each(['hwp', 'hwpx'] as const)('탭 밖의 제어 글자는 빼고 넣는다 (%s 로 저장해 다시 읽어도 뒤 글이 남는다)', (fmt) => {
     const doc = blank(['하나', '둘', '셋', '넷']);

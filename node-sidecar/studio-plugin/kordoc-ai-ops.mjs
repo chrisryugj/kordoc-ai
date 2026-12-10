@@ -178,6 +178,9 @@ const hasObjects = (doc, sec, para, ctl = bodyControls(doc)) => (ctl.get(`${sec}
 
 /** 문서 개요: 본문 문단 글(길면 자름)과 그 문단의 표 */
 export function outline(doc, { from = 0, count = 120, maxChars = 400 } = {}) {
+  // 음수 from 은 앞에서부터 읽은 것을 from=-50 으로 알려 이어 읽을 번호가 어긋났다
+  from ??= 0; // 작은 모델은 안 준 값을 null 로 채운다
+  if (!isIndex(from)) fail('from 은 0 이상의 정수(몇 번째 문단부터)로 주세요.');
   const controls = bodyControls(doc);
   const blocks = [];
   let total = 0;
@@ -200,6 +203,10 @@ export function outline(doc, { from = 0, count = 120, maxChars = 400 } = {}) {
 /** 표 읽기. from_row·row_count 로 줄 범위만 (긴 표를 나눠 읽게: 193줄 표 2만 4천 자가 작은 모델 몫 1천여 자로 잘렸다) */
 export function readTable(doc, { table, from_row = 0, row_count }) {
   const t = parseTable(table);
+  // 음수·0 줄 수는 빈 칸 목록을 "from_row 5, to_row 4" 처럼 돌려 표가 비었다고 읽혔다
+  from_row ??= 0;
+  if (!isIndex(from_row)) fail('from_row 는 0 이상의 정수(몇 번째 줄부터)로 주세요.');
+  if (row_count !== undefined && row_count !== null && !(Number.isInteger(row_count) && row_count >= 1)) fail('row_count 는 1 이상의 정수(몇 줄)로 주세요.');
   const d = dims(doc, t, table);
   const api = cellApi(doc, t);
   const from = Math.max(0, Math.min(Number(from_row) || 0, d.rowCount));

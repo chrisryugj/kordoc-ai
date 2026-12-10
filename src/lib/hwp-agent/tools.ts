@@ -241,14 +241,17 @@ export function createHwpSkill(deps: { bridge: AgentBridge; onChange?: (change: 
       const spec = RUN[call.name];
       if (!spec) return { output: `모르는 도구입니다: ${call.name}`, summary: `모르는 도구 ${call.name}`, isError: true };
       const fn = bridge[spec.op] as (a: Record<string, unknown>) => Promise<unknown>;
-      const r = await fn(call.input ?? {});
+      // 도구 정의에 적은 인자만 넘긴다: 연산은 앱이 쓰는 인자도 받아서(개요의 count·maxChars) 모델이 정의 밖 값을 주면 그대로 먹었다
+      const keys = Object.keys((TOOLS.find((t) => t.name === call.name)?.inputSchema as { properties?: object } | undefined)?.properties ?? {});
+      const input = Object.fromEntries(Object.entries(call.input ?? {}).filter(([k]) => keys.includes(k)));
+      const r = await fn(input);
       if (isErr(r)) return { output: r.error, summary: `하지 못함 · ${r.error.slice(0, 40)}`, isError: true };
       const result = (r ?? {}) as Record<string, unknown>;
       if (spec.mutates) {
-        const place = (call.input.id ?? call.input.after ?? (Array.isArray(call.input.ids) ? call.input.ids[0] : undefined) ?? call.input.table) as string | undefined;
+        const place = (input.id ?? input.after ?? (Array.isArray(input.ids) ? input.ids[0] : undefined) ?? input.table) as string | undefined;
         deps.onChange?.({ tool: call.name, ...(place ? { place: String(place) } : {}) });
       }
-      return { output: render(call.name, result), summary: spec.say(call.input, result), ...(spec.mutates ? { mutated: true } : {}), ...(ADDS.has(call.name) ? { adds: true } : {}) };
+      return { output: render(call.name, result), summary: spec.say(input, result), ...(spec.mutates ? { mutated: true } : {}), ...(ADDS.has(call.name) ? { adds: true } : {}) };
     },
   };
 
