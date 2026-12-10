@@ -47,10 +47,11 @@ const useBundle = existsSync(join(sidecarDir, 'dist', 'bundle.mjs')) && existsSy
 const nodeBin = useBundle && existsSync(bundledNode) ? bundledNode : process.execPath;
 const entry = useBundle ? 'dist/bundle.mjs' : 'dist/main.js';
 
+// KORDOC_EDITOR_DEV: 화면이 개발 서버(127.0.0.1)에서 뜨므로 한글 편집기 중계 페이지가 그 출처를 부모로 받게 한다 (설치본 엔진은 받지 않는다)
 const child = spawn(nodeBin, [entry], {
   cwd: sidecarDir,
   stdio: ['pipe', 'pipe', 'pipe'],
-  env: { ...process.env, KORDOC_AI_DATA_DIR: DATA },
+  env: { ...process.env, KORDOC_AI_DATA_DIR: DATA, KORDOC_EDITOR_DEV: '1' },
 });
 console.log(`[relay] 사이드카 ${nodeBin} ${entry} (데이터 ${DATA})`);
 

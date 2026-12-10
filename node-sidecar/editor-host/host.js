@@ -13,10 +13,14 @@
  */
 import { createStudio } from './sdk/index.js';
 import { installHangulKeys } from './hangul-keys.js';
+import { DEV_PARENTS } from './parents.js';
 
 const params = new URLSearchParams(location.search);
 const parentOrigin = params.get('parent') || '';
-const ALLOWED = [/^tauri:\/\/localhost$/, /^https?:\/\/tauri\.localhost$/, /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/];
+// 앱 창 출처(맥·리눅스 tauri://localhost, Windows http(s)://tauri.localhost). 127.0.0.1·localhost 는 개발 화면 서버라 개발 엔진에서만:
+// 설치본에서도 받으면 그 PC 의 다른 로컬 웹 화면이 ?parent= 로 자기 출처를 대고 이 페이지를 품어 모든 동작을 불렀다.
+// 편집기 서버는 host.html 에 같은 출처만 허용하는 frame-ancestors 를 붙인다(core/editor-server hostFrameAncestors)
+const ALLOWED = [/^tauri:\/\/localhost$/, /^https?:\/\/tauri\.localhost$/, ...(DEV_PARENTS ? [/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/] : [])];
 // 부모 출처는 허용 목록과 정확히 맞아야 한다('null' 출처는 받지 않음: 아무 웹페이지가 ?parent=null 로 띄우면 출처 검사 없이 모든 동작을 불렀다)
 const parentOk = ALLOWED.some((re) => re.test(parentOrigin));
 const target = parentOk ? parentOrigin : '*';

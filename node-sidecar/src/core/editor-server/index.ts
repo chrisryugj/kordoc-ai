@@ -54,6 +54,20 @@ export const EDITOR_CSP = [
   "form-action 'none'",
 ].join('; ');
 
+/** 앱 창 출처: 맥·리눅스 tauri://localhost, Windows http://tauri.localhost(https 로 바꾼 판 포함). 중계 페이지는 이 창 안에서만 뜬다 */
+export const APP_ORIGINS = ['tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost'];
+/** 개발 화면 서버(127.0.0.1·localhost 의 모든 포트)도 부모로 받는 엔진인가: Rust 개발 빌드(빌드 때 정해짐, 설치본은 이 환경 변수를 지우고 띄운다)와
+ *  화면 검증 중계기(scripts/dev-relay.mjs)만 KORDOC_EDITOR_DEV=1 로 띄운다 */
+export const devParents = (): boolean => process.env.KORDOC_EDITOR_DEV === '1';
+/** 중계 페이지(host.html)를 품을 수 있는 출처. 설치본에서도 로컬 포트를 받으면 그 PC 의 다른 로컬 웹 화면이 중계 페이지를 품고 ?parent= 로
+ *  자기 출처를 대 모든 동작(열기·내보내기·AI 연산)을 불렀다. 중계 페이지(host.js)도 같은 표지(parents.js)로 부모 출처를 거른다 */
+export function hostFrameAncestors(dev = devParents()): string {
+  const local = dev ? ['http://127.0.0.1:*', 'http://localhost:*', 'https://127.0.0.1:*', 'https://localhost:*'] : [];
+  return `frame-ancestors ${[...APP_ORIGINS, ...local].join(' ')}`;
+}
+/** 중계 페이지가 불러오는 개발 표지 (editor-host/parents.js 를 엔진의 값으로 바꿔 내준다) */
+const PARENTS_JS = '/parents.js';
+
 /** 받는 Host 헤더: 127.0.0.1·localhost(포트 붙음 포함) */
 export const LOOPBACK_HOST = /^(?:127\.0\.0\.1|localhost)(?::\d+)?$/i;
 
@@ -90,6 +104,18 @@ export function startEditorServer(): Promise<{ host_url: string; studio_version:
         return;
       }
       if (pathname.endsWith('/')) pathname += 'index.html';
+      if (pathname === PARENTS_JS) {
+        const body = `export const DEV_PARENTS = ${devParents()};\n`;
+        res.writeHead(200, {
+          'content-type': MIME['.js'],
+          'content-length': Buffer.byteLength(body),
+          'cache-control': 'no-cache',
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': EDITOR_CSP,
+        });
+        res.end(req.method === 'HEAD' ? undefined : body);
+        return;
+      }
       const file = normalize(join(root, pathname));
       // 루트 밖·숨김 파일 차단
       if (!file.startsWith(rootWithSep) || /(^|[\\/])\./.test(file.slice(rootWithSep.length))) {
@@ -110,7 +136,7 @@ export function startEditorServer(): Promise<{ host_url: string; studio_version:
         'content-length': size,
         'cache-control': 'no-cache',
         'x-content-type-options': 'nosniff',
-        'content-security-policy': EDITOR_CSP,
+        'content-security-policy': file === join(root, 'host.html') ? `${EDITOR_CSP}; ${hostFrameAncestors()}` : EDITOR_CSP,
       });
       if (req.method === 'HEAD') {
         res.end();

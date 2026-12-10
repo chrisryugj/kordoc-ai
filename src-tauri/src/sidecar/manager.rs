@@ -102,6 +102,9 @@ const BATCH_METHODS: [&str; 16] = [
 /// 엔진을 다시 켰을 때 화면에 보내는 이벤트 (화면 src/state/app.tsx 가 듣고 폴더 지켜보기를 다시 건다)
 const ENGINE_RESTARTED: &str = "sidecar:restarted";
 
+/// 편집기 중계 페이지가 개발 화면 서버(127.0.0.1·localhost)를 부모로 받는 엔진 표지 (node-sidecar/src/core/editor-server 와 같은 이름)
+const EDITOR_DEV_ENV: &str = "KORDOC_EDITOR_DEV";
+
 /// 엔진이 죽었거나 아직 안 켜졌을 때. 프론트(src/lib/rpc.ts DEAD)가 "프로세스 종료" 글자를 보고 엔진을 다시 켜서 한 번 더 부른다
 const ENGINE_STOPPED: &str = "문서 엔진이 멈췄습니다(프로세스 종료). 잠시 뒤 다시 시도하세요. 계속되면 앱을 다시 켜세요.";
 
@@ -216,7 +219,13 @@ impl SidecarManager {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .env_remove("NODE_OPTIONS")
-            .env_remove("NODE_PATH");
+            .env_remove("NODE_PATH")
+            .env_remove(EDITOR_DEV_ENV);
+        // 개발 빌드만: 화면이 개발 서버(127.0.0.1:5173)에서 떠서 편집기 중계 페이지가 그 출처를 부모로 받아야 한다.
+        // 설치본은 지운 채로 띄워 사용자 환경 변수로도 켜지지 않는다 (core/editor-server devParents)
+        if cfg!(debug_assertions) {
+            cmd.env(EDITOR_DEV_ENV, "1");
+        }
         if let Some(h) = handle.as_ref() {
             if let Ok(dir) = h.path().app_data_dir() {
                 let _ = std::fs::create_dir_all(&dir);
@@ -613,6 +622,15 @@ mod tests {
         // 화면이 다른 이름을 들으면 엔진을 다시 켠 뒤 폴더 지켜보기가 알림 없이 멈춘다
         let app = include_str!("../../../src/state/app.tsx");
         assert!(app.contains(&format!("listenEvent(\"{ENGINE_RESTARTED}\"")), "app.tsx 가 {ENGINE_RESTARTED} 를 듣지 않는다");
+    }
+
+    #[test]
+    fn editor_dev_marker_matches_the_engine() {
+        // 이름이 어긋나면 개발 화면에서 편집기가 안 뜨거나(부모 출처 거절), 설치본이 개발 표지를 지우지 못한다
+        let server = include_str!("../../../node-sidecar/src/core/editor-server/index.ts");
+        assert!(server.contains(&format!("process.env.{EDITOR_DEV_ENV} === '1'")), "editor-server 가 {EDITOR_DEV_ENV} 를 보지 않는다");
+        let relay = include_str!("../../../scripts/dev-relay.mjs");
+        assert!(relay.contains(&format!("{EDITOR_DEV_ENV}: '1'")), "화면 검증 중계기가 {EDITOR_DEV_ENV} 를 켜지 않는다");
     }
 
     #[test]
