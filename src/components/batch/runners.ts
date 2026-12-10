@@ -295,8 +295,8 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
         const own = r.skipped?.includes(f.path);
         env.setRow(f.path, bad ? { status: "fail", error: bad.error } : { status: "ok", note: own ? "앞 수합 결과라 뺌" : sep ? "따로 확인" : deptOf(f) || "모음" });
       }
-      // 사람이 센 것은 낸 파일 수다 ("12줄을"은 무엇의 줄인지 몰랐다)
-      const got = paths.length - r.failed.length - (r.skipped?.length ?? 0) - r.separate.length;
+      // 사람이 센 것은 낸 파일 수다 ("12줄을"은 무엇의 줄인지 몰랐다). 효과 집계와 같은 수 (뺀 판·따로 볼 문서·못 읽음 제외)
+      const got = r.submissions;
       // 같은 파일 바꾸기가 엑셀에서 고친 앞 결과를 백업으로 남겼으면 알린다 (손본 내용이 사라진 것처럼 보였다)
       const kept = r.backup_path ? ` · 덮기 전 앞 결과를 ${baseName(r.backup_path)} 이름으로 남겼습니다` : "";
       const message = got > 0

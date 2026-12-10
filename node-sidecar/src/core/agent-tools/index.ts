@@ -326,7 +326,9 @@ export const WORK_TOOLS: WorkTool[] = [
       const files = (await d('scan_paths', { paths: list(a.paths) })).files.map((f) => f.path);
       const roster = list(a.roster);
       const r = await d('collect_gather', { paths: files, ...(roster.length ? { roster } : {}), ...(s(a.deadline) ? { deadline: s(a.deadline) } : {}), use_ai: true });
-      return saved(r.output_path, `수합 ${r.rows}건`, [
+      // 건수는 낸 파일 수로 (엑셀 줄 수를 "수합 401건"이라 했다)
+      return saved(r.output_path, `제출물 ${r.submissions}개 수합`, [
+        `모은 제출물 ${r.submissions}개 · 엑셀 ${r.rows}줄`,
         `열: ${r.columns.map((c) => c.label).join(', ')}`,
         r.blanks ? `빈 필수 칸 ${r.blanks}곳(노란 칸)` : '',
         r.missing.length ? `미제출: ${r.missing.join(', ')}` : '',

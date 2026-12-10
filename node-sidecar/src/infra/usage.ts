@@ -29,8 +29,8 @@ export const TASKS: Record<string, { key: string; label: string; unit: string; b
   mail_merge: { key: 'merge_docs', label: '명부로 문서 만들기', unit: '장', baseline: 5, count: (_p, r) => len((r as { outputs?: unknown[] })?.outputs) },
   collect_run: { key: 'collect', label: '문서 수합', unit: '문서', baseline: 5, count: (_p, r) => (r as { rows?: number })?.rows ?? 0 },
   // 문서 수합 화면·작업 도구(collect_submissions)가 부르는 것. 앞서 만든 수합을 늦게 온 파일까지 넣어 다시 만드는 것(output_path)은
-  // 이미 센 제출물을 또 세므로 세지 않는다
-  collect_gather: { key: 'collect', label: '문서 수합', unit: '문서', baseline: 5, count: (p, r) => (p.output_path ? 0 : (r as { rows?: number })?.rows ?? 0) },
+  // 이미 센 제출물을 또 세므로 세지 않는다. 엑셀 줄 수가 아니라 모은 제출 파일 수 (400명 명단 CSV 하나가 400문서였다)
+  collect_gather: { key: 'collect', label: '문서 수합', unit: '문서', baseline: 5, count: (p, r) => (p.output_path ? 0 : (r as { submissions?: number })?.submissions ?? 0) },
   redact: { key: 'redact', label: '개인정보 가리기', unit: '문서', baseline: 15, count: (p) => (p.dry_run ? 0 : 1) },
   redact_batch: { key: 'redact', label: '개인정보 가리기', unit: '문서', baseline: 15, count: (_p, r) => okCount(r) },
   convert: { key: 'convert', label: '문서를 글로 바꾸기', unit: '문서', baseline: 5, count: (p) => (p.save === false ? 0 : 1) },

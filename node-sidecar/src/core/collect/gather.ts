@@ -317,11 +317,14 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   const docDept = (d: DocSub) => matchDept(roster, { path: d.path, values: d.fields.filter((f) => colKey(f.label) === DEPT_KEY).map((f) => f.value), text: d.text });
   /** 문서 한 건 = 한 줄인 행 → 그 문서 경로 (같은 부서가 다시 낸 판 가리기) */
   const docRows = new Map<GatherRow, string>();
+  /** 행 → 제출 파일 경로 (모은 제출 파일 수를 센다) */
+  const rowPath = new Map<GatherRow, string>();
   const pushDoc = (d: DocSub, cells: Map<string, string>, note?: string, skip = false) => {
     const m = docDept(d);
     const row: GatherRow = { file: basename(d.path), dept: m.dept, cells, ...(note ? { note } : {}), ...(skip ? { skip } : {}) };
     rows.push(row);
     docRows.set(row, d.path);
+    rowPath.set(row, d.path);
     filed.push({ file: basename(d.path), path: d.path, ...m });
     return m;
   };
@@ -348,6 +351,7 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
       const m = own?.in_roster ? own : fileM.dept ? fileM : own ?? fileM;
       const row: GatherRow = { file, dept: m.dept, cells, ...(x.dropped?.length && !mine.length ? { note: droppedNote(x.dropped) } : {}) };
       rows.push(row);
+      rowPath.set(row, x.path);
       mine.push(row);
       depts.set(m.dept, m.in_roster);
     }
@@ -466,10 +470,14 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   sendProgress({ current: total, total, message: `${rows.length}줄을 모았습니다` });
 
   const missing = status.filter((s) => s.in_roster && !s.submitted).map((s) => s.dept);
+  // 모은 제출 파일 수: 값을 옮긴 줄이 남은 파일만 (못 읽음·따로 볼 문서·뺀 판은 빼고). 효과 집계는 엑셀 줄 수가 아니라 이것을 센다:
+  // 400명 명단 CSV 하나가 "문서 수합 400문서"로 잡혔다
+  const submissions = new Set(rows.filter((r) => !r.skip).map((r) => rowPath.get(r))).size;
   return {
     output_path: outPath,
     ...(backup ? { backup_path: backup } : {}),
     rows: rows.length,
+    submissions,
     columns: columns.map((c) => ({ label: c.label, required: c.required, ...(book.totals.has(c.key) ? { total: book.totals.get(c.key) } : {}) })),
     // 한글 명단형 표(text 가 있는 것)는 엑셀이 아니라 같은 서식으로 센다 (화면이 "엑셀 3개" 라 했다)
     by_kind: { form: same.length + excels.filter((x) => x.text !== undefined).length, excel: excels.filter((x) => x.text === undefined).length, ai: aiCount },

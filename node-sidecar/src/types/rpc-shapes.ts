@@ -304,6 +304,8 @@ export interface CollectGatherResult {
   backup_path?: string;
   /** 첫 시트 자료 행 수 (합계 행 빼고) */
   rows: number;
+  /** 실제로 모은 제출 파일 수 (못 읽음·따로 볼 문서·같은 부서가 다시 내 뺀 판 제외). 효과 집계는 이 수를 센다 */
+  submissions: number;
   /** 엑셀 열 (제출 파일·부서 빼고). required 는 빈칸을 세는 열 */
   columns: Array<{ label: string; required: boolean; total?: number }>;
   /** 같은 서식 문서·엑셀·AI 로 뽑은 문서 수 */

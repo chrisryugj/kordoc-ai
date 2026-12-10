@@ -536,7 +536,7 @@ const handlers: Handlers = {
     const status = roster.map((d) => ({ dept: d, in_roster: true, submitted: depts.includes(d), files: p.paths.filter((_, i) => depts[i] === d).map(baseName), paths: p.paths.filter((_, i) => depts[i] === d), blanks: 0 }));
     const missing = status.filter((s) => !s.submitted).map((s) => s.dept);
     return {
-      output_path: p.output_path ?? joinPath(p.output_dir ?? DOCS_DIR, "교육수요조사서_수합.xlsx"), rows: p.paths.length,
+      output_path: p.output_path ?? joinPath(p.output_dir ?? DOCS_DIR, "교육수요조사서_수합.xlsx"), rows: p.paths.length, submissions: p.paths.length,
       columns: [{ label: "부서명", required: true }, { label: "담당자", required: true }, { label: "희망 인원", required: true, total: 31 }],
       by_kind: { form: p.paths.length, excel: 0, ai: 0 }, separate: [], failed: [], blanks: 1, status, missing, title: "교육수요조사서",
       reminder: missing.length ? `「교육수요조사서」 제출을 다시 부탁드립니다.\n\n아직 받지 못한 부서: ${missing.join(", ")}\n제출 기한: ${p.deadline || "○○. ○○.(○)"}까지` : "",
