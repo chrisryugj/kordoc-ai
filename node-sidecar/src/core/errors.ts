@@ -89,6 +89,8 @@ export function toUserError(err: unknown): unknown {
 const AI_HINTS: Array<[RegExp, string]> = [
   [/fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|socket hang up|other side closed/i, 'AI 서버에 연결하지 못했습니다. 설정 › AI 연결에서 주소를 확인하고, 기관 AI 서버나 Ollama가 켜져 있는지 보세요.'],
   [/TimeoutError|timed? ?out|ETIMEDOUT/i, 'AI 답이 너무 오래 걸려 멈췄습니다. 잠시 뒤 다시 시도하거나 더 짧은 문서로 해 보세요.'],
+  // 모델 창을 넘은 글 (내장 AI "context size is too small", llama-server "exceeds the available context size", OpenAI context_length_exceeded, Anthropic "prompt is too long")
+  [/context[_ ]length[_ ]exceeded|maximum context length|context size is too small|exceeds the available context|prompt is too long|input is too long for/i, 'AI 모델이 한 번에 받을 수 있는 글 길이를 넘었습니다. 지시·메모나 참고 문서를 줄여 다시 하거나, 설정 › AI 연결에서 더 긴 글을 받는 모델을 고르세요.'],
   // 상태 번호는 한글·숫자·줄표에 붙어 있으면 치지 않는다: 파일 이름의 숫자("제429회 회의록.docx"·"제2026-512호.hwpx")가
   // 문서 오류를 "AI 사용량 한도"·"AI 서버 오류"로 바꿔 놓는다
   // (영문에 붙은 수 "512MB"·"0x401" 도 상태 번호가 아니다)

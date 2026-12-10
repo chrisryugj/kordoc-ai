@@ -30,6 +30,10 @@ export interface DraftParams {
 
 const ROLE = '당신은 한국 행정기관·공공기관·기업의 문서 작성을 돕는 공문서 작성 전문가입니다. 지시와 참고 문서를 바탕으로 바로 결재에 올릴 수 있는 초안을 씁니다.';
 
+/** 지시·메모 상한(글자). 지시·메모는 참고 문서와 달리 줄여 읽지 않고 그대로 보내서, 모델 창이 넉넉해도 이보다 긴 글은 참고 문서로 넣게 한다 */
+const INSTRUCTION_MAX = 20_000;
+const tooLong = (n: number, max: number) => `지시·메모가 너무 깁니다(${n.toLocaleString('ko-KR')}자). 지금 AI에는 ${max.toLocaleString('ko-KR')}자까지 넣을 수 있습니다. 줄여 쓰거나, 긴 메모는 파일로 저장해 참고 문서로 넣으세요.`;
+
 /** "# 제목" 으로 시작하게 + kordoc 이 모르는 글머리(•·● 등)는 "- " 로 (들여쓰기 그대로) */
 function ensureTitle(md: string, instruction: string): string {
   const t = md.trim().replace(/^(\s*)[•●◦▪∙]\s+/gm, '$1- ');
@@ -135,6 +139,7 @@ export async function draftDocument(params: DraftParams, signal: AbortSignal): P
   if (kind === 'memo' && !instruction && !params.references?.length) throw new Error('정리할 메모를 붙여 넣거나 메모 파일을 붙이세요.');
   if (!instruction && !params.references?.length) throw new Error('무엇을 쓸지 지시를 입력하거나 참고 문서를 고르세요.');
   if (kind === 'reply' && !params.references?.length) throw new Error('회신할 공문(받은 공문)을 참고 문서로 넣으세요.');
+  if (instruction.length > INSTRUCTION_MAX) throw new Error(tooLong(instruction.length, INSTRUCTION_MAX));
 
   const preset = normalizeGongmunPreset(params.preset || (kind ? KIND_PRESET[kind] : undefined));
   const length = params.length ?? (kind === 'onepage' ? 'short' : 'medium');
@@ -146,6 +151,10 @@ export async function draftDocument(params: DraftParams, signal: AbortSignal): P
   const orgRef = params.org ? await orgCorpusReference(preset, signal) : null;
   const orgForm = orgRef?.text ?? '';
   const budget = await contextCharBudget({ reserveTokens: maxTokens, signal });
+  // 모델 창에 들지 않는 지시는 보내기 전에 알린다: 보내면 공급자가 영어 오류("context size is too small")를 냈다.
+  // 참고 문서 자리 1,000자와 지시문 틀 400자를 남긴다(아래 room 과 같은 셈)
+  const fits = Math.max(0, budget - system.length - org.length - orgForm.length - 1400);
+  if (instruction.length > fits) throw new Error(tooLong(instruction.length, fits));
   const room = Math.max(1000, budget - system.length - instruction.length - org.length - orgForm.length - 400);
   const refs = await referenceText(docs, kind, instruction, room, signal);
   let redacted = refs.redacted;
