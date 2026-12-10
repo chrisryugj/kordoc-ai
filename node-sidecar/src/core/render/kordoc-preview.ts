@@ -25,7 +25,9 @@ interface Meta { page_count: number; sizes: number[] }
 type Req =
   | { op: 'open'; id: number; key: string; bytes: Uint8Array; password?: string }
   | { op: 'pages'; id: number; key: string; pages: number[] }
-  | { op: 'drop'; key: string };
+  | { op: 'drop'; key: string }
+  /** 아직 줄에 선 열기를 뺀다 (이미 짜는 중이면 그대로 끝까지) */
+  | { op: 'cancel'; id: number };
 type Reply = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string };
 
 /** 한 번 짠 문서: 들고 있는 것은 장면(쪽 크기·영역)뿐이고 쪽 SVG 는 꺼낼 때 만든다 (293쪽 문서 약 12MB) */
@@ -37,30 +39,57 @@ async function layout(bytes: Uint8Array, password?: string): Promise<Laid> {
   return layoutDocument(Buffer.from(bytes), password ? { password } : {});
 }
 
+/** 줄에서 뺀 열기의 답 (화면은 이미 그 열기를 기다리지 않는다) */
+const CANCELLED = 'PREVIEW_CANCELLED';
+
 registerJob(PREVIEW_JOB, async (_data: unknown, port) => {
   const docs = new Map<string, Laid>();
+  // 요청은 받는 대로 줄에 세우고 차례로 한다. 받기와 하기를 나눠, 짜는 동안 온 cancel 이 아직 줄에 선 열기를 뺀다:
+  // 넘겨 본(열자마자 끊은) 문서들의 조판이 줄에 남아 마지막에 연 문서가 그 뒤에 섰다
+  const queue: Exclude<Req, { op: 'cancel' }>[] = [];
+  let busy = false;
+  const work = async () => {
+    if (busy) return;
+    busy = true;
+    while (queue.length) {
+      const req = queue.shift()!;
+      if (req.op === 'drop') { docs.delete(req.key); continue; }
+      try {
+        if (req.op === 'open') {
+          const doc = await layout(req.bytes, req.password);
+          docs.set(req.key, doc);
+          const meta: Meta = { page_count: doc.scene.pages.length, sizes: doc.scene.pages.flatMap((p) => [p.width, p.height]) };
+          port.send({ id: req.id, ok: true, value: meta } satisfies Reply);
+        } else {
+          const doc = docs.get(req.key);
+          if (!doc) throw new Error('PREVIEW_GONE');
+          port.send({ id: req.id, ok: true, value: req.pages.map((page) => ({ page, svg: doc.pageSvg(page) ?? '' })) } satisfies Reply);
+        }
+      } catch (err) {
+        port.send({ id: req.id, ok: false, error: err instanceof Error ? err.message : String(err) } satisfies Reply);
+      }
+      // 짜는 동안 온 메시지(cancel)를 받고 나서 다음 차례로
+      await new Promise((r) => setImmediate(r));
+    }
+    busy = false;
+  };
   for (;;) {
     const req = (await port.next()) as Req | 'next' | undefined;
     if (!req || req === 'next') continue;
-    if (req.op === 'drop') { docs.delete(req.key); continue; }
-    try {
-      if (req.op === 'open') {
-        const doc = await layout(req.bytes, req.password);
-        docs.set(req.key, doc);
-        const meta: Meta = { page_count: doc.scene.pages.length, sizes: doc.scene.pages.flatMap((p) => [p.width, p.height]) };
-        port.send({ id: req.id, ok: true, value: meta } satisfies Reply);
-      } else {
-        const doc = docs.get(req.key);
-        if (!doc) throw new Error('PREVIEW_GONE');
-        port.send({ id: req.id, ok: true, value: req.pages.map((page) => ({ page, svg: doc.pageSvg(page) ?? '' })) } satisfies Reply);
+    if (req.op === 'cancel') {
+      const at = queue.findIndex((q) => q.op === 'open' && q.id === req.id);      if (at >= 0) {
+        queue.splice(at, 1);
+        port.send({ id: req.id, ok: false, error: CANCELLED } satisfies Reply);
       }
-    } catch (err) {
-      port.send({ id: req.id, ok: false, error: err instanceof Error ? err.message : String(err) } satisfies Reply);
+      continue;
     }
+    queue.push(req);
+    void work();
   }
 });
 
-interface Held { key: string; meta: Promise<Meta>; refs: number; lingerTimer?: ReturnType<typeof setTimeout>; settled: boolean }
+/** openId: 작업자에 보낸 열기 요청 번호, cancelled: 끊은 열기라 줄에서 빼 달라고 보냄 (다시 열면 새로 연다) */
+interface Held { key: string; meta: Promise<Meta>; refs: number; lingerTimer?: ReturnType<typeof setTimeout>; settled: boolean; openId?: number; cancelled?: boolean; ok?: boolean }
 
 let job: JobHandle<unknown> | null = null;
 let seq = 0;
@@ -97,8 +126,7 @@ function forget(err: Error) {
 
 type WithoutId<T> = T extends unknown ? Omit<T, 'id'> : never;
 
-function ask<T>(req: WithoutId<Extract<Req, { id: number }>>, signal?: AbortSignal): Promise<T> {
-  const id = ++seq;
+function ask<T>(req: WithoutId<Exclude<Extract<Req, { id: number }>, { op: 'cancel' }>>, signal?: AbortSignal, id = ++seq): Promise<T> {
   const w = worker();
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => { if (waits.delete(id)) reject(signal!.reason ?? new DOMException('작업을 취소했습니다', 'AbortError')); };
@@ -152,13 +180,18 @@ export async function previewOpen(p: { path?: string; data_b64?: string; passwor
   signal?.throwIfAborted();
   const key = keyOf(bytes, p.password);
   let h = held.get(key);
+  // 끊어서 줄에서 빼 달라고 한 열기는 다 짜진 것이 아니면 다시 쓰지 않는다 (빠졌으면 그 답은 실패다)
+  if (h?.cancelled && !h.ok) h = undefined;
   if (h) {
     // 다시 쓰는 문서는 가장 최근 것으로 (오래된 차례에서 뒤로)
     held.delete(key);
     held.set(key, h);
   } else {
     const fresh: Held = { key, refs: 0, settled: false, meta: Promise.resolve(null as unknown as Meta) };
-    fresh.meta = ask<Meta>({ op: 'open', key, bytes, ...(p.password ? { password: p.password } : {}) }).finally(() => { fresh.settled = true; });
+    fresh.openId = ++seq;
+    fresh.meta = ask<Meta>({ op: 'open', key, bytes, ...(p.password ? { password: p.password } : {}) }, undefined, fresh.openId)
+      .then((m) => { fresh.ok = true; return m; })
+      .finally(() => { fresh.settled = true; });
     fresh.meta.catch(() => {
       if (held.get(key) !== fresh) return;
       held.delete(key);
@@ -181,7 +214,12 @@ export async function previewOpen(p: { path?: string; data_b64?: string; passwor
     if ((err as { name?: string })?.name === 'AbortError' && !h.settled && h.refs === 0 && held.get(key) === h) {
       const busy = [...held.values()].some((x) => x !== h && (x.refs > 0 || !x.settled));
       if (!busy) forget(new Error('PREVIEW_GONE: 미리보기를 닫았습니다. 문서를 다시 열어 보세요.'));
-      else h.meta.then(() => { if (held.get(key) === h && h.refs === 0) drop(key); }, () => {});
+      else {
+        // 아직 줄에 서 있으면 작업자가 빼고(PREVIEW_CANCELLED 로 실패), 이미 짜는 중이면 끝나는 대로 이 문서만 놓는다
+        h.cancelled = true;
+        job?.next({ op: 'cancel', id: h.openId! } satisfies Req);
+        h.meta.then(() => { if (held.get(key) === h && h.refs === 0) drop(key); }, () => {});
+      }
     }
     throw readable(err);
   }
