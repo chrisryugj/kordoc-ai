@@ -9,7 +9,7 @@
  */
 
 import type { LawCheckResult, LawCitation } from '../../types/rpc-contract.js';
-import { getSettings } from '../../infra/config.js';
+import { getSettings, secretUnreadable } from '../../infra/config.js';
 import { OfflineBlockedError } from '../../infra/net-guard.js';
 import { sendProgress } from '../../infra/progress.js';
 import { parseDoc } from '../converter/index.js';
@@ -39,6 +39,18 @@ const ERR_AUTH = '법제처가 아이디(OC)를 확인하지 못했습니다. op
 const ERR_NET = '법제처에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시험하세요.';
 const ERR_MAINT = '법제처 누리집이 점검 중입니다(점검 안내로 넘겨짐). 점검이 끝난 뒤 다시 시험하세요.';
 const errNotice = (reason: string) => `법제처가 "${reason}"라고 답했습니다. 법제처 안내대로 한 뒤 다시 시험하세요.`;
+
+/** 저장한 법제처 아이디를 풀지 못해 빈 칸일 때의 안내. 없으면 null(정말 넣지 않음).
+ *  Windows 는 아이디를 이 PC 의 암호 키로 암호화해 두는데, 그 키는 앱이 자격 증명 관리자에서 읽어 앱 엔진에만 넘긴다:
+ *  AI 프로그램이 띄운 MCP 엔진은 풀 수 없어 "아이디를 넣으세요"만 보였다(이미 넣은 사람에게 할 일이 없는 안내) */
+function lockedOcNote(): string | null {
+  const why = secretUnreadable('law');
+  if (!why) return null;
+  if (why === 'changed') return '저장한 법제처 아이디(OC)를 풀지 못했습니다(이 PC 의 암호 키가 바뀜). 설정 › 법령 확인에서 아이디를 다시 넣고 저장하세요.';
+  return process.argv.includes('--mcp')
+    ? '이 PC 는 법제처 아이디(OC)를 암호화해 저장해서, AI 프로그램에 연결한 KorDoc AI 에서는 읽지 못해 대조하지 않았습니다. 현행 법령 대조는 KorDoc AI 앱을 열어 결재 전 점검에서 하세요.'
+    : '이번 실행에서 이 PC 의 암호 키를 읽지 못해 저장한 법제처 아이디(OC)를 풀지 못했습니다. 앱을 끝냈다 다시 켜세요.';
+}
 
 type Options = Pick<DrfOptions, 'base' | 'timeoutMs'> & { /** 오늘 (시험용, YYYY-MM-DD) */ today?: string };
 type Params = { text?: string; path?: string; ai?: boolean; as_of?: string };
@@ -164,7 +176,10 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
   const s = getSettings();
   if (s.privacy.offline) return uncheckedAll(found, NOTE_OFFLINE, sentenceOf, '폐쇄망 모드라 법제처에 묻지 않았습니다');
   const oc = s.law.oc.trim();
-  if (!oc) return uncheckedAll(found, NOTE_NO_OC, sentenceOf, '법제처 Open API 아이디(OC)가 없습니다');
+  if (!oc) {
+    const locked = lockedOcNote();
+    return uncheckedAll(found, locked ?? NOTE_NO_OC, sentenceOf, locked ? '저장한 법제처 아이디(OC)를 풀지 못했습니다' : '법제처 Open API 아이디(OC)가 없습니다');
+  }
   const o: DrfOptions = { ...opts, base: opts.base ?? testBase(), oc, signal };
 
   let asked = 0;
@@ -409,7 +424,7 @@ export async function lawTest(signal?: AbortSignal, opts: Options = {}): Promise
   const s = getSettings();
   if (s.privacy.offline) return { ok: false, error: '폐쇄망 모드라 법제처에 연결하지 않았습니다. 인터넷 PC에서 설정 › 보안의 폐쇄망 모드를 끄고 시험하세요.' };
   const oc = s.law.oc.trim();
-  if (!oc) return { ok: false, error: '법제처 Open API 아이디(OC)를 넣고 저장한 뒤 시험하세요.' };
+  if (!oc) return { ok: false, error: lockedOcNote() ?? '법제처 Open API 아이디(OC)를 넣고 저장한 뒤 시험하세요.' };
   try {
     const rows = await searchLaws('law', '민법', { ...opts, base: opts.base ?? testBase(), oc, signal, fresh: true });
     return exactRow(rows, '민법') ? { ok: true } : { ok: false, error: '법제처 응답에서 민법을 찾지 못했습니다. 잠시 뒤 다시 시험하세요.' };

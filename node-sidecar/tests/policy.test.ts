@@ -143,7 +143,8 @@ describe('적용 순서: 기본값 < defaults < 사용자 값 < locked', () => {
     const shown = maskSecrets(getSettings());
     expect(shown.ai.openai.api_key).toBe('sk-g****');
     expect(JSON.stringify(shown)).not.toContain('internal');
-    expect(shown.policy?.locked).toEqual(['ai.openai.api_key']);
+    // 키를 고정하면 주소도 고정한다: 사용자가 바꾼 주소로 기관 키가 나가지 않게 (53차 C5)
+    expect(shown.policy?.locked).toEqual(['ai.openai.api_key', 'ai.openai.base_url']);
   });
 });
 
@@ -169,7 +170,7 @@ describe('update_settings', () => {
     const router = new RpcRouter();
     registerSystem(router);
     const got = (await router.dispatch('get_settings', {}, 1)).result as ReturnType<typeof getSettings>;
-    expect(got.policy).toEqual({ source: policyPath, notice: '정보통신과', locked: ['privacy.offline', 'ai.openai.api_key'] });
+    expect(got.policy).toEqual({ source: policyPath, notice: '정보통신과', locked: ['privacy.offline', 'ai.openai.api_key', 'ai.openai.base_url'] });
     expect(got.ai.openai.api_key).toBe('sk-g****');
     const r = await router.dispatch('update_settings', { settings: { privacy: { offline: false }, ai: { openai: { api_key: 'sk-mine-9999', model: 'gemma4' } } } }, 2);
     const next = r.result as ReturnType<typeof getSettings>;
@@ -177,7 +178,7 @@ describe('update_settings', () => {
     expect(next.privacy.offline).toBe(true);
     expect(next.ai.openai.api_key).toBe('sk-g****');
     expect(next.ai.openai.model).toBe('gemma4');
-    expect(next.policy?.locked).toHaveLength(2);
+    expect(next.policy?.locked).toHaveLength(3);
     expect(getSettings().ai.openai.api_key).toBe('sk-gaon-internal-0001');
     expect(JSON.stringify(userFile())).not.toContain('sk-');
   });

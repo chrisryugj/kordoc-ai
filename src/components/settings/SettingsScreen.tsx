@@ -185,6 +185,19 @@ export function SettingsScreen({ active }: { active: boolean }) {
                 <span className="kd-path block">{settings.policy.source}</span>
               </Note>
             )}
+            {/* 설정 파일이 깨져 기본값으로 열림: 기관 정보·AI 연결이 비어 보이는 까닭과 되살리는 방법 */}
+            {settings?.broken && (
+              <Note tone="warn">
+                {settings.broken.empty
+                  ? "설정 파일이 비어 있어 기본값으로 열었습니다. 되살릴 내용이 없으니 기관 정보·AI 연결을 다시 넣고 저장하세요."
+                  : <>
+                    {`설정 파일이 깨져 기본값으로 열었습니다${settings.broken.at ? `(${settings.broken.at})` : ""}. 전에 넣은 기관 정보·AI 연결은 아래 파일에 남아 있습니다.`}
+                    {settings.broken.offline ? " 폐쇄망 모드는 깨진 파일에서 찾아 그대로 켰습니다." : ""}
+                    {" 되살리려면 앱을 끝낸 뒤 이 파일을 메모장(macOS 는 텍스트 편집기)으로 열어 틀린 곳을 고치고, 이름을 settings.json 으로 바꿔 같은 폴더에 둔 다음 앱을 다시 켜세요. 되살리지 않고 여기서 새로 저장하면 이 안내는 사라집니다."}
+                  </>}
+                <span className="kd-path block">{settings.broken.file}</span>
+              </Note>
+            )}
             {settings && (
               <DirtyContext.Provider value={markDirty}>
                 <OrgSection />

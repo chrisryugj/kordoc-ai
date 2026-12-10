@@ -7,6 +7,7 @@ import { useApp, type ToolId } from "../../state/app";
 import { Button } from "../ui/Button";
 import { ConfirmRemove } from "../ui/ConfirmRemove";
 import { FormatBadge } from "../common/FormatBadge";
+import { Note } from "../common/Status";
 import { HomeIndex } from "./HomeIndex";
 import { HomeSamples } from "./HomeSamples";
 import { HomeTasks } from "./HomeTasks";
@@ -121,6 +122,20 @@ function DueSoon({ active }: { active: boolean }) {
   );
 }
 
+/** 설정 파일이 깨져 기본값으로 열렸다: 설정 화면의 되살리기 안내로 보낸다. 없으면 자리도 없다 */
+function SettingsBroken() {
+  const { settings, go } = useApp();
+  if (!settings?.broken) return null;
+  return (
+    <Note tone="warn">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>설정 파일이 깨져 기본값으로 열었습니다. 깨진 파일은 옆에 남겼습니다. 설정에서 되살리는 방법을 확인하세요.</span>
+        <Button size="sm" variant="secondary" onClick={() => go("settings")}>설정 열기</Button>
+      </div>
+    </Note>
+  );
+}
+
 function RecentDocs() {
   const { recent, openDocs, clearRecent, removeRecent } = useApp();
   const menu = useFileMenu();
@@ -165,6 +180,7 @@ export function HomeScreen({ active }: { active: boolean }) {
       <div className="kd-body">
         <div className="kd-home">
           {/* 급한 것(기한 공문·꺼진 문서)을 맨 위에, 그다음 입력창과 할 일 */}
+          <SettingsBroken />
           <DueSoon active={active} />
           <Recovered active={active} />
           <HomeAgent />

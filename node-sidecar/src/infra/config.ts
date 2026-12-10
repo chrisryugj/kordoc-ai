@@ -7,7 +7,7 @@
  */
 
 import { readFileSync, existsSync, mkdirSync, chmodSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { homedir, totalmem } from 'node:os';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
@@ -66,6 +66,10 @@ let cached: Settings | null = null;
 /** 사용자가 정한 값 — settings.json 그대로 (없으면 v1 이관분) */
 let user: Obj = {};
 let policy: Policy | null = null;
+/** 깨진 설정 파일 표지 (화면이 되살리기를 안내한다) */
+type Broken = NonNullable<Settings['broken']>;
+/** 깨져 옆으로 옮긴 설정 파일. 새로 저장하면(persist) 없앤다 */
+let brokenMark: Broken | null = null;
 /** API 키가 든 구획 — settings.json 에는 secret-box 로 암호화해 쓴다(Windows) */
 const KEY_SECTIONS = ['openai', 'gemini', 'anthropic', 'local'] as const;
 /** 풀지 못한 암호문(키가 바뀜 등) — 빈 칸으로 쓰되 파일에서는 지우지 않는다(사용자가 새 키를 넣기 전까지) */
@@ -94,25 +98,36 @@ const slotOf = (o: Obj, parent: string[], create = false): Obj | undefined => {
 /** 읽은 사용자 값의 암호문을 푼다. 평문 값이 남아 있고 암호화할 수 있으면 true(다시 저장해 암호화) */
 /** 파일에 암호문(enc:v1)이 있었다: 이 PC 는 비밀 값을 암호화해 쓰는 곳이다 */
 let sealedOnDisk = false;
+/** 파일에 평문으로 있던 비밀 값(자리 이름 → 값). 키를 못 받은 실행에서도 이 값을 그대로 다시 쓰는 것은 막지 않는다:
+ *  파일이 더 나빠지지 않는데 막으면 예전 판이 평문으로 쓴 법제처 아이디 하나로 비밀 값과 상관없는 저장까지 모두 실패했다 */
+const plainOnDisk = new Map<string, string>();
 
 function openSecrets(o: Obj): boolean {
   unreadable.clear();
+  plainOnDisk.clear();
   sealedOnDisk = false;
   let plain = false;
   for (const slot of SECRET_SLOTS) {
     const sec = slotOf(o, slot.parent);
     const v = sec?.[slot.field];
     if (!sec || typeof v !== 'string' || !v) continue;
-    if (!isSealed(v)) { plain = true; continue; }
+    if (!isSealed(v)) { plain = true; plainOnDisk.set(slot.name, v); continue; }
     sealedOnDisk = true;
     const opened = unseal(v);
     if (opened === null) {
       unreadable.set(slot.name, v);
       sec[slot.field] = '';
-      logger.warn(`[config] 저장한 ${slot.label}를 풀지 못했습니다. 설정에서 다시 넣으세요`);
+      // 키가 없는 실행(MCP 엔진은 암호 키를 받지 못한다)과 키가 바뀐 것을 나눠 적는다
+      logger.warn(hasSecretKey() ? `[config] 저장한 ${slot.label}를 풀지 못했습니다(이 PC 의 암호 키가 바뀜). 설정에서 다시 넣으세요` : `[config] 이번 실행에는 이 PC 의 암호 키가 없어 저장한 ${slot.label}를 풀지 못했습니다`);
     } else sec[slot.field] = opened;
   }
   return plain && hasSecretKey();
+}
+
+/** 저장한 비밀 값을 풀지 못한 까닭: no-key(이번 실행에 이 PC 의 암호 키가 없음: MCP 엔진, 자격 증명 관리자를 못 읽음) · changed(키가 바뀜).
+ *  풀었거나 저장한 값이 없으면 null. 빈 칸이 "넣지 않음"인지 "못 풂"인지 안내를 가른다 */
+export function secretUnreadable(name: 'law' | (typeof KEY_SECTIONS)[number]): 'no-key' | 'changed' | null {
+  return unreadable.has(name) ? (hasSecretKey() ? 'changed' : 'no-key') : null;
 }
 
 /** 파일에 쓸 모양: 비밀 값은 암호화, 풀지 못한 암호문은 새 값이 없으면 그대로 */
@@ -123,8 +138,8 @@ function sealedForFile(o: Obj): Obj {
     const v = sec?.[slot.field];
     if (sec && typeof v === 'string' && v) {
       // 암호화해 쓰던 PC 에서 이번에 키를 못 받았으면(자격 증명 관리자를 잠깐 못 읽음) 새로 넣은 키를 평문으로 쓰지 않는다:
-      // 알림 없이 평문으로 남았다
-      if (sealedOnDisk && !isSealed(v) && !hasSecretKey()) throw new Error(`이 PC 의 암호 키를 읽지 못해 ${slot.label}를 안전하게 저장할 수 없습니다. 앱을 다시 켠 뒤 다시 넣으세요.`);
+      // 알림 없이 평문으로 남았다. 파일에 이미 평문으로 있던 같은 값은 그대로 다시 쓴다(막으면 상관없는 저장까지 실패)
+      if (sealedOnDisk && !isSealed(v) && !hasSecretKey() && plainOnDisk.get(slot.name) !== v) throw new Error(`이 PC 의 암호 키를 읽지 못해 ${slot.label}를 안전하게 저장할 수 없습니다. 앱을 다시 켠 뒤 다시 넣으세요.`);
       sec[slot.field] = seal(v);
       unreadable.delete(slot.name);
     }
@@ -133,15 +148,37 @@ function sealedForFile(o: Obj): Obj {
   return out;
 }
 
-/** 기본값이 묶음({ })인 자리에 묶음이 아닌 값(null·글자·숫자)이 오면 버린다 (그 자리는 기본값으로).
- *  손으로 고친 settings.json 의 "openai": null 하나로 get_settings 가 TypeError 를 내 설정 화면이 열리지 않아 고칠 수도 없었다 */
-function dropBadShapes(o: Obj, shape: Obj): Obj {
+/** 목록 칸의 항목 꼴 (설정 경로 → 검사). 결재선은 직위 글자, 지출조서 칸 대응은 머리 칸·넣을 값 글자 */
+const ITEM_OK: Record<string, (x: unknown) => boolean> = {
+  'org.approval_line': (x) => typeof x === 'string',
+  'receipt.columns': (x) => isObj(x) && typeof x.header === 'string' && typeof x.field === 'string',
+};
+const KIND: Record<string, string> = { string: '글자', number: '숫자', boolean: 'true·false' };
+
+/** 기본값과 꼴이 다른 값은 버린다 (그 자리는 기본값으로). 묶음({ }) 자리에 묶음이 아닌 값, 목록 자리에 목록이 아니거나 항목 꼴이 틀린 값,
+ *  글자·숫자·참거짓 칸에 다른 타입. 손으로 고친 settings.json 의 "openai": null 하나로 get_settings 가 TypeError 를 내 설정 화면이 열리지 않았고,
+ *  결재선을 글자로 적거나 문서번호 앞부분이 null 이면 서식 칸 채우기·기안문 결문이 TypeError 로 실패했다 */
+function dropBadShapes(o: Obj, shape: Obj, at = ''): Obj {
   const out: Obj = {};
+  // 기본값이 빈 묶음인 자리는 자유 키 맵(impact.baselines: 일 종류 → 분)
+  const free = !!at && !Object.keys(shape).length;
   for (const [k, v] of Object.entries(o)) {
+    const path = at + k;
     const d = shape[k];
-    if (isObj(d)) {
-      if (isObj(v)) out[k] = dropBadShapes(v, d);
-      else logger.warn(`[config] 설정의 ${k} 가 { } 묶음이 아니라 기본값으로 씁니다`);
+    const bad = (what: string, then = '기본값으로 씁니다') => logger.warn(`[config] 설정의 ${path} 가 ${what} 아니라 ${then}`);
+    if (free) {
+      if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+      else bad('숫자가');
+    } else if (isObj(d)) {
+      if (isObj(v)) out[k] = dropBadShapes(v, d, `${path}.`);
+      else bad('{ } 묶음이');
+    } else if (Array.isArray(d)) {
+      if (Array.isArray(v) && v.every(ITEM_OK[path] ?? (() => true))) out[k] = v;
+      else bad('맞는 꼴의 목록이');
+    } else if (d !== undefined && typeof v !== typeof d) {
+      // 폐쇄망 모드 자리의 틀린 값은 켬으로 둔다(조이는 쪽): 손으로 "true" 처럼 적은 사람의 폐쇄망 모드가 풀리지 않게
+      if (path === 'privacy.offline') { out[k] = true; bad(`${KIND.boolean}가`, '폐쇄망 모드를 켭니다'); }
+      else bad(`${KIND[typeof d] ?? typeof d}가`);
     } else out[k] = v;
   }
   return out;
@@ -194,14 +231,18 @@ function migrateV1(): Obj | null {
   if (broken) return null;
   try {
     const old = parseYaml(readFileSync(v1, 'utf-8')) as {
-      gemini?: { api_key?: string };
+      gemini?: { api_key?: string; mode?: string };
       convert?: { output_dir?: string };
     };
     const key = old.gemini?.api_key?.trim() ?? '';
     v1KeyMigrated = !!key;
     logger.info(`[config] v1 설정 이관: ${v1}`);
     const out: Obj = {};
-    if (key) out.ai = { provider: 'gemini', gemini: { api_key: key } };
+    // AI 공급자는 v1 이 Gemini 를 쓰던(mode: online, v1 기본값) 사용자에게만 정한다. v1 오프라인 모드(API 없이 로컬 변환만)를 고른 사용자도
+    // 외부 AI 로 켜져 문서가 Google 로 나갔다 → 키만 옮긴다. 기관 배포 설정이 공급자를 정했으면(내부 AI 서버 등) 옮긴 값이 그것을 가리지 않게 정하지 않는다
+    const offline = String(old.gemini?.mode ?? '').trim().toLowerCase() === 'offline';
+    const byPolicy = [policy?.defaults, policy?.locked].some((l) => l && isObj(l.ai) && Object.hasOwn(l.ai, 'provider'));
+    if (key) out.ai = { ...(offline || byPolicy ? {} : { provider: 'gemini' }), gemini: { api_key: key } };
     if (old.convert?.output_dir) out.convert = { output_dir: old.convert.output_dir };
     return out;
   } catch {
@@ -279,6 +320,10 @@ export function reloadIfChanged(): boolean {
 export function reload(): Settings {
   const p = configPath();
   loadedAt = fileStamp();
+  // 기관 정책을 먼저 본다: v1 이관이 정책이 정한 AI 공급자를 가리지 않게(migrateV1)
+  policy = pinKeyedUrls(loadPolicy(POLICY_SHAPE, { cachedOnly: policyReady }));
+  policyReady = true;
+  schedulePolicyRecheck();
   let loaded: unknown = {};
   /** 설정 파일을 잠깐 못 읽어 앞서 읽은 사용자 값을 그대로 쓴다 (기관 정책은 그래도 다시 본다) */
   let keepUser = false;
@@ -298,25 +343,28 @@ export function reload(): Settings {
       try {
         // 메모장·PowerShell 로 손본 파일은 앞머리에 BOM 이 붙는다: 그대로 넘기면 깨진 파일로 보고 옆으로 치운다
         loaded = JSON.parse(text.replace(/^\uFEFF/, ''));
-      } catch (err) {
+        brokenMark = null;
+      } catch {
         // 내용이 깨진 파일을 그대로 두면 다음 저장 한 번에 AI 키·기관 정보가 기본값으로 덮인다 → 옆으로 옮겨 남긴다
         const kept = `${p}.broken-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-        try { renameSync(p, kept); } catch { /* 옮기지 못해도 기본값으로 연다 */ }
-        // V8 오류 문장에는 파일 원문 조각(따옴표가 빠진 API 키 등)이 섞이므로 줄·칸만 남긴다 (policy.ts 와 같은 처리)
-        const at = /line (\d+) column (\d+)/.exec((err as Error).message);
-        logger.error(`[config] 설정 파일이 깨져 기본값으로 엽니다 (${basename(kept)} 에 남김)${at ? `: ${at[1]}번째 줄 ${at[2]}번째 칸 근처` : ''}`);
+        try { renameSync(p, kept); } catch {
+          // 옮기지 못하면(다른 프로그램이 쥠) 읽은 글을 옆에 써 둔다: 다음 저장이 깨진 파일을 덮어 그 안의 값을 잃지 않게
+          try { writeFileSync(kept, text, { mode: 0o600 }); } catch { /* 그래도 기본값으로 연다 */ }
+        }
+        brokenMark = brokenInfo(existsSync(kept) ? kept : p, text);
+        if (brokenMark.offline) loaded = { privacy: { offline: true } };
+        logger.error(`[config] 설정 파일이 깨져 기본값으로 엽니다 (${basename(brokenMark.file)} 에 남김)${brokenMark.at ? `: ${brokenMark.at}` : ''}`);
       }
     }
   } else {
     v1KeyMigrated = false;
-    loaded = migrateV1() ?? {};
+    // 깨진 파일을 옆으로 옮긴 뒤 아직 새로 저장하지 않았다: 이 엔진이 옮겼든 다른 엔진(MCP)이 옮겼든 화면에 알린다. v1 이관은 하지 않는다
+    brokenMark = brokenLeft();
+    loaded = brokenMark ? (brokenMark.offline ? { privacy: { offline: true } } : {}) : migrateV1() ?? {};
   }
   if (loadedAt !== -1) retryGap = 3000;
   if (!keepUser) user = isObj(loaded) ? dropBadShapes(loaded, DEFAULT_SETTINGS as unknown as Obj) : {};
   const migrate = !keepUser && openSecrets(user);
-  policy = loadPolicy(POLICY_SHAPE, { cachedOnly: policyReady });
-  policyReady = true;
-  schedulePolicyRecheck();
   const s = compose();
   // 예전에 평문으로 저장한 키는 한 번 다시 써서 암호화한다. v1 에서 옮긴 키는 새 설정 파일에 쓴 뒤 v1 YAML 의 평문 키를 지운다
   // (v1 이관 뒤 settings.json 은 암호화돼도 옛 YAML 에 Gemini 키가 평문으로 남았다)
@@ -324,9 +372,49 @@ export function reload(): Settings {
   v1KeyMigrated = false;
   // 이관 때 못 지운 v1 평문 키: 설정 파일에서 읽은 키와 같으면(옮겨 쓴 것이 확인됨) 다시 지운다
   const leftV1 = !fromV1 && !keepUser && hadFile && v1KeyLeft(slotOf(user, ['ai', 'gemini'])?.api_key);
-  if (migrate || fromV1) void persist(user).then(() => { if (fromV1 || leftV1) scrubV1Key(); }).catch((e) => logger.warn(`[config] 키 암호화 저장 실패: ${e}`));
-  else if (leftV1) scrubV1Key();
+  if (migrate || fromV1) {
+    // 저장 줄에 넣는다: 줄 밖에서 쓰면 바로 뒤 updateSettings 와 바꿔 넣기 차례가 뒤집혀 사용자가 바꾼 값이 파일에서 사라질 수 있다.
+    // 쓸 때의 사용자 값(user)을 쓴다: 앞서 줄에 선 저장이 있었으면 그 결과가 들어 있다
+    const run = saving.then(() => persist(user)).then(() => { if (fromV1 || leftV1) scrubV1Key(); });
+    saving = run.catch((e) => logger.warn(`[config] 키 암호화 저장 실패: ${e}`));
+  } else if (leftV1) scrubV1Key();
   return s;
+}
+
+/** 깨진 파일의 표지: 틀린 곳(줄·칸만. V8 오류 문장에는 원문 조각, 따옴표가 빠진 API 키 등이 섞인다)과 폐쇄망 모드.
+ *  폐쇄망 모드는 깨진 파일에서도 찾아 그대로 켠다: 조이는 값이라 잘못 읽어도 해가 없고, 안 그러면 사용자가 켠 폐쇄망 모드가 알림 없이 풀렸다 */
+function brokenInfo(file: string, text: string): Broken {
+  let at = '';
+  try { JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); } catch (err) {
+    const m = /line (\d+) column (\d+)/.exec((err as Error).message);
+    if (m) at = `${m[1]}번째 줄 ${m[2]}번째 칸 근처`;
+  }
+  return { file, ...(at ? { at } : {}), ...(/"offline"\s*:\s*true\b/.test(text) ? { offline: true } : {}), ...(text.trim() ? {} : { empty: true }) };
+}
+
+/** settings.json 이 없는데 옆으로 옮긴 깨진 파일이 있다(가장 최근 것). 그 뒤 새로 저장하거나 되살리면 settings.json 이 생겨 표지가 사라진다 */
+function brokenLeft(): Broken | null {
+  let last: string | undefined;
+  try { last = readdirSync(dataDir()).filter((n) => n.startsWith(`${basename(configPath())}.broken-`)).sort().at(-1); } catch { return null; }
+  if (!last) return null;
+  const file = join(dataDir(), last);
+  try { return brokenInfo(file, readFileSync(file, 'utf-8')); } catch { return { file }; }
+}
+
+/** 기관이 고정한 AI 서버 키는 기관이 정한 주소로만 보낸다: 정책이 openai·local 의 api_key 를 고정하고 주소는 고정하지 않았으면
+ *  주소도 정책 값(defaults, 없으면 기본 주소)으로 고정한다. 사용자가 주소만 바꾸면 기관 키가 그 주소로 나갔다 */
+function pinKeyedUrls(p: Policy | null): Policy | null {
+  if (!p) return p;
+  let locked = p.locked;
+  const paths = [...p.lockedPaths];
+  for (const slot of ['openai', 'local'] as const) {
+    const sec = aiSection(locked, slot);
+    if (typeof sec?.api_key !== 'string' || !sec.api_key || Object.hasOwn(sec, 'base_url')) continue;
+    const url = aiSection(p.defaults, slot)?.base_url;
+    locked = deepMerge(structuredClone(locked), { ai: { [slot]: { base_url: typeof url === 'string' ? url : DEFAULT_SETTINGS.ai[slot].base_url } } });
+    paths.push(`ai.${slot}.base_url`);
+  }
+  return locked === p.locked ? p : { ...p, locked, lockedPaths: paths };
 }
 
 /** 기관 배포 설정으로만 정하는 값 — 띄울 실행 파일 경로. 화면(update_settings)·settings.json 의 값은 쓰지 않는다
@@ -347,6 +435,8 @@ function compose(): Settings {
   let s = structuredClone(DEFAULT_SETTINGS) as unknown as Obj;
   for (const layer of [policy?.defaults, dropAdminOnly(structuredClone(user)), policy?.locked]) if (layer) s = deepMerge(s, structuredClone(layer));
   delete s.policy; // settings.json 을 손으로 고쳐 넣은 표지는 버린다
+  delete s.broken;
+  if (brokenMark) s.broken = { ...brokenMark };
   if (policy) {
     s.policy = {
       source: policy.source,
@@ -442,7 +532,16 @@ async function persist(next: Obj): Promise<void> {
   // 동시에 두 번 저장해도 같은 임시 파일을 두고 다투지 않게
   const tmp = `${p}.${process.pid}.${++tmpSeq}.tmp`;
   try {
-    await writeFile(tmp, JSON.stringify({ version: 2, ...sealedForFile(next) }, null, 2), { encoding: 'utf-8', mode: 0o600 });
+    const text = JSON.stringify({ version: 2, ...sealedForFile(next) }, null, 2);
+    // 임시 파일이 디스크에 다 내려간 뒤에 바꿔 넣는다: 안 그러면 쓰는 중 전원이 나갔을 때 이름만 바뀐 빈 settings.json 이 남아
+    // 다음 실행이 깨진 파일로 치우고 설정이 통째로 기본값이 된다
+    const fh = await open(tmp, 'w', 0o600);
+    try {
+      await fh.writeFile(text, 'utf-8');
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
     await renameRetry(tmp, p);
   } catch (err) {
     // 문서 저장 오류 안내("설정 > 저장 위치를 바꾸세요")는 여기와 맞지 않는다
@@ -451,9 +550,18 @@ async function persist(next: Obj): Promise<void> {
     }
     throw err;
   }
+  // 바꿔 넣은 폴더 항목도 디스크에 (Windows 는 폴더를 열어 sync 할 수 없어 건너뛴다)
+  if (process.platform !== 'win32') {
+    try {
+      const d = await open(dir, 'r');
+      try { await d.sync(); } finally { await d.close(); }
+    } catch { /* 못 해도 저장은 됐다 */ }
+  }
   try { chmodSync(p, 0o600); } catch { /* Windows 는 무시 */ }
   // 내가 쓴 것은 "다른 프로세스가 바꿈"이 아니다
   loadedAt = fileStamp();
+  // 새로 저장했으니 깨진 파일 표지는 끝 (옆에 남긴 파일은 그대로 둔다)
+  brokenMark = null;
 }
 
 /** 사용자 값에 patch 를 얹는다. 고정 경로는 버리고(정책을 빼면 원래 값이 돌아오게),
