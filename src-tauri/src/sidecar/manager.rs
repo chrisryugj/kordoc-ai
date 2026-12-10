@@ -664,10 +664,13 @@ mod tests {
     #[test]
     fn restart_keeps_new_engine_state_from_old_reader() {
         use std::sync::atomic::AtomicBool;
-        if std::process::Command::new("node").arg("--version").output().map(|o| !o.status.success()).unwrap_or(true) {
+        // 절대 경로로 준다: 개발 실행의 상대 경로(resources/node/node)는 엔진 작업 폴더 기준으로 풀려 못 띄운다
+        let node = std::process::Command::new("which").arg("node").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        if node.is_empty() {
             println!("node 가 없어 건너뜀");
             return;
         }
+        std::env::set_var("KORDOC_NODE_PATH", &node);
         let dir = std::env::temp_dir().join(format!("kordoc-fake-engine-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("dist")).unwrap();
         std::fs::create_dir_all(dir.join("node_modules")).unwrap();
