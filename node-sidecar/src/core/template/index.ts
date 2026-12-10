@@ -6,7 +6,7 @@
 
 import { atomicWriteFile } from '../files/io.js';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   extractClickHereFields, extractFormSchema, fillHwpx, formatFillValue, readBuiltinTemplate, readBuiltinTemplateSample, resolveBuiltinTemplate,
@@ -103,7 +103,8 @@ export async function templateFill(p: { template?: string; path?: string; values
   const name = t.source ? `${t.name}_채움.hwpx` : `${safeFileName(values['제목'] ?? '', t.name)}.hwpx`;
   // 자리를 먼저 잡는다: 같은 서식 채우기 두 건이 같은 이름으로 "성공"하고 파일은 하나만 남았다
   const outPath = outputFile({ output_path: p.output_path, source: t.source, name, claim: true });
-  await atomicWriteFile(outPath, Buffer.from(r.buffer));
+  // 쓰기가 실패하면 잡아 둔 빈 파일을 지운다(남으면 0바이트 결과가 폴더에 남았다)
+  await atomicWriteFile(outPath, Buffer.from(r.buffer)).catch(async (err) => { await rm(outPath, { force: true }).catch(() => undefined); throw err; });
   return {
     output_path: outPath, filled: [...new Set(r.filled.map((f) => f.label))], unmatched: r.unmatched, ...(r.rejected.length ? { rejected: r.rejected } : {}),
     ...(checked?.elsewhere.length ? { elsewhere: checked.elsewhere } : {}),
@@ -316,7 +317,7 @@ export async function mailMerge(
         // 이름 열이 빈 줄은 명부 줄 번호로(명부 3행 사람이 "청구서_2"로 나왔다). 이름 열을 안 고르면 화면 안내대로 순번(1, 2, 3)
         const base = nameCol >= 0 ? safeFileName(formatCell(header[nameCol], r.cells[nameCol] ?? ''), '') : '';
         const outPath = outputFile({ output_dir: dir, name: `${base || `${t.name}_${nameCol >= 0 ? r.row : i + 1}`}.hwpx`, claim: true });
-        await atomicWriteFile(outPath, Buffer.from(res.buffer));
+        await atomicWriteFile(outPath, Buffer.from(res.buffer)).catch(async (err) => { await rm(outPath, { force: true }).catch(() => undefined); throw err; });
         outputs.push(outPath);
       } catch (err) {
         if (signal.aborted) throw err;
