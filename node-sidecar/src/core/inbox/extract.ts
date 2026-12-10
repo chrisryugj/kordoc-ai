@@ -36,7 +36,9 @@ function tablesToRows(md: string): string {
     const out = nested ? rows(m[0]).map((r) => r.replace(/^\|\s*|\s*\|$/g, '').replace(/\s*\|\s*/g, ' ')).join(' ') : rows(m[0]).join('\n');
     md = md.slice(0, m.index) + out + md.slice(m.index + m[0].length);
   }
-  return md;
+  // 200개를 넘는 표(붙임 명부가 본문에 이어진 공문)는 남은 표 태그를 지운다: 그대로 두면 "<tr><td>…" 가 요청 글로 샜다.
+  // 줄 끝은 줄바꿈, 칸 경계는 빈칸으로 (칸 글은 남긴다)
+  return md.replace(/<\/tr\s*>/gi, '\n').replace(/<\/?(?:table|thead|tbody|tfoot|tr|td|th|caption|colgroup|col)\b[^>]*>/gi, ' ');
 }
 
 /** 마크다운 → 읽기 좋은 줄: 이스케이프·강조·그림·제목 표지를 걷고 HTML 표는 "| 칸 | 칸 |" 줄로 */

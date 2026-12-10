@@ -79,3 +79,12 @@ describe('L1 접수대장 엑셀 칸 한도', () => {
   }, 60_000);
 });
 
+describe('L2 HTML 표 200개 넘는 공문', () => {
+  it('표 300개 뒤 본문이 와도 표 태그가 요청 글로 새지 않는다', () => {
+    const table = (i: number) => `<table><tr><td>번호</td><td>부서</td><td>기한</td></tr><tr><td>${i}</td><td>총무과</td><td>12. 20.까지 제출</td></tr></table>\n`;
+    const md = Array.from({ length: 300 }, (_, i) => table(i)).join('') + '가온시\n수신 각 부서장\n제목 2027년 예산 자료 제출\n1. 붙임 자료를 12. 20.(금)까지 제출하여 주시기 바랍니다. 끝.\n';
+    const r = extractInbox(md, '2026-12-11');
+    expect(r.requests.length).toBeGreaterThan(0);
+    expect(r.requests.filter((q) => /<\/?t[rdh]\b|<\/?table/i.test(q.text))).toEqual([]);
+  });
+});
