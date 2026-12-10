@@ -323,12 +323,15 @@ export const WORK_TOOLS: WorkTool[] = [
       deadline: { type: 'string', description: '독촉 글에 넣을 기한 글 (예: "11. 20.(목)")' },
     }, ['paths']),
     async run(a, d) {
-      const files = (await d('scan_paths', { paths: list(a.paths) })).files.map((f) => f.path);
+      const scan = await d('scan_paths', { paths: list(a.paths) });
+      const files = scan.files.map((f) => f.path);
       const roster = list(a.roster);
       const r = await d('collect_gather', { paths: files, ...(roster.length ? { roster } : {}), ...(s(a.deadline) ? { deadline: s(a.deadline) } : {}), use_ai: true });
       const check = r.status.filter((x) => x.check).map((x) => x.dept || '부서 확인 필요');
       // 건수는 낸 파일 수로 (엑셀 줄 수를 "수합 401건"이라 했다)
-      return saved(r.output_path, `제출물 ${r.submissions}개 수합`, [
+      return saved(r.output_path, `제출물 ${r.submissions}개 수합${scan.truncated ? ' (일부만)' : ''}`, [
+        // 폴더를 펼치다 상한(2,000개)에 걸렸으면 맨 앞에 알린다: 상한 밖 제출물이 말없이 빠지고 그 부서가 미제출로 독촉 글에 들어갔다
+        scan.truncated ? `(${TOO_MANY_FILES}) 다 보지 못해 아래 미제출 목록과 독촉 글은 믿을 수 없습니다. 보내기 전에 폴더를 나눠 다시 모으세요.` : '',
         `모은 제출물 ${r.submissions}개 · 엑셀 ${r.rows}줄`,
         `열: ${r.columns.map((c) => c.label).join(', ')}`,
         r.blanks ? `빈 필수 칸 ${r.blanks}곳(노란 칸)` : '',
