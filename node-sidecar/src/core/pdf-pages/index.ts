@@ -5,7 +5,7 @@
  * 보안 설정 PDF 는 pdf-lib 이 쪽을 옮기지 못해 합본 PDF 와 같이 쪽 그림으로 넣는다(secured 로 화면에 알린다).
  */
 
-import { saveCopied, unreadablePages } from '../export/pdf-safe.js';
+import { saveCopied } from '../export/pdf-safe.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync, type Stats } from 'node:fs';
 import { readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -17,22 +17,22 @@ import {
   type PDFEmbeddedPage, type PDFObject, type PDFOperator,
 } from 'pdf-lib';
 import { validatePath } from '../../infra/pathGuard.js';
-import type { PDFiumDocument } from '@hyzyla/pdfium';
 import type { PdfComposePage, PdfComposeParams, PdfComposeResult, PdfWorkSource } from '../../types/rpc-contract.js';
 import { progressScope, sendProgress } from '../../infra/progress.js';
-import { logger } from '../../infra/logger.js';
 import { docToPdf, FALLBACK_NOTE, loadPdf } from '../export/index.js';
 import { pageBox, stampPdf } from '../export/stamp.js';
 import { shrinkImages } from '../pdf-shrink/index.js';
 import { formatOf } from '../files/format.js';
 import { dropPartial, outputDir, outputFile, resultDir, safeFileName, stemOf, uniquePath } from '../output/index.js';
-import { closePdfPage, isHeavyPage, openPdf, rasterPdfPage } from '../render/pdfium.js';
+import { openPdf, rasterPdfPage } from '../render/pdfium.js';
 import { parsePageSpec } from '../render/index.js';
-import { checkPageTree, MAX_WORK_PAGES, tooManyPages } from './tree.js';
+import { inspectPdf, thumbsOf } from './work.js';
+
+/** PDF 작업에 넣는 파일 크기 상한. 쪽 그림 작업자의 메모리는 파일 크기의 약 몇 배(실측은 CLAUDE.md "PDF 작업 화면") */
+export const MAX_WORK_BYTES = 500 * 1024 * 1024;
 
 const WORK_DIR = join(tmpdir(), 'kordoc-pdf-work');
 const DAY = 24 * 60 * 60 * 1000;
-const isEncrypted = (err: unknown) => /encrypt/i.test(err instanceof Error ? `${err.name} ${err.message}` : String(err));
 const norm = (deg: number) => (((Math.round(deg / 90) * 90) % 360) + 360) % 360;
 
 // ── 원본 열기 ──
@@ -137,123 +137,23 @@ export async function pdfOpen(p: { path: string }, signal?: AbortSignal): Promis
       source = snap;
     } else seenSources.set(resolve(source), { size: st.size, mtimeMs: st.mtimeMs });
   }
-  const bytes = new Uint8Array(await readFile(source));
-  let doc: PDFDocument | null = null;
-  try {
-    doc = await PDFDocument.load(bytes, { updateMetadata: false });
-  } catch (err) {
-    if (!isEncrypted(err)) throw new Error('PDF가 손상되어 열 수 없습니다. 원본을 다시 받아 시도하세요.');
+  // 아주 큰 PDF 는 쪽 그림 작업자가 원본을 통째로 품어(PDFium) 파일의 몇 배를 쓴다: 나눠 넣게 한다
+  const size = statSync(source).size;
+  if (size > MAX_WORK_BYTES) {
+    throw new Error(`${Math.round(size / 1048576).toLocaleString('ko-KR')}MB PDF는 PDF 작업에서 열지 않습니다(${MAX_WORK_BYTES / 1048576}MB까지). PDF 프로그램에서 쪽을 나눠 저장하거나 용량 줄이기를 한 뒤 넣으세요.`);
   }
-  if (doc) checkPageTree(doc);
-  // 그대로 옮길 수 없는 객체를 쓰는 쪽은 쪽 조립에서 쪽 그림으로 넣는다(sources): 화면에도 보안 PDF 처럼 알린다
-  if (doc && unreadablePages(doc).size) doc = null;
-  // 보안 PDF 도 PDFium 은 열린다 (열기 암호가 없으면). 쪽 크기를 여기서 다 읽으려고 쪽마다 불러오면 내용까지 다 풀어서, 열리는지만 본다
-  const check = await openPdf(bytes).catch((err: unknown) => {
-    if (err instanceof Error && /암호/.test(err.message)) throw new Error('열기 암호가 걸린 PDF는 PDF 작업에서 열 수 없습니다. 암호를 푼 사본을 저장해 넣으세요.');
-    throw err;
-  });
-  const count = check.getPageCount();
-  if (!doc && count > MAX_WORK_PAGES) { check.destroy(); throw new Error(tooManyPages(count)); }
-  const r2 = (v: number) => Math.round(v * 100) / 100;
-  let pages: PdfWorkSource['pages'];
-  try {
-    pages = doc
-      ? doc.getPages().map((pg) => {
-        const box = pageBox(pg);
-        const turned = norm(pg.getRotation().angle) % 180 !== 0;
-        return turned ? { width: r2(box.height), height: r2(box.width) } : { width: r2(box.width), height: r2(box.height) };
-      })
-      // 보안 PDF 는 pdf-lib 으로 크기를 못 읽어 PDFium 으로 (쪽마다 불러와 내용까지 풀지만 보안 PDF 는 드물고 대개 짧다). 아주 길면 A4 로 둔다
-      : Array.from({ length: count }, (_, i) => {
-        if (count > 300) return { width: 595.28, height: 841.89 };
-        const pg = check.getPage(i);
-        const { originalWidth, originalHeight } = pg.getOriginalSize();
-        closePdfPage(pg);
-        return { width: r2(originalWidth), height: r2(originalHeight) };
-      });
-  } finally {
-    check.destroy();
-  }
+  // 쪽 수·크기 읽기와 PDFium 열기는 작업자에서 (work.ts: 쉬면 작업자째 끝나 메모리를 놓는다)
+  const info = await inspectPdf(source, signal);
   const notice = converted ? workNotes.get(basename(source))?.join(' ') : undefined;
-  // 쪽 수는 쪽 목록(pages)과 같은 것으로: /Count 가 실제 쪽 수와 다른 PDF 면 PDFium 은 /Count 를, pdf-lib 은 쪽 나무를 세어
-  // 일괄 나누기·쪽 그림에서 쪽이 말없이 빠졌다(3쪽인데 /Count 2)
-  return { source, converted, secured: !doc, page_count: doc ? pages.length : count, pages, ...(notice ? { notice } : {}) };
+  return { source, converted, ...info, ...(notice ? { notice } : {}) };
 }
 
 // ── 쪽 그림 ──
 
-/** 쪽 그림은 화면이 몇십 쪽씩 여러 번 부른다 → 연 문서를 잠깐 들고 있는다. 쓰는 중인 문서는 닫지 않는다 */
-interface Held { key: string; doc: PDFiumDocument; users: number; used: number }
-const held = new Map<string, Held>();
-const HOLD_MS = 30_000;
-const HOLD_MAX = 4;
-let sweepTimer: NodeJS.Timeout | null = null;
-
-function release(h: Held) {
-  h.users--;
-  h.used = Date.now();
-  if (!sweepTimer) {
-    sweepTimer = setTimeout(() => {
-      sweepTimer = null;
-      closeIdle(HOLD_MS);
-    }, HOLD_MS + 1000);
-    sweepTimer.unref?.();
-  }
-}
-
-function closeIdle(idleMs: number, keep = 0) {
-  const idle = [...held.values()].filter((h) => h.users === 0 && Date.now() - h.used >= idleMs).sort((a, b) => a.used - b.used);
-  for (const h of idle.slice(0, Math.max(0, idle.length - keep))) {
-    held.delete(h.key);
-    h.doc.destroy();
-  }
-  if (held.size && !sweepTimer) {
-    sweepTimer = setTimeout(() => { sweepTimer = null; closeIdle(HOLD_MS); }, HOLD_MS + 1000);
-    sweepTimer.unref?.();
-  }
-}
-
-async function hold(path: string, signal?: AbortSignal): Promise<Held> {
-  await restoreWorkCopy(path, signal);
-  const st = await stat(path);
-  const key = `${path}\0${st.size}\0${st.mtimeMs}`;
-  let h = held.get(key);
-  if (!h) {
-    const doc = await openPdf(new Uint8Array(await readFile(path)));
-    h = held.get(key);
-    if (h) doc.destroy();
-    else {
-      h = { key, doc, users: 0, used: Date.now() };
-      held.set(key, h);
-      if (held.size > HOLD_MAX) closeIdle(0, HOLD_MAX - 1);
-    }
-  }
-  h.users++;
-  return h;
-}
-
-/** 쪽 그림(JPEG) — width 는 그림 폭(px). 고른 쪽이 많으면 앞 40쪽만 */
+/** 쪽 그림(JPEG): width 는 그림 폭(px). 고른 쪽이 많으면 앞 40쪽만. 작업자가 연 문서를 잠깐 들고 있는다(work.ts) */
 export async function pdfThumbs(p: { path: string; pages?: string; width?: number }, signal?: AbortSignal): Promise<{ page_count: number; pages: Array<{ page: number; data_url: string }> }> {
-  const width = Math.round(Math.min(Math.max(p.width ?? 240, 80), 1600));
-  const h = await hold(p.path, signal);
-  try {
-    const count = h.doc.getPageCount();
-    const wanted = (p.pages?.trim() ? parsePageSpec(p.pages, count) : [1]).filter((n) => n <= count).slice(0, 40);
-    const pages: Array<{ page: number; data_url: string }> = [];
-    for (const n of wanted) {
-      signal?.throwIfAborted();
-      // 그림이 너무 큰 쪽은 빈 자리로 (화면은 받지 못한 쪽을 다시 묻지 않는다). 쪽 조립은 그리지 않고 옮겨서 그대로 된다
-      const r = await rasterPdfPage(h.doc, n, width, 'jpeg', 78).catch((err: unknown) => {
-        if (!isHeavyPage(err)) throw err;
-        logger.warn(`[pdf_thumbs] ${err instanceof Error ? err.message : err}`);
-        return null;
-      });
-      if (r) pages.push({ page: n, data_url: `data:image/jpeg;base64,${r.data.toString('base64')}` });
-    }
-    return { page_count: count, pages };
-  } finally {
-    release(h);
-  }
+  await restoreWorkCopy(p.path, signal);
+  return thumbsOf({ path: p.path, pages: p.pages, width: p.width }, signal);
 }
 
 // ── 쪽 조립 ──
