@@ -460,14 +460,16 @@ registerJob('org-read', async ({ files, seen }: { files: Array<{ path: string; f
 });
 
 const COMMIT_EVERY = 10;
-/** 새 문서를 잠금 안에서 목록에 합쳐 저장한다 (이미 있는 파일은 건너뜀) */
+/** 새 문서를 잠금 안에서 목록에 합쳐 저장한다 (이미 있는 파일·같은 문서는 건너뜀).
+ *  같은 문서는 줄 지문으로도 본다: 넣기는 시작할 때 읽은 목록과만 견줘, 같은 문서의 HWP·HWPX 를 따로 동시에 넣으면 둘 다 들어갔다 */
 function commit(docs: OrgDoc[]): Promise<{ c: OrgCorpus; added: number; dups: OrgDoc[] }> {
   return locked(async () => {
     const c = await load();
     let added = 0;
     const dups: OrgDoc[] = [];
     for (const d of docs) {
-      if (c.docs.some((x) => x.sha1 === d.sha1)) { dups.push(d); continue; }
+      // 앞서 써 둔 사본은 목록에 없으니 한 시간 뒤 사본 정리(dropOrphans)가 치운다 (같은 파일을 동시에 넣는 다른 넣기가 같은 사본을 쓸 수 있어 여기서 지우지 않는다)
+      if (c.docs.some((x) => x.sha1 === d.sha1 || sameDoc(x, d.prints ?? [], d.whole ?? ''))) { dups.push(d); continue; }
       c.docs.push(d);
       added++;
     }
