@@ -239,16 +239,58 @@ const PHONE_NO_ZERO = /^(?:2\d{7,8}|[13-7]\d{8,9})$/;
 // 여기서는 검사에 안 맞아도 앞(같은 줄 40자 안)이나 그 열 머리 칸에 "카드"가 있을 때만 가린다
 const CARD4 = /(?<![\w-])(\d{4})([- ])(\d{4})\2(\d{4})\2(\d{4})(?![\w-])(?![- ]\d)/g;
 const CARD_LABEL = /카\s*드/;
+// 주민등록번호 13자리를 붙여 쓰거나 빈칸으로 띄운 꼴. kordoc 은 이 꼴을 바로 앞(같은 칸·40자)에 "주민번호·주민등록·생년월일" 이름표가
+// 있을 때만 가려 "주민 9001011234567"·이름표 없는 명부 칸이 그대로 나갔다. 외부 AI 로 보낼 글만:
+//  - 같은 줄이나 그 열 머리 칸에 "주민"이 있으면 줄표·점으로 띄운 꼴까지 날짜를 보지 않고 가린다
+//  - 이름표가 없으면 앞 6자리가 있을 수 있는 생년월일이고 성별 자리가 1~8 일 때만(검증 숫자는 보지 않는다: 2020년 10월 뒤
+//    발급 번호는 뒤 자리가 임의 번호라 맞지 않는 것도 있을 수 있다). 같은 줄 앞이나 열 머리에 다른 번호 이름표(법인·사업자·계좌·카드·
+//    문서번호 등)가 있으면 그 번호로 본다
+const RRN13 = /(?<![\w@.-])(\d{6})( {0,2}- {0,2}|[  .·/~]{0,2})(\d{7})(?![\w@-])(?![.·/~]\d)/g;
+const RRN_LABEL = /주\s*민/;
+const OTHER_NO_LABEL = /법\s*인|사\s*업\s*자|계\s*좌|예\s*금|은\s*행|카\s*드|문\s*서|접\s*수|관\s*리|일\s*련|고\s*유|코\s*드|바\s*코\s*드|주\s*문|송\s*장|운\s*송|등\s*기|과\s*제|사\s*건|ISBN|ISSN/i;
+/** 있을 수 있는 생년월일(앞 6자리)과 성별 자리(1·2·5·6 은 1900년대, 3·4·7·8 은 2000년대, 올해까지) */
+function birthOk(front: string, gender: string): boolean {
+  const g = Number(gender);
+  if (g < 1 || g > 8) return false;
+  const year = (g === 3 || g === 4 || g === 7 || g === 8 ? 2000 : 1900) + Number(front.slice(0, 2));
+  const month = Number(front.slice(2, 4));
+  const day = Number(front.slice(4, 6));
+  if (year > new Date().getFullYear() || month < 1 || month > 12 || day < 1) return false;
+  return day <= new Date(year, month, 0).getDate();
+}
 
-/** kordoc·주소 규칙 밖에서 외부 AI 로 보낼 글만 더 가리는 곳: 전화 열의 앞 0 빠진 숫자, 이름표 달린 카드번호 */
+/** kordoc·주소 규칙 밖에서 외부 AI 로 보낼 글만 더 가리는 곳: 전화 열의 앞 0 빠진 숫자, 이름표 달린 카드번호, 붙여 쓴 주민번호 */
 function cloudExtraHits(text: string, opts: Opts): RedactHit[] {
   const rules = opts.rules ?? DEFAULT_REDACT_RULES;
   const maskChar = opts.maskChar || '●';
   const out: RedactHit[] = [];
   const phone = rules.includes('phone');
   const card = rules.includes('card');
-  if (!phone && !card) return out;
+  const rrn = rules.includes('rrn');
+  if (!phone && !card && !rrn) return out;
   const cells = tableCells(text);
+  // 칸은 자리 순: 이분 찾기 (명부 1만 줄에서 칸마다 다 훑지 않게)
+  const cellAt = (at: number) => {
+    let lo = 0;
+    let hi = cells.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (cells[mid].index <= at) lo = mid + 1; else hi = mid; }
+    return lo > 0 && at < cells[lo - 1].index + cells[lo - 1].text.length ? cells[lo - 1] : undefined;
+  };
+  if (rrn) {
+    for (const m of text.matchAll(RRN13)) {
+      const at = m.index;
+      const end = at + m[0].length;
+      const from = text.lastIndexOf('\n', at - 1) + 1;
+      const to = text.indexOf('\n', end);
+      const before = text.slice(Math.max(from, at - 200), at);
+      const line = before + text.slice(end, to < 0 ? Math.min(text.length, end + 200) : Math.min(to, end + 200));
+      const head = cellAt(at)?.head ?? '';
+      const labelled = RRN_LABEL.test(line) || RRN_LABEL.test(head);
+      if (!labelled && (/-/.test(m[2]) || /[.·/~]/.test(m[2]) || !birthOk(m[1], m[3][0]) || OTHER_NO_LABEL.test(before.slice(-40)) || OTHER_NO_LABEL.test(head))) continue;
+      if (/^(\d)\1*$/.test(m[1] + m[3])) continue;
+      out.push({ rule: 'rrn', index: at, length: m[0].length, masked: `${m[1]}${m[2]}${maskChar.repeat(7)}` });
+    }
+  }
   if (phone) {
     for (const c of cells) {
       const t = c.text.trim();
@@ -262,11 +304,7 @@ function cloudExtraHits(text: string, opts: Opts): RedactHit[] {
     for (const m of text.matchAll(CARD4)) {
       const at = m.index;
       const line = text.slice(Math.max(0, at - 40), at);
-      // 칸은 자리 순: 이분 찾기 (카드번호 명부 1만 줄에서 칸마다 다 훑지 않게)
-      let lo = 0;
-      let hi = cells.length;
-      while (lo < hi) { const mid = (lo + hi) >> 1; if (cells[mid].index <= at) lo = mid + 1; else hi = mid; }
-      const cell = lo > 0 && at < cells[lo - 1].index + cells[lo - 1].text.length ? cells[lo - 1] : undefined;
+      const cell = cellAt(at);
       if (/^(\d)\1*$/.test(m[1] + m[3] + m[4] + m[5])) continue;
       if (!CARD_LABEL.test(line.slice(line.lastIndexOf('\n') + 1)) && !CARD_LABEL.test(cell?.head ?? '')) continue;
       const sep = m[2];
