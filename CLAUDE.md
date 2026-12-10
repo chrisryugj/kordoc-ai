@@ -34,7 +34,7 @@ scripts/        빌드: fetch-node · build-sidecar · build-rhwp-studio · sync
 
 | 사실 | 정본 | 따라가는 곳 |
 | --- | --- | --- |
-| RPC 메서드·모양 | `node-sidecar/src/types/rpc-contract.ts` | 프론트 `import type`, Rust 허용 목록(`node scripts/sync-rpc-whitelist.mjs` 로 생성, CI `--check`) |
+| RPC 메서드·모양 | `node-sidecar/src/types/rpc-contract.ts`(메서드 목록 `RpcMethods`, 매개변수·결과 모양 타입은 같은 폴더 `rpc-shapes.ts` 에 두고 계약이 `export type *` 로 다시 내보낸다) | 프론트 `import type`(계약 파일에서), Rust 허용 목록(`node scripts/sync-rpc-whitelist.mjs` 로 생성, CI `--check`) |
 | 편집기 프로토콜 | `node-sidecar/src/types/editor-bridge.ts` | `editor-host/host.js`, `src/lib/hwp-editor.ts` |
 | kordoc 버전 | `node-sidecar/package.json` 정확 버전 | lockfile |
 | rhwp 버전 | `scripts/build-rhwp-studio.mjs` 의 `RHWP_VERSION` | studio·@rhwp/core·@rhwp/editor 같은 버전 |
