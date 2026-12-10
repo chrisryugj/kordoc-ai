@@ -47,6 +47,8 @@ interface Watcher {
   scan?: NodeJS.Timeout;
   queue: string[];
   busy: boolean;
+  /** 그만 보기·엔진 끝: 바꾸던 문서의 읽기·OCR 도 멈춘다 */
+  ctrl: AbortController;
 }
 
 const watchers = new Map<string, Watcher>();
@@ -90,6 +92,7 @@ export function stopAllWatchers(): void {
 }
 
 function close(w: Watcher): void {
+  w.ctrl.abort();
   w.fsw?.close();
   clearTimeout(w.scan);
   for (const t of w.timers.values()) clearTimeout(t);
@@ -105,7 +108,8 @@ async function pump(w: Watcher): Promise<void> {
       const st = await stat(path).catch(() => null);
       if (!st?.isFile() || w.done.get(path) === verOf(st)) continue;
       try {
-        const r = await convert({ path, format: w.format, save: false, images: false });
+        // 그만 보기를 누르면 바꾸던 문서의 읽기·OCR 도 멈춘다 (안 멈추면 큰 스캔 PDF 를 끝까지 읽었다)
+        const r = await convert({ path, format: w.format, save: false, images: false }, w.ctrl.signal);
         // 바꾸는 동안 그만 보기를 눌렀으면 결과를 쓰지도 알리지도 않는다
         if (!watchers.has(w.id)) break;
         const out = join(w.out_dir, relative(w.dir, dirname(path)), resultName(path, w.format));
@@ -286,15 +290,18 @@ async function startWatcher(p: { dir: string; out_dir?: string; format?: WatchFo
     for (const path of [...seen.keys()]) {
       const st = await stat(path).catch(() => null);
       // 복사는 원본 수정 시각을 지키므로 만든 시각·바뀐 시각(ctime)도 본다
-      if (!st || Math.max(st.mtimeMs, st.birthtimeMs || 0, st.ctimeMs) < sinceMs) continue;
+      const changed = st ? Math.max(st.mtimeMs, st.birthtimeMs || 0, st.ctimeMs) : 0;
+      if (!st || changed < sinceMs) continue;
       const res = await stat(join(outDir, relative(p.dir, dirname(path)), resultName(path, p.format ?? 'md'))).catch(() => null);
-      // 결과가 없거나 원본보다 오래됐으면 처음 보는 문서로 둔다: 첫 다시 훑기가 바꾼다
-      if (!res || res.mtimeMs < st.mtimeMs) seen.delete(path);
+      // 결과가 없거나 원본보다 오래됐으면 처음 보는 문서로 둔다: 첫 다시 훑기가 바꾼다.
+      // 원본 쪽 시각도 같은 셋 가운데 늦은 것으로: 꺼진 동안 수정 시각을 지킨 복사(USB)로 덮은 새 판은 수정 시각이 결과보다 일러 그대로 남았다
+      if (!res || res.mtimeMs < changed) seen.delete(path);
     }
   }
   const w: Watcher = {
-    id, dir: p.dir, out_dir: outDir, format: p.format ?? 'md', processed: 0, started_at: new Date().toISOString(),
-    misses: 0, timers: new Map(), done: new Map(), seen, locked: new Set(), queue: [], busy: false,
+    // 다시 걸면 처음 건 시각을 그대로 둔다: 지금 시각으로 바꾸면 화면이 그 값을 기억해, 엔진이 연달아 또 꺼지면 첫 정지 사이 들어온 문서를 영영 안 바꿨다
+    id, dir: p.dir, out_dir: outDir, format: p.format ?? 'md', processed: 0, started_at: new Date(Number.isFinite(sinceMs) ? sinceMs : Date.now()).toISOString(),
+    misses: 0, timers: new Map(), done: new Map(), seen, locked: new Set(), queue: [], busy: false, ctrl: new AbortController(),
   };
   attach(w);
   watchers.set(id, w);

@@ -63,6 +63,8 @@ export function loadMock() {
 
 /** 엔진 프로세스가 죽었을 때 Rust 가 내는 오류 (지금 판의 한국어 문장 + 옛 판의 영어). 그냥 "closed" 가 든 오류는 아니다 */
 const DEAD = /프로세스 종료|Sidecar not started|Sidecar process closed|Write failed|Flush failed/i;
+/** 엔진이 죽어서 실패한 호출인가 (그 일 때문이 아니라 엔진 때문) */
+export const isEngineDead = (e: unknown): boolean => DEAD.test(String(e));
 
 /** 엔진이 죽었다 켜진 뒤 한 번 더 보내도 되는 메서드: 읽기만 한다. 저장·인쇄·목록 추가·AI 호출은 두 번 하면 안 되니 다시 보내지 않는다 */
 const RETRY_SAFE = new Set([

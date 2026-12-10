@@ -5,7 +5,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AiStatus, DeepPartial, DocFormat, DocInfo, Settings, SystemInfo } from "../lib/contract";
-import { rpc, errorText, listenEvent, onNotify } from "../lib/rpc";
+import { rpc, errorText, isEngineDead, listenEvent, onNotify } from "../lib/rpc";
 import { baseName, formatOf, pathKey } from "../lib/format";
 import { notifySystem } from "../lib/native";
 import { loadRecent, pushRecent, readPref, saveRecent, writePref, type RecentDoc } from "../lib/recent";
@@ -257,38 +257,56 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
   // 폴더 지켜보기는 엔진 메모리에만 있다. 엔진이 죽었다 다시 켜지면(화면이 스스로 다시 켠다) 목록이 비는데, 화면은
   // "창을 닫아도 계속 지켜봅니다"라고 안내한다 → 화면이 기억한 목록으로 다시 걸고, 못 걸면 멈췄다고 알린다
   const watches = useRef<WatchRef[]>([]);
-  const noteWatches = useCallback((list: WatchRef[]) => { watches.current = list.map((w) => ({ dir: w.dir, out_dir: w.out_dir, format: w.format, started_at: w.started_at })); }, []);
-  const wasReady = useRef(false);
   const rearming = useRef(false);
+  /** 다시 거는 도중 엔진이 또 다시 켜졌다: 그 차례가 끝나면 한 번 더 돈다 */
+  const rearmAgain = useRef(false);
+  const noteWatches = useCallback((list: WatchRef[]) => {
+    // 다시 거는 동안 화면이 읽은 목록은 반쯤 걸린 목록이라 기억을 덮지 않는다(다 걸고 나서 kordoc:watches 로 다시 읽는다)
+    if (rearming.current) return;
+    watches.current = list.map((w) => ({ dir: w.dir, out_dir: w.out_dir, format: w.format, started_at: w.started_at }));
+  }, []);
+  const wasReady = useRef(false);
   const rearm = useCallback(async () => {
     // 엔진 메모리에만 있던 것을 화면마다 다시 걸게 알린다 (한글 편집기 서버 등). 한 번 다시 켜질 때 여러 길로 와도 받는 쪽이 같은 일을 한다
     window.dispatchEvent(new Event("kordoc:engine-rearmed"));
-    const want = watches.current;
-    if (rearming.current || !want.length) return;
+    // 거는 도중 또 다시 켜지면 그 엔진에는 앞서 건 것이 없다: 무시하면 걸지 못한 곳을 멈췄다고 세고 기억까지 지웠다
+    if (rearming.current) { rearmAgain.current = true; return; }
+    if (!watches.current.length) return;
     rearming.current = true;
+    const started = new Set<string>();
+    const failed = new Set<string>();
     try {
-      const now = await rpc("watch_list", {}).catch(() => null);
-      if (!now) return;
-      const gone = want.filter((w) => !now.some((x) => x.dir === w.dir));
-      if (!gone.length) return;
-      let failed = 0;
-      for (const w of gone) {
-        // 처음 건 시각을 넘겨 꺼져 있던 동안 들어온 문서도 바꾸게 한다
-        try { await rpc("watch_start", { dir: w.dir, out_dir: w.out_dir, format: w.format as "md" | "html" | "txt", ...(w.started_at ? { since: w.started_at } : {}) }); } catch { failed++; }
-      }
-      const after = await rpc("watch_list", {}).catch(() => null);
-      if (after) noteWatches(after);
-      window.dispatchEvent(new Event("kordoc:watches"));
-      const msg = failed
-        ? `문서 엔진이 다시 켜지면서 폴더 지켜보기 ${failed}곳이 멈췄습니다. 여러 파일 화면의 폴더 지켜보기에서 다시 시작하세요.`
-        : `문서 엔진이 다시 켜져 폴더 지켜보기 ${gone.length}곳을 다시 시작했습니다.`;
-      toast(msg, failed ? "error" : "info");
+      do {
+        rearmAgain.current = false;
+        const now = await rpc("watch_list", {}).catch(() => null);
+        if (!now) continue;
+        for (const w of watches.current) {
+          if (now.some((x) => x.dir === w.dir)) { failed.delete(w.dir); continue; }
+          // 처음 건 시각을 넘겨 꺼져 있던 동안 들어온 문서도 바꾸게 한다
+          try {
+            await rpc("watch_start", { dir: w.dir, out_dir: w.out_dir, format: w.format as "md" | "html" | "txt", ...(w.started_at ? { since: w.started_at } : {}) });
+            started.add(w.dir);
+            failed.delete(w.dir);
+          } catch (e) {
+            // 거는 사이 엔진이 또 죽어 못 건 곳은 멈춘 곳이 아니다: 기억에 두고 다시 켜질 때(이 차례의 한 번 더, 또는 다음 다시 걸기) 건다
+            if (!isEngineDead(e)) failed.add(w.dir);
+          }
+        }
+      } while (rearmAgain.current);
+      if (!started.size && !failed.size) return;
+      // 기억은 걸지 못한 것만 뺀다. 처음 건 시각도 기억한 값 그대로 (엔진 목록으로 덮으면 다시 켜진 엔진의 목록·시각이 된다)
+      watches.current = watches.current.filter((w) => !failed.has(w.dir));
+      const msg = failed.size
+        ? `문서 엔진이 다시 켜지면서 폴더 지켜보기 ${failed.size}곳이 멈췄습니다. 여러 파일 화면의 폴더 지켜보기에서 다시 시작하세요.`
+        : `문서 엔진이 다시 켜져 폴더 지켜보기 ${started.size}곳을 다시 시작했습니다.`;
+      toast(msg, failed.size ? "error" : "info");
       // 창을 닫고 알림 영역에서 돌리는 기능이다: 멈췄다는 것은 창 안 알림만으로는 못 본다
-      if (failed) void notifySystem("KorDoc AI: 폴더 지켜보기가 멈췄습니다", msg);
+      if (failed.size) void notifySystem("KorDoc AI: 폴더 지켜보기가 멈췄습니다", msg);
     } finally {
       rearming.current = false;
     }
-  }, [toast, noteWatches]);
+    window.dispatchEvent(new Event("kordoc:watches"));
+  }, [toast]);
   useEffect(() => {
     if (!ready) return;
     const again = wasReady.current;
