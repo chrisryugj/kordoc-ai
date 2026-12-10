@@ -43,6 +43,15 @@ describe('L2: 음수 범위', () => {
   });
 });
 
+describe('L5: 표 넣기 줄 수 확인', () => {
+  it('줄이 아주 많아도 상한 안내로 거절한다 (호출 스택 넘침 대신)', () => {
+    const doc = blank(['하나']);
+    rejects(() => ops.insertTable(doc, { after: '0.0', rows: Array.from({ length: 300_000 }, () => ['a']) }), /200줄까지/);
+    rejects(() => ops.insertTable(doc, { after: '0.0', rows: [Array.from({ length: 21 }, () => 'a')] }), /1~20열/);
+    expect(ops.outline(doc).total).toBe(1);
+  });
+});
+
 describe('L1: 쓰기 인자의 제어 글자', () => {
   it.each(['hwp', 'hwpx'] as const)('탭 밖의 제어 글자는 빼고 넣는다 (%s 로 저장해 다시 읽어도 뒤 글이 남는다)', (fmt) => {
     const doc = blank(['하나', '둘', '셋', '넷']);

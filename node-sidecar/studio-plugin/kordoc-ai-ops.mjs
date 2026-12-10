@@ -640,8 +640,10 @@ function insertTableOp(doc, { after, rows }) {
   const p = parsePara(after);
   checkPara(doc, p);
   if (!Array.isArray(rows) || !rows.length || !rows.every(Array.isArray)) fail('rows 는 줄마다 칸 글 배열입니다. 예: [["항목","금액"],["인건비","100"]]');
+  // 줄 수부터 본다: 30만 줄을 Math.max(...) 에 펼치면 상한 확인 전에 호출 스택이 넘쳐 까닭 없는 오류로 끝났다
+  if (rows.length > 200) fail('표는 1~20열, 200줄까지 넣을 수 있습니다.');
   const cols = Math.max(...rows.map((r) => r.length));
-  if (cols < 1 || cols > 20 || rows.length > 200) fail('표는 1~20열, 200줄까지 넣을 수 있습니다.');
+  if (cols < 1 || cols > 20) fail('표는 1~20열, 200줄까지 넣을 수 있습니다.');
   const at = splitAtEnd(doc, p.sec, p.para);
   const r = j(doc.createTableEx(JSON.stringify({ sectionIdx: p.sec, paraIdx: at, charOffset: 0, rowCount: rows.length, colCount: cols, treatAsChar: false })));
   if (!r?.ok) fail('표를 넣지 못했습니다.');
