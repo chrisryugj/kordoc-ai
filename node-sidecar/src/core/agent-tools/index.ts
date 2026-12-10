@@ -296,7 +296,11 @@ export const WORK_TOOLS: WorkTool[] = [
     async run(a, d) {
       const values = Object.fromEntries(Object.entries((a.values ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v ?? '')]));
       const r = await d('template_fill', { path: s(a.path), values });
-      const notes = [r.unmatched.length ? `서식에 없는 이름: ${r.unmatched.join(', ')}` : '', r.rejected?.length ? `같은 이름 칸이 여러 곳이라 넣지 않음: ${r.rejected.join(', ')}` : ''].filter(Boolean);
+      const notes = [
+        r.unmatched.length ? `서식에 없는 이름: ${r.unmatched.join(', ')}` : '',
+        r.rejected?.length ? `같은 이름 칸이 여러 곳이라 넣지 않음: ${r.rejected.join(', ')}` : '',
+        r.elsewhere?.length ? `이름이 다른 칸에 넣음(자리가 맞는지 확인): ${r.elsewhere.map((e) => `${e.key} → ${e.label}`).join(', ')}` : '',
+      ].filter(Boolean);
       return saved(r.output_path, `빈칸 ${r.filled.length}개 채움`, notes.join('\n'));
     },
   },
@@ -306,7 +310,7 @@ export const WORK_TOOLS: WorkTool[] = [
     inputSchema: obj({ template_path: path, data_path: path, name_column: { type: 'string', description: '파일 이름에 쓸 열 (선택)' } }, ['template_path', 'data_path']),
     async run(a, d) {
       const r = await d('mail_merge', { template_path: s(a.template_path), data_path: s(a.data_path), ...(s(a.name_column) ? { name_column: s(a.name_column) } : {}) });
-      const fail = r.failed.map((f) => `- ${f.row}줄 실패: ${f.error}`).join('\n');
+      const fail = r.failed.map((f) => `- ${f.seq}번째(명부 ${f.row}행) 실패: ${f.error}`).join('\n');
       return { output: `만든 문서 ${r.outputs.length}개 (폴더 ${r.output_dir})${fail ? `\n${fail}` : ''}${r.rejected?.length ? `\n넣지 않은 열: ${r.rejected.join(', ')}` : ''}`, summary: `문서 ${r.outputs.length}장 만듦`, files: r.outputs };
     },
   },

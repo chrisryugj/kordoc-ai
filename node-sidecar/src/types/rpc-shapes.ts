@@ -574,7 +574,8 @@ export interface ReviewIssue {
 export interface MailMergePlan {
   rows: number;
   columns: Array<{ name: string; fields: string[]; sample?: string }>;
-  /** 명부·기관 정보로 채우지 않는 칸: clears 는 양식에 적힌 개인정보로 보이는 값을 빈칸으로 지움, value 는 그대로 남는 양식 값 */
+  /** 명부·기관 정보로 채우지 않는 칸: clears 는 양식에 적힌 개인정보로 보이는 값을 빈칸으로 지움, value 는 그대로 남는 양식 값.
+   *  이름이 앞부분만 같은 명부 열이 그 칸의 글을 지워 막은 칸은 열·기관 정보·clears 없이 value 만(만든 문서에서도 그대로 남는다) */
   fields: Array<{ name: string; column?: string; org?: string; clears?: boolean; value?: string }>;
   rejected: string[];
   /** 엑셀에서 숨긴 행이라 건너뛴 줄 수 (없으면 빠짐) */

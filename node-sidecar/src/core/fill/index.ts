@@ -77,7 +77,7 @@ export const fillGuarded = (buf: ArrayBuffer, values: Parameters<typeof fillHwpx
   fillWithUniqueGuard(values, (v, blocked) => fillHwpx(buf, v, extra?.size ? new Set([...(blocked ?? []), ...extra]) : blocked));
 
 /** kordoc 과 같은 칸 이름 정규화 (filled[].key · 막을 칸 이름의 열쇠) */
-const normLabel = (l: string) => l.trim().replace(/<\/?su[bp]>/g, '').replace(/[:：\s()（）·]/g, '');
+export const normLabel = (l: string) => l.trim().replace(/<\/?su[bp]>/g, '').replace(/[:：\s()（）·]/g, '');
 const squashed = (t: string) => t.replace(/\s+/g, '');
 
 /** 다시 읽은 표 칸 글(문서 차례, 칸 안 표는 그 표 바로 뒤: 채우기 결과 target 의 표 번호와 같다)과 빈칸을 뺀 본문 글 */
@@ -119,13 +119,14 @@ function erased(f: Filled, before: string[][][], after: string[][][]): boolean {
 /** 채우기 + 다른 이름 칸 막이. kordoc 은 칸 이름이 보낸 이름으로 시작하거나 그 반대여도 맞춰서 "검침시간" 값이 다른 표의 "검침 시간대" 칸
  *  ("항목 구분" 머리 칸)을, "신고" 값이 "신고인" 칸("주소 (전화번호 )")을 덮었다. 이름이 다른 칸에 넣은 것 가운데 그 칸의 글을 지웠거나
  *  같은 값이 제 이름 칸에도 들어간 것은 그 칸을 막고 다시 채운다(막은 칸 대신 또 다른 칸이 잡힐 수 있어 몇 번까지). 남은 것은 elsewhere 로 알린다.
- *  체크 칸("□신고")·빈 괄호("지하(  )층")는 제자리이고, 보낸 다른 이름과 같은 칸은 막지 않는다(막으면 그 이름의 누름틀까지 막힌다) */
-async function fillChecked(src: ArrayBuffer, values: Record<string, string>) {
+ *  체크 칸("□신고")·빈 괄호("지하(  )층")는 제자리이고, 보낸 다른 이름과 같은 칸은 막지 않는다(막으면 그 이름의 누름틀까지 막힌다).
+ *  blocked: 막은 칸 이름(정규화). 명부로 여러 장 만들기는 미리보기에서 한 번 정해 줄마다 fillGuarded 에 넘긴다(줄마다 다시 읽지 않게) */
+export async function fillChecked(src: ArrayBuffer, values: Record<string, string>) {
   const blocked = new Set<string>();
   let fill = await fillGuarded(src, values, blocked);
   const named = () => fill.filled.filter((f) => f.key && f.source !== 'clickhere' && normLabel(f.label) !== f.key
     && !(f.label.startsWith('□') && normLabel(f.label.slice(1)) === f.key));
-  if (!named().length) return { fill, elsewhere: [] };
+  if (!named().length) return { fill, elsewhere: [], blocked };
   const before = await readBack(src);
   const stray = () => named().filter((f) => !inParens(f, before));
   const sent = new Set(Object.keys(values).map(normLabel));
@@ -140,7 +141,7 @@ async function fillChecked(src: ArrayBuffer, values: Record<string, string>) {
     fill = await fillGuarded(src, values, blocked);
   }
   const name = (k: string) => Object.keys(values).find((l) => normLabel(l) === k) ?? k;
-  return { fill, elsewhere: stray().map((f) => ({ key: name(f.key!), label: f.label })) };
+  return { fill, elsewhere: stray().map((f) => ({ key: name(f.key!), label: f.label })), blocked };
 }
 
 export async function formSchema(params: FormSchemaParams, signal?: AbortSignal): Promise<FormSchemaRpcResult> {

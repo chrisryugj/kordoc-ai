@@ -164,7 +164,8 @@ export function MailMergeResult({ message, result }: { message: string; result: 
         <div className="kd-inset p-3">
           <h3 className="kd-label mb-1.5">만들지 못한 줄 {failed.length}개</h3>
           <ul className="flex flex-col gap-1">
-            {failed.map((f) => <li key={f.row} className="kd-small"><b className="kd-num">명부 {f.row}행</b>: {f.error}</li>)}
+            {/* 몇 번째 문서(순번 이름의 번호)와 명부 줄을 같이: 순번 이름이면 명부 줄만으로는 어느 파일이 빠졌는지 몰랐다 */}
+            {failed.map((f) => <li key={f.row} className="kd-small"><b className="kd-num">{f.seq}번째(명부 {f.row}행)</b>: {f.error}</li>)}
           </ul>
         </div>
       )}

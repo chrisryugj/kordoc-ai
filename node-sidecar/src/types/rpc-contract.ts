@@ -88,12 +88,13 @@ export interface RpcMethods {
   gongmun_meta: [Record<string, never>, GongmunMeta];
   generate_hwpx: [GenerateParams, { output_path?: string; warnings: string[]; lint: LintFinding[]; preview?: PagePreview[]; preview_hwpx_b64?: string }];
   template_fields: [{ template?: string; path?: string }, { fields: Array<{ name: string; label?: string; multiline?: boolean; value?: string }>; body_pii?: string[] }];
-  /** rejected: 같은 이름 칸이 사용자 서식 여러 곳에 있어 넣지 않은 이름 */
-  template_fill: [{ template?: string; path?: string; values: Record<string, string>; output_path?: string }, { output_path: string; filled: string[]; unmatched: string[]; rejected?: string[] }];
+  /** rejected: 같은 이름 칸이 사용자 서식 여러 곳에 있어 넣지 않은 이름. elsewhere: 보낸 이름(key)과 다른 이름의 칸(label)에 넣은 값 (form_fill 과 같다) */
+  template_fill: [{ template?: string; path?: string; values: Record<string, string>; output_path?: string }, { output_path: string; filled: string[]; unmatched: string[]; rejected?: string[]; elsewhere?: Array<{ key: string; label: string }> }];
   /** 명부(xlsx·csv) 한 줄 = 문서 한 장 */
-  /** org(기본 true): 명부에 없는 칸은 내 기관 정보로. 날짜·전화 열은 같은 모양으로. output_dir 는 한 장이라도 만들었을 때만(아니면 ''). 파일 번호는 1부터.
+  /** org(기본 true): 명부에 없는 칸은 내 기관 정보로. 날짜·전화 열은 같은 모양으로. output_dir 는 한 장이라도 만들었을 때만(아니면 ''). 파일 번호는 1부터
+   *  (이름 열을 고르면 그 열 값, 그 줄이 비면 명부 줄 번호). failed: row 는 명부(엑셀) 줄 번호, seq 는 몇 번째 문서인지(순번 이름의 번호).
    *  rejected: 같은 이름 칸이 양식 여러 곳에 있어 넣지 않은 열 */
-  mail_merge: [{ template_path?: string; template?: string; data_path: string; name_column?: string; output_dir?: string; org?: boolean }, { outputs: string[]; failed: Array<{ row: number; error: string }>; output_dir: string; rejected?: string[] }];
+  mail_merge: [{ template_path?: string; template?: string; data_path: string; name_column?: string; output_dir?: string; org?: boolean }, { outputs: string[]; failed: Array<{ row: number; seq: number; error: string }>; output_dir: string; rejected?: string[] }];
   /** 명부를 돌리기 전에 짝 보기 — 명부 열마다 들어갈 양식 칸, 양식 칸마다 채울 열(없으면 내 기관 정보 값) */
   mail_merge_plan: [{ template_path?: string; template?: string; data_path: string; org?: boolean }, MailMergePlan];
   /** 명부(엑셀·CSV) 읽기: 머리 줄과 값 줄(엑셀 줄 번호, 보이는 글·날짜·전화 모양 맞춤) */
