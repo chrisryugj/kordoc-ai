@@ -17,6 +17,12 @@ const fail = (msg) => { throw new OpError(msg); };
 /** 사용자 서식 칸 이름 가운데 앱 내부용 (보이지 않게) */
 const INTERNAL_FIELD = /^__kordoc_/;
 const CTRL_CHAR = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g;
+/** 문서에 쓸 글: \r\n·\r 은 줄바꿈(\n)으로 보고(줄바꿈 검사가 받는다), 탭 밖의 제어 글자는 뺀다.
+ *  \u000b·\u0002 가 든 글을 그대로 넣으면 HWP 로 저장했다 다시 열 때 그 뒤 글이 잘렸고("A\u000bB" → "A"), \r 은 문단 안 줄바꿈이 됐다 */
+const clean = (s) => (typeof s === 'string' ? s.replace(/\r\n?/g, '\n').replace(CTRL_CHAR, '') : s);
+/** 스타일·글꼴 이름 글자 수 상한 (10만 자 이름이 그대로 문서 스타일·글꼴 목록에 들어갔다) */
+const NAME_CHARS = 50;
+const nameOk = (what, s) => { if ([...s].length > NAME_CHARS) fail(`${what}은 ${NAME_CHARS}자까지 쓸 수 있습니다.`); return s; };
 /** 글자 수(코드 포인트)로 자르기: UTF-16 으로 자르면 그림 문자·확장 한자가 반쪽으로 남아 응답 JSON 이 깨진다 */
 const cut = (t, n) => { const cs = [...t]; return cs.length > n ? `${cs.slice(0, n).join('')}…` : t; };
 /** 0 이상 정수인가 (모델이 "1"·1.5 를 줄 수 있다) */
@@ -393,6 +399,7 @@ export function fields(doc) {
 /** 찾아 바꾸기: occurrence 번째 하나(1부터) 또는 all. 본문·표 칸 모두 */
 function replaceOp(doc, { find: text, replace: by = '', occurrence, all = false }) {
   if (!text) fail('바꿀 글이 비었습니다.');
+  by = clean(by);
   if (/\n/.test(by)) fail('바꿀 글에 줄바꿈을 넣지 마세요. 새 문단은 insert_paragraphs 로 넣습니다.');
   const hits = textHits(doc, text);
   if (!hits.length) fail(`"${text}" 를 찾지 못했습니다. 본문과 표 칸만 찾습니다(머리말·꼬리말·각주 글은 편집기에서 직접 고치세요). read_document 로 글을 확인하세요.`);
@@ -440,6 +447,7 @@ function replaceOp(doc, { find: text, replace: by = '', occurrence, all = false 
 
 /** 문단 글 통째로 바꾸기 (서식은 문단 첫 글자 것을 따른다). 표·그림이 든 문단은 거절 */
 export function setParagraph(doc, { id, text }) {
+  text = clean(text);
   const p = parsePara(id);
   checkPara(doc, p);
   if (hasObjects(doc, p.sec, p.para)) fail(`문단 ${id} 에는 표·그림·각주·누름틀·책갈피 같은 개체가 있어 통째로 바꿀 수 없습니다. replace_text 로 글만 바꾸세요.`);
@@ -454,6 +462,7 @@ export function setParagraph(doc, { id, text }) {
 
 /** 각주: 본문 문단의 글 after 바로 뒤(없으면 문단 끝)에 각주 번호를 달고 각주 글을 넣는다 */
 export function insertFootnote(doc, { id, after, text }) {
+  text = clean(text);
   const p = parsePara(id);
   checkPara(doc, p);
   if (typeof text !== 'string' || !text.trim()) fail('각주 글(text)이 없습니다.');
@@ -505,6 +514,7 @@ function splitAtEnd(doc, sec, para) {
 
 /** 문단 뒤에 새 문단들 (앞 문단 모양을 이어받는다) */
 function insertParagraphsOp(doc, { after, texts }) {
+  if (Array.isArray(texts)) texts = texts.map(clean);
   const p = parsePara(after);
   checkPara(doc, p);
   if (!Array.isArray(texts) || !texts.length) fail('넣을 문단 글이 없습니다.');
@@ -561,7 +571,7 @@ function fillCellsOp(doc, { table, cells: wanted }) {
       }
       fail(`표 ${table} 의 (${w.row}, ${w.col}) 칸에는 표·그림·수식 같은 개체가 들어 있어 채우지 않았습니다. 편집기에서 직접 고치세요.`);
     }
-    return { cellIdx: c.cellIdx, text: String(w.text ?? '') };
+    return { cellIdx: c.cellIdx, text: clean(String(w.text ?? '')) };
   });
   for (const { cellIdx, text } of plan) setCell(doc, t, cellIdx, text);
   return { filled: plan.length };
@@ -633,8 +643,9 @@ function insertTableOp(doc, { after, rows }) {
   rows.forEach((row, ri) => row.forEach((text, ci) => {
     const c = all.find((x) => x.row === ri && x.col === ci);
     if (!c || text === null || text === undefined || text === '') return;
-    setCell(doc, t, c.cellIdx, String(text));
-    if (ri === 0) String(text).split('\n').forEach((line, li) => { if (line) doc.applyCharFormatInCell(t.sec, t.para, t.ctrl, c.cellIdx, li, 0, [...line].length, JSON.stringify({ bold: true })); });
+    const s = clean(String(text));
+    setCell(doc, t, c.cellIdx, s);
+    if (ri === 0) s.split('\n').forEach((line, li) => { if (line) doc.applyCharFormatInCell(t.sec, t.para, t.ctrl, c.cellIdx, li, 0, [...line].length, JSON.stringify({ bold: true })); });
   }));
   return { table: `${t.sec}.${t.para}.${t.ctrl}`, rows: rows.length, cols };
 }
@@ -661,8 +672,9 @@ export function charProps(doc, f) {
     out.fontSize = Math.round(f.size_pt * 100);
   }
   if (f.font !== undefined) {
-    if (!String(f.font).trim()) fail('font 이름이 비었습니다.');
-    out.fontIds = fontIds(doc, String(f.font).trim());
+    const font = clean(String(f.font)).trim();
+    if (!font) fail('font 이름이 비었습니다.');
+    out.fontIds = fontIds(doc, nameOk('글꼴 이름', font));
   }
   if (!Object.keys(out).length) fail('바꿀 글자 서식이 없습니다 (bold·italic·underline·strikethrough·color·size_pt·font).');
   return out;
@@ -753,7 +765,9 @@ function shapeOf(doc, styleId) {
 
 /** 새 스타일: based_on 스타일 모양을 이어받고 준 속성만 바꾼다 */
 export function createStyle(doc, { name, kind = 'para', based_on, ...f }) {
+  name = clean(name);
   if (!name || !String(name).trim()) fail('새 스타일 이름이 비었습니다.');
+  nameOk('스타일 이름', String(name));
   if (kind !== 'para' && kind !== 'char') fail('kind 는 para(문단) 또는 char(글자) 입니다.');
   if (styles(doc).some((s) => s.name === name || s.englishName === name)) fail(`"${name}" 스타일이 이미 있습니다. 고치려면 edit_style 을 쓰세요.`);
   if (kind === 'char' && has(f, PARA_KEYS)) fail('글자 스타일에는 문단 서식(정렬·간격·여백)을 줄 수 없습니다.');
@@ -771,6 +785,8 @@ export function createStyle(doc, { name, kind = 'para', based_on, ...f }) {
 }
 
 export function editStyle(doc, { name, new_name, ...f }) {
+  new_name = clean(new_name);
+  if (new_name) nameOk('스타일 이름', String(new_name));
   const s = styleByName(doc, name);
   if (new_name && styles(doc).some((x) => x.id !== s.id && (x.name === new_name || x.englishName === new_name))) fail(`"${new_name}" 스타일이 이미 있습니다.`);
   if (s.kind === 'char' && has(f, PARA_KEYS)) fail('글자 스타일에는 문단 서식(정렬·간격·여백)을 줄 수 없습니다.');
@@ -792,7 +808,7 @@ export function fillField(doc, { name, value }) {
   if (!same.length) fail(`"${name}" 칸이 없습니다. list_fields 로 이름을 확인하세요.`);
   // 같은 이름 누름틀이 여럿이면(성명 칸이 두 군데) 모두 채운다: 이름으로 채우면 첫째만 채우고 성공이라 알렸다
   for (const f of same) {
-    const r = j(doc.setFieldValue(f.fieldId, String(value ?? '')));
+    const r = j(doc.setFieldValue(f.fieldId, clean(String(value ?? ''))));
     if (r && r.ok === false) fail(`"${name}" 칸을 채우지 못했습니다.`);
   }
   return { name, ...(same.length > 1 ? { filled: same.length } : {}) };
