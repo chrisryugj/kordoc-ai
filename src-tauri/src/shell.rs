@@ -729,7 +729,13 @@ fn card_close_answer(closing: &mut Closing, label: &str, answer: &str) -> bool {
         }
         return false;
     }
+    let was_asking = closing.iter().any(|(l, _, asking)| l == label && *asking);
     closing.retain(|(l, _, _)| l != label);
+    // 완전 종료 중 묻는 상자 앞에서 2분 넘게 있다가 "닫기": 기록을 지우면 창이 닫힐 때(card_closed) quit_after_cards 가 묻는 카드 없음 +
+    // 시간 지남으로 깃발을 내려 마지막 카드가 닫혀도 앱이 남았다 → 창을 닫기 전에 기다리기 시작한 때를 지금으로
+    if answer == "close" && was_asking {
+        let _ = QUIT_AFTER_CARDS_AT.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |at| (at != 0).then(now_secs));
+    }
     answer == "close"
 }
 

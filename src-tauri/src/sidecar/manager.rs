@@ -198,8 +198,10 @@ impl SidecarManager {
         if fresh && *self.status.read().await == SidecarStatus::Ready && self.child_alive() {
             return Ok(());
         }
-        self.kill_child();
+        // 세대를 먼저 올린 뒤 끈다: 끄고 나서 올리면 그 사이 끝난 옛 엔진의 stdout 스레드가 아직 제 세대로 보고 새 엔진의
+        // 상태(Starting)를 "프로세스 종료됨"으로 덮거나 새 엔진의 ping 대기를 지웠다
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        self.kill_child();
         *self.status.write().await = SidecarStatus::Starting;
 
         let handle = self.app_handle.read().await.clone();
@@ -305,9 +307,17 @@ impl SidecarManager {
                         *input = None;
                     }
                 }
-                pending.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                // 쓰기 직전에 세대를 다시 본다 (위 확인 뒤에 새 엔진이 켜지기 시작했을 수 있다). 잠금을 쥔 채 보므로
+                // 새 엔진의 대기(ping)·상태(Starting)는 이 확인 전에 들어왔으면 세대가 이미 바뀌어 있다
+                {
+                    let mut p = pending.lock().unwrap_or_else(|e| e.into_inner());
+                    if current.load(Ordering::SeqCst) != generation {
+                        return;
+                    }
+                    p.clear();
+                }
                 if let Ok(mut s) = status.try_write() {
-                    if *s == SidecarStatus::Ready || *s == SidecarStatus::Starting {
+                    if current.load(Ordering::SeqCst) == generation && (*s == SidecarStatus::Ready || *s == SidecarStatus::Starting) {
                         *s = SidecarStatus::Error("프로세스 종료됨".into());
                     }
                 }
