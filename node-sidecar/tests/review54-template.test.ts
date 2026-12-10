@@ -8,6 +8,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { copyFileSync, existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildXlsx } from '../src/core/excel/xlsx.js';
+import { rhwpConvert } from '../src/core/render/rhwp.js';
 import { call, corpus, hasCorpus, sample, setupEnv } from './doc-helpers.js';
 
 const SAMPLE = sample('2-결재전점검_연습.hwpx');
@@ -56,11 +57,23 @@ describe('TPL-NOTHWPX 내용이 한글 문서가 아니면 넣지 않는다', ()
     expect(await userNames()).toEqual([]);
   });
 
-  it('이름은 .hwp 인데 내용은 HWPX: 확장자와 내용이 다르다고 알린다', async () => {
-    const p = join(env.work, '확장자 틀림.hwp');
-    copyFileSync(SAMPLE, p);
-    expect(await fail(call('template_add', { path: p }))).toMatch(/이름은 HWP 파일인데 내용은 HWPX 문서입니다/);
-  });
+  it('이름과 내용이 다른 한글 문서는 내용대로 받고 사본은 내용에 맞는 확장자로 (이름 .hwp·내용 HWPX, 이름 .hwpx·내용 HWP)', async () => {
+    const normal = join(env.work, '보통.hwpx');
+    copyFileSync(SAMPLE, normal);
+    const want = await call('template_add', { path: normal });
+    const a = join(env.work, '확장자 틀림.hwp');
+    copyFileSync(SAMPLE, a);
+    const got = await call('template_add', { path: a });
+    expect(got).toMatchObject({ name: '확장자 틀림', format: 'hwpx', field_count: want.field_count, has_fields: want.has_fields });
+    expect(got.path).toMatch(/[0-9a-f]{8}\.hwpx$/);
+    // 내용이 HWP(한글 5)인데 이름이 .hwpx: HWPX 사본으로 바꿔 둔다
+    const b = join(env.work, '내용은 HWP.hwpx');
+    writeFileSync(b, await rhwpConvert(new Uint8Array(readFileSync(SAMPLE)), 'hwp'));
+    const got2 = await call('template_add', { path: b });
+    expect(got2).toMatchObject({ name: '내용은 HWP', format: 'hwpx' });
+    expect(readFileSync(got2.path).subarray(0, 2).toString('latin1')).toBe('PK');
+    for (const t of [want, got, got2]) await call('template_remove', { id: t.id });
+  }, 60_000);
 
   it('template_analyze 도 같은 판정', async () => {
     const p = join(env.work, '분석.hwpx');

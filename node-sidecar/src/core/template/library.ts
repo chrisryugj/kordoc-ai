@@ -7,7 +7,7 @@
 import { existsSync } from 'node:fs';
 import { copyFile, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import {
   BUILTIN_TEMPLATES, detectFormat, detectOle2Format, detectZipFormat, extractClickHereFields, extractFormSchema, markdownToHwpx, readBuiltinTemplate,
   type GongmunOptions, type GongmunPreset,
@@ -18,7 +18,7 @@ import { dataDir, getSettings } from '../../infra/config.js';
 import { readListFile, serial, writeListFile } from '../../infra/list-file.js';
 import { logger } from '../../infra/logger.js';
 import { cleanMessage } from '../errors.js';
-import { sampleBytes } from '../style/extract.js';
+import { rhwpConvert } from '../render/rhwp.js';
 import { parseDoc } from '../converter/index.js';
 import { formatOf } from '../files/format.js';
 import { atomicWriteFile } from '../files/io.js';
@@ -130,8 +130,9 @@ export async function templateLibrary(): Promise<{ templates: TemplateEntry[] }>
 const SAVE_AS_HWPX = '한글에서 열어 HWPX로 저장한 뒤 넣으세요.';
 const KIND_NAME: Record<string, string> = { xlsx: '엑셀', xls: '엑셀', docx: '워드', pptx: '파워포인트', odt: 'ODT', pdf: 'PDF', image: '그림' };
 
-/** 서식으로 넣을 수 있는 파일인가: 이름과 함께 내용 형식(kordoc 판별)도 본다. 이름만 .hwpx 인 엑셀이 서식으로 등록됐고,
- *  한글 97 이전 판(HWP 3.0) .hwp 는 "HWP·HWPX 파일만 됩니다"로 할 일 없이 거절됐다 */
+/** 서식으로 넣을 수 있는 파일의 내용 형식: 이름과 함께 내용(kordoc 판별)도 본다. 이름만 .hwpx 인 엑셀이 서식으로 등록됐고,
+ *  한글 97 이전 판(HWP 3.0) .hwp 는 "HWP·HWPX 파일만 됩니다"로 할 일 없이 거절됐다.
+ *  이름과 내용이 다른 한글 문서(이름은 .hwp 인데 내용은 HWPX, 또는 그 반대)는 내용 형식을 돌려준다(사본은 내용에 맞는 확장자로) */
 async function templateFormat(path: string): Promise<'hwp' | 'hwpx'> {
   const format = formatOf(path);
   const hwp3 = `한글 97 이전 판(HWP 3.0) 문서는 서식으로 넣을 수 없습니다. ${SAVE_AS_HWPX}`;
@@ -142,9 +143,8 @@ async function templateFormat(path: string): Promise<'hwp' | 'hwpx'> {
   const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
   const sniff = detectFormat(ab);
   const kind = sniff === 'hwpx' ? await detectZipFormat(ab) : sniff === 'hwp' ? detectOle2Format(ab) : sniff;
-  if (kind === format) return format;
+  if (kind === 'hwp' || kind === 'hwpx') return kind;
   if (kind === 'hwp3') throw new Error(hwp3);
-  if (kind === 'hwp' || kind === 'hwpx') throw new Error(`이름은 ${format.toUpperCase()} 파일인데 내용은 ${kind.toUpperCase()} 문서입니다. ${SAVE_AS_HWPX}`);
   throw new Error(`이름은 ${format.toUpperCase()} 파일인데 내용은 ${KIND_NAME[kind] ?? '한글 문서가 아닌'} 파일이라 서식으로 넣지 않았습니다. 한글에서 만든 HWP·HWPX 서식을 넣으세요.`);
 }
 
@@ -187,14 +187,16 @@ function entryOf(id: string, path: string, name: string, category: string | unde
 
 export async function templateAdd(p: { path: string; name?: string; category?: string }, signal?: AbortSignal): Promise<TemplateEntry> {
   // HWP 는 HWPX 사본으로 둔다 (기관 문서 모음과 같게): HWP 로 두면 누름틀·단계 서식을 읽지 못해 칸 채우기·명부 채우기·견본 글꼴이 모두 막혔다.
-  // 바꾸지 못하면 예전처럼 HWP 그대로. 내용이 한글 문서가 아니면 바꾸기 전에 거절한다
-  const hwpx = await templateFormat(p.path) === 'hwp' ? await sampleBytes(p.path, signal).catch(() => null) : null;
-  const first = hwpx ? null : await templateAnalyze(p.path, signal);
+  // 바꾸지 못하면 예전처럼 HWP 그대로. 내용이 한글 문서가 아니면 바꾸기 전에 거절한다. 형식은 이름이 아니라 내용으로 고른다
+  const kind = await templateFormat(p.path);
+  const hwpx = kind === 'hwp' ? await rhwpConvert(new Uint8Array(await readFile(p.path)), 'hwpx', signal).catch(() => null) : null;
+  // 이름과 내용이 다르면 원본 대신 내용에 맞는 확장자의 사본을 분석한다 (확장자로 길을 고르는 읽기가 있다)
+  const first = hwpx || formatOf(p.path) !== kind ? null : await templateAnalyze(p.path, signal);
   return changing(async () => {
     const list = await readIndex(true);
     const id = randomUUID().slice(0, 8);
     await mkdir(libDir(), { recursive: true });
-    const dest = join(libDir(), `${id}${hwpx ? '.hwpx' : extname(p.path).toLowerCase()}`);
+    const dest = join(libDir(), `${id}.${hwpx ? 'hwpx' : kind}`);
     if (hwpx) await writeFile(dest, hwpx);
     else await copyFile(p.path, dest);
     const analysis = first ?? await templateAnalyze(dest, signal).catch(async (err) => { await unlink(dest).catch(() => undefined); throw err; });
