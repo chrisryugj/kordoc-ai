@@ -203,6 +203,10 @@ export interface RpcMethods {
   llm_list: [Record<string, never>, Array<{ path: string; name: string; size: number }>];
   /** 추천 모델 받기 (인터넷 필요, 이어받기). 진행률은 progress 알림 */
   llm_download: [{ id: string }, { path: string }];
+  /** 받는 중인 추천 모델 (어느 창에서 시작했든). 진행 알림은 시작한 창에만 가서, 다른 창은 이것으로 보고 멈춘다 */
+  llm_downloads: [Record<string, never>, Array<{ id: string; current: number; total: number; message: string }>];
+  /** 받는 중인 모델을 id 로 멈춘다 (받은 조각은 남김). 그 받기가 없으면 false */
+  llm_download_stop: [{ id: string }, boolean];
   /** 폐쇄망 반입: 가진 .gguf 파일을 앱 모델 폴더로 복사 */
   llm_import: [{ path: string }, { path: string }];
   llm_delete: [{ path: string }, boolean];

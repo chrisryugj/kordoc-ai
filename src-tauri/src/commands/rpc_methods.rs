@@ -70,6 +70,8 @@ pub const ALLOWED_METHODS: &[&str] = &[
     "llm_catalog",
     "llm_delete",
     "llm_download",
+    "llm_download_stop",
+    "llm_downloads",
     "llm_import",
     "llm_list",
     "mail_merge",

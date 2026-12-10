@@ -18,7 +18,7 @@ import { fitLinesWithAi } from '../../core/ai/fit-lines.js';
 import { aiStatus, aiTest, aiWarmup, listServerModels } from '../../core/ai/status.js';
 import { primeHost } from '../../infra/llm/index.js';
 import { localServers, subscriptionModels, subscriptionStatus, subscriptionUpdate } from '../../core/ai/connect.js';
-import { CATALOG, catalog, deleteModel, downloadModel, importModel, listModels } from '../../core/ai/models.js';
+import { CATALOG, catalog, deleteModel, downloadModel, importModel, listModels, runningDownloads, stopDownload } from '../../core/ai/models.js';
 
 const paths = (v: unknown, what: string): string[] => {
   if (!Array.isArray(v) || !v.length) throw new Error(`${what}를 하나 이상 고르세요.`);
@@ -55,6 +55,8 @@ export function registerAi(router: RpcRouter): void {
     if (!item) throw new Error(`추천 목록에 없는 모델입니다: ${String(p.id)}`);
     return { path: await downloadModel(item, signal) };
   });
+  model('llm_downloads', () => runningDownloads());
+  model('llm_download_stop', (p) => stopDownload(String(p.id ?? '')));
   model('llm_import', async (p, signal) => ({ path: await importModel(validatePath(String(p.path ?? '')), signal) }));
   model('llm_delete', (p) => deleteModel(validatePath(String(p.path ?? ''))));
 

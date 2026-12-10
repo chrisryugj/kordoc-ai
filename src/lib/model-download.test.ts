@@ -4,8 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 
 const calls: Array<{ id: string; signal?: AbortSignal; onProgress?: (p: { current: number; total: number; message: string }) => void; resolve: (v: { path: string }) => void }> = [];
 vi.mock("./rpc", () => ({
-  rpc: (_m: string, params: { id: string }, opts: { signal?: AbortSignal; onProgress?: (p: { current: number; total: number; message: string }) => void }) =>
-    new Promise((resolve, reject) => {
+  rpc: (m: string, params: { id: string }, opts: { signal?: AbortSignal; onProgress?: (p: { current: number; total: number; message: string }) => void } = {}) =>
+    // 받기만 남긴다 (멈추기는 엔진에 id 로도 멈추라고 한다: 57차 M5)
+    m !== "llm_download" ? Promise.resolve(m === "llm_downloads" ? [] : true) : new Promise((resolve, reject) => {
       calls.push({ id: params.id, signal: opts.signal, onProgress: opts.onProgress, resolve });
       opts.signal?.addEventListener("abort", () => reject(Object.assign(new Error("취소했습니다"), { name: "AbortError" })));
     }),

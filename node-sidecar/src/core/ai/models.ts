@@ -186,8 +186,8 @@ function stallGuard(ms: number) {
   };
 }
 
-/** 흘러가는 바이트를 세며 0.3초마다 진행률 알림 */
-function counter(start: number, total: number, label: (got: number) => string) {
+/** 흘러가는 바이트를 세며 0.3초마다 진행률 알림 (seen: 같은 진행을 받는 중 조회에도 남김) */
+function counter(start: number, total: number, label: (got: number) => string, seen?: (got: number, message: string) => void) {
   return async function* (source: AsyncIterable<Buffer>) {
     let got = start;
     let last = 0;
@@ -196,14 +196,31 @@ function counter(start: number, total: number, label: (got: number) => string) {
       const now = Date.now();
       if (now - last > 300) {
         last = now;
-        sendProgress({ current: got, total, message: label(got) });
+        const message = label(got);
+        seen?.(got, message);
+        sendProgress({ current: got, total, message });
       }
       yield chunk;
     }
   };
 }
 
-const inflight = new Set<string>();
+/** 받는 중인 모델(id → 진행·멈추기). 진행 알림은 받기를 시작한 창에만 가서, 카드 창에서 시작한 받기를 본창이 몰랐다:
+ *  받는 중 조회(llm_downloads)와 id 로 멈추기(llm_download_stop)로 어느 창이든 같은 받기를 보고 멈춘다 */
+interface Running { current: number; total: number; message: string; stop: AbortController }
+const inflight = new Map<string, Running>();
+
+export function runningDownloads(): Array<{ id: string; current: number; total: number; message: string }> {
+  return [...inflight].map(([id, r]) => ({ id, current: r.current, total: r.total, message: r.message }));
+}
+
+/** id 로 받기를 멈춘다 (받은 조각은 남김). 그 받기가 없으면 false */
+export function stopDownload(id: string): boolean {
+  const r = inflight.get(id);
+  if (!r) return false;
+  r.stop.abort();
+  return true;
+}
 
 /** 모델 받기 — 이어받기(Range), 진행률 알림, 취소 시 .part 보존. stallMs 는 시험용 */
 export async function downloadModel(item: CatalogEntry, signal: AbortSignal, stallMs = STALL_MS): Promise<string> {
@@ -215,7 +232,10 @@ export async function downloadModel(item: CatalogEntry, signal: AbortSignal, sta
   const dest = join(dir, item.file);
   if (existsSync(dest) && statSync(dest).size === item.size) return dest;
   if (inflight.has(item.id)) throw new Error('이 모델을 이미 받는 중입니다.');
-  inflight.add(item.id);
+  const running: Running = { current: 0, total: item.size, message: `${item.name} 받는 중`, stop: new AbortController() };
+  inflight.set(item.id, running);
+  // 이 호출의 멈춤(부른 창의 취소) + 다른 창의 id 로 멈추기
+  const run = AbortSignal.any([signal, running.stop.signal]);
   try {
     const part = `${dest}.part`;
     let start = existsSync(part) ? statSync(part).size : 0;
@@ -226,7 +246,8 @@ export async function downloadModel(item: CatalogEntry, signal: AbortSignal, sta
 
     if (start < item.size) {
       const stall = stallGuard(stallMs);
-      const sig = AbortSignal.any([signal, stall.signal]);
+      const sig = AbortSignal.any([run, stall.signal]);
+      running.current = start;
       try {
         const res = await getFollow(item.url, start ? { range: `bytes=${start}-` } : {}, sig);
         if (res.statusCode === 200) start = 0; // 서버가 이어받기를 모르면 처음부터
@@ -240,9 +261,10 @@ export async function downloadModel(item: CatalogEntry, signal: AbortSignal, sta
           throw new Error(`모델을 받지 못했습니다 (${res.statusCode}). 인터넷 연결을 확인하고 다시 시도하세요.`);
         }
         const label = (got: number) => `${item.name} 받는 중 ${gb(got)} / ${gb(item.size)}`;
-        await pipeline(res, stall.watch, counter(start, item.size, label), createWriteStream(part, { flags: start ? 'a' : 'w' }), { signal: sig });
+        const seen = (got: number, message: string) => { running.current = got; running.message = message; };
+        await pipeline(res, stall.watch, counter(start, item.size, label, seen), createWriteStream(part, { flags: start ? 'a' : 'w' }), { signal: sig });
       } catch (err) {
-        if (signal.aborted) throw err;
+        if (run.aborted) throw err;
         if (stall.signal.aborted) throw new Error(stall.message('모델', true));
         throw downloadFailure(err, { subject: '모델', host: new URL(item.url).host, resume: true, elsewhere: '인터넷이 되는 다른 PC에서 받은 .gguf 파일을 "가진 모델 파일 가져오기"로 넣으세요.' }) ?? err;
       } finally {
@@ -260,8 +282,9 @@ export async function downloadModel(item: CatalogEntry, signal: AbortSignal, sta
       throw new Error('받은 파일이 GGUF 모델이 아닙니다. 다시 받으세요.');
     }
     if (item.sha256) {
-      sendProgress({ current: item.size, total: item.size, message: '받은 파일을 확인하는 중' });
-      if ((await sha256Of(part, signal)) !== item.sha256) {
+      Object.assign(running, { current: item.size, message: '받은 파일을 확인하는 중' });
+      sendProgress({ current: item.size, total: item.size, message: running.message });
+      if ((await sha256Of(part, run)) !== item.sha256) {
         await rm(part);
         throw new Error('받은 파일이 손상되었습니다(검사값 불일치). 다시 받으세요.');
       }
@@ -269,6 +292,10 @@ export async function downloadModel(item: CatalogEntry, signal: AbortSignal, sta
     await rename(part, dest);
     sendProgress({ current: item.size, total: item.size, message: `${item.name} 받기 완료` });
     return dest;
+  } catch (err) {
+    // 다른 창에서 멈춘 것: 받기를 시작한 창에는 'Request cancelled' 대신 할 일을
+    if (!signal.aborted && running.stop.signal.aborted) throw new Error('받기를 멈췄습니다. 다시 받기를 누르면 받은 데까지 이어서 받습니다.');
+    throw err;
   } finally {
     inflight.delete(item.id);
   }

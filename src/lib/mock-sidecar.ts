@@ -457,6 +457,8 @@ const handlers: Handlers = {
     for (let i = 1; i <= 10; i++) { emit.progress(i, 10, `${(i * 0.73).toFixed(1)}GB / 7.3GB`); await wait(220); }
     return { path: `/Users/kim/Library/Application Support/com.kordoc-ai.app/models/${p.id}.gguf` };
   },
+  llm_downloads: () => [],
+  llm_download_stop: () => false,
   llm_import: async (p) => { await wait(400); return { path: p.path }; },
   llm_delete: () => true,
   ai_summarize: async (_p, emit) => { await streamText(SUMMARY_TEXT, emit); return { summary: SUMMARY_TEXT, redacted: 0 }; },

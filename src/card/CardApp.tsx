@@ -18,6 +18,7 @@ import { TipLayer } from "../components/ui/TipLayer";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { rpc, errorText, invokeCmd, isTauri } from "../lib/rpc";
 import { canQuit, onQuitGuard } from "../lib/quit";
+import { downloadingHere, stopModelDownload } from "../lib/model-download";
 import { baseName, formatOf } from "../lib/format";
 import { isQuick } from "../lib/quick-actions";
 import { applyCardZoom } from "../lib/zoom";
@@ -128,6 +129,13 @@ function Card({ input }: { input: CardInput }) {
     stopForClose();
     return true;
   }), [busy, ask, stopForClose]);
+  // 이 카드의 AI 켜기 판에서 시작한 모델 받기: 묻지 않고 닫으면 받기는 엔진에서 계속 돌고 다 받아도 AI 연결은 저장되지 않았다
+  useEffect(() => onQuitGuard(async () => {
+    if (!downloadingHere()) return true;
+    if (!(await askQuit(ask, "AI 모델을 받는 중입니다", "창을 닫으면 받기가 멈춥니다. 받은 데까지는 남아 있어 다시 받으면 이어서 받습니다. 끝까지 받으려면 취소를 누르세요.", "멈추고 닫기"))) return false;
+    await stopModelDownload();
+    return true;
+  }), [ask]);
   // 카드 창은 우클릭한 문서를 붙인 새 대화로 시작한다 (대화는 본창 AI 대화 목록에도 남는다)
   const [started, setStarted] = useState(false);
   useEffect(() => { agent.newChat(input.paths); setStarted(true); }, []); // eslint-disable-line react-hooks/exhaustive-deps

@@ -141,6 +141,33 @@ describe('M3 받기 멈춤 감시', () => {
   }, 8000);
 });
 
+describe('M5 받는 중 조회 · id 로 멈추기 (카드 창에서 시작한 받기를 본창이 보고 멈춘다)', () => {
+  it('받는 동안 llm_downloads 에 진행이 보이고, llm_download_stop 으로 멈추면 시작한 쪽은 할 일 문장, 조각은 남는다', async () => {
+    const e = entry({ id: 'r57-stop', file: 'r57-stop.gguf', url: `${base}/hang/r57.gguf` });
+    CATALOG.push(e);
+    try {
+      const router = new RpcRouter();
+      registerAi(router);
+      // 카드 창: 받기 시작
+      const started = router.dispatch('llm_download', { id: e.id }, 'card-1');
+      const part = join(llmDir(), `${e.file}.part`);
+      await partAppears(part);
+      // 본창: 받는 중 조회
+      const list = await router.dispatch('llm_downloads', {}, 'main-1');
+      expect(list.result).toEqual([expect.objectContaining({ id: e.id, total: blob.length })]);
+      // 본창: id 로 멈추기
+      expect((await router.dispatch('llm_download_stop', { id: e.id }, 'main-2')).result).toBe(true);
+      const r = await started;
+      expect(r.error?.message).toBe('받기를 멈췄습니다. 다시 받기를 누르면 받은 데까지 이어서 받습니다.');
+      expect(statSync(part).size).toBe(128 * 1024);
+      expect((await router.dispatch('llm_downloads', {}, 'main-3')).result).toEqual([]);
+      expect((await router.dispatch('llm_download_stop', { id: e.id }, 'main-4')).result).toBe(false);
+    } finally {
+      CATALOG.splice(CATALOG.indexOf(e), 1);
+    }
+  }, 8000);
+});
+
 /** 받는 중인 받기가 .part 를 만들 때까지 */
 const partAppears = async (path: string) => {
   for (let i = 0; i < 100 && !(existsSync(path) && statSync(path).size > 0); i++) await new Promise((r) => setTimeout(r, 20));
