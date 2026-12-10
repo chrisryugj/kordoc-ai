@@ -340,6 +340,8 @@ export interface RpcMethods {
   /** 효과 집계: 일 종류별 건수 × 기준 시간(가정치, 설정 impact.baselines 로 바꿈) — 이 PC 에만 기록 */
   usage_report: [{ range?: 'month' | 'all' }, UsageReport];
   usage_reset: [Record<string, never>, boolean];
+  /** 깨진 기록 파일 안내 닫기 (되살리지 않고 이대로 씀). 닫은 것이 없으면 false */
+  usage_dismiss_broken: [Record<string, never>, boolean];
   /** 보안 상태: 폐쇄망 모드·AI 공급자·자동 마스킹·이번 실행에서 인터넷으로 나간 횟수·최근 통신 기록 */
   security_status: [Record<string, never>, SecurityStatus];
   /** 예제로 해 보기 — 합성 예제 문서(가상의 가온시)를 앱 데이터 폴더로 복사하고 시연 흐름별 경로를 돌려준다 */

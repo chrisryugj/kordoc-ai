@@ -17,6 +17,7 @@ import { Modal } from "../ui/Modal";
 import { Seg } from "../common/Field";
 import { ErrorLine, Note, SavedFile, Working } from "../common/Status";
 import { editedBaselines, keepEdits } from "./baselines";
+import { UsageBrokenNote } from "./BrokenNote";
 import { unitText } from "./units";
 
 /** 분을 먼저 반올림한 뒤 시간으로 나눈다 (59.5분이 "60분", 119.5분이 "1시간 60분"이었다) */
@@ -76,6 +77,11 @@ export function ImpactScreen({ active }: { active: boolean }) {
     if (await saveSettings({ impact: { baselines } })) { toast("기준 시간을 저장했습니다", "success"); await load(); setBase({}); }
   };
 
+  /** 깨진 기록 안내 닫기: 엔진이 표지를 지운 뒤 다시 읽는다 */
+  const dismissBroken = async () => {
+    try { await rpc("usage_dismiss_broken", {}); void load(); } catch (e) { toast(errorText(e), "error"); }
+  };
+
   const [confirmReset, setConfirmReset] = useState(false);
   const reset = async () => {
     setConfirmReset(false);
@@ -115,6 +121,7 @@ export function ImpactScreen({ active }: { active: boolean }) {
             {report && <span className="kd-small kd-muted">{day(report.since)}부터 · 이 PC에만 기록하고 어디에도 보내지 않습니다</span>}
           </div>
           <ErrorLine message={error} />
+          {report?.broken && <UsageBrokenNote broken={report.broken} onDismiss={() => void dismissBroken()} />}
           {report && (
             <>
               <p className="kd-impact-total kd-num">처리 <b>{unitText(report)}</b> · 아낀 시간 약 <b>{hm(report.total_saved_min)}</b></p>

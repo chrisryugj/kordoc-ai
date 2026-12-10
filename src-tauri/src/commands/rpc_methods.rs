@@ -149,6 +149,7 @@ pub const ALLOWED_METHODS: &[&str] = &[
     "to_hwpx",
     "to_hwpx_batch",
     "update_settings",
+    "usage_dismiss_broken",
     "usage_report",
     "usage_reset",
     "validate_hwpx",

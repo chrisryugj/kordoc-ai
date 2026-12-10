@@ -1,7 +1,7 @@
 /** RPC 메서드 — 효과 집계·보안 상태 (리드) */
 
 import type { RpcRouter } from '../router.js';
-import { usageReport, usageReset } from '../../infra/usage.js';
+import { usageDismissBroken, usageReport, usageReset } from '../../infra/usage.js';
 import { netLogSnapshot } from '../../infra/net-guard.js';
 import { dataDir, getSettings } from '../../infra/config.js';
 import { aiConfigured, getProvider } from '../../infra/llm/index.js';
@@ -46,6 +46,7 @@ export function registerInsight(router: RpcRouter): void {
     await usageReset();
     return true;
   });
+  router.register('usage_dismiss_broken', () => usageDismissBroken());
   router.register('samples_list', () => samplesList());
   router.register('security_status', () => {
     const s = getSettings();

@@ -5,11 +5,12 @@
  * 밖으로는 아무것도 보내지 않는다.
  */
 
-import { existsSync, linkSync, readFileSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, linkSync, openSync, readFileSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { join } from 'node:path';
-import type { UsageReport } from '../types/rpc-contract.js';
+import { basename, join } from 'node:path';
+import type { InboxBroken, UsageReport } from '../types/rpc-contract.js';
 import { dataDir, getSettings } from './config.js';
+import { brokenMark } from './list-file.js';
 import { logger } from './logger.js';
 import { LOCKED } from './rename.js';
 
@@ -68,12 +69,22 @@ interface UsageFile {
   cleared_at?: string;
   /** 'YYYY-MM' → key → 건수 */
   months: Record<string, Record<string, number>>;
+  /** 깨진 기록 파일을 옆으로 옮기고 새로 시작했다는 표지 (받은 공문 목록과 같은 꼴). 안내 닫기(usage_dismiss_broken)까지 함께 적는다 */
+  broken?: InboxBroken;
+}
+
+/** 파일에 적어 둔 깨진 기록 표지 (꼴이 틀리면 없음) */
+function keptMark(b: unknown): InboxBroken | undefined {
+  if (!b || typeof b !== 'object') return undefined;
+  const { file: f, at, empty } = b as Record<string, unknown>;
+  if (typeof f !== 'string' || !f) return undefined;
+  return { file: f, ...(typeof at === 'string' && at ? { at } : {}), ...(empty === true ? { empty: true } : {}) };
 }
 
 /** 읽은 기록의 꼴을 맞춘다: months 가 빠진 파일(JSON 은 맞음)에서 효과 화면이 영어 TypeError 로 막히고 그 뒤 건수가 하나도 안 쌓였다.
  *  숫자가 아닌 건수·꼴이 틀린 달은 버린다. 판이 다르면 null */
 function shape(raw: unknown): UsageFile | null {
-  const o = raw as { version?: unknown; since?: unknown; cleared_at?: unknown; months?: unknown } | null;
+  const o = raw as { version?: unknown; since?: unknown; cleared_at?: unknown; months?: unknown; broken?: unknown } | null;
   if (!o || typeof o !== 'object' || o.version !== 1) return null;
   const at = (v: unknown) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : undefined);
   const months: UsageFile['months'] = {};
@@ -82,7 +93,8 @@ function shape(raw: unknown): UsageFile | null {
     months[mon] = Object.fromEntries(Object.entries(counts as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1])));
   }
   const cleared_at = at(o.cleared_at);
-  return { version: 1, since: at(o.since) ?? new Date().toISOString(), ...(cleared_at ? { cleared_at } : {}), months };
+  const broken = keptMark(o.broken);
+  return { version: 1, since: at(o.since) ?? new Date().toISOString(), ...(cleared_at ? { cleared_at } : {}), months, ...(broken ? { broken } : {}) };
 }
 
 const file = () => join(dataDir(), 'usage.json');
@@ -93,8 +105,10 @@ let saveTimer: NodeJS.Timeout | null = null;
 let pending: Record<string, Record<string, number>> = {};
 /** 기록 지우기 — 다음 저장은 파일과 합치지 않고 비운 기록으로 덮는다 */
 let cleared = false;
-/** 저장 한 번에 실은 것: 더한 건수, 기록 지우기였는지 */
-interface Unsaved { counts: Record<string, Record<string, number>>; cleared: boolean }
+/** 깨진 기록 안내 닫기 — 다음 저장은 파일에 적힌 표지를 빼고 쓴다 */
+let dismissing = false;
+/** 저장 한 번에 실은 것: 더한 건수, 기록 지우기였는지, 안내 닫기였는지 */
+interface Unsaved { counts: Record<string, Record<string, number>>; cleared: boolean; dismissed?: boolean }
 
 function load(): UsageFile {
   if (data) return data;
@@ -107,13 +121,31 @@ function load(): UsageFile {
   return data;
 }
 
-/** 파일의 지금 기록. 없거나 깨졌거나 판이 다르면 null, 다른 프로세스가 쥐어 못 읽으면 'busy' */
-function readDisk(): UsageFile | null | 'busy' {
+/** 파일의 지금 기록. 없으면 null, 다른 프로세스가 쥐어 못 읽으면 'busy', 깨졌거나(잘림·0바이트) 판이 다르면 읽은 글({ text }) */
+function readDisk(): UsageFile | null | 'busy' | { text: string } {
+  let text: string;
   try {
-    return existsSync(file()) ? shape(JSON.parse(readFileSync(file(), 'utf-8'))) : null;
-  } catch (err) {
-    return err instanceof SyntaxError ? null : 'busy';
+    if (!existsSync(file())) return null;
+    text = readFileSync(file(), 'utf-8');
+  } catch {
+    return 'busy';
   }
+  try {
+    const d = shape(JSON.parse(text));
+    if (d) return d;
+  } catch { /* 아래에서 깨진 파일로 */ }
+  return { text };
+}
+
+/** 깨진 기록 파일을 옆(usage.json.broken-<시각>)으로 옮긴다(못 옮기면 읽은 글을 그 이름으로 써 둔다). 잠금 안에서 부른다.
+ *  예전엔 깨진 파일을 없는 파일처럼 보고 이 엔진의 기록으로 덮어, 끝이 잘린 파일에 1건 저장하면 누적 기록이 남김없이 사라졌다 */
+function setAside(text: string): InboxBroken {
+  const keep = `${file()}.broken-${Date.now()}`;
+  try { renameSync(file(), keep); } catch {
+    try { writeFileSync(keep, text, { flag: 'wx' }); } catch { /* 남기지 못하면 표지만 */ }
+  }
+  logger.warn(`[usage] 기록 파일을 못 읽어 ${basename(keep)} 로 옮기고 새로 시작`);
+  return brokenMark(existsSync(keep) ? keep : file(), text);
 }
 
 /** 파일의 기록에 이 엔진이 아직 쓰지 못한 몫(pending)을 얹는다. 시작일은 이 엔진이 먼저 시작했으면 앞당기되 기록 지우기 시각 앞으로는
@@ -139,10 +171,15 @@ function mergeDisk(): Unsaved | null {
   }
   const disk = readDisk();
   if (disk === 'busy') return null;
-  if (disk) data = withPending(disk);
+  // 깨진 파일은 옆에 남기고 이 엔진의 기록(읽어 둔 누적 기록이 있으면 그것)으로 쓴다. 표지는 안내를 닫을 때까지 함께 적는다
+  if (disk && 'text' in disk) data.broken = setAside(disk.text);
+  else if (disk) data = withPending(disk);
   const counts = pending;
   pending = {};
-  return { counts, cleared: false };
+  const dismissed = dismissing;
+  dismissing = false;
+  if (dismissed) delete data.broken;
+  return { counts, cleared: false, ...(dismissed ? { dismissed } : {}) };
 }
 
 /** 쓰지 못한 몫을 다음 저장으로 넘긴다. 저장 전에 비우기만 하면, 다른 프로그램이 파일을 쥔 순간의 건수가 다음 저장 때 파일 값에 덮여 사라졌다 */
@@ -152,10 +189,11 @@ function keep(sent: Unsaved): void {
     for (const [k, v] of Object.entries(counts)) p[k] = (p[k] ?? 0) + v;
   }
   if (sent.cleared) cleared = true;
+  if (sent.dismissed) dismissing = true;
 }
 
 /** 아직 파일에 쓰지 못한 몫이 있는가 (저장이 미뤄졌거나 실패한 것) */
-const unsaved = () => cleared || Object.keys(pending).length > 0;
+const unsaved = () => cleared || dismissing || Object.keys(pending).length > 0;
 /** 이어진 저장 실패 수: 다시 예약하는 간격을 늘리고(2초 → 1분) 경고는 처음 한 번만 (권한이 깨진 PC 에서 2초마다 경고 줄이 쌓였다) */
 let failStreak = 0;
 const retryDelay = () => Math.min(2000 * 2 ** failStreak, 60_000);
@@ -204,6 +242,26 @@ function renameSyncRetry(from: string, to: string): void {
 
 let lastError: unknown;
 
+/** 임시 파일에 다 쓰고 디스크에 내린다(sync). sync 없이 바꿔 넣으면 정전 때 이름만 바뀐 빈·잘린 usage.json 이 남았다(목록 파일 writeListFile 과 같은 처리) */
+function writeSynced(path: string, text: string): void {
+  const fd = openSync(path, 'w');
+  try {
+    writeFileSync(fd, text, 'utf-8');
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** 바꿔 넣은 폴더 항목도 디스크에 (Windows 는 폴더를 열어 sync 할 수 없어 건너뛴다) */
+function syncDir(): void {
+  if (process.platform === 'win32') return;
+  try {
+    const fd = openSync(dataDir(), 'r');
+    try { fsyncSync(fd); } finally { closeSync(fd); }
+  } catch { /* 폴더 sync 를 못 하는 파일 시스템 */ }
+}
+
 /** 잠금을 쥐고 파일의 지금 기록에 더한 몫을 얹어 쓴다. 읽기부터 바꿔 넣기까지 모두 동기라 한 번에 끝난다:
  *  예전엔 읽은 뒤 await 로 임시 파일을 쓰는 사이 다른 엔진(MCP)이 저장하면 그 몫을 덮어 지웠다(6건이 1건).
  *  waitMs 동안 잠금을 기다리고, force 면 그래도 못 쥐었을 때 잠금 없이 쓴다(꺼지는 길: 안 쓰면 그 건수가 사라진다) */
@@ -216,8 +274,9 @@ function persist(tmp: string, waitMs: number, force: boolean): 'saved' | 'busy' 
     const sent = mergeDisk();
     if (!sent) return 'unreadable';
     try {
-      writeFileSync(tmp, JSON.stringify(data), 'utf-8');
+      writeSynced(tmp, JSON.stringify(data));
       renameSyncRetry(tmp, file());
+      syncDir();
       return 'saved';
     } catch (err) {
       try { rmSync(tmp, { force: true }); } catch { /* 지우지 못한 임시 파일은 둔다 */ }
@@ -301,6 +360,11 @@ function current(): UsageFile {
   if (cleared) return d;
   const disk = readDisk();
   if (!disk || disk === 'busy') return d;
+  // 깨진 파일: 지금 옆으로 옮기고 표지와 함께 써 둔다(화면이 되살리기를 안내한다). 다른 엔진이 저장하는 중이면 다음 읽기에
+  if ('text' in disk) {
+    persist(`${file()}.${process.pid}.tmp`, 0, false);
+    return data ?? d;
+  }
   data = withPending(disk);
   return data;
 }
@@ -338,7 +402,18 @@ export function usageReport(range: 'month' | 'all' = 'month'): UsageReport {
     unit_counts: [...units].filter(([, count]) => count > 0).map(([unit, count]) => ({ unit, count })),
     total_count: units.get('건') ?? 0,
     total_saved_min: items.reduce((s, i) => s + i.saved_min, 0),
+    ...(d.broken ? { broken: d.broken } : {}),
   };
+}
+
+/** 깨진 기록 안내 닫기 (되살리지 않고 이대로 씀): 표지를 빼고 바로 쓴다. 옮겨 둔 깨진 파일은 그대로 둔다. 닫은 것이 없으면 false */
+export function usageDismissBroken(): boolean {
+  const d = current();
+  if (!d.broken) return false;
+  delete d.broken;
+  dismissing = true;
+  flushUsage();
+  return true;
 }
 
 export async function usageReset(): Promise<void> {

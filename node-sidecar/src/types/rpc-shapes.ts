@@ -639,6 +639,8 @@ export interface UsageReport {
   /** 처리 건수 (unit_counts 의 '건': 문서·건 단위 일만, 쪽·장·파일은 빼고) */
   total_count: number;
   total_saved_min: number;
+  /** 기록 파일(usage.json)이 깨져 옆으로 옮기고 새로 시작했다 (받은 공문 목록과 같은 꼴). 안내 닫기(usage_dismiss_broken)까지 남는다 */
+  broken?: InboxBroken;
 }
 
 export interface SecurityStatus {
