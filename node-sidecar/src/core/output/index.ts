@@ -191,8 +191,9 @@ export function outputFile(opts: { output_path?: string; output_dir?: string; so
     const p = validatePath(opts.output_path);
     mkdirSync(dirname(p), { recursive: true });
     // overwrite: 사용자가 저장 창에서 고르고 바꾸기까지 확인한 경로. 그 밖에는 있는 파일을 지키려고 (2) 를 붙인다.
-    // 새로 만드는 이름은 완성형(NFC)으로 — 화면이 맥 원본 이름(NFD)을 따서 지은 결과 이름이 Windows 에서 자소가 풀려 보였다
-    return opts.overwrite ? p : freePath(join(dirname(p), basename(p).normalize('NFC')), opts.claim);
+    // 새로 만드는 이름은 완성형(NFC)으로 — 화면이 맥 원본 이름(NFD)을 따서 지은 결과 이름이 Windows 에서 자소가 풀려 보였다.
+    // 이름 한도에도 맞춘다: 화면이 원본 이름에 뒷말을 붙여 지은 경로("긴 이름 신구대조표.hwpx")가 255바이트를 넘어 저장이 실패했다
+    return opts.overwrite ? p : freePath(join(dirname(p), fitFileName(basename(p).normalize('NFC'))), opts.claim);
   }
   return freePath(join(outputDir(opts), fitFileName(opts.name.normalize('NFC'))), opts.claim);
 }
