@@ -33,6 +33,7 @@ import { pickFiles, watchFileDrop } from "./lib/native";
 import { readPref, writePref } from "./lib/recent";
 import { applyZoom, currentZoom, nextZoom, savedZoom, zoomLabel, ZOOM_STEPS } from "./lib/zoom";
 import { useInboxReminder } from "./components/inbox/reminder";
+import { Working } from "./components/common/Status";
 
 const SCREENS: Array<{ id: Screen; render: (active: boolean) => React.ReactNode }> = [
   { id: "home", render: (a) => <HomeScreen active={a} /> },
@@ -89,7 +90,7 @@ function useNavCollapsed() {
 function Shell() {
   const app = useApp();
   const { screen, openDocs, startBatch, startPdf, startCreate, startCompare, toast, setDragTarget, dropHandler, firstRun, ai } = app;
-  const { run: quick, dialog: quickAsk } = useQuickActions();
+  const { run: quick, dialog: quickAsk, doing: quickDoing, stop: quickStop } = useQuickActions();
   const [visited, setVisited] = useState<Set<Screen>>(() => new Set<Screen>(["home"]));
   const [collapsed, toggleNav] = useNavCollapsed();
   useInboxReminder();
@@ -274,6 +275,13 @@ function Shell() {
       </main>
       {firstRun && <FirstRunWizard />}
       {quickAsk}
+      {/* 창 없이 도는 빠른 동작: 창을 열어 두면 진행과 멈추기를 보인다 */}
+      {quickDoing && (
+        <section className="fixed bottom-4 right-4 p-3 rounded-xl" aria-label="빠른 동작 진행"
+          style={{ zIndex: "var(--z-toast)", width: 360, maxWidth: "calc(100vw - 2rem)", backgroundColor: "var(--color-bg-primary)", border: "1px solid var(--color-border)", boxShadow: "var(--shadow-xl)" }}>
+          <Working label={`${quickDoing.label}: 파일 ${quickDoing.count}개를 처리하는 중`} onCancel={quickStop} />
+        </section>
+      )}
     </div>
   );
 }

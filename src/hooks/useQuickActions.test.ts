@@ -1,7 +1,7 @@
 /** 빠른 동작이 일부만 실패해 창에서 이어 할 때 넘기는 파일: 파일마다 하는 일은 실패한 것만, 합치기는 전부 */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-vi.mock("react", async (orig) => ({ ...(await orig<typeof import("react")>()), useCallback: (f: unknown) => f, useEffect: () => undefined, useRef: (v: unknown) => ({ current: v }) }));
+vi.mock("react", async (orig) => ({ ...(await orig<typeof import("react")>()), useCallback: (f: unknown) => f, useEffect: () => undefined, useRef: (v: unknown) => ({ current: v }), useState: (v: unknown) => [v, () => undefined] }));
 const app = vi.hoisted(() => ({ ready: true, settings: { org: {}, convert: { output_dir: "" } }, startBatch: vi.fn(), startPdf: vi.fn(), go: vi.fn(), toast: vi.fn() }));
 vi.mock("../state/app", () => ({ useApp: () => app }));
 vi.mock("../lib/rpc", () => ({ errorText: (e: { message?: string }) => String(e?.message ?? e), invokeCmd: vi.fn(async () => undefined), isAbort: () => false, rpc: vi.fn() }));

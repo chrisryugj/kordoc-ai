@@ -4,7 +4,7 @@
  * 다 끝나면 shell_quick_done: 꺼진 앱이 빠른 동작으로 켜졌고 그 사이 창을 열지 않았으면 Rust 가 앱을 끈다.
  */
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useApp } from "../state/app";
 import { errorText, invokeCmd, isAbort } from "../lib/rpc";
 import { notifyQuick } from "../lib/native";
@@ -38,6 +38,14 @@ export function useQuickActions() {
   const running = useRef(false);
   /** 지금 도는 동작과 파일 수 (끄기 전에 묻는 말) */
   const current = useRef<{ label: string; count: number } | null>(null);
+  /** 지금 도는 동작의 멈춤. 창이 보이면 진행 표시(doing)에 멈추기 단추를 둔다: 잘못 고른 폴더의 수백 개 가리기를 멈출 길이 없었다 */
+  const ctrl = useRef<AbortController | null>(null);
+  const [doing, setDoing] = useState<{ label: string; count: number } | null>(null);
+  /** 도는 동작과 기다리는 동작을 모두 멈춘다 (이미 만든 파일은 남는다) */
+  const stop = useCallback(() => {
+    queue.current = [];
+    ctrl.current?.abort();
+  }, []);
   const { ask, dialog } = useAsk();
   // 창 없이 도는 빠른 동작이 남아 있으면 트레이 "완전 종료" 전에 묻는다 (묻지 않으면 묶음 중간에 꺼져 나머지는 만들어지지 않고 알림도 없다)
   useEffect(() => onQuitGuard(async () => {
@@ -82,9 +90,13 @@ export function useQuickActions() {
         };
         const slow = setTimeout(() => void notifyQuick(`KorDoc AI: ${label}`, `${paths.length > 1 ? `${paths.length}개를 ` : ""}처리하는 중입니다. 끝나면 다시 알립니다.`), 1500);
         try {
+          const ac = new AbortController();
+          ctrl.current = ac;
+          setDoing({ label, count: paths.length });
           await waitReady();
+          ac.signal.throwIfAborted();
           const { settings } = appRef.current;
-          const r = await runQuick(action, paths, { signal: new AbortController().signal, keep: keepFromSettings(settings?.org), outDir: settings?.convert.output_dir ?? "" });
+          const r = await runQuick(action, paths, { signal: ac.signal, keep: keepFromSettings(settings?.org), outDir: settings?.convert.output_dir ?? "" });
           clearTimeout(slow);
           if (r.open === "pdf") { await openInApp(""); continue; }
           if (r.failed.length) {
@@ -113,11 +125,14 @@ export function useQuickActions() {
         } catch (e) {
           clearTimeout(slow);
           if (!isAbort(e)) await openInApp(`${label}: ${errorText(e)}`);
+          else appRef.current.toast(`${label}: 멈췄습니다. 이미 만든 파일은 그대로 있습니다.`, "info");
         }
       }
     } finally {
       running.current = false;
       current.current = null;
+      ctrl.current = null;
+      setDoing(null);
       settle?.();
     }
   }, []);
@@ -126,5 +141,5 @@ export function useQuickActions() {
     queue.current.push({ action, paths });
     void pump();
   }, [pump]);
-  return { run, dialog };
+  return { run, dialog, doing, stop };
 }
