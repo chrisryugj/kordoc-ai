@@ -332,7 +332,7 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
 
   // ── 행 ──
   const rows: GatherRow[] = [];
-  const filed: Array<{ file: string; path: string; dept: string; in_roster: boolean; failed?: boolean }> = [];
+  const filed: Array<{ file: string; path: string; dept: string; in_roster: boolean; failed?: boolean; separate?: boolean }> = [];
   const separate: CollectGatherResult['separate'] = [];
   const docDept = (d: DocSub) => matchDept(roster, { path: d.path, values: d.fields.filter((f) => colKey(f.label) === DEPT_KEY).map((f) => f.value), text: d.text, folders: foldersOf(d.path) });
   /** 문서 한 건 = 한 줄인 행 → 그 문서 경로 (같은 부서가 다시 낸 판 가리기) */
@@ -345,7 +345,8 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
     rows.push(row);
     docRows.set(row, d.path);
     rowPath.set(row, d.path);
-    filed.push({ file: shown(d.path), path: d.path, ...m });
+    // 건너뛴 문서는 값을 옮기지 못한 따로 볼 문서다 (그것만 낸 부서는 제출 현황에 "따로 확인")
+    filed.push({ file: shown(d.path), path: d.path, ...m, ...(skip ? { separate: true } : {}) });
     return m;
   };
   for (const d of same) {
@@ -489,7 +490,8 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   }
   sendProgress({ current: total, total, message: `${rows.length}줄을 모았습니다` });
 
-  const missing = status.filter((s) => s.in_roster && !s.submitted).map((s) => s.dept);
+  // 따로 볼 문서만 낸 부서(check)는 낸 것이 있어 독촉하지 않는다: 제출 현황·결과에 "따로 확인"으로 알린다
+  const missing = status.filter((s) => s.in_roster && !s.submitted && !s.check).map((s) => s.dept);
   // 모은 제출 파일 수: 값을 옮긴 줄이 남은 파일만 (못 읽음·따로 볼 문서·뺀 판은 빼고). 효과 집계는 엑셀 줄 수가 아니라 이것을 센다:
   // 400명 명단 CSV 하나가 "문서 수합 400문서"로 잡혔다
   const submissions = new Set(rows.filter((r) => !r.skip).map((r) => rowPath.get(r))).size;

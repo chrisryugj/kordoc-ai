@@ -90,7 +90,7 @@ export function buildBook(columns: Column[], rows: GatherRow[], status: CollectG
 
   const statusRows = status.map((s) => [
     s.dept ? (hasRoster && !s.in_roster ? `${s.dept} (명단에 없음)` : s.dept) : '부서 확인 필요',
-    s.submitted ? '제출' : s.unreadable ? '다시 받아야 함' : '미제출',
+    s.submitted ? '제출' : s.check ? '따로 확인' : s.unreadable ? '다시 받아야 함' : '미제출',
     s.files.join('\n'),
     s.submitted ? String(s.blanks) : '',
   ]);
@@ -108,20 +108,26 @@ export function buildBook(columns: Column[], rows: GatherRow[], status: CollectG
 /** 제출 현황 — 명단 순서대로, 그 뒤 명단에 없는 부서(이름 순), 마지막에 부서를 모르는 파일 */
 export function buildStatus(
   roster: string[],
-  subs: Array<{ file: string; path?: string; dept: string; in_roster: boolean; failed?: boolean }>,
+  subs: Array<{ file: string; path?: string; dept: string; in_roster: boolean; failed?: boolean; separate?: boolean }>,
   rows: GatherRow[],
   columns: Column[],
 ): CollectGatherResult['status'] {
   const blanksBy = new Map<string, number>();
   for (const r of rows) blanksBy.set(r.dept, (blanksBy.get(r.dept) ?? 0) + blanksOf(columns, r));
   // 이름과 전체 경로를 같은 차례로 (하위 폴더의 같은 이름 파일을 가른다)
-  const filesBy = new Map<string, Array<{ file: string; path: string; failed?: boolean }>>();
-  for (const s of subs) filesBy.set(s.dept, [...(filesBy.get(s.dept) ?? []), { file: s.file, path: s.path ?? s.file, failed: s.failed }]);
+  const filesBy = new Map<string, Array<{ file: string; path: string; failed?: boolean; separate?: boolean }>>();
+  for (const s of subs) filesBy.set(s.dept, [...(filesBy.get(s.dept) ?? []), { file: s.file, path: s.path ?? s.file, failed: s.failed, separate: s.separate }]);
   const entry = (dept: string, in_roster: boolean) => {
     const list = filesBy.get(dept) ?? [];
     // 읽지 못한 파일만 낸 부서는 제출이 아니다(다시 받아야 한다): "제출"로 적어 독촉에서 빠졌다
     const unreadable = list.length > 0 && list.every((f) => f.failed);
-    return { dept, in_roster, submitted: list.length > 0 && !unreadable, ...(unreadable ? { unreadable } : {}), files: list.map((f) => f.file), paths: list.map((f) => f.path), blanks: blanksBy.get(dept) ?? 0 };
+    // 값을 하나도 옮기지 못한 문서(서식이 달라 따로 볼 문서)만 낸 부서는 "따로 확인": "제출 · 빈칸 0"으로 적혀 다 채워 낸 부서와 같아 보였다.
+    // 낸 것은 있으니 독촉(missing)에는 넣지 않는다
+    const check = list.length > 0 && !unreadable && list.every((f) => f.failed || f.separate);
+    return {
+      dept, in_roster, submitted: list.length > 0 && !unreadable && !check, ...(unreadable ? { unreadable } : {}), ...(check ? { check } : {}),
+      files: list.map((f) => f.file), paths: list.map((f) => f.path), blanks: blanksBy.get(dept) ?? 0,
+    };
   };
   const out: CollectGatherResult['status'] = roster.map((dept) => entry(dept, true));
   const rosterSet = new Set(roster);

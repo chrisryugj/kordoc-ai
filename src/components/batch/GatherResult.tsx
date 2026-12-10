@@ -13,6 +13,8 @@ export function GatherResult({ result, message, onAddLate }: { result: Gather; m
   const { openDocs, toast } = useApp();
   const r = result;
   const hasRoster = r.status.some((s) => s.in_roster);
+  // 값을 하나도 옮기지 못한 문서만 낸 부서 (미제출은 아니지만 모두 냈다고 하면 안 된다)
+  const check = r.status.filter((s) => s.in_roster && s.check).map((s) => s.dept);
   const parts = [
     r.by_kind.form && `같은 서식 ${num(r.by_kind.form)}개`,
     r.by_kind.excel && `엑셀 ${num(r.by_kind.excel)}개`,
@@ -38,7 +40,8 @@ export function GatherResult({ result, message, onAddLate }: { result: Gather; m
           <textarea className="kd-textarea" rows={6} readOnly value={r.reminder} aria-label="독촉 글" />
           <div><Button variant="secondary" size="sm" onClick={copy}><Copy size={13} /> 독촉 글 복사</Button></div>
         </section>
-      ) : <Note tone="ok">명단의 부서가 모두 제출했습니다.</Note>)}
+      ) : !check.length && <Note tone="ok">명단의 부서가 모두 제출했습니다.</Note>)}
+      {check.length > 0 && <Note tone="warn">따로 확인할 {num(check.length)}개 부서: {check.join(", ")}. 낸 문서의 서식이 달라 값을 옮기지 못했습니다. 아래 따로 볼 문서를 열어 값을 옮기거나 그 부서에 서식대로 다시 받으세요.</Note>}
       {!hasRoster && <p className="kd-small kd-muted">부서 명단을 넣고 다시 만들면 안 낸 부서를 찾습니다.</p>}
 
       {r.separate.length > 0 && (
@@ -73,7 +76,7 @@ export function GatherResult({ result, message, onAddLate }: { result: Gather; m
               {r.status.map((s, i) => (
                 <tr key={`${s.dept}-${i}`}>
                   <td title={s.files.join(", ")}>{s.dept || "부서 확인 필요"}{hasRoster && s.dept && !s.in_roster ? " (명단에 없음)" : ""}</td>
-                  <td>{s.submitted ? "제출" : <span className="kd-badge" data-tone="warn">{s.unreadable ? "다시 받아야 함" : "미제출"}</span>}</td>
+                  <td>{s.submitted ? "제출" : <span className="kd-badge" data-tone="warn">{s.check ? "따로 확인" : s.unreadable ? "다시 받아야 함" : "미제출"}</span>}</td>
                   <td className="kd-num">{s.submitted ? num(s.blanks) : ""}</td>
                 </tr>
               ))}

@@ -320,7 +320,8 @@ export interface CollectGatherResult {
   /** 제출 현황 — 명단 순서, 그 뒤 명단에 없는 부서·부서를 모르는 파일(dept '') */
   /** files 는 파일 이름, paths 는 같은 차례의 전체 경로 (하위 폴더의 같은 이름 파일을 가른다) */
   /** unreadable: 읽지 못한 파일만 냈다 (다시 받아야 함, missing 에 든다) */
-  status: Array<{ dept: string; in_roster: boolean; submitted: boolean; unreadable?: boolean; files: string[]; paths: string[]; blanks: number }>;
+  /** check: 값을 하나도 옮기지 못한 문서(separate)만 냈다 (따로 확인, submitted 는 false 지만 missing 에는 들지 않는다) */
+  status: Array<{ dept: string; in_roster: boolean; submitted: boolean; unreadable?: boolean; check?: boolean; files: string[]; paths: string[]; blanks: number }>;
   missing: string[];
   /** 미제출 부서에 보낼 독촉 글 (미제출이 없으면 '') */
   reminder: string;

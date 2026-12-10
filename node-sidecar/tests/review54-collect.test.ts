@@ -1,13 +1,15 @@
 /** 54차 리뷰: 문서 수합
  *  COLLECT-USAGE 효과 집계가 모은 제출 파일 수가 아니라 엑셀 줄 수를 셈 (400명 명단 CSV 하나 = 400문서)
- *  COLLECT-FOLDER 부서 폴더마다 같은 이름으로 받은 제출물이 "부서 확인 필요"·미제출로 잡힘 (위 폴더 이름을 안 봄) */
+ *  COLLECT-FOLDER 부서 폴더마다 같은 이름으로 받은 제출물이 "부서 확인 필요"·미제출로 잡힘 (위 폴더 이름을 안 봄)
+ *  COLLECT-STATUS 값을 하나도 옮기지 못한 문서만 낸 부서가 "제출 · 빈칸 0" */
 
 import { describe, it, expect, beforeAll, vi } from 'vitest';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { call, setupEnv } from './doc-helpers.js';
+import { markdownToHwpx, parse } from 'kordoc';
+import { call, sample, setupEnv } from './doc-helpers.js';
 
-type Status = { dept: string; submitted: boolean; files: string[] };
+type Status = { dept: string; submitted: boolean; check?: boolean; blanks: number; files: string[] };
 
 vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof import('../src/infra/progress.js')>()), sendProgress: vi.fn(), sendNotification: vi.fn() }));
 
@@ -81,5 +83,24 @@ describe('54차: 부서 폴더에 같은 이름으로 받은 제출물', () => {
     writeFileSync(b, '성명,직급\r\n최누리,주무관\r\n');
     const r = await call('collect_gather', { paths: [a, b], roster: ['총무과', '기획예산과'], output_dir: join(root, '..', 'out') });
     expect(r.missing).toEqual(['총무과', '기획예산과']);
+  }, 60_000);
+});
+
+describe('54차: 따로 볼 문서만 낸 부서의 제출 현황', () => {
+  it('"제출 · 빈칸 0"이 아니라 "따로 확인"으로 적고, 낸 것이 있으니 독촉 글에는 넣지 않는다', async () => {
+    const d = fresh();
+    const paths = ['총무과', '기획예산과'].map((x) => { const p = join(d, `교육수요조사서_${x}.hwpx`); copyFileSync(sample(`취합/교육수요조사서_${x}.hwpx`), p); return p; });
+    const other = join(d, '교육수요조사서_민원봉사과.hwpx');
+    writeFileSync(other, Buffer.from(await markdownToHwpx('# 교육 수요 의견\n\n민원봉사과는 서식 없이 의견만 드립니다. 희망 인원은 5명입니다.')));
+    const r = await call('collect_gather', { paths: [...paths, other], roster: ['총무과', '기획예산과', '민원봉사과'], output_dir: join(d, 'out') });
+    const s = (r.status as Status[]).find((x) => x.dept === '민원봉사과')!;
+    expect(s.submitted).toBe(false);
+    expect(s.check).toBe(true);
+    expect(r.missing).toEqual([]);
+    expect(r.submissions).toBe(2);
+    // 엑셀 "제출 현황" 시트도 같은 말 (빈칸 수 칸은 비움)
+    const got = await parse(readFileSync(r.output_path));
+    if (!got.success) throw new Error(got.error);
+    expect(got.markdown).toMatch(/민원봉사과\s*\|\s*따로 확인/);
   }, 60_000);
 });
