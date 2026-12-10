@@ -28,10 +28,10 @@ beforeAll(async () => {
 });
 
 describe('결문(orgDocFoot)·서식 칸 채우기', () => {
-  it('발신명의는 기관장, 결재선은 기안자 + 결재 라인, 우편번호는 주소에서 떼고, 시행은 처리과명만', () => {
+  it('발신명의는 기관장, 결재선은 기안자 + 결재자(첫 칸 "담당"은 기안자 자리), 우편번호는 주소에서 떼고, 시행은 처리과명만', () => {
     const f = orgDocFoot(ORG_ZIP)!;
     expect(f.sender).toBe('가온시장');
-    expect(f.approvers).toEqual(['주무관 김가온', '담당', '팀장', '과장']);
+    expect(f.approvers).toEqual(['주무관 김가온', '팀장', '과장']);
     expect(f).not.toHaveProperty('drafter');
     expect(f.zip).toBe('12345');
     expect(f.address).toBe('가온시 시청로 1, 3층');
@@ -41,9 +41,9 @@ describe('결문(orgDocFoot)·서식 칸 채우기', () => {
     expect(orgDocFoot({ ...ORG, name: '', dept: '', position: '', person: '', phone: '', fax: '', email: '', address: '', homepage: '', approval_line: [], doc_number_prefix: '' })).toBeUndefined();
   });
 
-  it('검토자 = 결재 라인 마지막 빼고, 결재권자 = 마지막, 우편번호 따로, "총무과-" 시행번호·공개구분은 비운다', () => {
+  it('검토자 = 결재자 마지막 빼고(기안자 자리 "담당" 빼고), 결재권자 = 마지막, 우편번호 따로, "총무과-" 시행번호·공개구분은 비운다', () => {
     const r = orgAutofill(['기안자', '검토자', '결재권자', '우편번호', '주소', '시행번호', '공개구분', '발신명의']);
-    expect(r.values).toMatchObject({ 기안자: '주무관 김가온', 검토자: '담당 팀장', 결재권자: '과장', 우편번호: '12345', 주소: '가온시 시청로 1, 3층', 발신명의: '가온시장' });
+    expect(r.values).toMatchObject({ 기안자: '주무관 김가온', 검토자: '팀장', 결재권자: '과장', 우편번호: '12345', 주소: '가온시 시청로 1, 3층', 발신명의: '가온시장' });
     expect(r.values).not.toHaveProperty('시행번호');
     expect(r.values).not.toHaveProperty('공개구분');
   });
@@ -89,7 +89,7 @@ describe('우리 서식으로 맞추기: 두문 기관명·결문', () => {
     const g = gongmunOptions(format, { to: '가온도지사(총무과장)', title: '새 제목' });
     expect(g.docHead).toMatchObject({ org: '가온시', to: '가온도지사(총무과장)', title: '새 제목' });
     expect(g.docHead?.slogan).toBeUndefined();
-    expect(g.docFoot).toMatchObject({ sender: '가온시장', approvers: ['주무관 김가온', '담당', '팀장', '과장'], zip: '12345' });
+    expect(g.docFoot).toMatchObject({ sender: '가온시장', approvers: ['주무관 김가온', '팀장', '과장'], zip: '12345' });
     expect(g.docFoot).not.toHaveProperty('drafter');
   });
 });

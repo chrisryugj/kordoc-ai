@@ -102,7 +102,7 @@ export function OrgSection() {
   const address = <div className="kd-span2"><TextField {...lp("주소", "address")} value={org.address} onChange={(v) => set("address", v)} /></div>;
   const docNo = <TextField {...lp("문서번호 앞부분", "doc_number_prefix")} hint="예: 총무과-" value={org.doc_number_prefix} onChange={(v) => set("doc_number_prefix", v)} />;
   const approval = (
-    <Field label={lp("결재선", "approval_line").label} hint="결재란에 왼쪽부터 이 순서로 들어갑니다">
+    <Field label={lp("결재선", "approval_line").label} hint="결재란에 왼쪽부터 이 순서로 들어갑니다. 첫 칸을 담당·기안자처럼 기안자 자리로 적으면 기안문 끝 결재선에는 그 칸 대신 내 직위와 이름이 들어갑니다">
       <ApprovalLine value={org.approval_line} onChange={(v) => set("approval_line", v)} disabled={lk("org.approval_line")} />
     </Field>
   );
