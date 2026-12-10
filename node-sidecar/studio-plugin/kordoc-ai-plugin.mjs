@@ -79,7 +79,8 @@ export const aiPlugin = {
       },
       reveal(place) {
         const m = /^(\d+)\.(\d+)/.exec(String(place ?? ''));
-        if (m) host.automation.execute(REVEAL, { sec: Number(m[1]), para: Number(m[2]) });
+        // 2^31 이상은 엔진이 32비트로 잘라 다른 문단으로 간다 (ops 자리 표기와 같은 상한)
+        if (m && Number(m[1]) < 2 ** 31 && Number(m[2]) < 2 ** 31) host.automation.execute(REVEAL, { sec: Number(m[1]), para: Number(m[2]) });
         return true;
       },
     };

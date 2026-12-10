@@ -21,6 +21,10 @@ const CTRL_CHAR = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g;
 const cut = (t, n) => { const cs = [...t]; return cs.length > n ? `${cs.slice(0, n).join('')}…` : t; };
 /** 0 이상 정수인가 (모델이 "1"·1.5 를 줄 수 있다) */
 const isIndex = (v) => Number.isInteger(v) && v >= 0;
+/** 자리 번호 상한: 엔진(WASM)은 번호를 32비트로 받아 2^32+N 이 N 으로 잘린다(0.4294967301.0 이 0.5.0 표를 고쳤다).
+ *  문서에 이만한 구역·문단·칸·개체는 없으니 2^31 이상은 자리 표기 어디서든 없는 자리로 거절한다 */
+const MAX_INDEX = 2 ** 31;
+const tooBig = (nums) => nums.some((n) => !(n < MAX_INDEX));
 
 // ── 자리 ──
 
@@ -29,7 +33,9 @@ export function parsePara(id) {
   if (typeof id !== 'string') fail(`문단 자리 ${JSON.stringify(id)} 는 "0.12" 처럼 따옴표 친 글로 주세요 (숫자 0.10 은 0.1 이 됩니다).`);
   const m = /^(\d+)\.(\d+)$/.exec(id.trim());
   if (!m) fail(`문단 자리 "${id}" 를 읽지 못했습니다. read_document 가 준 "구역.문단" 꼴(예: 0.12)로 주세요.`);
-  return { sec: Number(m[1]), para: Number(m[2]) };
+  const p = { sec: Number(m[1]), para: Number(m[2]) };
+  if (tooBig([p.sec, p.para])) fail(`문단 ${id.trim()} 이 없습니다. read_document 로 다시 확인하세요.`);
+  return p;
 }
 
 /** 문단 자리 목록 (겹친 것은 하나로) */
@@ -47,7 +53,9 @@ export function parseTable(id) {
   const m = /^(\d+)\.(\d+)\.(\d+)((?:>\d+\.\d+\.\d+)*)$/.exec(raw);
   if (!m) fail(`표 자리 "${id}" 를 읽지 못했습니다. read_document·read_table 이 준 "구역.문단.번호" 꼴(예: 0.5.0, 칸 안의 표는 0.5.0>3.0.0)로 주세요.`);
   const inner = m[4] ? m[4].slice(1).split('>').map((x) => { const [cell, cellPara, ctrl] = x.split('.').map(Number); return { cell, cellPara, ctrl }; }) : [];
-  return { sec: Number(m[1]), para: Number(m[2]), ctrl: Number(m[3]), inner };
+  const t = { sec: Number(m[1]), para: Number(m[2]), ctrl: Number(m[3]), inner };
+  if (tooBig([t.sec, t.para, t.ctrl, ...inner.flatMap((x) => [x.cell, x.cellPara, x.ctrl])])) fail(`표 ${raw} 이 없습니다. read_document·read_table 로 다시 확인하세요.`);
+  return t;
 }
 
 const tableId = (t) => [`${t.sec}.${t.para}.${t.ctrl}`, ...t.inner.map((x) => `${x.cell}.${x.cellPara}.${x.ctrl}`)].join('>');
@@ -206,7 +214,10 @@ export function readTable(doc, { table, from_row = 0, row_count }) {
 
 function dims(doc, t, table) {
   let d = null;
-  try { d = cellApi(doc, t).dims(); } catch { /* 표가 아닌 자리 */ }
+  // 구역·문단은 엔진에 묻기 전에 JS 에서 문서의 수와 견준다 (문단 자리의 checkPara 처럼: 엔진 오류에만 기대지 않는다)
+  if (t.sec < doc.getSectionCount() && t.para < doc.getParagraphCount(t.sec)) {
+    try { d = cellApi(doc, t).dims(); } catch { /* 표가 아닌 자리 */ }
+  }
   if (!d?.rowCount) fail(`표 ${table} 이 없습니다. read_document·read_table 로 다시 확인하세요.`);
   return d;
 }
