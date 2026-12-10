@@ -6,7 +6,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, statSync } from 'node:fs';
-import { copyFile, mkdir, open, readdir, rename, rm, stat, statfs } from 'node:fs/promises';
+import { copyFile, mkdir, open, readdir, rm, stat, statfs } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { get as httpGet, type IncomingMessage } from 'node:http';
 import { get as httpsGet } from 'node:https';
@@ -17,6 +17,7 @@ import { unloadEmbedded } from '../../infra/llm/embedded.js';
 import { checkGguf, ggufProblem } from '../../infra/llm/gguf.js';
 import { assertAllowed } from '../../infra/net-guard.js';
 import { sendProgress } from '../../infra/progress.js';
+import { LOCKED, renameRetry, rmRetry } from '../../infra/rename.js';
 import { listLocalLlmModels } from '../system/index.js';
 import { safeName, uniquePath } from './output.js';
 import { HANDWRITING_REC, handwritingPath, handwritingReady } from '../ocr/models.js';
@@ -168,6 +169,17 @@ export function downloadFailure(err: unknown, what: { subject: string; host: str
   return null;
 }
 
+/** 바꿔 넣기·지우기(renameRetry·rmRetry 로 잠깐 쉬었다 다시 한 뒤)가 잠긴 파일에 끝내 막히면 모델에 맞는 할 일로.
+ *  (그냥 두면 문서 저장 안내 "한글·엑셀에서 열려 있어…" 가 떴다) */
+async function lockedAs(op: Promise<void>, hint: string): Promise<void> {
+  try {
+    await op;
+  } catch (err) {
+    if (LOCKED.test((err as NodeJS.ErrnoException).code ?? '')) throw new Error(hint);
+    throw err;
+  }
+}
+
 /** 받는 동안 이만큼 바이트가 오지 않으면 끊고 이어 받기를 안내한다 (멈춘 연결은 끝없이 "받는 중"으로 남았다) */
 export const STALL_MS = 60_000;
 
@@ -289,7 +301,7 @@ export async function downloadModel(item: CatalogEntry, signal: AbortSignal, sta
         throw new Error('받은 파일이 손상되었습니다(검사값 불일치). 다시 받으세요.');
       }
     }
-    await rename(part, dest);
+    await lockedAs(renameRetry(part, dest), '받은 모델을 모델 폴더에 넣지 못했습니다. 백신 검사 등 다른 프로그램이 파일을 쓰고 있을 수 있으니 잠시 뒤 다시 받기를 누르세요. 받은 파일은 남아 있어 확인만 하고 넣습니다.');
     sendProgress({ current: item.size, total: item.size, message: `${item.name} 받기 완료` });
     return dest;
   } catch (err) {
@@ -359,7 +371,7 @@ export async function importModel(src: string, signal: AbortSignal): Promise<str
       }
       // 멈춤은 바꿔 넣기 전에 본다: 64MB 아래는 copyFile 이 신호를 보지 않아 멈춰도 모델이 들어갔다
       signal.throwIfAborted();
-      await rename(part, dest);
+      await lockedAs(renameRetry(part, dest), '가져온 모델을 모델 폴더에 넣지 못했습니다. 백신 검사 등 다른 프로그램이 파일을 쓰고 있을 수 있으니 잠시 뒤 다시 가져오세요.');
     } catch (err) {
       await rm(part, { force: true });
       throw err;
@@ -418,7 +430,7 @@ export async function downloadHandwritingModel(signal: AbortSignal, src: { url: 
       stall.stop();
     }
     if ((await sha256Of(part, signal)) !== src.sha256) throw new Error('받은 손글씨 모델이 손상되었습니다(검사값 불일치). 다시 받으세요.');
-    await rename(part, dest);
+    await lockedAs(renameRetry(part, dest), '받은 손글씨 모델을 넣지 못했습니다. 글자 읽기나 백신 검사가 모델 파일을 쓰고 있을 수 있으니 잠시 뒤 다시 받으세요.');
     sendProgress({ current: total, total, message: '손글씨 모델 받기 완료' });
     return dest;
   } catch (err) {
@@ -444,6 +456,6 @@ export async function deleteModel(path: string): Promise<boolean> {
   if (!existsSync(target)) return false;
   const configured = getSettings().ai.embedded.model_path;
   if (configured && resolve(configured) === target) await unloadEmbedded();
-  await rm(target);
+  await lockedAs(rmRetry(target), '모델 파일을 다른 프로그램(백신 검사·내장 AI 등)이 쓰고 있어 지우지 못했습니다. 잠시 뒤 다시 지우고, 계속되면 앱을 다시 켠 뒤 지우세요.');
   return true;
 }
