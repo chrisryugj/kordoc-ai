@@ -1,9 +1,11 @@
 /** 58차 리뷰: 편집기 AI 루프 (한 차례 순번 바꾸기 여럿) */
 
 import { describe, it, expect, vi } from "vitest";
-import { runAgent, type AgentEvent } from "./loop";
+import { runAgent, stoppedText, type AgentEvent } from "./loop";
 import { createHwpSkill, renumbers } from "./tools";
 import type { AgentBridge } from "./bridge";
+import type { AgentSkill } from "./types";
+import { EditorTimeoutError } from "../hwp-editor";
 
 const step = vi.hoisted(() => vi.fn());
 vi.mock("../rpc", () => ({ rpc: step }));
@@ -24,6 +26,54 @@ function paragraphs(texts: string[]) {
   return { bridge, texts };
 }
 const rep = (id: string, find: string, replace: string, occurrence?: number) => ({ id, name: "replace_text", input: { find, replace, ...(occurrence ? { occurrence } : {}) } });
+
+describe("L3: 편집기 시간 초과·멈추기", () => {
+  const plain = (executeTool: AgentSkill["executeTool"]): AgentSkill => ({ systemPrompt: "", tools: [], executeTool } as unknown as AgentSkill);
+  const all = (id: string) => ({ id, name: "replace_text", input: { find: "광진", replace: "광진구", all: true } });
+
+  it("시간 초과면 루프를 끊고 적용됐을 수 있다고 알린다 (실패로 돌려 모델이 다시 하면 두 번 들어갔다)", async () => {
+    const run = vi.fn(async () => { throw new EditorTimeoutError("agent"); });
+    step.mockReset().mockResolvedValue({ text: "", redacted: 0, calls: [all("1"), { id: "2", name: "read_document", input: {} }] });
+    const events: AgentEvent[] = [];
+    const h = hooks();
+    const r = await runAgent({ skill: plain(run), events, request: "광진을 광진구로", signal: new AbortController().signal, hooks: h });
+    expect(step).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(r.cut).toBe(true);
+    expect(r.text).toMatch(/적용됐을 수 있으니 문서를 확인/);
+    expect(h.onTool).toHaveBeenCalledWith(expect.objectContaining({ summary: "시간 초과 · 적용됐을 수 있음" }));
+    // 호출마다 결과가 있고 답 차례로 끝난다 (다음 요청에서 짝이 맞게)
+    const tool = events.find((e) => e.role === "tool") as Extract<AgentEvent, { role: "tool" }>;
+    expect(tool.results.map((x) => x.id)).toEqual(["1", "2"]);
+    expect(events.at(-1)).toMatchObject({ role: "assistant", calls: [] });
+  });
+
+  it("멈추기는 답이 없는 도구 호출을 기다리지 않는다", async () => {
+    const ac = new AbortController();
+    const run = vi.fn(() => { setTimeout(() => ac.abort(), 0); return new Promise<never>(() => {}); });
+    step.mockReset().mockResolvedValue({ text: "", redacted: 0, calls: [all("1")] });
+    const events: AgentEvent[] = [];
+    const err = await runAgent({ skill: plain(run), events, request: "바꿔", signal: ac.signal, hooks: hooks() }).catch((e) => e);
+    expect(err).toMatchObject({ name: "AbortError" });
+    expect(stoppedText(err)).toMatch(/적용됐을 수 있으니/);
+    expect(events.at(-1)).toMatchObject({ role: "assistant", text: expect.stringMatching(/replace_text 는 적용됐을 수 있습니다/) });
+  });
+
+  it("던진 오류로 끝난 모두 바꾸기는 다시 하지 않고, 연산이 거절한 것은 다시 할 수 있다", async () => {
+    const run = vi.fn()
+      .mockRejectedValueOnce(new Error("편집기 오류"))
+      .mockResolvedValueOnce({ output: "찾지 못함", summary: "x", isError: true })
+      .mockResolvedValue({ output: "{\"replaced\":2}", summary: "바꿈", mutated: true });
+    step.mockReset()
+      .mockResolvedValueOnce({ text: "", redacted: 0, calls: [all("1")] })
+      .mockResolvedValueOnce({ text: "", redacted: 0, calls: [all("2")] })
+      .mockResolvedValueOnce({ text: "", redacted: 0, calls: [{ id: "3", name: "replace_text", input: { find: "가", replace: "나", all: true } }] })
+      .mockResolvedValueOnce({ text: "", redacted: 0, calls: [{ id: "4", name: "replace_text", input: { find: "가", replace: "나", all: true } }] })
+      .mockResolvedValue({ text: "끝", redacted: 0, calls: [] });
+    await runAgent({ skill: plain(run), events: [], request: "바꿔", signal: new AbortController().signal, hooks: hooks() });
+    expect(run.mock.calls.map(([c]) => c.id)).toEqual(["1", "3", "4"]);
+  });
+});
 
 describe("L2: 도구 정의 밖 인자는 연산에 넘기지 않는다", () => {
   it("read_document 의 count·maxChars 는 빼고 from 만 (연산이 앱용 인자를 그대로 먹었다)", async () => {

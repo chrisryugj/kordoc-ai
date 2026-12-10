@@ -16,7 +16,7 @@ import { useCreate } from "./session";
 import { AiOffNote } from "./AiOffNote";
 import { createAgentBridge } from "../../lib/hwp-agent/bridge";
 import { createHwpSkill, type OrgSource } from "../../lib/hwp-agent/tools";
-import { runAgent, type AgentEvent } from "../../lib/hwp-agent/loop";
+import { runAgent, stoppedText, type AgentEvent } from "../../lib/hwp-agent/loop";
 
 interface Entry {
   role: "user" | "assistant";
@@ -134,7 +134,7 @@ export function AgentChat() {
     } catch (e) {
       // rpc 는 이름만 AbortError 인 Error 를 던진다 (DOMException 만 보면 멈추기가 빨간 오류로 보였다)
       const aborted = isAbort(e);
-      patchLast((x) => ({ ...x, text: aborted ? "멈췄습니다." : errorText(e), error: !aborted }));
+      patchLast((x) => ({ ...x, text: aborted ? stoppedText(e) : errorText(e), error: !aborted }));
     } finally {
       // 되돌릴 단계 수는 플러그인이 센 것으로: 시간 초과로 실패 처리한 호출도 편집기에서는 적용됐을 수 있다
       const stepsAfter = stepsBefore < 0 ? -1 : await bridge.aiSteps().catch(() => -1);

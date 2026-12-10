@@ -6,6 +6,7 @@
 
 import { rpc } from "../rpc";
 import type { RpcParams } from "../contract";
+import { EditorTimeoutError } from "../hwp-editor";
 import type { AgentSkill, AgentToolCall, ExecutedToolCall } from "./types";
 
 export type AgentEvent = RpcParams<"ai_agent_step">["events"][number];
@@ -53,6 +54,24 @@ export function failSummary(e: unknown): string {
   return /[가-힣]/.test(msg) ? `하지 못함 · ${msg.slice(0, 40)}` : "하지 못함";
 }
 
+const STOPPED_MAYBE = "멈췄습니다. 멈출 때 하던 일은 이미 적용됐을 수 있으니 결과를 확인하세요.";
+/** 멈춘 요청의 화면 글 (고치기 도중에 멈췄으면 적용됐을 수 있다고) */
+export const stoppedText = (e: unknown): string => (e instanceof Error && e.message === STOPPED_MAYBE ? STOPPED_MAYBE : "멈췄습니다.");
+
+/** p 와 멈추기 신호 가운데 먼저 오는 것 (p 는 계속 돌 수 있다) */
+function raceAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  const stopped = () => new DOMException("멈췄습니다", "AbortError");
+  if (signal.aborted) { p.catch(() => {}); return Promise.reject(stopped()); }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(stopped());
+    signal.addEventListener("abort", onAbort, { once: true });
+    p.then(
+      (v) => { signal.removeEventListener("abort", onAbort); resolve(v); },
+      (e) => { signal.removeEventListener("abort", onAbort); reject(e); },
+    );
+  });
+}
+
 export interface RunHooks {
   /** 모델이 쓴 글 (차례마다 마지막 글로 바뀐다) */
   onText(text: string): void;
@@ -88,6 +107,8 @@ export async function runAgent(opts: {
   let lastCalls = "";
   let sameCalls = 0;
   let failedSteps = 0;
+  /** 답을 기다리던 도구 (멈추면 그 도구는 적용됐을 수 있다) */
+  let inFlight = "";
   const steps = async (): Promise<RunResult> => {
     for (let step = prepared?.firstTool ? -1 : 0; step < MAX_STEPS; step++) {
       if (signal.aborted) throw new DOMException("멈췄습니다", "AbortError");
@@ -160,16 +181,35 @@ export async function runAgent(opts: {
           hooks.onTool({ name: call.name, summary: "같은 모두 바꾸기를 또 하려 해 건너뜀", isError: true });
           continue;
         }
+        // 모두 바꾸기 키는 실행 전에 적는다: 던진 오류(편집기 오류·시간 초과)는 편집이 들어갔을 수 있다. 연산이 거절한 것({ error })만 뒤에서 지운다
+        if (allKey) replacedAll.add(allKey);
         let out;
+        let thrown = false;
+        inFlight = call.name;
         try {
-          out = await skill.executeTool({ id: call.id, name: call.name, input: call.input }, signal);
+          // 멈추기는 도구 호출과 겨룬다: 편집기 연산은 신호를 보지 않아 멈추기를 눌러도 시간 제한(120초)까지 기다렸다
+          out = await raceAbort(skill.executeTool({ id: call.id, name: call.name, input: call.input }, signal), signal);
         } catch (e) {
           // 멈추기를 눌러 끊긴 도구는 실패가 아니다 (실패로 적으면 진행 줄에 가짜 실패가 뜬다)
           if (signal.aborted) throw new DOMException("멈췄습니다", "AbortError");
+          if (e instanceof EditorTimeoutError) {
+            // 시간 초과는 실패가 아니라 모름이다: 편집기는 그 일을 끝까지 했을 수 있다(큰 문서 모두 바꾸기). 모델이 다시 하면 두 번 들어가니
+            // 루프를 끊고 사용자에게 확인하게 한다
+            executed.push({ name: call.name, ok: true });
+            const note = "편집기가 시간 안에 답하지 않아 멈췄습니다. 마지막 고치기는 적용됐을 수 있으니 문서를 확인한 뒤 필요하면 다시 요청하세요.";
+            results.push({ id: call.id, name: call.name, output: note, isError: true });
+            hooks.onTool({ name: call.name, summary: "시간 초과 · 적용됐을 수 있음", isError: true });
+            for (const rest of turn.calls.slice(turn.calls.indexOf(call) + 1)) results.push({ id: rest.id, name: rest.name, output: "앞 호출이 시간 초과로 끊겨 하지 않았습니다.", isError: true });
+            events.push({ role: "tool", results });
+            inFlight = "";
+            return stop(note);
+          }
           out = { output: e instanceof Error ? e.message : String(e), isError: true, summary: failSummary(e) };
+          thrown = true;
         }
+        inFlight = "";
         executed.push({ name: call.name, ok: !out.isError });
-        if (allKey && !out.isError) replacedAll.add(allKey);
+        if (allKey && out.isError && !thrown) replacedAll.delete(allKey);
         if (out.mutated) changed = true;
         if (out.mutated && !out.isError) edits.push({ id: call.id, name: call.name, input: call.input });
         if (!out.isError && skill.reshapes?.has(call.name)) shiftedBy = call.name;
@@ -212,7 +252,9 @@ export async function runAgent(opts: {
     // 서버가 대화를 거부한다. 이 요청을 걷어 내고, 그 전에 실제로 한 일이 있으면 한 줄로만 남긴다
     events.length = mark;
     const did = executed.filter((x) => x.ok).map((x) => x.name);
-    if (did.length) events.push({ role: "user", text: opts.request }, { role: "assistant", text: `(중간에 멈췄습니다. 그 전에 실행한 도구: ${did.join(", ")})`, calls: [] });
+    const maybe = inFlight && !/^(?:read|find|list|search|get|check)_/.test(inFlight) ? ` 멈출 때 답을 기다리던 ${inFlight} 는 적용됐을 수 있습니다.` : "";
+    if (did.length || maybe) events.push({ role: "user", text: opts.request }, { role: "assistant", text: `(중간에 멈췄습니다.${did.length ? ` 그 전에 실행한 도구: ${did.join(", ")}.` : ""}${maybe})`, calls: [] });
+    if (maybe && e instanceof Error && e.name === "AbortError") throw new DOMException(STOPPED_MAYBE, "AbortError");
     throw e;
   }
 }

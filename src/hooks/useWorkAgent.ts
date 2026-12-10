@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { errorText, isAbort } from "../lib/rpc";
 import { createWorkSkill } from "../lib/work-agent";
-import { runAgent } from "../lib/hwp-agent/loop";
+import { runAgent, stoppedText } from "../lib/hwp-agent/loop";
 import type { AgentSkill } from "../lib/hwp-agent/types";
 import { chatIdOf, deleteChat, loadChat, loadChats, newChatId, renameChat, saveChat, titleOf, type ChatBody, type ChatMeta } from "../lib/chat-store";
 
@@ -185,7 +185,7 @@ export function useWorkAgent({ from, notify }: { from?: "card"; notify?: (messag
       patch((t) => ({ ...t, text: (r.text || t.text || "끝났습니다.") + note, state: r.cut ? "stopped" : "done", ms: Date.now() - startedAt }), true);
     } catch (e) {
       const aborted = isAbort(e);
-      patch((t) => ({ ...t, text: aborted ? "멈췄습니다." : errorText(e), state: aborted ? "stopped" : "error", ms: Date.now() - startedAt }), true);
+      patch((t) => ({ ...t, text: aborted ? stoppedText(e) : errorText(e), state: aborted ? "stopped" : "error", ms: Date.now() - startedAt }), true);
     } finally {
       ctrl.current = null;
       setRunningId(null);
