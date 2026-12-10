@@ -6,9 +6,9 @@
  * 결과는 공문서 게이트로 검수: 줄 단위로 고칠 수 있는 error(표기법·윤문)는 한 번 고쳐 쓰고, 나머지는 사용자에게 보인다.
  */
 
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { readFile, rm } from 'node:fs/promises';
 import { gongmunGate, parse, patchHwpx, type GongmunGateFinding } from 'kordoc';
+import { atomicWriteFile } from '../files/io.js';
 import { ask, contextCharBudget } from '../../infra/llm/index.js';
 import { sendProgress } from '../../infra/progress.js';
 import { rhwpConvert } from '../render/rhwp.js';
@@ -122,9 +122,10 @@ export async function writeFromTemplate(p: TemplateWriteParams, signal: AbortSig
   sendProgress({ current: 4, total: 4, message: '견본 서식에 넣는 중' });
   const patched = await patchHwpx(bytes, markdown, { structure: true });
   if (!patched.success || !patched.data) throw new Error(`견본 서식에 내용을 넣지 못했습니다: ${patched.error ?? '알 수 없는 오류'}. 견본을 다시 등록하거나 편집기에서 직접 쓰세요.`);
-  const out = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_새로쓰기.hwpx` });
-  await mkdir(dirname(out), { recursive: true });
-  await writeFile(out, patched.data);
+  // 이름을 빈 파일로 잡고(같은 견본 새로 쓰기 둘이 한 이름을 골라 앞 결과를 덮었다) 옆에 다 쓴 뒤 바꿔 넣는다(쓰다 꺼지면 반쪽 파일이 남았다).
+  // 못 쓰면 잡아 둔 빈 파일을 지운다
+  const out = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_새로쓰기.hwpx`, claim: true });
+  await atomicWriteFile(out, patched.data).catch(async (err) => { await rm(out, { force: true }).catch(() => undefined); throw err; });
   return {
     output_path: out,
     applied: patched.applied,

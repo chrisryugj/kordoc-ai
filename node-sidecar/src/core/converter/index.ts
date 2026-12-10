@@ -5,17 +5,18 @@
  * 그림은 CLI 와 같은 자리(`images/<문서 이름>/`)에 저장하고 본문 참조를 그 경로로 고친다.
  */
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { blocksToChunks, parse, renderHtml, type IRBlock, type ParseOptions, type ParseResult, type ParseSuccess } from 'kordoc';
 import iconv from 'iconv-lite';
 import type { BatchItemResult, ConvertParams, ConvertResult } from '../../types/rpc-contract.js';
 import { getSettings } from '../../infra/config.js';
-import { sendProgress } from '../../infra/progress.js';
+import { progressScope, sendProgress } from '../../infra/progress.js';
 import { registerJob, runJob } from '../../infra/worker.js';
 import { cleanMessage, errorText, parseFailure } from '../errors.js';
 import { parseCsv } from '../excel/csv.js';
 import { formatOf, TEXT_FORMATS } from '../files/format.js';
+import { atomicWriteFile } from '../files/io.js';
 import { zipXmlBytes } from '../files/zip-read.js';
 import { outputDir, outputFile, stemOf, uniquePath } from '../output/index.js';
 import { assertPageSpec, kordocPages } from '../render/index.js';
@@ -166,7 +167,7 @@ export function parseWarnings(r: ParseSuccess): string[] {
 
 const EXT: Record<NonNullable<ConvertParams['format']>, string> = { md: '.md', html: '.html', json: '.json', chunks: '.chunks.json', txt: '.txt' };
 
-/** quiet: 일괄 변환 안에서 쪽 진행률을 보내지 않음 (파일 단위 진행률만) */
+/** quiet: 일괄 변환 안(파일 단계 progressScope)이라 쪽 진행 글에 파일 이름을 빼고 "읽는 중 n/m쪽" 만 (바깥 단계 글에 파일 이름이 있다) */
 export async function convert(p: ConvertParams & { path: string; save?: boolean; page_texts?: boolean }, signal?: AbortSignal, quiet = false): Promise<ConvertResult> {
   const format = p.format ?? 'md';
   const save = p.save !== false;
@@ -182,11 +183,12 @@ export async function convert(p: ConvertParams & { path: string; save?: boolean;
     plain: format === 'txt',
     htmlTables: p.html_tables,
     keepLayout: p.keep_layout,
-    progressLabel: save && !quiet ? `${basename(p.path)} 읽는 중` : undefined,
+    progressLabel: save ? (quiet ? '읽는 중' : `${basename(p.path)} 읽는 중`) : undefined,
     signal,
   });
 
-  const outPath = save ? outputFile({ output_dir: p.output_dir, source: p.path, name: stemOf(p.path) + EXT[format] }) : undefined;
+  // 이름은 빈 파일로 잡는다(claim): 같은 이름 결과를 동시에 만드는 변환 둘이 한 이름을 골라 뒤 결과가 앞 결과를 덮었다
+  const outPath = save ? outputFile({ output_dir: p.output_dir, source: p.path, name: stemOf(p.path) + EXT[format], claim: true }) : undefined;
   const images = outPath ? (r.images ?? []) : [];
   const docStem = outPath ? stemOf(outPath).replace(/\.chunks$/, '') : stemOf(p.path);
   // 그림 폴더는 결과 파일과 따로 겹침을 피한다: 확장자만 다른 결과(보고서.md·보고서.html)가 images/보고서 를 같이 쓰면 뒤의 것이 앞 문서의 그림을 덮었다
@@ -218,7 +220,8 @@ export async function convert(p: ConvertParams & { path: string; save?: boolean;
   else content = markdown;
 
   if (outPath) {
-    await writeFile(outPath, content, 'utf-8');
+    // 옆에 다 쓴 뒤 바꿔 넣는다: 최종 이름에 바로 쓰다 꺼지면 반쪽 결과가 남았다. 못 쓰면 잡아 둔 빈 파일을 지운다
+    await atomicWriteFile(outPath, content).catch(async (err) => { await rm(outPath, { force: true }).catch(() => undefined); throw err; });
     if (imgDir) {
       await mkdir(imgDir, { recursive: true });
       // 이름은 끝 이름만: 그림 이름에 경로가 섞여 와도 그림 폴더 밖에 쓰지 않게
@@ -243,7 +246,8 @@ export async function convertBatch(p: ConvertParams & { paths: string[] }, signa
     const step = { current: i, total, message: `${basename(path)} 변환 중 (${i + 1}/${total})` };
     sendProgress(step);
     try {
-      const r = await convert({ ...p, path, save: true }, signal, true);
+      // 파일 안 쪽 진행(읽는 중 3/40쪽)은 파일 단계 안에서 낸다: 파일 수는 그대로, 글만 덧붙는다 (큰 스캔 PDF 하나에 진행이 멈춰 보였다)
+      const r = await progressScope.run(step, () => convert({ ...p, path, save: true }, signal, true));
       // 엔진 경고(글자 층 없는 스캔 쪽·그림 상한)를 버리면 거의 빈 결과가 "완료"로 보였다 (to_hwpx_batch 와 같이 싣는다)
       results.push({ path, ok: true, output_path: r.output_path, ...(r.warnings?.length ? { warnings: r.warnings } : {}) });
     } catch (err) {
