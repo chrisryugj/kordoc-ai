@@ -8,7 +8,7 @@
  * Phase B 제약: 채우기/패치는 HWPX 전용 (HWP5 빈 셀 채우기는 Phase E R&D).
  */
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import {
   parse, extractFormSchema, fillHwpx, fillWithUniqueGuard, patchHwpxBlocks, compare, diffBlocks,
@@ -270,8 +270,12 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
     // 덮어쓰기는 저장 창에서 확인받은 자리만. 양식 원본 자리는 덮지 않는다 (빈 양식을 잃는다)
     const overwrite = params.overwrite === true && !!output_path && !sameFile(output_path, input_path);
     outPath = outputFile({ output_path, source: input_path, name: `${stemOf(input_path)}_채움.hwpx`, overwrite, claim: true });
-    // 덮어쓰기를 확인받은 자리도 옆에 다 쓴 뒤 바꿔 넣는다 (쓰다 끊기면 덮던 파일까지 잃는다)
-    await atomicWriteFile(outPath, filledBuf);
+    // 덮어쓰기를 확인받은 자리도 옆에 다 쓴 뒤 바꿔 넣는다 (쓰다 끊기면 덮던 파일까지 잃는다).
+    // 쓰기가 실패하면 새로 잡아 둔 빈 파일은 지운다(남으면 0바이트 "_채움.hwpx" 가 폴더에 남았다). 덮던 파일은 그대로 둔다
+    await atomicWriteFile(outPath, filledBuf).catch(async (err) => {
+      if (!overwrite) await rm(outPath, { force: true }).catch(() => undefined);
+      throw err;
+    });
   }
 
   // 두 이름이 같은 표 칸을 가리키면("구분|성명" 표의 줄 이름 "신청인"과 머리 칸 "성명") 뒤에 쓴 값만 남는다:
