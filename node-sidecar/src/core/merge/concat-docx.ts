@@ -9,6 +9,7 @@ import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import type { MergeFailure, MergeFilesParams, MergeFilesResult } from './types.js';
 import { entryBytes, entryText } from '../files/zip-read.js';
+import { errorText } from '../errors.js';
 import { replaceSpans, xmlSpans } from '../files/xml-scan.js';
 
 // xmldom 반환 타입은 DOM spec이지만 tsconfig에 lib dom이 없으므로 any 사용
@@ -737,7 +738,8 @@ export async function concatDocx(
       failedFiles.push(files[i]);
       // 너무 커서 풀지 않은 것(files/zip-read)은 그 까닭을 그대로, 나머지는 합치기 공통 문장
       failures.push({ path: files[i], error: (err as { code?: unknown })?.code === 'ZIP_TOO_BIG' ? (err as Error).message : '이 파일을 읽지 못해 넣지 못했습니다. 원래 프로그램에서 열리는지 확인하세요.' });
-      logger.warn(`[concat-docx] 실패: ${files[i]} — ${err instanceof Error ? err.message : err}`);
+      // 로그에는 파일 이름만. 파일 오류 원문에도 전체 경로가 들어 다듬은 문장으로
+      logger.warn(`[concat-docx] 실패: ${basename(files[i])}: ${errorText(err)}`);
     }
   }
 
@@ -794,7 +796,7 @@ export async function concatDocx(
   });
   await writeFile(output_path, outputBuffer);
 
-  logger.info(`[concat-docx] done → ${output_path} (${outputBuffer.length} bytes, ${failedFiles.length}�� 실패)`);
+  logger.info(`[concat-docx] done → ${basename(output_path)} (${outputBuffer.length} bytes, ${failedFiles.length}�� 실패)`);
 
   return {
     success: true,

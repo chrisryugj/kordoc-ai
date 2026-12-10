@@ -11,7 +11,7 @@
 
 import { readFile, mkdir } from 'node:fs/promises';
 import { statSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { HwpxSession, type BlockEdit, type BlockCapabilityInfo, type IRBlock } from 'kordoc';
 import { logger } from '../../infra/logger.js';
@@ -248,7 +248,8 @@ export async function editSave(params: EditSaveParams): Promise<{ success: boole
   const backup = await writeWithBackup(output_path, bytes, () => atomicWriteFile(output_path, bytes), true, outside);
   const after = statOf(output_path);
   if (after) (entry.written ??= new Map()).set(output_path, after);
-  logger.info(`[edit_save] 세션 ${session_id} → ${output_path}${backup ? ` (백업 ${backup})` : ''}`);
+  // 로그에는 파일 이름만 (MCP 엔진의 stderr 는 AI 프로그램 로그에 남는다)
+  logger.info(`[edit_save] 세션 ${session_id} → ${basename(output_path)}${backup ? ` (백업 ${basename(backup)})` : ''}`);
   return { success: true, output_path, ...(backup ? { backup_path: backup } : {}) };
 }
 

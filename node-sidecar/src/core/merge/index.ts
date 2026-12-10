@@ -83,7 +83,8 @@ async function mergeHangul(params: MergeFilesParams, signal: AbortSignal): Promi
     } catch (err) {
       if (signal.aborted) throw err;
       failed.push({ path: f, error: errorText(err) });
-      logger.warn(`[merge] ${f} 읽기 실패: ${err instanceof Error ? err.message : err}`);
+      // 로그에는 파일 이름만 (MCP 엔진의 stderr 는 AI 프로그램 로그에 남는다). 오류는 경로를 뗀 다듬은 문장(errorText)으로
+      logger.warn(`[merge] ${basename(f)} 읽기 실패: ${failed[failed.length - 1].error}`);
     }
   }
   if (inputs.length < 2) {
@@ -198,7 +199,7 @@ export async function mergeFiles(
     } catch (err) {
       if (signal.aborted) throw err;
       failed.push({ path: filePath, error: errorText(err) });
-      logger.warn(`[merge] 에러: ${filePath} — ${err instanceof Error ? err.message : err}`);
+      logger.warn(`[merge] 에러: ${basename(filePath)}: ${failed[failed.length - 1].error}`);
     }
   }
 
@@ -212,7 +213,7 @@ export async function mergeFiles(
   await mkdir(dirname(output_path), { recursive: true });
   await writeFile(output_path, merged, 'utf-8');
 
-  logger.info(`[merge] done → ${output_path} (${merged.length}자, ${failed.length}개 실패)`);
+  logger.info(`[merge] done → ${basename(output_path)} (${merged.length}자, ${failed.length}개 실패)`);
 
   return settle({
     success: true,

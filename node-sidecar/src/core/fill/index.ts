@@ -146,7 +146,8 @@ export async function fillChecked(src: ArrayBuffer, values: Record<string, strin
 
 export async function formSchema(params: FormSchemaParams, signal?: AbortSignal): Promise<FormSchemaRpcResult> {
   const { input_path, pages, include_doc } = params;
-  logger.info(`[form_schema] 시작: ${input_path}`);
+  // 로그에는 파일 이름만 (MCP 엔진의 stderr 는 AI 프로그램 로그에 남는다: 폴더 이름에 부서·사람 이름이 든다)
+  logger.info(`[form_schema] 시작: ${basename(input_path)}`);
   signal?.throwIfAborted();
 
   const buffer = await readFile(input_path);
@@ -220,7 +221,7 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   const labels = Object.keys(values ?? {});
   if (labels.length === 0) throw new Error('채울 값이 없습니다 ("values" 비어 있음)');
 
-  logger.info(`[form_fill] 시작: ${input_path} (${labels.length}개 값)`);
+  logger.info(`[form_fill] 시작: ${basename(input_path)} (${labels.length}개 값)`);
   sendProgress({ current: 0, total: 3, message: '양식을 읽는 중' });
   signal?.throwIfAborted();
 

@@ -10,6 +10,7 @@ import type { MergeFilesParams, MergeFilesResult } from './types.js';
 import { atomicWriteFile } from '../files/io.js';
 import { dropPartial, resultDir, stemOf } from '../output/index.js';
 import { loadPdf, securedNote } from '../export/index.js';
+import { errorText } from '../errors.js';
 import { saveCopied } from '../export/pdf-safe.js';
 
 /** 여러 PDF를 하나로 병합 */
@@ -40,7 +41,8 @@ export async function concatPdf(
       for (const page of pages) merged.addPage(page);
     } catch (err) {
       failedFiles.push(files[i]);
-      logger.warn(`[concat-pdf] 실패: ${files[i]} — ${err instanceof Error ? err.message : err}`);
+      // 로그에는 파일 이름만 (MCP 엔진의 stderr 는 AI 프로그램 로그에 남는다). 파일 오류 원문에도 전체 경로가 들어 다듬은 문장으로
+      logger.warn(`[concat-pdf] 실패: ${basename(files[i])}: ${errorText(err)}`);
     }
   }
 
@@ -50,7 +52,7 @@ export async function concatPdf(
   const outputBytes = await saveCopied(merged);
   await writeFile(output_path, outputBytes);
 
-  logger.info(`[concat-pdf] done → ${output_path} (${outputBytes.length} bytes, ${merged.getPageCount()} pages, ${failedFiles.length}개 실패)`);
+  logger.info(`[concat-pdf] done → ${basename(output_path)} (${outputBytes.length} bytes, ${merged.getPageCount()} pages, ${failedFiles.length}개 실패)`);
 
   return {
     success: true,
@@ -166,7 +168,7 @@ export async function extractPdfPages(
   const outputBytes = await saveCopied(doc);
   await writeFile(finalPath, outputBytes);
 
-  logger.info(`[extract-pdf] ${file} → ${finalPath} (${targetIndices.length}/${totalPages}p, ${mode})`);
+  logger.info(`[extract-pdf] ${basename(file)} → ${basename(finalPath)} (${targetIndices.length}/${totalPages}p, ${mode})`);
 
   return {
     success: true,
@@ -194,7 +196,7 @@ export async function splitPdf(
   const folder = resultDir(params.output_dir);
   const output_dir = folder.path;
 
-  logger.info(`[split-pdf] ${file} (${totalPages}p) → ${mode} 모드`);
+  logger.info(`[split-pdf] ${basename(file)} (${totalPages}p) → ${mode} 모드`);
 
   try {
     if (mode === 'range' && ranges) {

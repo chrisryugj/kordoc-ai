@@ -5,6 +5,7 @@
  */
 
 import { readFile, writeFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { parse, type OcrProvider } from 'kordoc';
 import { ask, getProvider } from '../../infra/llm/index.js';
 import { sendProgress } from '../../infra/progress.js';
@@ -59,7 +60,8 @@ export async function ocr(params: OcrParams, signal: AbortSignal): Promise<OcrRe
   const { input_path, pages } = params;
   assertPageSpec(pages);
   const engine = params.engine ?? 'local';
-  logger.info(`[ocr] ${input_path} engine=${engine}`);
+  // 로그에는 파일 이름만 (MCP 엔진의 stderr 는 AI 프로그램 로그에 남는다)
+  logger.info(`[ocr] ${basename(input_path)} engine=${engine}`);
 
   const buffer = await readFile(input_path);
   signal.throwIfAborted();
@@ -77,7 +79,7 @@ export async function ocr(params: OcrParams, signal: AbortSignal): Promise<OcrRe
   // 화면에서 읽어 보기만 할 때(save: false)는 파일을 만들지 않는다 (누를 때마다 원본 옆에 .md 가 말없이 생기지 않게)
   const outputPath = params.save === false ? '' : outputFile({ output_path: params.output_path, source: input_path, name: `${stemOf(input_path)}.md` });
   if (outputPath) await writeFile(outputPath, result.markdown, 'utf-8');
-  logger.info(`[ocr] done → ${outputPath || '(저장 안 함)'} (${result.markdown.length}자)`);
+  logger.info(`[ocr] done → ${outputPath ? basename(outputPath) : '(저장 안 함)'} (${result.markdown.length}자)`);
   return {
     success: true,
     output_path: outputPath,

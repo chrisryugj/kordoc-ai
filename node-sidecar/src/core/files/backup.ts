@@ -101,7 +101,8 @@ async function makeBackup(path: string): Promise<string> {
     if (await copyNew(path, bak)) return bak;
   } catch (err) {
     // 이름이 길어 .bak 을 못 붙여도 날짜 백업은 한도에 맞춰 줄인 이름으로 된다
-    logger.warn(`[backup] ${bak} 를 만들지 못해 날짜 백업으로: ${err}`);
+    // 로그에는 파일 이름만 (MCP 엔진의 stderr 는 AI 프로그램 로그에 남는다). 파일 오류 원문에도 전체 경로가 들어 code 만
+    logger.warn(`[backup] ${basename(bak)} 를 만들지 못해 날짜 백업으로: ${(err as NodeJS.ErrnoException).code ?? err}`);
   }
   // 이름 한도(255바이트)에 맞춘다: 긴 이름에 날짜 꼬리(20바이트)를 붙이면 넘어 저장 자체가 실패했다.
   // 줄이는 것은 원래 이름(확장자 앞)뿐이고 원래 확장자·날짜는 꼬리로 남긴다: 다 붙인 뒤 줄였더니 .hwp 와 "1차·2차" 같은 이름 끝이 빠졌다
@@ -112,7 +113,7 @@ async function makeBackup(path: string): Promise<string> {
     try {
       if (await copyNew(path, candidate)) return candidate;
     } catch (err) {
-      logger.warn(`[backup] ${candidate} 도 만들지 못함: ${err}`);
+      logger.warn(`[backup] ${basename(candidate)} 도 만들지 못함: ${(err as NodeJS.ErrnoException).code ?? err}`);
       // 디스크가 찼으면 그렇다고 알린다: "다른 이름으로 저장" 만 보고 같은 디스크에 또 저장하다 실패했다
       throw new Error((err as NodeJS.ErrnoException).code === 'ENOSPC' ? BACKUP_NO_SPACE : BACKUP_FAILED);
     }

@@ -9,6 +9,7 @@ import { logger } from '../../infra/logger.js';
 import type { MergeFailure, MergeFilesParams, MergeFilesResult } from './types.js';
 import { stemOf } from '../output/index.js';
 import { entryText } from '../files/zip-read.js';
+import { errorText } from '../errors.js';
 import { replaceSpans, xmlSpans, type XmlSpan } from '../files/xml-scan.js';
 
 const RESAVE = '통합 문서의 시트 목록을 읽지 못했습니다. 엑셀에서 열어 다른 이름으로 저장(xlsx)한 뒤 다시 넣으세요.';
@@ -736,7 +737,8 @@ export async function concatXlsx(
     } catch (err) {
       failures.push({ path: files[fi], error: err instanceof Error && (KNOWN.has(err.message) || (err as { code?: unknown }).code === 'ZIP_TOO_BIG') ? err.message : READ_FAILED });
       failedFiles.push(files[fi]);
-      logger.warn(`[concat-xlsx] 실패: ${files[fi]} — ${err instanceof Error ? err.message : err}`);
+      // 로그에는 파일 이름만. 파일 오류 원문에도 전체 경로가 들어 다듬은 문장으로
+      logger.warn(`[concat-xlsx] 실패: ${basename(files[fi])}: ${errorText(err)}`);
     }
   }
 
@@ -835,7 +837,7 @@ export async function concatXlsx(
   });
   await writeFile(output_path, outputBuffer);
 
-  logger.info(`[concat-xlsx] done → ${output_path} (${outputBuffer.length} bytes, ${collectedSheets.length} sheets, ${failedFiles.length}개 실패)`);
+  logger.info(`[concat-xlsx] done → ${basename(output_path)} (${outputBuffer.length} bytes, ${collectedSheets.length} sheets, ${failedFiles.length}개 실패)`);
 
   return {
     success: true,

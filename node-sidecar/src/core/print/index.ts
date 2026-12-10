@@ -105,7 +105,7 @@ async function shellPrint(pdfPath: string, printer: string | undefined, signal: 
 
 async function scheduleTempCleanup(pdfPath: string): Promise<void> {
   setTimeout(() => {
-    unlink(pdfPath).catch((e) => logger.warn(`[print] 임시 PDF 삭제 실패: ${pdfPath} (${e.message})`));
+    unlink(pdfPath).catch((e) => logger.warn(`[print] 임시 PDF 삭제 실패: ${basename(pdfPath)} (${errorText(e)})`));
   }, tempPdfTtl()).unref?.();
 }
 
@@ -165,7 +165,8 @@ export async function printFiles(
       if (pdfPath) await unlink(pdfPath).catch(() => undefined);
       // 멈춘 것은 실패가 아니다
       if (signal.aborted) throw e;
-      logger.warn(`[print_files] 실패 ${safePath}: ${e instanceof Error ? e.message : String(e)}`);
+      // 로그에는 파일 이름만 (MCP 엔진의 stderr 는 AI 프로그램 로그에 남는다). 명령줄 오류 원문에도 경로가 들어 다듬은 문장으로
+      logger.warn(`[print_files] 실패 ${basename(safePath)}: ${errorText(e)}`);
       // 화면엔 명령줄 원문 대신 할 일을 (기본 PDF 프로그램이 인쇄를 못 받는 PC 가 많다)
       failed.push({ file: safePath, reason: printFailReason(e) });
       done(failed[failed.length - 1].reason);
