@@ -1,6 +1,6 @@
 /** 상태 부품 — 글로도 알리는 상태 줄, 알림 상자, 비어 있음, 작업 진행, 저장한 파일 */
 
-import { useEffect, useRef, type ReactNode, type Ref, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { AlertTriangle, CheckCircle2, CircleAlert, ExternalLink, Eye, FolderOpen, Info, Loader2, Square, XCircle } from "lucide-react";
 import { Button } from "../ui/Button";
 import type { Progress } from "../../lib/rpc";
@@ -52,8 +52,14 @@ export function Working({ label, progress, onCancel }: { label: string; progress
   const pct = progress && progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : null;
   const box = useRef<HTMLDivElement>(null);
   useTakeLostFocus(box);
+  // 화면 읽기 프로그램에는 단계가 바뀔 때만 읽힌다(숫자만 다른 글은 같은 단계): 진행 글 전체를 알림 자리에 두면 퍼센트·건수가 바뀔 때마다 읽었다
+  const text = progress?.message || label;
+  const stage = text.replace(/[\d.,/%()]+/g, "").trim();
+  const [said, setSaid] = useState({ stage, text });
+  if (said.stage !== stage) setSaid({ stage, text });
   return (
-    <div ref={box} tabIndex={-1} className="flex flex-col gap-2" aria-live="polite">
+    <div ref={box} tabIndex={-1} className="flex flex-col gap-2">
+      <span className="sr-only" aria-live="polite">{said.text}</span>
       <div className="flex items-center justify-between gap-3">
         <StatusLine tone="busy">{progress?.message || label}{pct != null ? ` (${pct}%)` : ""}</StatusLine>
         {onCancel && (
