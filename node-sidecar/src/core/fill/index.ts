@@ -237,6 +237,8 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   const { fill, elsewhere } = await fillChecked(src, values);
   // 예전 판으로 만든 양식에는 version.xml 이 없다 → 채운 문서에는 넣어 둔다
   const filledBuf = Buffer.from(await withVersionXml(new Uint8Array(fill.buffer)));
+  // 새 값으로 다시 부른 미리보기가 앞 것을 멈춘다: 다시 읽기(두 번 파싱) 전에 본다
+  signal?.throwIfAborted();
 
   // 재파싱 검증 — 채움 결과가 파싱 가능하고 변경이 채움 범위 안인지 기계 증명
   sendProgress({ current: 2, total: 3, message: '다시 읽어 확인하는 중' });
@@ -265,6 +267,7 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
     logger.warn(`[form_fill] 검증 diff 실패: ${e instanceof Error ? e.message : e}`);
   }
 
+  signal?.throwIfAborted();
   let outPath = '';
   if (!dry_run) {
     // 덮어쓰기는 저장 창에서 확인받은 자리만. 양식 원본 자리는 덮지 않는다 (빈 양식을 잃는다)

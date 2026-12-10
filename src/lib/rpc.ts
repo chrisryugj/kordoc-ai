@@ -166,7 +166,9 @@ export async function rpc<M extends RpcMethod>(method: M, params: RpcParams<M>, 
 }
 
 /** 계약 표에 없는 v1 모양 메서드 (FillWizard·DocEditor 의 form_*·edit_*·render_preview) */
-export function callRaw(method: string, params?: Record<string, unknown>): Promise<unknown> {
+export function callRaw(method: string, params?: Record<string, unknown>, opts?: RpcOptions): Promise<unknown> {
+  // 멈춤 신호를 주면 rpc 길로: 멈출 때 엔진에 cancel 을 보낸다 (양식 채우기 미리보기)
+  if (opts?.signal) return rpc(method as RpcMethod, (params ?? {}) as RpcParams<RpcMethod>, opts);
   return sidecarInvoke(method, params ?? {});
 }
 

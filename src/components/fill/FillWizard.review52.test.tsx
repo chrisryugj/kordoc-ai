@@ -62,7 +62,7 @@ describe.skipIf(!hasDom)("52차 서식 채우기 화면", () => {
     });
     // 값을 고치고 0.7초 쉬면 미리보기에 넣는다
     await act(async () => { await new Promise((r) => setTimeout(r, 900)); });
-    expect(sidecarCall).toHaveBeenCalledWith("form_fill", expect.anything());
+    expect(sidecarCall).toHaveBeenCalledWith("form_fill", expect.anything(), expect.anything());
     const text = document.body.textContent ?? "";
     expect(text).not.toContain("다시 읽어 확인함");
     expect(text).toContain("이름이 다른 칸에 넣었습니다: 신청 → 신청인 칸");

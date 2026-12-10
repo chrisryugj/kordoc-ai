@@ -27,7 +27,7 @@ import type { ImportedFile } from "../../types/pipeline";
 import { dirName, joinPath } from "../../lib/format";
 import { pickSavePath } from "../../lib/native";
 import { choicesOf, marksOf, toggleChoice } from "./choices";
-import { errorText } from "../../lib/rpc";
+import { errorText, isAbort } from "../../lib/rpc";
 
 // ── 사이드카 응답 타입 (node-sidecar/src/core/fill과 동기) ──
 
@@ -112,7 +112,7 @@ function placeText(f: FormFillRes["filled"][number]): string {
 
 interface FillWizardProps {
   file: ImportedFile;
-  sidecarCall: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+  sidecarCall: (method: string, params?: Record<string, unknown>, opts?: { signal?: AbortSignal }) => Promise<unknown>;
   outputDir: string;
   /** 저장 창이 처음 열릴 폴더 (서식함 서식처럼 원본 옆이 앱 폴더일 때 넘긴다). 없으면 출력 폴더 → 원본 옆 */
   saveDir?: string;
@@ -138,7 +138,9 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
   const renderSeq = useRef(0);                             // 쪽을 빨리 넘길 때 늦게 온 앞 쪽이 지금 쪽을 덮지 않게
   // 창을 닫았다: 늦게 온 답(미리보기 반영·저장)이 일꾼을 새로 만들면 끄는 곳이 없다
   const closed = useRef(false);
-  useEffect(() => { closed.current = false; return () => { closed.current = true; }; }, []);
+  /** 돌고 있는 미리보기(form_fill dry_run). 새 미리보기·저장·닫기 때 멈춘다: 멈추지 않으면 칸을 고칠 때마다 쌓여 저장이 그 뒤에 밀렸다 */
+  const previewCtrl = useRef<AbortController | null>(null);
+  useEffect(() => { closed.current = false; return () => { closed.current = true; previewCtrl.current?.abort(); }; }, []);
   // 쪽 미리보기(kordoc 조판, 엔진이 짜 둔 쪽 SVG) 하나를 계속 쓴다 — 조판은 엔진 작업자에서 (화면이 멈추지 않게)
   const rhwpRef = useRef<PageEngine | null>(null);
   const rhwpReady = useRef(false);                         // 지금 문서가 일꾼에 열려 있다
@@ -372,6 +374,9 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
   // ── 미리보기 반영 (dry_run, 값을 고치면 저절로) / 저장 ──
   const preview = useCallback(async () => {
     const seq = ++previewSeq.current;
+    previewCtrl.current?.abort();
+    const ac = new AbortController();
+    previewCtrl.current = ac;
     if (Object.keys(fillValues).length === 0) {
       // 값을 모두 지우면 원본 그대로 보인다
       setFillResult(null);
@@ -384,7 +389,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     }
     setBusy((b) => b || "preview");
     try {
-      const res = await sidecarCall("form_fill", { input_path: file.path, values: fillValues, dry_run: true }) as FormFillRes;
+      const res = await sidecarCall("form_fill", { input_path: file.path, values: fillValues, dry_run: true }, { signal: ac.signal }) as FormFillRes;
       if (seq !== previewSeq.current) return;
       setFillResult(res);
       shown.current = res.filled.map((f) => ({ label: f.label, value: f.value }));
@@ -393,8 +398,9 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         if (seq === previewSeq.current) await renderPage(page);
       }
     } catch (e) {
-      if (seq === previewSeq.current) setRenderError(`미리보기에 반영하지 못했습니다: ${errorText(e)}`);
+      if (seq === previewSeq.current && !isAbort(e)) setRenderError(`미리보기에 반영하지 못했습니다: ${errorText(e)}`);
     } finally {
+      if (previewCtrl.current === ac) previewCtrl.current = null;
       setBusy((b) => (b === "preview" ? "" : b));
     }
   }, [fillValues, file.path, sidecarCall, loadPreviewDoc, renderPage, page]);
@@ -421,6 +427,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     if (!target) return;
     setBusy("save");
     previewSeq.current++; // 저장 결과가 미리보기의 주인
+    previewCtrl.current?.abort(); // 돌던 미리보기가 엔진을 잡고 있지 않게
     const startedAt = edits.current;
     try {
       const res = await sidecarCall("form_fill", { input_path: file.path, values: fillValues, output_path: target.path, overwrite: target.overwrite }) as FormFillRes;
