@@ -13,7 +13,7 @@ export function gongmunDate(d = new Date()): string {
 
 const today = () => gongmunDate();
 
-/** 발신명의 — 기관명으로 기관장 직함 (광진구 → 광진구청장, 경기도 → 경기도지사). 이미 "…장" 이면 그대로.
+/** 발신명의: 기관명으로 기관장 직함 (광진구 → 광진구청장, 경기도 → 경기도지사). 이미 "…장" 이면 그대로.
  *  지방의회는 의장(가온시의회의장), 동·읍·면 행정복지센터(주민센터)는 동장·읍장·면장(행정업무운영편람의 발신명의, 공문서 실례) */
 export function headTitle(name: string): string {
   let n = name.trim();
@@ -56,7 +56,7 @@ function splitApproval(o: Org): { slot: string; approvers: string[] } {
 /** 시행번호 칸: 번호는 결재 뒤 시스템이 매기므로 "총무과-" 처럼 앞부분만이면 비워 둔다 */
 const docNumberOf = (o: Org) => (o.doc_number_prefix.trim().endsWith('-') ? '' : o.doc_number_prefix);
 
-/** 기안문 결문(kordoc docFoot) — 발신명의는 기관장(가온시 → 가온시장), 결재선은 [기안자, ...결재자]
+/** 기안문 결문(kordoc docFoot): 발신명의는 기관장(가온시 → 가온시장), 결재선은 [기안자, ...결재자]
  *  (kordoc 은 approvers 를 주면 drafter 를 버리므로 기안자를 맨 앞에 넣는다). 결재선 첫 칸이 "담당" 같은 기안자 자리면 그 칸에 기안자가 들어간다
  *  ("주무관 김가온 · 담당 · 팀장 · 과장"으로 기안자가 두 번 들어갔다. 기안자 정보가 없으면 그 칸 이름을 그대로).
  *  시행은 "처리과명-" 만 두고 번호·시행일은 결재 뒤 칸으로 비운다. 공개 구분은 문서마다 정하므로 채우지 않는다. 기관 정보가 하나도 없으면 undefined */
