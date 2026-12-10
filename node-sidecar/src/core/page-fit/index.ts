@@ -9,7 +9,7 @@
  * 지운 뒤 다시 잰 쪽 수가 한컴과 같은 문서는 kordoc 187·rhwp 159 였다(지우기 전 kordoc 187·rhwp 185). 계획: .claude/plans/page-fit.md
  */
 
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, rm, stat } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { hwpToHwpx, renderDocumentToScene } from 'kordoc';
 import type { PageFitChange, PageFitFinding, PageFitResult, PageFitScan } from '../../types/rpc-contract.js';
@@ -679,7 +679,8 @@ export async function pageFit(p: { path: string; output_path?: string }, signal?
   if (!r.bytes) return r.result;
   // 사본은 늘 HWPX 다: 받은 이름이 .hwp 여도 확장자를 맞춘다(HWPX 바이트가 .hwp 이름으로 남았다)
   const output_path = p.output_path && !/\.hwpx$/i.test(p.output_path) ? p.output_path.replace(/(\.[^./\\]*)?$/, '.hwpx') : p.output_path;
-  const out = outputFile({ output_path, source: p.path, name: `${stemOf(p.path)}_쪽맞춤.hwpx` });
-  await atomicWriteFile(out, r.bytes);
+  // 자리를 먼저 잡는다: 같은 문서 쪽 다듬기 두 건이 같은 이름을 골라 하나가 다른 하나를 덮었다. 쓰기가 실패하면 잡아 둔 빈 파일을 지운다
+  const out = outputFile({ output_path, source: p.path, name: `${stemOf(p.path)}_쪽맞춤.hwpx`, claim: true });
+  await atomicWriteFile(out, r.bytes).catch(async (err) => { await rm(out, { force: true }).catch(() => undefined); throw err; });
   return { ...r.result, output_path: out };
 }
