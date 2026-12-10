@@ -28,6 +28,7 @@ import { formatOf } from '../files/format.js';
 import { dropPartial, outputDir, outputFile, resultDir, safeFileName, stemOf, uniquePath } from '../output/index.js';
 import { closePdfPage, isHeavyPage, openPdf, rasterPdfPage } from '../render/pdfium.js';
 import { parsePageSpec } from '../render/index.js';
+import { checkPageTree, MAX_WORK_PAGES, tooManyPages } from './tree.js';
 
 const WORK_DIR = join(tmpdir(), 'kordoc-pdf-work');
 const DAY = 24 * 60 * 60 * 1000;
@@ -143,6 +144,7 @@ export async function pdfOpen(p: { path: string }, signal?: AbortSignal): Promis
   } catch (err) {
     if (!isEncrypted(err)) throw new Error('PDF가 손상되어 열 수 없습니다. 원본을 다시 받아 시도하세요.');
   }
+  if (doc) checkPageTree(doc);
   // 그대로 옮길 수 없는 객체를 쓰는 쪽은 쪽 조립에서 쪽 그림으로 넣는다(sources): 화면에도 보안 PDF 처럼 알린다
   if (doc && unreadablePages(doc).size) doc = null;
   // 보안 PDF 도 PDFium 은 열린다 (열기 암호가 없으면). 쪽 크기를 여기서 다 읽으려고 쪽마다 불러오면 내용까지 다 풀어서, 열리는지만 본다
@@ -151,6 +153,7 @@ export async function pdfOpen(p: { path: string }, signal?: AbortSignal): Promis
     throw err;
   });
   const count = check.getPageCount();
+  if (!doc && count > MAX_WORK_PAGES) { check.destroy(); throw new Error(tooManyPages(count)); }
   const r2 = (v: number) => Math.round(v * 100) / 100;
   let pages: PdfWorkSource['pages'];
   try {
