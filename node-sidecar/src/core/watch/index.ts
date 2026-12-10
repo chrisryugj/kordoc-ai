@@ -346,14 +346,14 @@ async function startWatcher(p: { dir: string; out_dir?: string; format?: WatchFo
   const skipped: string[] = [];
   if (Number.isFinite(sinceMs)) {
     const c = readConverting();
-    let changed = false;
+    let dirty = false;
     for (const [path, rec] of Object.entries(c)) {
       const ver = seen.get(path);
       if (ver === undefined) continue; // 다른 폴더의 문서이거나 그새 지워짐
-      if (rec.ver !== ver) { delete c[path]; changed = true; } // 그새 다시 저장한 판: 처음부터 센다
-      else if (rec.tries >= 2) { skipped.push(path); delete c[path]; changed = true; }
+      if (rec.ver !== ver) { delete c[path]; dirty = true; } // 그새 다시 저장한 판: 처음부터 센다
+      else if (rec.tries >= 2) { skipped.push(path); delete c[path]; dirty = true; }
     }
-    if (changed) writeConverting(c);
+    if (dirty) writeConverting(c);
     for (const path of [...seen.keys()]) {
       if (skipped.includes(path)) continue;
       const st = await stat(path).catch(() => null);
