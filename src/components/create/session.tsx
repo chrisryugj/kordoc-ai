@@ -62,6 +62,17 @@ type OpenOpts = { title?: string; fields?: Record<string, string>; working?: boo
 /** 복구 사본을 쓰는 간격과, 입력이 멈춰야 하는 시간 (치는 중엔 내보내지 않는다) */
 const RECOVERY_EVERY_MS = 30_000;
 const RECOVERY_IDLE_MS = 2_000;
+/** 복구 사본을 이만큼 잇달아 못 쓰면 한 번 알린다 (디스크 참·앱 데이터 폴더 권한 등: 말없이 넘기면 꺼질 때 되살릴 것이 없다) */
+const RECOVERY_WARN_AFTER = 3;
+export const RECOVERY_FAILED = "저장하지 않은 문서의 복구 사본을 잇달아 남기지 못했습니다. 디스크 공간과 앱 데이터 폴더 권한을 확인하고, 고친 내용을 잃지 않게 지금 저장하세요.";
+
+/** 복구 사본 쓰기 결과를 센다. 잇달아 RECOVERY_WARN_AFTER 번 못 쓰면 그때 한 번만 true(알림), 한 번이라도 쓰면 다시 센다 */
+export function recoveryStreak(r: { fails: number; warned: boolean }, ok: boolean): boolean {
+  if (ok) { r.fails = 0; r.warned = false; return false; }
+  if (++r.fails < RECOVERY_WARN_AFTER || r.warned) return false;
+  r.warned = true;
+  return true;
+}
 
 interface Ask { title: string; body: ReactNode; choices: Array<{ id: string; label: string; variant?: "secondary" | "ghost" }>; resolve: (id: string) => void }
 
@@ -163,7 +174,11 @@ export function CreateProvider({ children }: { children: ReactNode }) {
   /** 복구 사본: 마지막 변경 알림 시각 · 마지막으로 사본에 쓴 변경 번호와 시각 */
   const lastChangeAt = useRef(0);
   /** gen: 저장·버리기·새 문서 열기 때마다 +1 — 그 전에 시작한 사본 쓰기는 버린다 (버린 사본이 되살아나지 않게) */
-  const recovery = useRef({ seq: -1, at: 0, busy: false, gen: 0 });
+  const recovery = useRef({ seq: -1, at: 0, busy: false, gen: 0, fails: 0, warned: false });
+  /** 복구 사본 쓰기 결과: 잇달아 RECOVERY_WARN_AFTER 번 못 쓰면 한 번만 알리고, 한 번이라도 쓰면 다시 센다 */
+  const recoveryResult = useCallback((r: typeof recovery.current, ok: boolean) => {
+    if (recoveryStreak(r, ok)) toast(RECOVERY_FAILED, "error");
+  }, [toast]);
   const dropRecovery = useCallback((path: string) => {
     recovery.current.gen++;
     recovery.current.seq = -1;
@@ -179,17 +194,19 @@ export function CreateProvider({ children }: { children: ReactNode }) {
     r.busy = true;
     try {
       const result = await rpc("recovery_write", { path, data_b64, title, working: true });
+      recoveryResult(r, result.ok);
       if (!result.ok) return;
       // 쓰는 사이에 지웠다면 방금 쓴 것도 지운다
       if (!same()) { void rpc("recovery_discard", { path }).catch(() => undefined); return; }
       if (seq !== undefined) r.seq = seq;
       r.at = Date.now();
     } catch {
-      // 사본은 덤: 못 써도 앞서 쓴 사본은 남아 있다
+      // 사본은 덤: 못 써도 앞서 쓴 사본은 남아 있다. 잇달아 못 쓰면 한 번 알린다
+      recoveryResult(r, false);
     } finally {
       r.busy = false;
     }
-  }, []);
+  }, [recoveryResult]);
 
   useEffect(() => () => client.current?.destroy(), []);
 
@@ -505,7 +522,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
     opening.current = true;
     setOpenSeq((n) => n + 1);
     putAgentTask(null);
-    recovery.current = { seq: -1, at: 0, busy: false, gen: recovery.current.gen + 1 };
+    recovery.current = { seq: -1, at: 0, busy: false, gen: recovery.current.gen + 1, fails: 0, warned: false };
     // PDF 가져오기를 취소하면 되돌아갈 곳 (편집기에는 앞 문서가 그대로 남는다).
     // 묻기에서 앞 문서를 저장했으면 저장한 뒤의 세션이다 (이 함수를 만들 때의 세션은 저장 전 경로·고침 표시라 되살리면 어긋난다)
     const back = { session: sessionRef.current, step };
@@ -594,13 +611,15 @@ export function CreateProvider({ children }: { children: ReactNode }) {
         if (opening.current || r.gen !== gen) return;
         const base = sessionRef.current?.path === path ? sessionRef.current.diskMtime : undefined;
         const result = await rpc("recovery_write", { path, data_b64: bytesToB64(bytes.buffer as ArrayBuffer), title, ...(working ? { working: true } : {}), ...(base !== undefined ? { base_mtime_ms: base } : {}) });
+        recoveryResult(r, result.ok);
         if (!result.ok) return;
         // 쓰는 사이에 지웠다면 방금 쓴 것도 지운다
         if (r.gen !== gen) { void rpc("recovery_discard", { path }).catch(() => undefined); return; }
         r.seq = st.changeSeq;
         r.at = Date.now();
       } catch {
-        // 사본은 덤: 실패하면 다음 차례에 다시
+        // 사본은 덤: 실패하면 다음 차례에 다시. 잇달아 못 쓰면 한 번 알린다
+        recoveryResult(r, false);
       } finally {
         r.busy = false;
       }
