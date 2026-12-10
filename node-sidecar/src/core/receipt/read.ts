@@ -9,7 +9,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { OcrPageLines } from 'kordoc';
 import type { ReceiptRead } from '../../types/rpc-contract.js';
-import { aiConfigured, ask, parseJsonLoose } from '../../infra/llm/index.js';
+import { aiConfigured, ask, budgetCost, contextCharBudget, parseJsonLoose } from '../../infra/llm/index.js';
 import { logger } from '../../infra/logger.js';
 import { sendProgress } from '../../infra/progress.js';
 import { parseBytes } from '../converter/index.js';
@@ -125,32 +125,86 @@ const AI_SYSTEM = `당신은 공공기관 회계 담당자입니다. 영수증�
 - names: 주어진 품목 이름을 같은 차례·같은 개수로, 잘못 읽힌 글자만 바로잡아서. 품목이 없으면 빈 배열.
 답 꼴: {"receipts":[{"i":0,"purpose":"…","names":["…"]}]}`;
 
-/** 적요·품목 이름을 AI 로 (한 번에). 실패하면 규칙 요약을 그대로 두고 경고만 */
+/** 답 몫 토큰 (묶음 하나의 적요·품목 이름) */
+const AI_ANSWER_TOKENS = 2048;
+
+type Payload = { i: number; vendor: string; items: string[]; lines: string[] };
+
+/** 영수증들을 AI 맥락 크기에 맞춰 묶는다: 한 번에 다 보내면 작은 내부 모델(8K)에서 영수증 30장(장마다 40줄)이 맥락을 넘어
+ *  서버가 앞부분을 잘라 버리거나 실패했다. 한 장이 혼자서도 넘으면 읽은 줄을 줄여 넣는다 */
+function batches(payload: Payload[], room: number): Payload[][] {
+  const out: Payload[][] = [];
+  let cur: Payload[] = [];
+  let used = 0;
+  let answered = 0;
+  for (const p0 of payload) {
+    let p = p0;
+    let cost = budgetCost(JSON.stringify(p));
+    while (cost > room && p.lines.length) {
+      p = { ...p, lines: p.lines.slice(0, Math.floor(p.lines.length / 2)) };
+      cost = budgetCost(JSON.stringify(p));
+    }
+    // 답에도 품목 이름이 다시 실린다: 답 몫(대략 글자 수)을 넘지 않게
+    const answer = 40 + budgetCost(p.items.join(''));
+    if (cur.length && (used + cost > room || answered + answer > AI_ANSWER_TOKENS)) {
+      out.push(cur);
+      cur = [];
+      used = 0;
+      answered = 0;
+    }
+    cur.push(p);
+    used += cost;
+    answered += answer;
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+/** 적요·품목 이름을 AI 로 (맥락 크기에 맞춘 묶음마다). 실패한 묶음은 규칙 요약을 그대로 두고 경고만 */
 async function aiPolish(list: ReceiptRead[], signal: AbortSignal): Promise<{ used: boolean; redacted: number; warning?: string }> {
   const targets = list.map((r, i) => ({ r, i })).filter(({ r }) => r.ok);
   if (!targets.length) return { used: false, redacted: 0 };
-  const payload = targets.map(({ r, i }) => ({
+  const payload: Payload[] = targets.map(({ r, i }) => ({
     i, vendor: r.fields.vendor?.value ?? '', items: r.items.map((it) => it.name), lines: r.lines.slice(0, 40),
   }));
+  let used = false;
+  let redacted = 0;
+  let failure: unknown;
   try {
-    sendProgress({ current: 0, total: 0, message: 'AI가 적요를 정리하는 중' });
-    const { text, redacted } = await ask({ system: AI_SYSTEM, messages: [{ role: 'user', content: JSON.stringify({ receipts: payload }) }], json: true, signal, stream: false });
-    const ans = parseJsonLoose<{ receipts?: Array<{ i?: number; purpose?: string; names?: unknown }> }>(text);
-    for (const a of ans.receipts ?? []) {
-      const r = typeof a.i === 'number' ? list[a.i] : undefined;
-      if (!r?.ok) continue;
-      const purpose = typeof a.purpose === 'string' ? a.purpose.trim().slice(0, 40) : '';
-      if (purpose) r.purpose = { value: purpose, confidence: 0.75, source: 'AI 제안' };
-      if (Array.isArray(a.names) && a.names.length === r.items.length && a.names.every((n) => typeof n === 'string' && n.trim())) {
-        r.items = r.items.map((it, k) => ({ ...it, name: String((a.names as string[])[k]).trim() }));
+    // 맥락 크기를 못 알면(공급자를 못 정함: 그때는 묻기도 실패해 알린다) 한 묶음으로
+    const budget = await contextCharBudget({ reserveTokens: AI_ANSWER_TOKENS, signal }).catch(() => Infinity);
+    const groups = batches(payload, Math.max(800, budget - budgetCost(AI_SYSTEM) - 200));
+    for (const [k, group] of groups.entries()) {
+      signal.throwIfAborted();
+      sendProgress({ current: k + 1, total: groups.length, message: groups.length > 1 ? `AI가 적요를 정리하는 중 (${k + 1}/${groups.length})` : 'AI가 적요를 정리하는 중' });
+      try {
+        const res = await ask({ system: AI_SYSTEM, messages: [{ role: 'user', content: JSON.stringify({ receipts: group }) }], json: true, signal, stream: false });
+        const ans = parseJsonLoose<{ receipts?: Array<{ i?: number; purpose?: string; names?: unknown }> }>(res.text);
+        const mine = new Set(group.map((p) => p.i));
+        for (const a of ans.receipts ?? []) {
+          const r = typeof a.i === 'number' && mine.has(a.i) ? list[a.i] : undefined;
+          if (!r?.ok) continue;
+          const purpose = typeof a.purpose === 'string' ? a.purpose.trim().slice(0, 40) : '';
+          if (purpose) r.purpose = { value: purpose, confidence: 0.75, source: 'AI 제안' };
+          if (Array.isArray(a.names) && a.names.length === r.items.length && a.names.every((n) => typeof n === 'string' && n.trim())) {
+            r.items = r.items.map((it, j) => ({ ...it, name: String((a.names as string[])[j]).trim() }));
+          }
+        }
+        used = true;
+        redacted += res.redacted;
+      } catch (err) {
+        if (signal.aborted) throw err;
+        failure = err;
       }
     }
-    return { used: true, redacted };
   } catch (err) {
     if (signal.aborted) throw err;
-    logger.warn(`[receipt] AI 적요 실패: ${errorText(err)}`);
-    return { used: false, redacted: 0, warning: `AI가 적요를 정리하지 못해 품목 첫 줄로 적었습니다: ${errorText(err)}` };
+    failure = err;
   }
+  if (failure === undefined) return { used, redacted };
+  logger.warn(`[receipt] AI 적요 실패: ${errorText(failure)}`);
+  const what = used ? '일부 영수증은 AI가 적요를 정리하지 못해 품목 첫 줄로 적었습니다' : 'AI가 적요를 정리하지 못해 품목 첫 줄로 적었습니다';
+  return { used, redacted, warning: `${what}: ${errorText(failure)}` };
 }
 
 /** 읽은 영수증을 파일(크기·수정 시각)마다 잠시 둔다: "외부 AI로 적요 제안" 이 같은 영수증을 OCR 부터 다시 읽어 30장이면 수십 초 멈췄고,
