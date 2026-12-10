@@ -572,6 +572,8 @@ export interface LlmCatalogItem {
   description: string;
   recommended?: boolean;
   downloaded: boolean;
+  /** 받다 만 조각(이름.gguf.part): 다시 받으면 여기서 이어 받는다. 화면이 크기를 보이고 지울 수 있게 */
+  part?: { path: string; size: number };
 }
 
 export interface ReviewIssue {

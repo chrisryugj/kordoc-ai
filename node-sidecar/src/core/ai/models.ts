@@ -82,11 +82,17 @@ export function llmDir(): string {
 const gb = (n: number) => `${(n / 1024 ** 3).toFixed(1)}GB`;
 
 export function catalog(): LlmCatalogItem[] {
-  return CATALOG.map(({ size, sha256: _sha, ...c }) => ({
-    ...c,
-    size_gb: Math.round((size / 1024 ** 3) * 10) / 10,
-    downloaded: existsSync(join(llmDir(), c.file)) && statSync(join(llmDir(), c.file)).size === size,
-  }));
+  return CATALOG.map(({ size, sha256: _sha, ...c }) => {
+    // 받다 만 조각(.part)은 모델 목록(llm_list)에 안 보여 수 GB 가 남아도 화면에서 몰랐다 → 크기를 알려 지울 수 있게
+    const part = join(llmDir(), `${c.file}.part`);
+    const partSize = existsSync(part) ? statSync(part).size : 0;
+    return {
+      ...c,
+      size_gb: Math.round((size / 1024 ** 3) * 10) / 10,
+      downloaded: existsSync(join(llmDir(), c.file)) && statSync(join(llmDir(), c.file)).size === size,
+      ...(partSize ? { part: { path: part, size: partSize } } : {}),
+    };
+  });
 }
 
 /** 앱 모델 폴더의 .gguf + 설정에 지정된 폴더 밖 모델 */
@@ -405,6 +411,9 @@ export async function deleteModel(path: string): Promise<boolean> {
     throw new Error('앱 모델 폴더 안의 모델만 지울 수 있습니다.');
   }
   if (!/\.gguf(\.part)?$/i.test(target)) throw new Error('.gguf 모델 파일만 지울 수 있습니다.');
+  // 받는 중인 모델의 조각·파일은 지우지 않는다 (지우면 받던 것이 이름 없는 파일에 계속 쓰이다 바꿔 넣기에서 실패한다)
+  const busy = CATALOG.find((c) => inflight.has(c.id) && [c.file, `${c.file}.part`].some((f) => resolve(dir, f) === target));
+  if (busy) throw new Error(`${busy.name} 모델을 받는 중이라 지울 수 없습니다. 멈추기를 누른 뒤 지우세요.`);
   if (!existsSync(target)) return false;
   const configured = getSettings().ai.embedded.model_path;
   if (configured && resolve(configured) === target) await unloadEmbedded();

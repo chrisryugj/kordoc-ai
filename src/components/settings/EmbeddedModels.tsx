@@ -102,16 +102,29 @@ export function EmbeddedModels({ modelPath, contextSize, gpu, onChange, saved }:
                 <span className="kd-row-desc block kd-num">{item.size_gb}GB · 메모리 {item.ram_gb}GB 이상 · {item.license}</span>
                 <span className="kd-small block mt-0.5" style={{ color: "var(--color-text-secondary)" }}>{item.description}</span>
                 {busy && <span className="block mt-1.5"><StatusLine tone="busy">{down?.p?.message || "받는 중"}</StatusLine></span>}
+                {!have && !busy && item.part && <span className="kd-small block mt-1 kd-num">받다 만 조각 {fileSize(item.part.size)} · 이어 받기를 누르면 여기서부터 받습니다</span>}
               </span>
               <span className="kd-row-aside">
                 {have ? (
-                  using ? null : <Button size="sm" variant="secondary" onClick={() => onChange({ model_path: have })}>이 모델 쓰기</Button>
+                  <>
+                    {!using && <Button size="sm" variant="secondary" onClick={() => onChange({ model_path: have })}>이 모델 쓰기</Button>}
+                    <ConfirmRemove ask="모델 파일을 지울까요?" onConfirm={() => void remove(have)}>
+                      {(open) => <button type="button" className="kd-icon-btn" onClick={open} aria-label={`${item.name} 지우기`} data-tip={`받은 모델 파일(${item.size_gb}GB)을 이 PC에서 지웁니다. 다시 쓰려면 다시 받아야 합니다`}><Trash2 size={14} /></button>}
+                    </ConfirmRemove>
+                  </>
                 ) : busy ? (
                   <Button size="sm" variant="ghost" onClick={stopModelDownload} data-tip="받은 데까지 남겨 두고 멈춥니다. 다시 받으면 이어서 받습니다"><Square size={13} /> 멈추기</Button>
                 ) : (
-                  <Button size="sm" variant="secondary" disabled={!!down || offline} title={offline ? "폐쇄망 모드에서는 받지 않습니다" : undefined} onClick={() => void download(item)} data-tip={offline ? undefined : `${item.size_gb}GB를 한 번 받습니다`}>
-                    <Download size={13} /> 받기
-                  </Button>
+                  <>
+                    <Button size="sm" variant="secondary" disabled={!!down || offline} title={offline ? "폐쇄망 모드에서는 받지 않습니다" : undefined} onClick={() => void download(item)} data-tip={offline ? undefined : item.part ? "받은 데까지 이어서 받습니다" : `${item.size_gb}GB를 한 번 받습니다`}>
+                      <Download size={13} /> {item.part ? "이어 받기" : "받기"}
+                    </Button>
+                    {item.part && (
+                      <ConfirmRemove ask="받다 만 조각을 지울까요?" onConfirm={() => void remove(item.part!.path)}>
+                        {(open) => <Button size="sm" variant="ghost" disabled={!!down} onClick={open} data-tip="받다 만 조각을 지워 디스크 공간을 비웁니다. 다시 받으면 처음부터 받습니다"><Trash2 size={13} /> 조각 지우기</Button>}
+                      </ConfirmRemove>
+                    )}
+                  </>
                 )}
               </span>
             </div>

@@ -15,7 +15,7 @@ vi.mock('../src/infra/progress.js', async (importOriginal) => ({
 }));
 
 import { updateSettings } from '../src/infra/config.js';
-import { CATALOG, downloadFailure, downloadHandwritingModel, downloadModel, llmDir, type CatalogEntry } from '../src/core/ai/models.js';
+import { CATALOG, catalog, deleteModel, downloadFailure, downloadHandwritingModel, downloadModel, llmDir, type CatalogEntry } from '../src/core/ai/models.js';
 import { RpcRouter } from '../src/rpc/router.js';
 import { registerAi } from '../src/rpc/methods/ai.js';
 import { tempDir } from './tmp-dirs.js';
@@ -138,5 +138,44 @@ describe('M3 받기 멈춤 감시', () => {
   it('손글씨 모델도 멈추면 끊는다', async () => {
     await expect(downloadHandwritingModel(signal(), { url: `${base}/hang/hw.onnx`, sha256: '0'.repeat(64) }, 400))
       .rejects.toThrow(/^손글씨 모델을 받지 못했습니다\. \d+초 동안 받은 것이 없어 끊었습니다\. 연결을 확인한 뒤 다시 받기를 누르세요\.$/);
+  }, 8000);
+});
+
+/** 받는 중인 받기가 .part 를 만들 때까지 */
+const partAppears = async (path: string) => {
+  for (let i = 0; i < 100 && !(existsSync(path) && statSync(path).size > 0); i++) await new Promise((r) => setTimeout(r, 20));
+};
+
+describe('M4 받다 만 조각 알리기·지우기', () => {
+  it('추천 목록이 받다 만 조각의 자리·크기를 알리고, 조각을 지우면 사라진다', async () => {
+    const e = entry({ id: 'r57-part', file: 'r57-part.gguf', url: `${base}/hang/r57.gguf` });
+    CATALOG.push(e);
+    try {
+      await expect(downloadModel(e, signal(), 300)).rejects.toThrow();
+      const part = join(llmDir(), `${e.file}.part`);
+      expect(catalog().find((c) => c.id === e.id)?.part).toEqual({ path: part, size: 128 * 1024 });
+      expect(await deleteModel(part)).toBe(true);
+      expect(catalog().find((c) => c.id === e.id)?.part).toBeUndefined();
+    } finally {
+      CATALOG.splice(CATALOG.indexOf(e), 1);
+    }
+  }, 8000);
+
+  it('받는 중인 모델의 조각은 지우지 않는다 (멈춘 뒤에는 지운다)', async () => {
+    const e = entry({ id: 'r57-busy', file: 'r57-busy.gguf', url: `${base}/hang/r57.gguf` });
+    CATALOG.push(e);
+    try {
+      const ac = new AbortController();
+      const run = downloadModel(e, ac.signal, 5000).catch((x: Error) => x);
+      const part = join(llmDir(), `${e.file}.part`);
+      await partAppears(part);
+      await expect(deleteModel(part)).rejects.toThrow('시험 모델 모델을 받는 중이라 지울 수 없습니다. 멈추기를 누른 뒤 지우세요.');
+      expect(existsSync(part)).toBe(true);
+      ac.abort();
+      await run;
+      expect(await deleteModel(part)).toBe(true);
+    } finally {
+      CATALOG.splice(CATALOG.indexOf(e), 1);
+    }
   }, 8000);
 });
