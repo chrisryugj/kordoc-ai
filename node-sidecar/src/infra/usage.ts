@@ -105,7 +105,7 @@ let saveTimer: NodeJS.Timeout | null = null;
 let pending: Record<string, Record<string, number>> = {};
 /** 기록 지우기 — 다음 저장은 파일과 합치지 않고 비운 기록으로 덮는다 */
 let cleared = false;
-/** 깨진 기록 안내 닫기 — 다음 저장은 파일에 적힌 표지를 빼고 쓴다 */
+/** 깨진 기록 안내 닫기: 다음 저장은 파일에 적힌 표지를 빼고 쓴다 */
 let dismissing = false;
 /** 저장 한 번에 실은 것: 더한 건수, 기록 지우기였는지, 안내 닫기였는지 */
 interface Unsaved { counts: Record<string, Record<string, number>>; cleared: boolean; dismissed?: boolean }
