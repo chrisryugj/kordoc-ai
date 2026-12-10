@@ -147,10 +147,11 @@ button.kd-finding:hover .kd-finding-go { text-decoration: underline; }
 .kd-dl > div { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--color-border-subtle); font-size: var(--fs-body); line-height: 1.5; }
 .kd-dl dt { color: var(--color-text-muted); font-weight: 600; font-size: var(--fs-small); }
 .kd-dl-wide > div { grid-template-columns: 150px minmax(0, 1fr); }
-.kd-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.kd-stats > div { padding: 10px 12px; background: var(--color-bg-primary); border-radius: var(--radius-md); }
+/* 같은 폭으로 나누되 숫자 폭 아래로는 줄지 않는다: 좁으면 칸을 다음 줄로 내린다 (3등분 칸에서 큰 숫자가 "1,234,5" / "67자"로 끊겼다) */
+.kd-stats { display: flex; flex-wrap: wrap; gap: 8px; }
+.kd-stats > div { flex: 1 1 0; min-width: max-content; padding: 10px 12px; background: var(--color-bg-primary); border-radius: var(--radius-md); }
 .kd-stats dt { font-size: var(--fs-caption); color: var(--color-text-muted); }
-.kd-stats dd { font-size: var(--fs-h2); font-weight: 700; letter-spacing: -0.02em; margin-top: 2px; }
+.kd-stats dd { font-size: var(--fs-h2); font-weight: 700; letter-spacing: -0.02em; margin-top: 2px; white-space: nowrap; }
 .kd-bigaction { display: flex; gap: 12px; align-items: flex-start; width: 100%; padding: 12px; text-align: left; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg-secondary); cursor: pointer; color: var(--color-text-primary); }
 .kd-bigaction > svg { flex: none; margin-top: 2px; color: var(--color-accent); }
 .kd-bigaction:hover:not(:disabled) { border-color: var(--color-border-hover); background: var(--color-bg-primary); }
