@@ -3,7 +3,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, chmod, copyFile, link, lstat, mkdir, open, readdir, readFile, realpath, rm, stat, unlink } from 'node:fs/promises';
+import { access, chmod, copyFile, link, lstat, mkdir, open, readdir, readFile, realpath, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import { renameRetry } from '../../infra/rename.js';
 import { winTool } from '../../infra/win-tools.js';
@@ -68,17 +68,26 @@ export async function atomicWriteFile(path: string, data: Uint8Array | string, o
   try {
     // 다 쓴 임시 파일은 디스크에 내린(sync) 뒤 바꿔 넣는다: sync 없이 바꿔 넣으면 정전·강제 종료 때 이름만 바뀐 0바이트·반쪽 문서가
     // 남아 원래 문서까지 잃는다(목록 파일 writeListFile 과 같은 처리)
-    const hide = process.platform === 'win32' && Buffer.byteLength(data) >= HIDE_FROM_BYTES;
-    const fh = await open(tmp, 'wx', mode);
-    let hidden = false;
-    try {
-      if (hide) hidden = await setHidden(tmp, true);
-      await fh.writeFile(data);
-      await fh.sync();
-    } finally {
-      await fh.close();
+    if (process.platform === 'win32' && Buffer.byteLength(data) >= HIDE_FROM_BYTES) {
+      const fh = await open(tmp, 'wx', mode);
+      let hidden = false;
+      try {
+        hidden = await setHidden(tmp, true);
+        await fh.writeFile(data);
+        await fh.sync();
+      } finally {
+        await fh.close();
+      }
+      if (hidden && !(await setHidden(tmp, false))) throw new Error(UNHIDE_FAILED);
+    } else {
+      await writeFile(tmp, data, mode === undefined ? undefined : { mode });
+      const fh = await open(tmp, 'r+');
+      try {
+        await fh.sync();
+      } finally {
+        await fh.close();
+      }
     }
-    if (hidden && !(await setHidden(tmp, false))) throw new Error(UNHIDE_FAILED);
     // 만들 때 준 권한은 umask 가 깎는다 (0664 → 0644)
     if (mode !== undefined) await chmod(tmp, mode);
     await stat(tmp).then((s) => sweepTemps(dirname(target), s.mtimeMs), () => undefined);
