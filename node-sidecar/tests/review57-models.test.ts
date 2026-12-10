@@ -1,0 +1,104 @@
+/** 57차 리뷰: 모델 받기 (가짜 로컬 서버만, 외부 네트워크 없음)
+ *  M2 받다 끊기면 영어 원문("aborted")·AI 오류 표의 엉뚱한 안내 대신 받기 할 일 문장 */
+
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, statSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+
+vi.mock('../src/infra/progress.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/infra/progress.js')>()),
+  sendProgress: () => {},
+  sendToken: () => {},
+}));
+
+import { updateSettings } from '../src/infra/config.js';
+import { CATALOG, downloadFailure, downloadHandwritingModel, downloadModel, llmDir, type CatalogEntry } from '../src/core/ai/models.js';
+import { RpcRouter } from '../src/rpc/router.js';
+import { registerAi } from '../src/rpc/methods/ai.js';
+import { tempDir } from './tmp-dirs.js';
+
+const dir = tempDir('kordoc-r57-models-');
+process.env.KORDOC_AI_DATA_DIR = dir;
+// 손글씨 모델 캐시도 시험 폴더로 (이 PC 의 실제 캐시에 모델이 있으면 받지 않고 끝난다)
+process.env.KORDOC_MODEL_CACHE = join(dir, 'models');
+
+const blob = Buffer.concat([Buffer.from('GGUF'), randomBytes(2 * 1024 * 1024)]);
+const sha = createHash('sha256').update(blob).digest('hex');
+let server: Server;
+let base = '';
+
+beforeAll(async () => {
+  server = createServer((req, res) => {
+    // 머리와 앞 256KB 만 보내고 소켓을 끊는다 (받다가 회선이 끊긴 것)
+    if (req.url?.startsWith('/cut/')) {
+      res.writeHead(200, { 'content-length': String(blob.length) });
+      res.write(blob.subarray(0, 256 * 1024), () => setTimeout(() => req.socket.destroy(), 50));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  await updateSettings({ privacy: { offline: false } });
+});
+afterAll(async () => { server.closeAllConnections(); await new Promise((r) => server.close(r)); });
+
+const entry = (over: Partial<CatalogEntry> = {}): CatalogEntry => ({
+  id: 'r57', name: '시험 모델', file: 'r57.gguf', size: blob.length, sha256: sha, ram_gb: 1,
+  url: `${base}/cut/r57.gguf`, license: 'MIT', description: '', ...over,
+});
+const signal = () => new AbortController().signal;
+const RESUME = /모델을 받지 못했습니다\. 받는 도중 연결이 끊겼습니다\. 연결을 확인한 뒤 다시 받기를 누르세요\. 받은 데까지는 남아 있어 이어서 받습니다\./;
+
+describe('M2 받기 오류 문장', () => {
+  it('받다가 연결이 끊기면 "aborted" 대신 이어 받기 안내, 받은 조각은 남는다', async () => {
+    const e = entry();
+    const err = await downloadModel(e, signal()).catch((x: Error) => x);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toMatch(RESUME);
+    expect((err as Error).message).not.toMatch(/aborted/i);
+    const part = join(llmDir(), `${e.file}.part`);
+    expect(existsSync(part)).toBe(true);
+    expect(statSync(part).size).toBeGreaterThan(0);
+  });
+
+  it('RPC(llm_download)로 불러도 같은 문장 (AI 오류 표를 거치지 않는다)', async () => {
+    const e = entry({ id: 'r57-rpc', file: 'r57-rpc.gguf' });
+    CATALOG.push(e);
+    try {
+      const router = new RpcRouter();
+      registerAi(router);
+      const r = await router.dispatch('llm_download', { id: e.id }, 1);
+      expect(r.error?.message).toMatch(RESUME);
+    } finally {
+      CATALOG.splice(CATALOG.indexOf(e), 1);
+    }
+  });
+
+  it('손글씨 모델도 받다 끊기면 한국어 할 일 (조각은 지우므로 이어 받기 말은 없다)', async () => {
+    const err = await downloadHandwritingModel(signal(), { url: `${base}/cut/hw.onnx`, sha256: '0'.repeat(64) }).catch((x: Error) => x);
+    expect((err as Error).message).toBe('손글씨 모델을 받지 못했습니다. 받는 도중 연결이 끊겼습니다. 연결을 확인한 뒤 다시 받기를 누르세요.');
+  });
+
+  it('이름 풀기·시간 초과·기관 TLS 검사 인증서 오류도 받기 문장으로 (AI 서버·짧은 문서 안내가 아니다)', () => {
+    const what = { subject: '모델', host: 'huggingface.co', resume: true, elsewhere: '인터넷이 되는 다른 PC에서 받은 .gguf 파일을 "가진 모델 파일 가져오기"로 넣으세요.' };
+    const fake = (code: string, message: string) => Object.assign(new Error(message), { code });
+    const dns = downloadFailure(fake('ENOTFOUND', 'getaddrinfo ENOTFOUND huggingface.co'), what)!.message;
+    expect(dns).toMatch(/^모델을 받지 못했습니다\. 모델 서버\(huggingface\.co\) 주소를 찾지 못했습니다\. 인터넷 연결.*다시 받기를 누르세요\. 받은 데까지는 남아 있어 이어서 받습니다\.$/);
+    const slow = downloadFailure(fake('ETIMEDOUT', 'connect ETIMEDOUT 18.0.0.1:443'), what)!.message;
+    expect(slow).toMatch(/모델 서버\(huggingface\.co\)가 답하지 않습니다\. 연결을 확인한 뒤 다시 받기를 누르세요/);
+    for (const code of ['SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'CERT_HAS_EXPIRED']) {
+      const tls = downloadFailure(fake(code, 'self-signed certificate in certificate chain'), what)!.message;
+      expect(tls).toMatch(/기관 보안 장비\(TLS 검사\)가 쓰는 인증서.*huggingface\.co 를 검사 예외로.*가진 모델 파일 가져오기/);
+    }
+    for (const m of [dns, slow]) expect(m).not.toMatch(/Ollama|짧은 문서|AI 서버/);
+    // 네트워크 오류가 아니면 손대지 않는다 (파일 오류는 toUserError 몫)
+    expect(downloadFailure(fake('ENOSPC', 'no space left on device'), what)).toBeNull();
+    // 화면 문장에 줄표 금지
+    for (const m of [dns, slow]) expect(m).not.toMatch(/[—–]/);
+  });
+});

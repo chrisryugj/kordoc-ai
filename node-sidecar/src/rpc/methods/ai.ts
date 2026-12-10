@@ -4,6 +4,7 @@ import type { RpcRouter } from '../router.js';
 import type { ChatMessage, RpcParams } from '../../types/rpc-contract.js';
 import { validatePath } from '../../infra/pathGuard.js';
 import { toAiError } from '../../core/errors.js';
+import { registrar } from './params.js';
 import { summarize } from '../../core/summary/index.js';
 import { reviewDocument } from '../../core/inspect/index.js';
 import { chatWithDocs } from '../../core/ai/chat.js';
@@ -44,15 +45,18 @@ export function registerAi(router: RpcRouter): void {
   reg('ai_warmup', () => aiWarmup(), { heavy: true });
 
   // ── 내장 모델 ──
-  reg('llm_catalog', () => catalog());
-  reg('llm_list', () => listModels());
-  reg('llm_download', async (p, signal) => {
+  // 받기·가져오기·지우기 오류는 AI 오류 표를 거치지 않는다: 그 표는 연결 끊김을 "기관 AI 서버나 Ollama…", 시간 초과를 "더 짧은 문서로…"로
+  // 바꿨다. 네트워크 오류는 models.ts(downloadFailure)가, 파일 오류는 toUserError 가 한국어로 바꾼다
+  const model = registrar(router);
+  model('llm_catalog', () => catalog());
+  model('llm_list', () => listModels());
+  model('llm_download', async (p, signal) => {
     const item = CATALOG.find((c) => c.id === p.id);
     if (!item) throw new Error(`추천 목록에 없는 모델입니다: ${String(p.id)}`);
     return { path: await downloadModel(item, signal) };
   });
-  reg('llm_import', async (p, signal) => ({ path: await importModel(validatePath(String(p.path ?? '')), signal) }));
-  reg('llm_delete', (p) => deleteModel(validatePath(String(p.path ?? ''))));
+  model('llm_import', async (p, signal) => ({ path: await importModel(validatePath(String(p.path ?? '')), signal) }));
+  model('llm_delete', (p) => deleteModel(validatePath(String(p.path ?? ''))));
 
   // ── 문서 AI ──
   reg('ai_summarize', (p, signal) => {

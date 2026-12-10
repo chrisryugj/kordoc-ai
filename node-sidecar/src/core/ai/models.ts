@@ -137,6 +137,31 @@ async function getFollow(url: string, headers: Record<string, string>, signal: A
   throw new Error('모델 주소가 너무 여러 번 넘겨집니다. 잠시 후 다시 시도하세요.');
 }
 
+/** 받기가 끊긴 까닭 → 할 일을 적은 한국어 (네트워크 오류가 아니면 null).
+ *  받기 오류는 AI 오류 표(toAiError)와 따로 둔다: 그 표의 문장은 AI 서버·긴 문서 이야기라 모델 받기에는 엉뚱했고
+ *  ("기관 AI 서버나 Ollama…", "더 짧은 문서로…"), 받다 끊긴 것("aborted")·인증서 오류는 영어 원문이 그대로 떴다 */
+export function downloadFailure(err: unknown, what: { subject: string; host: string; resume: boolean; elsewhere: string }): Error | null {
+  const e = err as NodeJS.ErrnoException | undefined;
+  const code = String(e?.code ?? '');
+  const msg = e instanceof Error ? e.message : String(err);
+  const head = `${what.subject}을 받지 못했습니다.`;
+  const again = `연결을 확인한 뒤 다시 받기를 누르세요.${what.resume ? ' 받은 데까지는 남아 있어 이어서 받습니다.' : ''}`;
+  // 기관 보안 장비(TLS 검사)는 자기 인증서로 바꿔 내보내 Node 가 믿지 못한다
+  if (/CERT|SELF_SIGNED|UNABLE_TO_(GET|VERIFY|DECRYPT)|^ERR_SSL_|^ERR_TLS_|^EPROTO$/.test(code) || /certificate/i.test(msg)) {
+    return new Error(`${head} 기관 보안 장비(TLS 검사)가 쓰는 인증서를 이 앱이 믿지 못해 모델 서버(${what.host})에 연결하지 못했습니다. 정보통신 담당자에게 ${what.host} 를 검사 예외로 해 달라고 하거나, ${what.elsewhere}`);
+  }
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
+    return new Error(`${head} 모델 서버(${what.host}) 주소를 찾지 못했습니다. 인터넷 연결(기관 프록시·방화벽 포함)을 확인한 뒤 다시 받기를 누르세요.${what.resume ? ' 받은 데까지는 남아 있어 이어서 받습니다.' : ''}`);
+  }
+  if (code === 'ETIMEDOUT' || code === 'UND_ERR_CONNECT_TIMEOUT') {
+    return new Error(`${head} 모델 서버(${what.host})가 답하지 않습니다. ${again}`);
+  }
+  if (/^(ECONNRESET|ECONNREFUSED|ECONNABORTED|EPIPE|EHOSTUNREACH|ENETUNREACH|ENETDOWN|ERR_STREAM_PREMATURE_CLOSE|UND_ERR_SOCKET)$/.test(code) || /^aborted$|socket hang up|other side closed/i.test(msg)) {
+    return new Error(`${head} 받는 도중 연결이 끊겼습니다. ${again}`);
+  }
+  return null;
+}
+
 /** 흘러가는 바이트를 세며 0.3초마다 진행률 알림 */
 function counter(start: number, total: number, label: (got: number) => string) {
   return async function* (source: AsyncIterable<Buffer>) {
@@ -176,19 +201,24 @@ export async function downloadModel(item: CatalogEntry, signal: AbortSignal): Pr
     if (free !== undefined && free < need) throw new Error(`디스크 공간이 부족합니다 (필요 ${gb(need)}, 남은 ${gb(free)}). 공간을 비운 뒤 다시 시도하세요.`);
 
     if (start < item.size) {
-      const res = await getFollow(item.url, start ? { range: `bytes=${start}-` } : {}, signal);
-      if (res.statusCode === 200) start = 0; // 서버가 이어받기를 모르면 처음부터
-      else if (res.statusCode === 206 && start && !String(res.headers['content-range'] ?? '').startsWith(`bytes ${start}-`)) {
-        // 다른 자리부터 보낸 206(일부 프록시): 이어 붙이면 해시 검사에서 수 GB 를 통째로 버린다 → 이번 응답은 버리고 처음부터 다시
-        res.resume();
-        await rm(part);
-        throw new Error('이어받기 자리가 맞지 않아 받던 조각을 지웠습니다. 다시 받기를 누르면 처음부터 받습니다.');
-      } else if (res.statusCode !== 206) {
-        res.resume();
-        throw new Error(`모델을 받지 못했습니다 (${res.statusCode}). 인터넷 연결을 확인하고 다시 시도하세요.`);
+      try {
+        const res = await getFollow(item.url, start ? { range: `bytes=${start}-` } : {}, signal);
+        if (res.statusCode === 200) start = 0; // 서버가 이어받기를 모르면 처음부터
+        else if (res.statusCode === 206 && start && !String(res.headers['content-range'] ?? '').startsWith(`bytes ${start}-`)) {
+          // 다른 자리부터 보낸 206(일부 프록시): 이어 붙이면 해시 검사에서 수 GB 를 통째로 버린다 → 이번 응답은 버리고 처음부터 다시
+          res.resume();
+          await rm(part);
+          throw new Error('이어받기 자리가 맞지 않아 받던 조각을 지웠습니다. 다시 받기를 누르면 처음부터 받습니다.');
+        } else if (res.statusCode !== 206) {
+          res.resume();
+          throw new Error(`모델을 받지 못했습니다 (${res.statusCode}). 인터넷 연결을 확인하고 다시 시도하세요.`);
+        }
+        const label = (got: number) => `${item.name} 받는 중 ${gb(got)} / ${gb(item.size)}`;
+        await pipeline(res, counter(start, item.size, label), createWriteStream(part, { flags: start ? 'a' : 'w' }), { signal });
+      } catch (err) {
+        if (signal.aborted) throw err;
+        throw downloadFailure(err, { subject: '모델', host: new URL(item.url).host, resume: true, elsewhere: '인터넷이 되는 다른 PC에서 받은 .gguf 파일을 "가진 모델 파일 가져오기"로 넣으세요.' }) ?? err;
       }
-      const label = (got: number) => `${item.name} 받는 중 ${gb(got)} / ${gb(item.size)}`;
-      await pipeline(res, counter(start, item.size, label), createWriteStream(part, { flags: start ? 'a' : 'w' }), { signal });
     }
 
     const size = statSync(part).size;
@@ -300,26 +330,32 @@ export async function downloadHandwritingModel(signal: AbortSignal, src: { url: 
   const part = `${dest}.part-${process.pid}-${randomUUID().slice(0, 8)}`;
   try {
     await mkdir(dirname(dest), { recursive: true });
-    const res = await getFollow(src.url, {}, signal).catch((err: NodeJS.ErrnoException) => {
-      // 이름 풀기·연결 실패(ENOTFOUND 등)는 운영체제 영어 대신 할 일로. 폐쇄망 차단·멈춤은 그대로
-      if (signal.aborted || !err.code) throw err;
-      throw new Error('손글씨 모델을 받지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.');
-    });
-    if (res.statusCode !== 200) {
-      res.resume();
-      throw new Error(`손글씨 모델을 받지 못했습니다 (${res.statusCode}). 인터넷 연결을 확인하고 다시 시도하세요.`);
-    }
-    const total = Number(res.headers['content-length']) || HANDWRITING_REC.size_mb * 1024 ** 2;
-    // 엉뚱한 큰 응답을 끝없이 받지 않게 (모델은 약 15MB)
-    const cap = async function* (source: AsyncIterable<Buffer>) {
-      let n = 0;
-      for await (const c of source) {
-        n += c.length;
-        if (n > 64 * 1024 ** 2) throw new Error('받는 파일이 손글씨 모델보다 훨씬 큽니다. 잠시 후 다시 받으세요.');
-        yield c;
+    let total = HANDWRITING_REC.size_mb * 1024 ** 2;
+    try {
+      const res = await getFollow(src.url, {}, signal);
+      if (res.statusCode !== 200) {
+        res.resume();
+        throw new Error(`손글씨 모델을 받지 못했습니다 (${res.statusCode}). 인터넷 연결을 확인하고 다시 시도하세요.`);
       }
-    };
-    await pipeline(res, counter(0, total, (got) => `손글씨 모델 받는 중 ${mb(got)} / ${mb(total)}`), cap, createWriteStream(part), { signal });
+      total = Number(res.headers['content-length']) || total;
+      // 엉뚱한 큰 응답을 끝없이 받지 않게 (모델은 약 15MB)
+      const cap = async function* (source: AsyncIterable<Buffer>) {
+        let n = 0;
+        for await (const c of source) {
+          n += c.length;
+          if (n > 64 * 1024 ** 2) throw new Error('받는 파일이 손글씨 모델보다 훨씬 큽니다. 잠시 후 다시 받으세요.');
+          yield c;
+        }
+      };
+      await pipeline(res, counter(0, total, (got) => `손글씨 모델 받는 중 ${mb(got)} / ${mb(total)}`), cap, createWriteStream(part), { signal });
+    } catch (err) {
+      // 이름 풀기·연결 실패·받다 끊김·인증서 오류는 운영체제 영어 대신 할 일로. 폐쇄망 차단·멈춤은 그대로
+      if (signal.aborted) throw err;
+      throw downloadFailure(err, {
+        subject: '손글씨 모델', host: new URL(src.url).host, resume: false,
+        elsewhere: `인터넷이 되는 다른 PC에서 받은 ${HANDWRITING_REC.file} 파일을 이 PC의 ${dirname(dest)} 폴더에 복사하세요.`,
+      }) ?? err;
+    }
     if ((await sha256Of(part, signal)) !== src.sha256) throw new Error('받은 손글씨 모델이 손상되었습니다(검사값 불일치). 다시 받으세요.');
     await rename(part, dest);
     sendProgress({ current: total, total, message: '손글씨 모델 받기 완료' });
