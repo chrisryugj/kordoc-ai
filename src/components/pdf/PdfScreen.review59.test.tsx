@@ -8,6 +8,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 const N = 3;
 const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
 const toasts: string[] = [];
+const hang = { on: false };
 const app = {
   registerDrop: () => () => {}, dragTarget: null, toast: (m: string) => { toasts.push(m); }, pdfIntent: { nonce: 1, value: { paths: ["/가.pdf"] } },
   settings: null, setBadge: () => {}, uiMode: "full",
@@ -18,8 +19,12 @@ vi.mock("../../lib/native", () => ({ DOC_EXTENSIONS: ["pdf"], notifySystem: asyn
 vi.mock("../../lib/rpc", () => ({
   errorText: (e: unknown) => String(e),
   isAbort: (e: unknown) => (e as { name?: string })?.name === "AbortError",
-  rpc: vi.fn(async (method: string, params: Record<string, unknown>) => {
+  rpc: vi.fn(async (method: string, params: Record<string, unknown>, opts?: { signal?: AbortSignal }) => {
     calls.push({ method, params });
+    if (method === "pdf_thumbs" && hang.on) {
+      // 멈추기를 누를 때까지 끝나지 않는 쪽 그림
+      return new Promise((_, reject) => opts?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("멈춤"), { name: "AbortError" }))));
+    }
     if (method === "scan_paths") return { files: [{ path: "/가.pdf", name: "가.pdf", format: "pdf" }] };
     if (method === "pdf_open") return { source: "/가.pdf", converted: false, secured: false, page_count: N, pages: Array.from({ length: N }, () => ({ width: 595, height: 842 })) };
     if (method === "pdf_thumbs") return { page_count: N, pages: [] };
@@ -87,5 +92,36 @@ describe.skipIf(!hasDom)("59차: PDF 작업 키보드", () => {
     expect(toasts.join(" ")).toMatch(/첫 쪽 앞에서는 나눌 수 없습니다/);
     act(() => [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("단축키"))!.click());
     expect(document.getElementById("pdf-keys")?.textContent).toMatch(/X.*나누기/);
+  });
+
+  const findBlank = async () => {
+    act(() => document.querySelector<HTMLButtonElement>('button[aria-label="고르기"]')!.click());
+    await settle();
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((e) => e.textContent?.includes("빈 쪽 찾아 고르기"))!;
+    act(() => item.click());
+    await settle();
+  };
+
+  it("L4: 빈 쪽 찾기는 판정용 작은 그림(80px)만 받고, 진행을 보이며 멈출 수 있다", async () => {
+    await open();
+    calls.length = 0;
+    await findBlank();
+    const asked = calls.filter((c) => c.method === "pdf_thumbs" && String(c.params.pages).includes("-"));
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((c) => c.params.width === 80), JSON.stringify(asked.map((c) => c.params.width))).toBe(true);
+    expect(toasts.join(" ")).toMatch(/빈 쪽이 없습니다/);
+
+    hang.on = true;
+    try {
+      await findBlank();
+      expect(document.body.textContent).toMatch(/빈 쪽 찾는 중 0\/3/);
+      const stop = [...document.querySelectorAll("button")].find((b) => b.textContent === "멈추기")!;
+      act(() => stop.click());
+      await settle();
+      expect(toasts.join(" ")).toMatch(/빈 쪽 찾기를 멈췄습니다/);
+      expect(document.body.textContent).not.toMatch(/빈 쪽 찾는 중/);
+    } finally {
+      hang.on = false;
+    }
   });
 });

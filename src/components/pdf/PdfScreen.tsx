@@ -12,9 +12,9 @@ import {
 } from "lucide-react";
 import { useFileMenu } from "../common/file-menu";
 import { useApp } from "../../state/app";
-import { rpc, errorText } from "../../lib/rpc";
+import { rpc, errorText, isAbort } from "../../lib/rpc";
 import { DOC_EXTENSIONS, notifySystem, pickFiles } from "../../lib/native";
-import { dirName, joinPath, num } from "../../lib/format";
+import { dirName, joinPath, num, toRanges } from "../../lib/format";
 import { readPref, writePref } from "../../lib/recent";
 import { useTask } from "../../hooks/useTask";
 import { ScreenHeader } from "../shell/ScreenHeader";
@@ -37,6 +37,8 @@ const ZOOM = { s: 112, m: 156, l: 216 } as const;
 type Zoom = keyof typeof ZOOM;
 const DEFAULT_SAVE: SaveOpts = { name: "", outDir: "", pageNumbers: false, watermark: "대외비", useWatermark: false, shrink: false, fitA4: false, split: "cuts", every: 2, imageFormat: "png", dpi: 150 };
 const SEP: ContextMenuEntry = { type: "separator" };
+/** 빈 쪽 판정용 그림 폭(px, 엔진 쪽 그림의 가장 작은 폭). blankImage 가 64px 로 줄여 본다 */
+const BLANK_W = 80;
 
 /** 책상에 놓인 차례로 앞의 두 파일 (번갈아 섞기 대상). 없으면 빈 목록 */
 function twoFiles(b: Board): Array<[string, string]> {
@@ -76,7 +78,9 @@ export function PdfScreen({ active }: { active: boolean }) {
   const [focus, setFocus] = useState<string | null>(null);
   const [zoom, setZoomState] = useState<Zoom>(() => readPref<Zoom>("kordoc-pdf-zoom", "l"));
   const [opening, setOpening] = useState<{ done: number; total: number; name: string } | null>(null);
-  const [finding, setFinding] = useState(false);
+  /** 빈 쪽 찾는 중 (판정한 쪽 / 볼 쪽) */
+  const [finding, setFinding] = useState<{ done: number; total: number } | null>(null);
+  const finder = useRef<AbortController | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuEntry[]; label?: string; header?: string; keyboard?: boolean; from?: "pick" | "more" } | null>(null);
   const fileMenu = useFileMenu();
   const [preview, setPreview] = useState<string | null>(null);
@@ -217,26 +221,45 @@ export function PdfScreen({ active }: { active: boolean }) {
     setSel(k ? { keys: new Set([k]), anchor: k } : NO_SELECTION);
   }, [commit]);
 
+  /** 빈 쪽 찾기: 판정용 작은 그림(BLANK_W px)을 원본마다 40쪽씩 따로 받아 바로 판정한다. 화면 쪽 그림(칸 크기 × 화면 배율)을
+   *  모든 쪽에 받으면 1,000쪽에 수십 MB 를 들고 오래 걸렸고 멈출 길도 없었다. 같은 원본·쪽은 한 번만 본다 */
   const selectBlank = useCallback(async () => {
     const b = boardRef.current;
-    const pages = b.items.filter((it) => !it.blank).map((it) => ({ source: fileOf(b, it)!.source, page: it.page }));
-    setFinding(true);
+    finder.current?.abort();
+    const ac = new AbortController();
+    finder.current = ac;
+    const seen = new Map<string, boolean>();
+    const bySource = new Map<string, number[]>();
+    for (const it of b.items) {
+      const f = fileOf(b, it);
+      if (it.blank || !f || seen.has(`${f.source}\0${it.page}`)) continue;
+      seen.set(`${f.source}\0${it.page}`, false);
+      bySource.set(f.source, [...(bySource.get(f.source) ?? []), it.page]);
+    }
+    const total = seen.size;
+    let done = 0;
+    setFinding({ done, total });
     try {
-      await thumbs.ensure(pages);
-      // 그림 주소는 다 받은 바로 그때 모아 둔다: 아래 판정(쪽마다 await) 도중 다른 쪽 그림이 오면 캐시 상한이 앞쪽 그림을 버려,
-      // 빈 쪽이어도 말없이 빠졌다
-      const urls = b.items.map((it) => { const f = fileOf(b, it); return f ? thumbs.get(f.source, it.page) : undefined; });
-      const found: string[] = [];
-      for (const [i, it] of b.items.entries()) {
-        const url = urls[i];
-        if (it.blank || (url && (await blankImage(url)))) found.push(it.key);
+      for (const [source, pages] of bySource) {
+        for (let i = 0; i < pages.length; i += 40) {
+          const part = pages.slice(i, i + 40);
+          const r = await rpc("pdf_thumbs", { path: source, pages: toRanges(part), width: BLANK_W }, { signal: ac.signal });
+          for (const p of r.pages) seen.set(`${source}\0${p.page}`, await blankImage(p.data_url));
+          done += part.length;
+          if (finder.current === ac) setFinding({ done, total });
+        }
       }
+      const found = b.items.filter((it) => { const f = fileOf(b, it); return it.blank || (f && seen.get(`${f.source}\0${it.page}`)); }).map((it) => it.key);
       setSel(selectKeys(found, found[0] ?? null));
       toast(found.length ? `빈 쪽 ${num(found.length)}개를 골랐습니다. 지우려면 Delete를 누르세요.` : "빈 쪽이 없습니다.", "info");
+    } catch (e) {
+      if (isAbort(e)) toast("빈 쪽 찾기를 멈췄습니다. 고른 쪽은 그대로입니다.", "info");
+      else toast(`빈 쪽을 찾지 못했습니다: ${errorText(e)}`, "error");
     } finally {
-      setFinding(false);
+      if (finder.current === ac) { finder.current = null; setFinding(null); }
     }
-  }, [thumbs, toast]);
+  }, [toast]);
+  const stopFinding = () => finder.current?.abort();
 
   // ── 저장 ──
   const names = useMemo(() => {
@@ -515,7 +538,8 @@ export function PdfScreen({ active }: { active: boolean }) {
           {items.length > 0 && (
             <div className="kd-pdf-tools" role="toolbar" aria-label="쪽 다루기">
               <span className="kd-pdf-count" aria-live="polite">{picked ? <><b>{num(picked)}</b> / {num(items.length)}쪽 고름</> : <><b>{num(items.length)}</b>쪽 · 파일 {num(usedFiles.length)}개</>}</span>
-              <button type="button" className="kd-pdf-tool" onClick={pickMenu} aria-haspopup="menu" aria-expanded={menu?.from === "pick"} aria-label={finding ? "빈 쪽 찾는 중" : "고르기"}><ListChecks size={16} /><span className="kd-pdf-tool-label">{finding ? "빈 쪽 찾는 중" : "고르기"}</span></button>
+              <button type="button" className="kd-pdf-tool" onClick={pickMenu} aria-haspopup="menu" aria-expanded={menu?.from === "pick"} aria-label={finding ? "빈 쪽 찾는 중" : "고르기"}><ListChecks size={16} /><span className="kd-pdf-tool-label">{finding ? `빈 쪽 찾는 중 ${num(finding.done)}/${num(finding.total)}` : "고르기"}</span></button>
+              {finding && <Button size="sm" variant="secondary" onClick={stopFinding}>멈추기</Button>}
               {spec != null && (
                 <form className="kd-pdf-row" onSubmit={(e) => { e.preventDefault(); applySpec(); }}>
                   <input className="kd-input" style={{ width: 120, height: 32 }} autoFocus value={spec} placeholder="1-3, 5" aria-label="고를 쪽 번호" onChange={(e) => setSpec(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setSpec(null); }} />
