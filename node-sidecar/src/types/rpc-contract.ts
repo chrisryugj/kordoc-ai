@@ -96,7 +96,8 @@ export interface RpcMethods {
   system_info: [Record<string, never>, SystemInfo];
   engine_selftest: [{ ocr?: boolean; llama?: boolean }, { ok: boolean; steps: Array<{ name: string; ok: boolean; ms: number; detail?: string }> }];
   get_settings: [Record<string, never>, Settings];
-  update_settings: [{ settings: DeepPartial<Settings> }, Settings];
+  /** dismiss_broken: 깨진 설정 파일 안내를 닫는다(화면의 "안내 닫기"). 값을 넣은 저장도 안내를 닫고, 빈 저장({})은 닫지 않는다 */
+  update_settings: [{ settings: DeepPartial<Settings>; dismiss_broken?: boolean }, Settings];
   open_folder: [{ path: string }, boolean];
   open_file: [{ path: string }, boolean];
   /** 탐색기·Finder 에서 파일을 선택한 채로 폴더 열기 */

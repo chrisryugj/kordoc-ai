@@ -17,10 +17,20 @@ import { askQuit, useAsk } from "../ui/useAsk";
 import { onQuitGuard } from "../../lib/quit";
 import { DirtyContext, type DirtyEntry } from "./dirty";
 import { INDEX, sectionMark } from "./marks";
+import { errorText, rpc } from "../../lib/rpc";
 
 export function SettingsScreen({ active }: { active: boolean }) {
-  const { settings, ready, engine, setLeaveGuard, settingsIntent, uiMode, setUiMode, toast } = useApp();
+  const { settings, ready, engine, setLeaveGuard, settingsIntent, uiMode, setUiMode, toast, saveSettings } = useApp();
   const [current, setCurrent] = useState(INDEX[0].id);
+  /** 깨진 설정 파일 안내를 닫는다(되살리지 않고 이대로 씀). 엔진은 내부 저장에는 안내를 남겨 두고 이것·사용자 저장에만 지운다 */
+  const dismissBroken = async () => {
+    try {
+      await rpc("update_settings", { settings: {}, dismiss_broken: true });
+      await saveSettings({}); // 앱이 든 설정을 다시 받는다
+    } catch (e) {
+      toast(`안내를 닫지 못했습니다: ${errorText(e)}`, "error");
+    }
+  };
   // 저장 안 한 구획 (구획 id → 이름·저장·되돌리기)
   const [dirty, setDirty] = useState<Record<string, DirtyEntry>>({});
   const dirtyRef = useRef(dirty);
@@ -193,9 +203,12 @@ export function SettingsScreen({ active }: { active: boolean }) {
                   : <>
                     {`설정 파일이 깨져 기본값으로 열었습니다${settings.broken.at ? `(${settings.broken.at})` : ""}. 전에 넣은 기관 정보·AI 연결은 아래 파일에 남아 있습니다.`}
                     {settings.broken.offline ? " 폐쇄망 모드는 깨진 파일에서 찾아 그대로 켰습니다." : ""}
-                    {" 되살리려면 앱을 끝낸 뒤 이 파일을 메모장(macOS 는 텍스트 편집기)으로 열어 틀린 곳을 고치고, 이름을 settings.json 으로 바꿔 같은 폴더에 둔 다음 앱을 다시 켜세요. 되살리지 않고 여기서 새로 저장하면 이 안내는 사라집니다."}
+                    {" 되살리려면 앱을 끝낸 뒤 이 파일을 메모장(macOS 는 텍스트 편집기)으로 열어 틀린 곳을 고치고, 이름을 settings.json 으로 바꿔 같은 폴더에 둔 다음 앱을 다시 켜세요. 되살리지 않고 이대로 쓰려면 안내 닫기를 누르세요(설정을 넣어 저장해도 닫힙니다)."}
                   </>}
                 <span className="kd-path block">{settings.broken.file}</span>
+                <div className="mt-2">
+                  <Button size="sm" variant="secondary" onClick={() => void dismissBroken()} data-tip="깨진 파일은 그대로 둡니다">안내 닫기</Button>
+                </div>
               </Note>
             )}
             {settings && (

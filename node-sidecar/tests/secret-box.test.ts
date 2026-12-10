@@ -1,7 +1,7 @@
 /** 설정 파일 API 키 암호화 — Windows 앱이 넘기는 KORDOC_SECRET_KEY 가 있으면 enc:v1 로 쓰고, 없으면 평문(0600) */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { reload, updateSettings, getSettings } from '../src/infra/config.js';
@@ -15,7 +15,12 @@ const useKey = (k?: string) => {
   if (k) process.env.KORDOC_SECRET_KEY = k; else delete process.env.KORDOC_SECRET_KEY;
   resetSecretKey();
 };
-const settle = () => new Promise((r) => setTimeout(r, 50));
+/** 읽을 때 하는 저장이 끝날 때까지(3초까지). 저장은 디스크에 내린 뒤 바꿔 넣어서, 시험을 한꺼번에 돌리면 50ms 를 넘기도 한다 */
+const until = async (ok: () => boolean, ms = 3000) => {
+  const t = Date.now();
+  while (!ok() && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 20));
+};
+const has = (p: string, s: string) => existsSync(p) && readFileSync(p, 'utf8').includes(s);
 
 beforeEach(() => {
   dir = tempDir('kordoc-ai-secret-');
@@ -54,7 +59,7 @@ describe('secret-box', () => {
     try {
       useKey(KEY);
       reload();
-      await settle();
+      await until(() => existsSync(join(dir, 'settings.json')) && !has(yaml, 'OLD-V1-KEY'));
       expect(getSettings().ai.gemini.api_key).toBe('OLD-V1-KEY');
       expect(file()).not.toContain('OLD-V1-KEY');
       expect(readFileSync(yaml, 'utf8')).not.toContain('OLD-V1-KEY');
@@ -68,7 +73,7 @@ describe('secret-box', () => {
     writeFileSync(join(dir, 'settings.json'), JSON.stringify({ version: 2, ai: { anthropic: { api_key: 'sk-ant-old' } } }));
     useKey(KEY);
     reload();
-    await settle();
+    await until(() => !has(join(dir, 'settings.json'), 'sk-ant-old'));
     expect(getSettings().ai.anthropic.api_key).toBe('sk-ant-old');
     expect(file()).not.toContain('sk-ant-old');
   });

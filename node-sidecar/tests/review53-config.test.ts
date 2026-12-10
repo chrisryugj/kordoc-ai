@@ -1,7 +1,8 @@
 /** 53차 리뷰 설정 저장·이관·기관 배포 설정 (앱 데이터·정책·v1 설정은 임시 폴더)
  *  C1 v1 오프라인 모드였던 사용자도 이관 뒤 외부 AI(Gemini)로 켜졌고, 기관 정책 기본값의 AI 공급자를 이관 값이 가렸다
  *  C2 MCP 엔진(암호 키 없음)은 암호화된 법제처 아이디를 못 풀어 법령 점검이 늘 "아이디를 넣으세요"로 끝났다
- *  C3 깨진 settings.json 이 알림 없이 기본값으로 열려 폐쇄망 모드가 풀렸고, 저장은 디스크에 내리지 않고(fsync) 바꿔 넣었다
+ *  C3 깨진 settings.json 이 알림 없이 기본값으로 열려 폐쇄망 모드가 풀렸고, 저장은 디스크에 내리지 않고(fsync) 바꿔 넣었다.
+ *     그 표지도 지출조서 서식 학습 같은 내부 저장 한 번에 사용자가 보기 전에 사라졌다
  *  C4 설정 칸 값의 타입을 보지 않아 결재선이 글자·문서번호 앞부분이 null 이면 서식 칸 채우기·기안문 결문이 TypeError
  *  C5 기관이 고정한 api_key 가 사용자가 바꾼 새 주소로 갔다
  *  C6 키 없는 실행에서 파일에 남은 평문 법제처 아이디 하나로 상관없는 저장까지 실패했다 */
@@ -19,11 +20,23 @@ import { resetSecretKey, seal } from '../src/infra/secret-box.js';
 import { logger } from '../src/infra/logger.js';
 import { orgAutofill, orgDocFoot } from '../src/core/template/org.js';
 import { lawCheck, lawTest, NOTE_NO_OC } from '../src/core/law/index.js';
+import { RpcRouter } from '../src/rpc/router.js';
+import { registerSystem } from '../src/rpc/methods/system.js';
+import type { Settings } from '../src/types/index.js';
 import { tempDir } from './tmp-dirs.js';
 
 let base = '';
 let data = '';
-const saved = { APPDATA: process.env.APPDATA, KORDOC_AI_POLICY: process.env.KORDOC_AI_POLICY, KORDOC_AI_DATA_DIR: process.env.KORDOC_AI_DATA_DIR };
+// update_settings 는 폐쇄망 환경 표지(KORDOC_OFFLINE)를 맞춘다: 다른 시험에 남지 않게 되돌린다
+const saved = { APPDATA: process.env.APPDATA, KORDOC_AI_POLICY: process.env.KORDOC_AI_POLICY, KORDOC_AI_DATA_DIR: process.env.KORDOC_AI_DATA_DIR, KORDOC_OFFLINE: process.env.KORDOC_OFFLINE };
+const router = new RpcRouter();
+registerSystem(router);
+/** 화면이 부르는 길(RPC)로 */
+const rpcCall = async (method: string, params: Record<string, unknown>): Promise<Settings> => {
+  const r = await router.dispatch(method, params, 1);
+  if (r.error) throw new Error(r.error.message);
+  return r.result as Settings;
+};
 const settle = () => new Promise((r) => setTimeout(r, 100));
 const file = () => join(data, 'settings.json');
 const userFile = () => JSON.parse(readFileSync(file(), 'utf-8'));
@@ -146,7 +159,7 @@ describe('C3 깨진 settings.json', () => {
     expect(maskSecrets(s).broken?.file).toBe(join(data, keptFiles()[0]));
   });
 
-  it('다음 실행(다른 엔진)에도 새로 저장하기 전까지 표지와 폐쇄망 모드가 남고, 새로 저장하면 표지만 사라진다', async () => {
+  it('다음 실행(다른 엔진)에도 사용자가 저장하기 전까지 표지와 폐쇄망 모드가 남고, 사용자가 저장하면 표지만 사라진다', async () => {
     writeV1('gemini:\n  api_key: "AIza-v1"\n');
     writeUser(BROKEN);
     reload();
@@ -154,11 +167,50 @@ describe('C3 깨진 settings.json', () => {
     expect(again.broken?.offline).toBe(true);
     expect(again.privacy.offline).toBe(true);
     expect(again.ai.provider).toBe('none'); // v1 키로 외부 AI 를 켜지 않는다
-    const next = await updateSettings({ org: { dept: '총무과' } });
+    const next = await updateSettings({ org: { dept: '총무과' } }, { byUser: true });
     expect(next.broken).toBeUndefined();
     expect(userFile().privacy).toEqual({ offline: true }); // 지킨 폐쇄망 모드는 새 파일에도
     expect(reload().broken).toBeUndefined();
     expect(keptFiles()).toHaveLength(1); // 깨진 파일은 그대로
+  });
+
+  it('지출조서 서식 학습 같은 내부 저장과 화면의 빈 다시 읽기({})는 표지를 남기고, 다음 실행에도 남는다', async () => {
+    writeUser(BROKEN);
+    reload();
+    // 서식 학습이 부르는 내부 저장 (core/receipt/template.ts)
+    const after = await updateSettings({ receipt: { template_name: '가온 지출조서' } });
+    expect(after.broken?.offline).toBe(true);
+    // 학습 뒤 화면이 설정을 다시 받으려고 보내는 빈 저장 (ReceiptTemplate saveSettings({}))
+    const shown = await rpcCall('update_settings', { settings: {} });
+    expect(shown.broken?.file).toBe(join(data, keptFiles()[0]));
+    expect(userFile().broken?.file).toBe(join(data, keptFiles()[0]));
+    const again = reload(); // 다음 실행: settings.json 이 새로 생겼어도 표지는 남는다
+    expect(again.broken).toEqual({ file: join(data, keptFiles()[0]), at: expect.stringMatching(/^4번째 줄/), offline: true });
+    expect(again.privacy.offline).toBe(true);
+    expect(again.receipt.template_name).toBe('가온 지출조서');
+  });
+
+  it('화면에서 값을 넣어 저장하거나 안내를 닫으면 표지를 지운다 (파일에서도)', async () => {
+    writeUser(BROKEN);
+    reload();
+    await updateSettings({ receipt: { template_name: '학습' } }); // 내부 저장으로 표지가 파일에 적힌 뒤
+    const saved = await rpcCall('update_settings', { settings: { org: { dept: '총무과' } } });
+    expect(saved.broken).toBeUndefined();
+    expect(userFile().broken).toBeUndefined();
+    expect(reload().broken).toBeUndefined();
+
+    writeUser(BROKEN);
+    expect(reload().broken).toBeTruthy();
+    await updateSettings({ receipt: { template_name: '학습' } });
+    const closed = await rpcCall('update_settings', { settings: {}, dismiss_broken: true });
+    expect(closed.broken).toBeUndefined();
+    expect(userFile().broken).toBeUndefined();
+    expect(reload().broken).toBeUndefined();
+  });
+
+  it('settings.json 에 손으로 넣은 틀린 꼴의 표지는 버린다', () => {
+    writeUser({ version: 2, broken: { file: 3 } });
+    expect(reload().broken).toBeUndefined();
   });
 
   it('빈 파일(예전 판에서 쓰다 전원이 나감)도 표지를 준다 (되살릴 내용이 없다고 표시)', () => {

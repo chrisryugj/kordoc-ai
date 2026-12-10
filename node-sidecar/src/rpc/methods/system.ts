@@ -57,7 +57,8 @@ export function registerSystem(router: RpcRouter): void {
     const patch = p.settings as Record<string, unknown> | undefined;
     if (!patch) throw new Error('바꿀 설정이 없습니다.');
     const prev = getSettings().ai.embedded;
-    const next = await updateSettings(patch);
+    // 화면의 저장이다: 값을 넣어 저장했거나 안내를 닫았으면 깨진 설정 파일 표지를 지운다(내부 저장은 남긴다)
+    const next = await updateSettings(patch, { byUser: true, dismissBroken: p.dismiss_broken === true });
     syncOfflineEnv();
     if (JSON.stringify(prev) !== JSON.stringify(next.ai.embedded)) await unloadEmbedded();
     return maskSecrets(next);

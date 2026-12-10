@@ -343,7 +343,7 @@ export function reload(): Settings {
       try {
         // 메모장·PowerShell 로 손본 파일은 앞머리에 BOM 이 붙는다: 그대로 넘기면 깨진 파일로 보고 옆으로 치운다
         loaded = JSON.parse(text.replace(/^\uFEFF/, ''));
-        brokenMark = null;
+        brokenMark = keptMark(loaded);
       } catch {
         // 내용이 깨진 파일을 그대로 두면 다음 저장 한 번에 AI 키·기관 정보가 기본값으로 덮인다 → 옆으로 옮겨 남긴다
         const kept = `${p}.broken-${new Date().toISOString().replace(/[:.]/g, '-')}`;
@@ -363,7 +363,12 @@ export function reload(): Settings {
     loaded = brokenMark ? (brokenMark.offline ? { privacy: { offline: true } } : {}) : migrateV1() ?? {};
   }
   if (loadedAt !== -1) retryGap = 3000;
-  if (!keepUser) user = isObj(loaded) ? dropBadShapes(loaded, DEFAULT_SETTINGS as unknown as Obj) : {};
+  if (!keepUser) {
+    user = isObj(loaded) ? dropBadShapes(loaded, DEFAULT_SETTINGS as unknown as Obj) : {};
+    // 깨진 파일 표지는 사용자 값과 함께 settings.json 에 적어 둔다: 학습·키 암호화 같은 내부 저장이 파일을 새로 써도
+    // 사용자가 안내를 보기 전에 사라지지 않게(사용자 저장·안내 닫기만 지운다, applyUpdate)
+    if (brokenMark) user.broken = { ...brokenMark }; else delete user.broken;
+  }
   const migrate = !keepUser && openSecrets(user);
   const s = compose();
   // 예전에 평문으로 저장한 키는 한 번 다시 써서 암호화한다. v1 에서 옮긴 키는 새 설정 파일에 쓴 뒤 v1 YAML 의 평문 키를 지운다
@@ -392,7 +397,20 @@ function brokenInfo(file: string, text: string): Broken {
   return { file, ...(at ? { at } : {}), ...(/"offline"\s*:\s*true\b/.test(text) ? { offline: true } : {}), ...(text.trim() ? {} : { empty: true }) };
 }
 
-/** settings.json 이 없는데 옆으로 옮긴 깨진 파일이 있다(가장 최근 것). 그 뒤 새로 저장하거나 되살리면 settings.json 이 생겨 표지가 사라진다 */
+/** settings.json 에 적어 둔 깨진 파일 표지 (꼴이 틀리면 없음) */
+function keptMark(o: unknown): Broken | null {
+  const b = isObj(o) && isObj(o.broken) ? o.broken : null;
+  if (!b || typeof b.file !== 'string' || !b.file) return null;
+  return {
+    file: b.file,
+    ...(typeof b.at === 'string' && b.at ? { at: b.at } : {}),
+    ...(b.offline === true ? { offline: true } : {}),
+    ...(b.empty === true ? { empty: true } : {}),
+  };
+}
+
+/** settings.json 이 없는데 옆으로 옮긴 깨진 파일이 있다(가장 최근 것). 그 뒤의 저장은 표지를 settings.json 에 함께 적고(keptMark),
+ *  되살리면(고친 파일을 settings.json 으로) 표지 없는 파일이라 사라진다 */
 function brokenLeft(): Broken | null {
   let last: string | undefined;
   try { last = readdirSync(dataDir()).filter((n) => n.startsWith(`${basename(configPath())}.broken-`)).sort().at(-1); } catch { return null; }
@@ -482,14 +500,18 @@ function dropMaskedSecrets(obj: Record<string, unknown>): void {
  *  (동시에 부르면 같은 옛 값에서 출발해 한쪽이 사라지고, Windows 는 같은 파일 바꿔 넣기가 EPERM) */
 let saving: Promise<unknown> = Promise.resolve();
 
+/** 누가 저장하나. byUser: 화면의 설정 저장(update_settings RPC), dismissBroken: 화면에서 깨진 설정 파일 안내를 닫음.
+ *  둘 다 없으면 내부 저장(지출조서 서식 학습 등) */
+export interface SaveBy { byUser?: boolean; dismissBroken?: boolean }
+
 /** 고정 경로는 버리고 실제 적용된 설정을 돌려준다. settings.json 에는 사용자 값만 쓴다. 여러 번 불러도 차례로 저장한다 */
-export function updateSettings(patch: Record<string, unknown>): Promise<Settings> {
-  const run = saving.then(() => applyUpdate(patch));
+export function updateSettings(patch: Record<string, unknown>, by: SaveBy = {}): Promise<Settings> {
+  const run = saving.then(() => applyUpdate(patch, by));
   saving = run.catch(() => undefined);
   return run;
 }
 
-async function applyUpdate(patch: Record<string, unknown>): Promise<Settings> {
+async function applyUpdate(patch: Record<string, unknown>, by: SaveBy): Promise<Settings> {
   // 설정 파일을 읽지 못해(다른 프로그램이 쥠) 기본값으로 열려 있는 채로 저장하면 파일의 AI 키·기관 정보·결재선이 통째로 덮인다
   // → 다시 읽어 보고, 그래도 못 읽으면 저장하지 않는다
   if (loadedAt === -1) {
@@ -517,9 +539,14 @@ async function applyUpdate(patch: Record<string, unknown>): Promise<Settings> {
 
   const next = structuredClone(user);
   applyPatch(next, sanitized, shown, new Set(policy?.lockedPaths), '');
+  // 깨진 설정 파일 표지는 사용자가 값을 넣어 저장했거나 안내를 닫았을 때만 지운다. 내부 저장(학습·키 암호화)과
+  // 화면이 다시 읽으려고 보내는 빈 저장({})은 남긴다: 지출조서 서식 학습 한 번에 사용자가 안내를 보기 전에 꺼졌다
+  const seen = by.dismissBroken || (by.byUser && Object.keys(sanitized).length > 0);
+  if (seen) delete next.broken;
   await persist(next);
 
   user = next;
+  if (seen) brokenMark = null;
   logger.info('[config] updated');
   return compose();
 }
@@ -560,8 +587,6 @@ async function persist(next: Obj): Promise<void> {
   try { chmodSync(p, 0o600); } catch { /* Windows 는 무시 */ }
   // 내가 쓴 것은 "다른 프로세스가 바꿈"이 아니다
   loadedAt = fileStamp();
-  // 새로 저장했으니 깨진 파일 표지는 끝 (옆에 남긴 파일은 그대로 둔다)
-  brokenMark = null;
 }
 
 /** 사용자 값에 patch 를 얹는다. 고정 경로는 버리고(정책을 빼면 원래 값이 돌아오게),
