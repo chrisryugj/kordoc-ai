@@ -115,20 +115,22 @@ export function registerSystem(router: RpcRouter): void {
   reg('read_batch_manifest', async (p) => {
     const path = reqPath(p.path);
     const name = basename(path);
-    if (!/^kordoc-batch-\d+\.json$/.test(name)) throw new Error(`허용되지 않은 manifest 파일명: ${name}`);
+    // 화면이 "넘겨받은 파일 목록을 읽지 못했습니다: " 뒤에 붙인다: 영어(파싱 원문 등) 없이 할 일까지 한 문장으로
+    const again = '파일을 다시 고른 뒤 우클릭 메뉴를 누르세요.';
+    if (!/^kordoc-batch-\d+\.json$/.test(name)) throw new Error(`허용되지 않은 파일 목록 이름이라 열지 않았습니다. ${again}`);
     const norm = (s: string) => s.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
     // 앱(Rust)은 임시 폴더를 TMP 먼저, Node 의 tmpdir() 은 TEMP 먼저 본다 — 관리자가 TEMP 만 옮긴 PC 에서 둘이 달라 여러 파일 동작이 늘 실패했다
     const temps = [tmpdir(), process.env.TMP, process.env.TEMP].filter((d): d is string => !!d).map(norm);
-    if (!temps.some((d) => norm(path).startsWith(`${d}/`))) throw new Error('manifest는 임시 폴더에서만 읽을 수 있습니다.');
-    if ((await stat(path)).size > 1024 * 1024) throw new Error('manifest 파일이 너무 큽니다 (1MB까지).');
+    if (!temps.some((d) => norm(path).startsWith(`${d}/`))) throw new Error(`파일 목록은 임시 폴더에 있는 것만 읽습니다. ${again}`);
+    if ((await stat(path)).size > 1024 * 1024) throw new Error('파일 목록이 너무 큽니다(1MB까지). 파일을 몇 번에 나눠 고른 뒤 우클릭 메뉴를 다시 누르세요.');
     let parsed: unknown;
     try {
       parsed = JSON.parse(await readFile(path, 'utf8'));
-    } catch (e) {
-      throw new Error(`manifest JSON을 읽지 못했습니다: ${(e as Error).message}`);
+    } catch {
+      throw new Error(`파일 목록이 깨져 읽을 수 없습니다. ${again}`);
     }
     const obj = parsed as { action?: unknown; files?: unknown; created_at?: unknown };
-    if (!obj || typeof obj.action !== 'string' || !Array.isArray(obj.files)) throw new Error('manifest 형식 오류 (action + files 필요)');
+    if (!obj || typeof obj.action !== 'string' || !Array.isArray(obj.files)) throw new Error(`파일 목록에 할 일과 파일이 적혀 있지 않습니다. ${again}`);
     // 지난 목록은 치운다 (안 치우면 우클릭할 때마다 임시 폴더에 고른 파일 경로 목록이 쌓여 남는다).
     // 방금 읽은 것은 두지만(엔진이 죽었다 켜지면 화면이 한 번 더 읽는다) 다음 우클릭 때 치워진다
     // 앱(Rust)이 쓰는 TMP 도 본다: TEMP 만 보면 둘이 다른 PC 에서 목록이 안 치워졌다
