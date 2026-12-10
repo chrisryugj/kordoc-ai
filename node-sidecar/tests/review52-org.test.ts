@@ -87,7 +87,8 @@ describe('H1 넣기 → 참고 글(AI 지시문)', () => {
     const c = JSON.parse(readFileSync(idx, 'utf8'));
     for (const d of c.docs) {
       d.skeleton = [...d.skeleton, '  ㅇ 박하늘:', '□ 김가온 자치행정과장이 결과를 보고함'];
-      d.lines = [...d.lines, 'ㅇ 박하늘: 청년 공간 조성 건의', '김가온 과장이 회의를 주재하였다.'];
+      // 58차~ 표현 후보는 목록 밖 파일에 둔다: 옛 판 목록처럼 목록에 적으면 그 값을 쓴다
+      d.lines = [...(d.lines ?? []), 'ㅇ 박하늘: 청년 공간 조성 건의', '김가온 과장이 회의를 주재하였다.'];
     }
     writeFileSync(idx, JSON.stringify(c));
     expect((await call('org_corpus_reference', { kind: 'report' })).text).not.toMatch(NAMES);

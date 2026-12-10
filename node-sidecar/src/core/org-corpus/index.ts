@@ -22,6 +22,7 @@ import { tooBigForRhwp } from '../render/rhwp.js';
 import { extractStyle } from '../style/extract.js';
 import { registerJob, runJob } from '../../infra/worker.js';
 import { headerFlags, isHwp5 } from '../hwp-save/hwp5.js';
+import { findSame, inChunks, indexDoc, legacyOf, newIndex, readText, strs, textDir, textFile, writeText, type DocText, type PrintIndex } from './text.js';
 import JSZip from 'jszip';
 
 interface OrgDoc {
@@ -35,16 +36,14 @@ interface OrgDoc {
   added_at: string;
   /** 파일 해시 (같은 파일 두 번 넣기 막기) */
   sha1: string;
-  /** 줄 지문 (같은 문서의 HWP·HWPX 를 둘 다 넣지 않게) */
-  prints?: string[];
-  /** 글 전체 지문 (줄 지문이 셋도 안 되는 짧은 문서의 HWP·HWPX 를 가른다) */
+  /** 글 전체 지문 (줄 지문이 셋도 안 되는 짧은 문서의 HWP·HWPX 를 가른다). 줄 지문·표현 후보는 목록 밖 파일(text.ts) */
   whole?: string;
+  /** 옛 판이 목록에 적은 줄 지문·표현 후보: 다음 저장 때 목록 밖 파일로 옮긴다(옮기지 못하면 목록에 그대로) */
+  legacy?: Partial<DocText>;
   /** 서식 한 줄 요약 (용지·글꼴·기호) */
   summary: string;
   /** 구성 뼈대: 제목·장·항목부호 줄 (글은 줄임) */
   skeleton: string[];
-  /** 표현 후보: 짧은 줄, 숫자는 ○ (같은 갈래 여러 문서에 나온 것이 자주 쓰는 표현) */
-  lines: string[];
   /** 기안문 두문의 기관 이름·표어 */
   head?: { org?: string; slogan?: string };
   /** 견본으로 쓸 서식이 얼마나 든 문서인가 (읽어 낸 단계 서식 수 + 표 서식): 대표 견본 고르기 */
@@ -110,12 +109,16 @@ async function load(): Promise<OrgCorpus> {
   try {
     const c = JSON.parse(raw) as Partial<OrgCorpus>;
     if (!c || !Array.isArray(c.docs)) throw new Error('docs 가 없음');
-    const strs = (x: unknown) => (Array.isArray(x) ? x.filter((v): v is string => typeof v === 'string') : []);
     const str = (x: unknown) => (typeof x === 'string' ? x : '');
     const validId = (d: Partial<OrgDoc> | null) => !!d && typeof d.id === 'string' && ID_RE.test(d.id);
     // 손으로 고친 목록의 빠지거나 꼴이 다른 칸은 기본값으로: 원문 오류("Cannot read properties of undefined")로 목록·AI 초안이 함께 실패했다
+    // 옛 판이 목록에 적은 줄 지문·표현 후보는 legacy 로 들고 있다가 다음 저장 때 목록 밖 파일로 옮긴다
     const docs = c.docs.filter((d) => validId(d) && typeof d.kind === 'string' && knownKind(d.kind))
-      .map((d) => ({ ...d, name: str(d.name) || `${d.id}.hwpx`, title: str(d.title) || str(d.name) || d.id, path: str(d.path), summary: str(d.summary), sha1: str(d.sha1), added_at: str(d.added_at), skeleton: strs(d.skeleton), lines: strs(d.lines), ...(d.prints ? { prints: strs(d.prints) } : {}), rich: typeof d.rich === 'number' ? d.rich : undefined }));
+      .map((x) => {
+        const { prints, lines, legacy: _l, ...d } = x as OrgDoc & { prints?: unknown; lines?: unknown };
+        const legacy = legacyOf(prints, lines);
+        return { ...d, name: str(d.name) || `${d.id}.hwpx`, title: str(d.title) || str(d.name) || d.id, path: str(d.path), summary: str(d.summary), sha1: str(d.sha1), added_at: str(d.added_at), skeleton: strs(d.skeleton), rich: typeof d.rich === 'number' ? d.rich : undefined, ...(legacy ? { legacy } : {}) };
+      });
     const exemplars = Object.fromEntries(Object.entries(c.exemplars ?? {}).filter(([k, id]) => knownKind(k) && docs.some((d) => d.id === id)));
     const picked = strs(c.picked).filter((k) => exemplars[k]);
     const out: OrgCorpus = { version: 1, docs, exemplars, ...(picked.length ? { picked } : {}) };
@@ -127,6 +130,7 @@ async function load(): Promise<OrgCorpus> {
     const hiddenPicked = strs(c.picked).filter((k) => hiddenExemplars[k]);
     // 버린 것은 id 가 없거나 꼴이 틀린 문서만 (숨긴 문서의 id 는 ids 가 지킨다)
     loaded.set(out, { dropped: c.docs.some((d) => !validId(d)), ids: new Set(c.docs.filter(validId).map((d) => d.id)), hidden, hiddenExemplars, hiddenPicked });
+    if (docs.some((d) => d.legacy) || hidden.some(legacyHidden)) migrateSoon();
     return out;
   } catch (err) {
     // 깨진 목록은 지우지 않고 옆에 남긴 뒤 빈 목록으로 (다음 저장이 덮어쓰지 않게)
@@ -139,13 +143,42 @@ async function load(): Promise<OrgCorpus> {
   }
 }
 
+const legacyHidden = (h: OrgDoc) => legacyOf((h as { prints?: unknown }).prints, (h as { lines?: unknown }).lines);
+
+/** 옛 판 목록이면 곧 다시 저장해 지문·표현을 목록 밖으로 옮긴다 (읽기만 하는 길에서도 다음 읽기부터 작은 목록을 읽게). 잠금 줄에 세운다 */
+let migrating = false;
+function migrateSoon(): void {
+  if (migrating) return;
+  migrating = true;
+  void locked(async () => { await save(await load()); })
+    .catch((err) => logger.warn(`우리 기관 문서 모음 목록을 새 꼴로 옮기지 못했습니다(다음에 다시): ${errorText(err)}`))
+    .finally(() => { migrating = false; });
+}
+
+/** 목록에 적을 문서: 옛 판 지문·표현은 목록 밖 파일로 옮기고 뺀다(파일에 있던 값과 합침). 옮기지 못하면 목록에 그대로 둔다(잃지 않게) */
+async function stored(d: OrgDoc): Promise<OrgDoc> {
+  const { legacy: own, ...rest } = d as OrgDoc & { prints?: unknown; lines?: unknown };
+  const legacy = own ?? legacyHidden(d);
+  const { prints: _p, lines: _l, ...plain } = rest as OrgDoc & { prints?: unknown; lines?: unknown };
+  if (!legacy) return plain;
+  try {
+    await writeText(d.id, await readText(d.id, legacy));
+    delete d.legacy;
+    return plain;
+  } catch (err) {
+    logger.warn(`우리 기관 문서 모음 ${d.id} 의 지문·표현을 목록 밖으로 옮기지 못했습니다: ${errorText(err)}`);
+    return { ...plain, ...legacy };
+  }
+}
+
 async function save(c: OrgCorpus): Promise<void> {
   mkdirSync(root(), { recursive: true });
   const info = loaded.get(c);
   // 같은 파일을 다시 넣어 보이는 문서가 된 것은 숨긴 쪽을 뺀다 (같은 id 가 두 번 적혔다)
   const hidden = (info?.hidden ?? []).filter((h) => !c.docs.some((d) => d.id === h.id));
-  const out = !hidden.length ? c : {
-    ...c, docs: [...c.docs, ...hidden],
+  const docs = await inChunks([...c.docs, ...hidden], stored);
+  const out = !hidden.length ? { ...c, docs } : {
+    ...c, docs,
     exemplars: { ...c.exemplars, ...info!.hiddenExemplars },
     ...(c.picked?.length || info!.hiddenPicked.length ? { picked: [...(c.picked ?? []), ...info!.hiddenPicked] } : {}),
   };
@@ -296,16 +329,11 @@ function fingerprint(markdown: string): string[] {
   return [...out];
 }
 
-/** 줄 지문이 95% 넘게 겹치면 같은 문서 (같은 문서의 HWP·HWPX 는 0.99 넘게 겹친다. 틀이 같은 정기 보고는 표·본문의 숫자가 갈린다.
- *  제목으로는 가르지 않는다: HWP·HWPX 를 다시 읽은 첫 줄이 서로 다를 때가 있다) */
-function sameDoc(d: OrgDoc, prints: string[], whole: string): boolean {
-  // 짧은 문서(줄 지문 셋 미만)는 글 전체 지문으로: 같은 문서의 HWP·HWPX 가 둘 다 들어가 그 줄이 "자주 쓰는 표현"으로 올라갔다
-  if (d.whole && d.whole === whole) return true;
-  if (!d.prints) return false;
-  const n = Math.min(d.prints.length, prints.length);
-  if (n < 3) return false;
-  const set = new Set(d.prints);
-  return prints.filter((x) => set.has(x)).length / n >= 0.95;
+/** 목록 문서들의 줄 지문 색인 (지문은 목록 밖 파일에서, 옛 판 목록이면 목록의 값). 같은 문서 가르기는 text.ts findSame */
+async function addToIndex(ix: PrintIndex, docs: OrgDoc[]): Promise<void> {
+  const fresh = docs.filter((d) => !ix.ids.has(d.id));
+  const texts = await inChunks(fresh, (d) => readText(d.id, d.legacy));
+  fresh.forEach((d, i) => indexDoc(ix, d.id, texts[i].prints, d.whole));
 }
 
 /** 직위 낱말(부서 이름이 붙은 것 포함, "동물복지1과장")만 둘 이상 이어진 글 */
@@ -373,10 +401,14 @@ async function addDocs(paths: string[], signal?: AbortSignal): Promise<{ added: 
     skipped.push({ path: f.path, reason: '한글 97 이전(HWP 3.0) 문서는 견본으로 쓸 수 없습니다. 한글에서 HWPX로 저장해 넣으세요.' });
     return false;
   });
-  const fresh: OrgDoc[] = [];
+  const fresh: Array<OrgDoc & { prints: string[] }> = [];
   let stopped: unknown = null;
   let committed = 0;
   let added = 0;
+  // 이미 넣은 문서의 줄 지문 색인 (새 문서마다 목록 전체와 견주지 않고 새 문서의 지문만 찾는다)
+  const index = newIndex();
+  await addToIndex(index, known.docs);
+  const byId = new Map(known.docs.map((d) => [d.id, d]));
   // 문서 읽기·서식 재기는 작업자 하나에서 차례로 (주 스레드에서 큰 HWPX 를 풀면 328건 넣은 뒤에도 엔진 메모리가 770MB 로 남았다.
   // 작업자는 끝나면 메모리와 함께 사라진다). 읽은 문서는 하나씩 돌아와 여기서 견주고 사본·목록에 넣는다
   const seen = new Set(known.docs.map((d) => d.sha1));
@@ -389,23 +421,29 @@ async function addDocs(paths: string[], signal?: AbortSignal): Promise<{ added: 
     if ('skip' in m) { skipped.push({ path: f.path, reason: m.skip }); return; }
     const prints = fingerprint(m.markdown);
     const whole = wholeOf(m.markdown);
-    const same = [...known.docs, ...fresh].find((d) => sameDoc(d, prints, whole));
-    if (same) { skipped.push({ path: f.path, reason: `이미 넣은 문서입니다(같은 내용: ${same.name}).` }); return; }
+    const sameId = findSame(index, prints, whole);
+    if (sameId) { skipped.push({ path: f.path, reason: `이미 넣은 문서입니다(같은 내용: ${byId.get(sameId)?.name ?? sameId}).` }); return; }
     const id = m.sha1.slice(0, 12);
     mkdirSync(join(root(), 'files'), { recursive: true });
     // 사본 자리가 심볼릭 링크면 링크만 지우고 새로 쓴다 (따라가면 앱 데이터 밖 파일을 덮었다)
     await rm(sampleFile(id), { force: true });
     // 같은 파일을 동시에 두 번 넣으면 다른 넣기가 그새 같은 사본(같은 해시)을 썼다: 그대로 둔다
     await writeFile(sampleFile(id), m.bytes, { flag: 'wx' }).catch((err: NodeJS.ErrnoException) => { if (err.code !== 'EEXIST') throw err; });
-    fresh.push({
-      id, path: f.path, name: f.name, title: titleOf(m.markdown, f.name, m.titleText, m.head), kind: m.preset, added_at: new Date().toISOString(), sha1: m.sha1, prints, whole,
-      summary: m.summary, skeleton: skeletonOf(m.markdown), lines: phraseLines(m.markdown),
+    // 줄 지문·표현 후보는 목록 밖 파일로 (목록이 커지지 않게)
+    await rm(textFile(id), { force: true });
+    await writeText(id, { prints, lines: phraseLines(m.markdown) });
+    const doc = {
+      id, path: f.path, name: f.name, title: titleOf(m.markdown, f.name, m.titleText, m.head), kind: m.preset, added_at: new Date().toISOString(), sha1: m.sha1, whole,
+      summary: m.summary, skeleton: skeletonOf(m.markdown),
       ...(m.head ? { head: m.head } : {}),
       rich: m.rich,
-    });
+    };
+    fresh.push({ ...doc, prints });
+    byId.set(id, doc);
+    indexDoc(index, id, prints, whole);
     // 열 건마다 목록에 넣는다: 끝에 한 번만 저장하면 넣는 도중 엔진이 꺼질 때 목록은 비고 사본만 남았다
     if (fresh.length - committed >= COMMIT_EVERY) {
-      const r = await commit(fresh.slice(committed));
+      const r = await commit(fresh.slice(committed), index);
       added += r.added;
       for (const d of r.dups) skipped.push({ path: d.path, reason: '이미 넣은 문서입니다.' });
       committed = fresh.length;
@@ -424,7 +462,7 @@ async function addDocs(paths: string[], signal?: AbortSignal): Promise<{ added: 
   await chain;
   if (signal?.aborted) stopped = signal.reason ?? new Error('멈췄습니다');
   // 읽은 것까지는 목록에 (멈춰도 사본과 목록이 어긋나지 않게)
-  const done = await commit(fresh.slice(committed));
+  const done = await commit(fresh.slice(committed), index);
   added += done.added;
   // 다른 넣기가 그새 넣은 문서도 까닭을 알린다 (까닭 없이 "새로 넣은 문서가 없습니다"만 나왔다)
   for (const d of done.dups) skipped.push({ path: d.path, reason: '이미 넣은 문서입니다.' });
@@ -461,15 +499,18 @@ registerJob('org-read', async ({ files, seen }: { files: Array<{ path: string; f
 
 const COMMIT_EVERY = 10;
 /** 새 문서를 잠금 안에서 목록에 합쳐 저장한다 (이미 있는 파일·같은 문서는 건너뜀).
- *  같은 문서는 줄 지문으로도 본다: 넣기는 시작할 때 읽은 목록과만 견줘, 같은 문서의 HWP·HWPX 를 따로 동시에 넣으면 둘 다 들어갔다 */
-function commit(docs: OrgDoc[]): Promise<{ c: OrgCorpus; added: number; dups: OrgDoc[] }> {
+ *  같은 문서는 줄 지문으로도 본다: 넣기는 시작할 때 읽은 목록과만 견줘, 같은 문서의 HWP·HWPX 를 따로 동시에 넣으면 둘 다 들어갔다.
+ *  index: 이 넣기의 지문 색인 (그새 다른 넣기가 넣은 문서를 더해 견준다) */
+function commit(docs: Array<OrgDoc & { prints: string[] }>, index: PrintIndex): Promise<{ c: OrgCorpus; added: number; dups: OrgDoc[] }> {
   return locked(async () => {
     const c = await load();
+    const others = c.docs.filter((x) => !index.ids.has(x.id));
+    await addToIndex(index, others);
     let added = 0;
     const dups: OrgDoc[] = [];
-    for (const d of docs) {
+    for (const { prints, ...d } of docs) {
       // 앞서 써 둔 사본은 목록에 없으니 한 시간 뒤 사본 정리(dropOrphans)가 치운다 (같은 파일을 동시에 넣는 다른 넣기가 같은 사본을 쓸 수 있어 여기서 지우지 않는다)
-      if (c.docs.some((x) => x.sha1 === d.sha1 || sameDoc(x, d.prints ?? [], d.whole ?? ''))) { dups.push(d); continue; }
+      if (c.docs.some((x) => x.sha1 === d.sha1) || (others.length && findSame(index, prints, d.whole ?? '', d.id))) { dups.push(d); continue; }
       c.docs.push(d);
       added++;
     }
@@ -527,14 +568,16 @@ async function dropOrphans(c: OrgCorpus): Promise<void> {
   const info = loaded.get(c);
   if (info?.dropped || brokenNotice()) return;
   const ids = new Set([...c.docs.map((d) => d.id), ...(info?.ids ?? [])]);
-  const dir = join(root(), 'files');
-  let names: string[] = [];
-  try { names = readdirSync(dir); } catch { return; }
-  for (const n of names) {
-    const id = n.replace(/\.hwpx$/, '');
-    if (!ID_RE.test(id) || ids.has(id)) continue;
-    const st = statSync(join(dir, n), { throwIfNoEntry: false });
-    if (st && Date.now() - st.mtimeMs > 60 * 60 * 1000) await rm(join(dir, n), { force: true }).catch(() => undefined);
+  // 사본과 목록 밖 글 파일(지문·표현)을 같은 규칙으로
+  for (const [dir, ext] of [[join(root(), 'files'), /\.hwpx$/], [textDir(), /\.json$/]] as const) {
+    let names: string[] = [];
+    try { names = readdirSync(dir); } catch { continue; }
+    for (const n of names) {
+      const id = n.replace(ext, '');
+      if (!ID_RE.test(id) || ids.has(id)) continue;
+      const st = statSync(join(dir, n), { throwIfNoEntry: false });
+      if (st && Date.now() - st.mtimeMs > 60 * 60 * 1000) await rm(join(dir, n), { force: true }).catch(() => undefined);
+    }
   }
 }
 
@@ -571,6 +614,7 @@ export function orgCorpusRemove(id: string): Promise<OrgCorpusView> {
     autoExemplar(c, doc.kind);
     await save(c);
     await rm(sampleFile(id), { force: true });
+    await rm(textFile(id), { force: true });
     return view(c);
   });
 }
@@ -587,8 +631,10 @@ export async function orgCorpusReference(kind: string, signal?: AbortSignal): Pr
   const counts = new Map<string, number>();
   // 저장된 줄도 지금 규칙으로 다시 거른다 (옛 판이 넣은 목록의 이름·두문 줄이 그대로 실렸다)
   const frame = new Set(docs.flatMap((d) => [d.head?.slogan, d.head?.org]).filter((x): x is string => !!x).map(squash));
-  for (const d of docs) {
-    for (const l of new Set(d.lines)) if (!personal(l) && !FRAME_LINE.test(l) && !frame.has(squash(l))) counts.set(l, (counts.get(l) ?? 0) + 1);
+  // 표현 후보는 문서마다 목록 밖 파일에서 (옛 판 목록이면 목록의 값)
+  const texts = await inChunks(docs, (d) => readText(d.id, d.legacy));
+  for (const t of texts) {
+    for (const l of new Set(t.lines)) if (!personal(l) && !FRAME_LINE.test(l) && !frame.has(squash(l))) counts.set(l, (counts.get(l) ?? 0) + 1);
   }
   const phrases = [...counts].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([l]) => l);
   const path = sampleFile(ex.id);
