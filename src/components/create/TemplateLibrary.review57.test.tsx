@@ -48,4 +48,19 @@ describe.skipIf(!hasDom)("서식함", () => {
     expect(wizard.props?.file.name).toBe("출장 신청서.hwpx");
   });
 
+  it("등록하는 동안 진행을 보이고, 그사이 끌어 놓은 서식은 겹쳐 넣지 않는다", async () => {
+    await mount();
+    await act(async () => { drop!(["/가온/서식/출장.hwpx", "/가온/서식/연가.hwpx"]); });
+    expect(document.body.textContent).toContain("서식함에 넣는 중 (1/2)");
+    await act(async () => { drop!(["/가온/서식/휴가.hwpx"]); });
+    expect(app.toast).toHaveBeenCalledWith(expect.stringContaining("넣는 중"), "info");
+    await act(async () => { adds.pending[0](); });
+    await settle();
+    expect(document.body.textContent).toContain("서식함에 넣는 중 (2/2)");
+    await act(async () => { adds.pending[1](); });
+    await settle();
+    const added = rpc.mock.calls.filter((c) => c[0] === "template_add").map((c) => (c[1] as { path: string }).path);
+    expect(added).toEqual(["/가온/서식/출장.hwpx", "/가온/서식/연가.hwpx"]);
+    expect(document.body.textContent).not.toContain("넣는 중");
+  });
 });

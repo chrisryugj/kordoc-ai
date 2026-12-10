@@ -190,11 +190,22 @@ export function TemplateLibrary({ focus, onStyleSample, onDraft }: {
     setSelId(focus.id);
   }, [focus, list]);
 
+  /** 넣는 중인 서식 (몇 번째 / 모두): 진행을 보이고, 그사이 끌어 놓은 서식은 겹쳐 넣지 않는다(HWP 는 하나에 몇 초라 두 묶음이 함께 돌았다) */
+  const [adding, setAdding] = useState<{ at: number; total: number } | null>(null);
+  const addingRef = useRef(false);
   const add = useCallback(async (paths: string[]) => {
+    if (addingRef.current) { toast("서식함에 넣는 중입니다. 끝난 뒤 다시 넣으세요.", "info"); return; }
+    addingRef.current = true;
     let last = "";
-    for (const p of paths) {
-      try { last = (await rpc("template_add", { path: p })).id; }
-      catch (e) { toast(`${baseName(p)}: ${errorText(e)}`, "error"); }
+    try {
+      for (const [i, p] of paths.entries()) {
+        setAdding({ at: i + 1, total: paths.length });
+        try { last = (await rpc("template_add", { path: p })).id; }
+        catch (e) { toast(`${baseName(p)}: ${errorText(e)}`, "error"); }
+      }
+    } finally {
+      addingRef.current = false;
+      setAdding(null);
     }
     if (last) { toast("서식함에 넣었습니다", "success"); void refresh(last); }
   }, [refresh, toast]);
@@ -260,8 +271,9 @@ export function TemplateLibrary({ focus, onStyleSample, onDraft }: {
               ))}
               {g.source === "user" && (
                 <div className="kd-tpl-add">
-                  <p className="kd-small kd-muted px-2">HWP·HWPX 서식을 끌어다 놓아 등록</p>
-                  <Button variant="ghost" size="sm" data-tip="우리 기관 HWP·HWPX 서식을 서식함에 넣습니다. 원본 파일은 그대로 둡니다" onClick={() => void pickFiles({ filters: FILTERS.hangul }).then((p) => { if (p.length) void add(p); })}><FilePlus2 size={13} /> 서식 등록</Button>
+                  {adding ? <div className="px-2"><Working label={`서식함에 넣는 중 (${adding.at}/${adding.total})`} /></div>
+                    : <p className="kd-small kd-muted px-2">HWP·HWPX 서식을 끌어다 놓아 등록</p>}
+                  <Button variant="ghost" size="sm" disabled={!!adding} data-tip="우리 기관 HWP·HWPX 서식을 서식함에 넣습니다. 원본 파일은 그대로 둡니다" onClick={() => void pickFiles({ filters: FILTERS.hangul }).then((p) => { if (p.length) void add(p); })}><FilePlus2 size={13} /> 서식 등록</Button>
                 </div>
               )}
             </div>

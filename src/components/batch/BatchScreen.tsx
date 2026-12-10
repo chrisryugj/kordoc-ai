@@ -184,13 +184,23 @@ export function BatchScreen({ active }: { active: boolean }) {
     // 새 결과가 고친 지출조서 표를 덮는다 (한 번 더 하기)
     if (!asked && !(await dropEdits())) return;
     if (t === "merge") { setDialog("merge"); return; }
+    // 명부 줄마다 한 장: 명부를 잘못 골랐으면 수백 장이 말없이 생겼다 → 장수를 먼저 확인한다
+    if (t === "mailmerge") {
+      const n = opts.mergeRows;
+      const a = await ask({
+        title: "명부로 여러 장 만들기",
+        body: <p className="kd-text">{n ? `명부 ${num(n)}줄로 문서 ${num(n)}장을 만듭니다.` : "명부의 줄마다 문서를 한 장씩 만듭니다."} 계속할까요?</p>,
+        choices: [{ id: "cancel", label: "취소", variant: "secondary" }, { id: "go", label: n ? `${num(n)}장 만들기` : "만들기" }],
+      });
+      if (a !== "go") return;
+    }
     const gather = { ai: !!ai?.configured, ...(again && gatherPrev ? { previous: gatherPrev, overwrite: again.overwrite } : {}) };
     const outcome = await run.run((ctx) => runTask(t, { ...ctx, files: list, opts, gather, keep: keepFromSettings(settings?.org), receiptAi: !!ai?.configured && !ai.is_cloud, defaultDir: settings?.convert.output_dir || undefined, setRow: (p, s) => setRows((r) => ({ ...r, [p]: s })) }));
     if (outcome?.kind === "gather") { setGatherPrev(outcome.result.output_path); setLate(0); }
     // 결과는 맨 위에 나온다: 작은 화면에서도 보이게 올린다
     if (outcome) mainRef.current?.scrollTo({ top: 0, behavior: "smooth" });
     if (outcome) void notifySystem("KorDoc AI: 여러 파일 작업 끝", outcome.message);
-  }, [usable, task, opts, run, ai, gatherPrev, dropEdits]);
+  }, [usable, task, opts, run, ai, gatherPrev, dropEdits, ask]);
 
   // 홈·우클릭·예제에서 넘어온 파일과 할 일 (우클릭은 바로 시작)
   useEffect(() => {

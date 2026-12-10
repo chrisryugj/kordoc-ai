@@ -31,6 +31,7 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
   useEffect(() => {
     setPlan(null);
     setPlanError("");
+    if (opts.mergeRows) set({ mergeRows: 0 });
     if (!opts.dataPath) return;
     let stop = false;
     // 바뀌면(기관 정보 켜기를 두 번 바꿈 등) 앞 짝 맞추기를 엔진에서 멈춘다: 큰 양식이면 한 번에 수십 초라 그대로 쌓였다
@@ -40,8 +41,8 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
       .then((p) => {
         if (stop) return;
         setPlan(p);
-        // 다른 명부로 바꿔서 없는 열이 된 파일 이름 열은 비운다 (순번)
-        if (opts.nameColumn && !p.columns.some((c) => c.name === opts.nameColumn)) set({ nameColumn: "" });
+        // 다른 명부로 바꿔서 없는 열이 된 파일 이름 열은 비운다 (순번). 만들 장수는 시작 전 확인에 쓴다
+        set({ mergeRows: p.rows, ...(opts.nameColumn && !p.columns.some((c) => c.name === opts.nameColumn) ? { nameColumn: "" } : {}) });
       }, (e) => { if (!stop) setPlanError(errorText(e)); })
       .finally(() => { if (!stop) setPlanBusy(false); });
     return () => { stop = true; ac.abort(); };

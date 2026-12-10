@@ -67,6 +67,8 @@ export interface BatchOpts {
   nameColumn: string;
   /** 명부로 여러 장: 명부에 없는 칸을 내 기관 정보로 채우기. null 이면 기본값(mergeOrgOn) */
   mergeOrg: boolean | null;
+  /** 명부로 여러 장: 짝 맞추기가 센 명부 줄 수(만들 장수, 시작 전 확인에 쓴다). 0 이면 아직 모름 */
+  mergeRows: number;
   /** 문서 수합: 부서 명단 (한 줄에 하나) */
   roster: string;
   /** 문서 수합: 독촉 글에 넣을 제출 기한 */
@@ -106,6 +108,7 @@ export const DEFAULT_OPTS: BatchOpts = {
   dataPath: "",
   nameColumn: "",
   mergeOrg: null,
+  mergeRows: 0,
   roster: "",
   deadline: "",
   gatherAi: true,
