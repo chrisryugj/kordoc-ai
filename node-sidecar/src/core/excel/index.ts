@@ -8,6 +8,7 @@ import { blocksToMarkdown, collectTableBlocks, extractTables, type IRTable } fro
 import { parseBytes } from '../converter/index.js';
 import type { TablesResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
+import { registerJob, runJob } from '../../infra/worker.js';
 import { outputFile, stemOf } from '../output/index.js';
 import { assertPageSpec, kordocPages, parsePageSpec } from '../render/index.js';
 import { toCsv } from './csv.js';
@@ -61,6 +62,11 @@ export function tableMerges(t: IRTable): Sheet['merges'] {
   return out;
 }
 
+/** 작업자 일: 한글·엑셀·워드 문서의 표 (쪽·분류만 돌려준다. 그림 자르기는 하지 않는다) */
+registerJob('tables', async ({ buf }: { buf: Uint8Array }) =>
+  (await extractTables(Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength), { policy: 'none' }))
+    .map((t) => ({ page: t.page, table: t.table, kind: t.classification.kind })));
+
 export async function tablesExtract(
   p: { path: string; format: 'xlsx' | 'csv' | 'md'; pages?: string; only_data?: boolean; output_path?: string; allow_empty?: boolean },
   signal?: AbortSignal,
@@ -79,8 +85,10 @@ export async function tablesExtract(
     if (!parsed.success) throw new Error(`문서를 읽지 못했습니다: ${parsed.error}`);
     found = collectTableBlocks(parsed.blocks).flatMap((b) => (b.table ? [{ page: b.pageNumber ?? 1, table: b.table, kind: b.table.classification?.kind }] : []));
   } else {
-    // 한글·워드 문서의 쪽 번호는 조판(렌더)해야 맞다: 읽기만 하면 구역·쪽 나누기만 세어 482쪽 문서가 12쪽으로 나왔다
-    found = (await extractTables(buf, { policy: 'none' })).map((t) => ({ page: t.page, table: t.table, kind: t.classification.kind }));
+    // 한글·워드 문서의 쪽 번호는 조판(렌더)해야 맞다: 읽기만 하면 구역·쪽 나누기만 세어 482쪽 문서가 12쪽으로 나왔다.
+    // kordoc extractTables 는 멈춤 신호를 받지 않고 문서 통째로 돈다(40,000행 엑셀 하나에 엔진 주 스레드가 72초 멈췄다):
+    // 작업자에서 돌려 엔진이 계속 요청을 받게 하고, 멈추면 작업자를 끝낸다
+    found = await runJob<typeof found>('tables', { buf: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) }, { signal }).result;
     signal?.throwIfAborted();
   }
   // "5-"(끝까지)는 표가 나온 가장 뒤 쪽까지

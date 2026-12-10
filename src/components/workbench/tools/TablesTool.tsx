@@ -18,7 +18,8 @@ export function TablesTool({ doc, info }: ToolProps) {
   const [pages, setPages] = useState("");
   const task = useTask<TablesResult>();
 
-  const run = () => void task.run(() => rpc("tables_extract", { path: doc.path, format, only_data: onlyData, ...(pages.trim() ? { pages: pages.trim() } : {}) }));
+  // 큰 엑셀·한글 문서는 1분 넘게 걸린다: 진행을 보이고 멈추면 엔진의 일(작업자)도 끝낸다
+  const run = () => void task.run(({ signal, onProgress }) => rpc("tables_extract", { path: doc.path, format, only_data: onlyData, ...(pages.trim() ? { pages: pages.trim() } : {}) }, { signal, onProgress }));
 
   return (
     <div className="flex flex-col gap-4">
@@ -31,7 +32,7 @@ export function TablesTool({ doc, info }: ToolProps) {
           <input className="kd-input" value={pages} onChange={(e) => setPages(e.target.value)} placeholder="전체" aria-label="쪽 범위" />
         </Field>
       )}
-      {task.busy ? <Working label="표를 찾는 중" /> : <Button size="lg" onClick={run}><Table2 size={15} /> 표 뽑기</Button>}
+      {task.busy ? <Working label="표를 찾는 중" progress={task.progress} onCancel={task.cancel} /> :<Button size="lg" onClick={run}><Table2 size={15} /> 표 뽑기</Button>}
       <ErrorLine message={task.error} />
       {task.result && (
         <div className="flex flex-col gap-3">
