@@ -275,6 +275,8 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
     rearming.current = true;
     const started = new Set<string>();
     const failed = new Set<string>();
+    /** 바꾸는 동안 엔진이 두 번 멈춰 엔진이 건너뛴 문서 (그 문서가 다시 켜기 고리를 만들지 않게) */
+    const skipped = new Set<string>();
     try {
       do {
         rearmAgain.current = false;
@@ -284,8 +286,9 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
           if (now.some((x) => x.dir === w.dir)) { failed.delete(w.dir); continue; }
           // 처음 건 시각을 넘겨 꺼져 있던 동안 들어온 문서도 바꾸게 한다
           try {
-            await rpc("watch_start", { dir: w.dir, out_dir: w.out_dir, format: w.format as "md" | "html" | "txt", ...(w.started_at ? { since: w.started_at } : {}) });
+            const r = await rpc("watch_start", { dir: w.dir, out_dir: w.out_dir, format: w.format as "md" | "html" | "txt", ...(w.started_at ? { since: w.started_at } : {}) });
             started.add(w.dir);
+            for (const p of r.skipped ?? []) skipped.add(p);
             failed.delete(w.dir);
           } catch (e) {
             // 거는 사이 엔진이 또 죽어 못 건 곳은 멈춘 곳이 아니다: 기억에 두고 다시 켜질 때(이 차례의 한 번 더, 또는 다음 다시 걸기) 건다
@@ -302,6 +305,12 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
       toast(msg, failed.size ? "error" : "info");
       // 창을 닫고 알림 영역에서 돌리는 기능이다: 멈췄다는 것은 창 안 알림만으로는 못 본다
       if (failed.size) void notifySystem("KorDoc AI: 폴더 지켜보기가 멈췄습니다", msg);
+      if (skipped.size) {
+        const names = [...skipped].slice(0, 3).map(baseName).join(", ") + (skipped.size > 3 ? ` 외 ${skipped.size - 3}개` : "");
+        const note = `${names} 문서를 바꾸는 동안 문서 엔진이 두 번 멈춰 이 문서는 건너뛰었습니다. 한글에서 열어 다시 저장하면 다시 바꿔 봅니다.`;
+        toast(note, "error");
+        void notifySystem("KorDoc AI: 폴더 지켜보기가 문서를 건너뛰었습니다", note);
+      }
     } finally {
       rearming.current = false;
     }

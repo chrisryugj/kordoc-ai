@@ -10,6 +10,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { RpcMethod, RpcParams, RpcResult } from "./contract";
+import { claimEngineRestart } from "./engine-restarts";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -81,8 +82,9 @@ async function sidecarInvoke(method: string, params: Record<string, unknown>): P
   try {
     return await invoke("sidecar_call", { method, params });
   } catch (e) {
-    // 엔진이 죽었으면 한 번 다시 켜고, 읽기만 하는 호출이면 한 번 더 시도
-    if (!DEAD.test(String(e)) || !retrySafe(method, params)) throw e;
+    // 엔진이 죽었으면 한 번 다시 켜고, 읽기만 하는 호출이면 한 번 더 시도.
+    // 켜진 뒤 곧 또 죽는 엔진이면 상태 확인 주기(useSidecar)와 같은 셈으로 멈춘다: 다시 건 폴더 지켜보기의 목록 읽기가 다시 켜기를 끝없이 불렀다
+    if (!DEAD.test(String(e)) || !retrySafe(method, params) || !claimEngineRestart()) throw e;
     await invoke("sidecar_start");
     await new Promise((r) => setTimeout(r, 1200));
     // 엔진 메모리에만 있던 것(폴더 지켜보기)을 다시 걸 곳에 알린다 (받는 쪽은 그 자리에서 기억한 목록을 집는다: 다시 보내기 전에 알려야 빈 목록이 기억을 덮기 전이다)

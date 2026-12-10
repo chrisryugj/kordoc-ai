@@ -7,12 +7,12 @@
  * 알림 `watch_event` { id, path, ok, output_path?, error? }. 앱이 끝날 때 전부 닫는다.
  */
 
-import { watch, type FSWatcher } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { mkdir, readdir, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { DocFormat } from '../../types/rpc-contract.js';
-import { DEFAULT_SETTINGS, getSettings } from '../../infra/config.js';
+import { DEFAULT_SETTINGS, dataDir, getSettings } from '../../infra/config.js';
 import { validatePath } from '../../infra/pathGuard.js';
 import { sendNotification } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
@@ -66,6 +66,58 @@ const EXT: Record<WatchFormat, string> = { md: '.md', html: '.html', txt: '.txt'
 /** 문서의 판: 수정 시각만 보면 복사(원본 수정 시각을 지킴)로 다른 내용이 들어와도 같은 판으로 봤다 */
 const verOf = (st: { mtimeMs: number; size: number }) => `${st.mtimeMs}:${st.size}`;
 
+/** 바꾸는 중인 문서 기록: 앱 데이터 watch-converting.json, 원본 경로 → { 판, 바꾸기 시작한 횟수 }.
+ *  바꾸다 엔진이 죽으면(메모리 부족·네이티브 모듈) 결과가 없어, 다시 켜질 때 화면이 다시 건 지켜보기(since)가 그 문서를 또 열어
+ *  엔진을 또 죽였다(엔진 다시 켜기 고리). 바꾸기 전에 적고 끝나면(성공·실패·그만 보기) 지운다: 다시 걸 때 남아 있으면 엔진이 그 문서를
+ *  바꾸다 죽은 것이다. 한 번은 다시 해 보고, 그 판으로 두 번 죽었으면 건너뛰고 알린다(고쳐 저장해 판이 바뀌면 다시 센다) */
+const CONVERTING_FILE = 'watch-converting.json';
+type Converting = Record<string, { ver: string; tries: number }>;
+/** 이 엔진이 지금 바꾸는 문서 (제대로 끝날 때 기록에서 지운다: 앱 끄기로 멈춘 문서를 죽게 만든 문서로 세지 않게) */
+const converting = new Set<string>();
+export const SKIPPED_CRASH = '이 문서를 바꾸는 동안 문서 엔진이 두 번 멈춰 폴더 지켜보기에서 건너뛰었습니다. 한글에서 열어 다시 저장하면 다시 바꿔 봅니다.';
+
+function readConverting(): Converting {
+  try {
+    const v = JSON.parse(readFileSync(join(dataDir(), CONVERTING_FILE), 'utf-8')) as unknown;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+    return Object.fromEntries(Object.entries(v as Record<string, { ver?: unknown; tries?: unknown }>)
+      .filter(([, e]) => typeof e?.ver === 'string' && typeof e.tries === 'number')) as Converting;
+  } catch {
+    return {};
+  }
+}
+
+/** 동기로 쓴다: 바꾸기를 시작하기 전에 디스크에 있어야 하고(곧 죽을 수 있다), 감시 여럿이 쓰는 사이에 끼지 않는다 */
+function writeConverting(c: Converting): void {
+  const file = join(dataDir(), CONVERTING_FILE);
+  try {
+    if (!Object.keys(c).length) { rmSync(file, { force: true }); return; }
+    mkdirSync(dataDir(), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(c));
+    renameSync(tmp, file);
+  } catch (err) {
+    logger.warn(`[watch] 바꾸는 중 기록을 쓰지 못함: ${errorText(err)}`);
+  }
+}
+
+function markConverting(path: string, ver: string): void {
+  const c = readConverting();
+  c[path] = { ver, tries: c[path]?.ver === ver ? c[path].tries + 1 : 1 };
+  writeConverting(c);
+  converting.add(path);
+}
+
+function unmarkConverting(paths: Iterable<string>): void {
+  const c = readConverting();
+  let changed = false;
+  for (const p of paths) {
+    converting.delete(p);
+    if (p in c) { delete c[p]; changed = true; }
+  }
+  if (changed) writeConverting(c);
+}
+
 /** 맥 자소 분리(NFD)·대소문자(Windows·macOS)를 맞춘 경로 */
 const norm = (d: string) => { const n = resolve(d).normalize('NFC'); return process.platform === 'linux' ? n : n.toLowerCase(); };
 /** inner 가 outer 의 하위 폴더인가 (같은 폴더는 아님) */
@@ -107,6 +159,7 @@ async function pump(w: Watcher): Promise<void> {
     for (let path = w.queue.shift(); path && watchers.has(w.id); path = w.queue.shift()) {
       const st = await stat(path).catch(() => null);
       if (!st?.isFile() || w.done.get(path) === verOf(st)) continue;
+      markConverting(path, verOf(st));
       try {
         // 그만 보기를 누르면 바꾸던 문서의 읽기·OCR 도 멈춘다 (안 멈추면 큰 스캔 PDF 를 끝까지 읽었다)
         const r = await convert({ path, format: w.format, save: false, images: false }, w.ctrl.signal);
@@ -129,6 +182,8 @@ async function pump(w: Watcher): Promise<void> {
         } else w.done.set(path, verOf(st));
         if (!watchers.has(w.id)) break;
         sendNotification('watch_event', { id: w.id, path, ok: false, error: errorText(err) });
+      } finally {
+        unmarkConverting([path]);
       }
     }
   } finally {
@@ -238,8 +293,9 @@ function attach(w: Watcher): void {
 }
 
 /** since: 엔진이 다시 켜져 화면이 다시 걸 때 처음 건 시각. 그 뒤에 들어오거나 바뀐 문서 가운데 결과가 없거나 낡은 것은 바꾼다
- *  (엔진이 꺼져 있던 동안·꺼지기 직전 들어온 문서가 결과도 실패 알림도 없이 남았다) */
-export async function watchStart(p: { dir: string; out_dir?: string; format?: WatchFormat; since?: string }): Promise<{ id: string }> {
+ *  (엔진이 꺼져 있던 동안·꺼지기 직전 들어온 문서가 결과도 실패 알림도 없이 남았다).
+ *  skipped: 바꾸는 동안 엔진이 두 번 멈춘 문서 (바꾸지 않고 watch_event 실패로도 알린다, 화면은 다시 걸기 알림에 싣는다) */
+export async function watchStart(p: { dir: string; out_dir?: string; format?: WatchFormat; since?: string }): Promise<{ id: string; skipped?: string[] }> {
   const st = await stat(p.dir).catch(() => null);
   if (!st?.isDirectory()) throw new Error('지켜볼 폴더를 찾을 수 없습니다. 폴더를 다시 고르세요.');
   // 거는 중인 폴더도 센다: 아래에서 폴더를 훑는 동안(await) 같은 요청이 또 오면 한 폴더에 감시가 둘 걸려 문서마다 두 번 변환한다.
@@ -259,7 +315,7 @@ export async function watchStart(p: { dir: string; out_dir?: string; format?: Wa
   }
 }
 
-async function startWatcher(p: { dir: string; out_dir?: string; format?: WatchFormat; since?: string }): Promise<{ id: string }> {
+async function startWatcher(p: { dir: string; out_dir?: string; format?: WatchFormat; since?: string }): Promise<{ id: string; skipped?: string[] }> {
   // 사용자가 정한 출력 폴더가 있으면 그곳, 기본값(문서/KorDoc AI 결과)이면 감시 폴더 안 '변환 결과'
   // (감시는 같은 원본의 결과를 덮어쓰므로 여러 감시가 한 기본 폴더를 함께 쓰면 같은 이름끼리 덮인다)
   const configured = getSettings().convert.output_dir?.trim();
@@ -286,8 +342,20 @@ async function startWatcher(p: { dir: string; out_dir?: string; format?: WatchFo
   const id = randomUUID().slice(0, 8);
   const seen = await listDocs(p.dir, outDir);
   const sinceMs = p.since ? Date.parse(p.since) : NaN;
+  /** 바꾸다 엔진을 두 번 죽인 문서 (그 판은 바꾸지 않는다) */
+  const skipped: string[] = [];
   if (Number.isFinite(sinceMs)) {
+    const c = readConverting();
+    let changed = false;
+    for (const [path, rec] of Object.entries(c)) {
+      const ver = seen.get(path);
+      if (ver === undefined) continue; // 다른 폴더의 문서이거나 그새 지워짐
+      if (rec.ver !== ver) { delete c[path]; changed = true; } // 그새 다시 저장한 판: 처음부터 센다
+      else if (rec.tries >= 2) { skipped.push(path); delete c[path]; changed = true; }
+    }
+    if (changed) writeConverting(c);
     for (const path of [...seen.keys()]) {
+      if (skipped.includes(path)) continue;
       const st = await stat(path).catch(() => null);
       // 복사는 원본 수정 시각을 지키므로 만든 시각·바뀐 시각(ctime)도 본다
       const changed = st ? Math.max(st.mtimeMs, st.birthtimeMs || 0, st.ctimeMs) : 0;
@@ -303,14 +371,20 @@ async function startWatcher(p: { dir: string; out_dir?: string; format?: WatchFo
     id, dir: p.dir, out_dir: outDir, format: p.format ?? 'md', processed: 0, started_at: new Date(Number.isFinite(sinceMs) ? sinceMs : Date.now()).toISOString(),
     misses: 0, timers: new Map(), done: new Map(), seen, locked: new Set(), queue: [], busy: false, ctrl: new AbortController(),
   };
+  for (const path of skipped) w.done.set(path, seen.get(path)!);
   attach(w);
   watchers.set(id, w);
   scanLoop(w, RESCAN_MS);
+  for (const path of skipped) sendNotification('watch_event', { id, path, ok: false, error: SKIPPED_CRASH });
   if (!exitHooked) {
     exitHooked = true;
-    process.once('exit', stopAllWatchers);
+    // 제대로 끝날 때(앱 끄기, exit 0)만 바꾸던 문서의 기록을 지운다. 처리 안 된 예외로 끝나면(exit 1) 그 문서가 엔진을 죽인 것일 수 있다
+    process.once('exit', (code) => {
+      stopAllWatchers();
+      if (code === 0) unmarkConverting([...converting]);
+    });
   }
-  return { id };
+  return { id, ...(skipped.length ? { skipped } : {}) };
 }
 
 export function watchStop(id: string): boolean {

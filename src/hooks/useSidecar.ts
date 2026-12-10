@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { invokeCmd, isTauri, listenEvent } from "../lib/rpc";
+import { claimEngineRestart, noteEngineDown, noteEngineReady, resetEngineRestarts } from "../lib/engine-restarts";
 
 /** Rust SidecarStatus 직렬화: Stopped→"stopped", Ready→"ready", Error(msg)→{"error":"msg"} */
 export type SidecarStatus = "stopped" | "starting" | "ready" | "error";
@@ -10,7 +11,8 @@ function translateError(msg: string): string {
   return msg;
 }
 
-/** 엔진 상태 감시 — 3초마다 확인하고, 멈추면 세 번까지 스스로 다시 켠다 */
+/** 엔진 상태 감시: 3초마다 확인하고, 멈추면 스스로 다시 켠다. 켜진 뒤 1분을 못 넘기고 또 멈추면 세 번까지, 갈수록 늦게
+ *  (셈은 lib/engine-restarts: 죽은 엔진에 보낸 읽기 호출의 다시 켜기와 함께 센다) */
 export function useSidecar() {
   const [status, setStatus] = useState<SidecarStatus>(isTauri ? "starting" : "ready");
   const [errorMessage, setErrorMessage] = useState("");
@@ -18,7 +20,6 @@ export function useSidecar() {
   useEffect(() => {
     if (!isTauri) return;
     let cancelled = false;
-    let restarts = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const check = async () => {
@@ -27,15 +28,15 @@ export function useSidecar() {
         const s = await invokeCmd<SidecarStatus | { error: string }>("sidecar_status");
         if (cancelled) return;
         if (typeof s === "object" && s !== null && "error" in s) {
+          noteEngineDown();
           setStatus("error");
           setErrorMessage(translateError(s.error || "알 수 없는 오류"));
-          if (restarts < 3) {
-            restarts++;
+          if (claimEngineRestart()) {
             try { await invokeCmd("sidecar_start"); if (!cancelled) setStatus("starting"); } catch { /* 다음 확인에서 다시 */ }
           }
         } else {
           setStatus(s);
-          if (s === "ready") { restarts = 0; setErrorMessage(""); }
+          if (s === "ready") { noteEngineReady(); setErrorMessage(""); }
         }
       } catch {
         /* 아직 준비 전 */
@@ -52,6 +53,7 @@ export function useSidecar() {
   }, []);
 
   const restart = useCallback(() => {
+    resetEngineRestarts();
     setStatus("starting");
     invokeCmd("sidecar_start").catch((e) => { setStatus("error"); setErrorMessage(translateError(String(e))); });
   }, []);
