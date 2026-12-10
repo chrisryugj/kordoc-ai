@@ -169,11 +169,12 @@ const head = (t: unknown) => {
 const RUN: Record<string, { op: keyof AgentBridge; mutates?: boolean; say: (a: Record<string, unknown>, r: Record<string, unknown>) => string }> = {
   read_document: { op: "outline", say: () => "문서 읽음" },
   read_table: { op: "readTable", say: (a) => `${tableText(a.table)} 읽음` },
-  find_text: { op: "find", say: (a, r) => `"${a.text}" 찾음 · ${r.count}곳` },
+  // 찾을 글·바꿀 글은 앞 몇 자만: 문단 하나를 통째로 바꾸면 활동 줄이 그 글 전체로 길어졌다
+  find_text: { op: "find", say: (a, r) => `"${head(a.text)}" 찾음 · ${r.count}곳` },
   list_styles: { op: "styles", say: () => "스타일 목록 확인" },
   read_style: { op: "readStyle", say: (a) => `스타일 "${a.name}" 확인` },
   list_fields: { op: "fields", say: () => "빈칸 목록 확인" },
-  replace_text: { op: "replace", mutates: true, say: (a, r) => `"${a.find}" → "${a.replace}" · ${r.replaced}곳` },
+  replace_text: { op: "replace", mutates: true, say: (a, r) => `"${head(a.find)}" → "${head(a.replace)}" · ${r.replaced}곳` },
   rewrite_paragraph: { op: "setParagraph", mutates: true, say: (a) => (head(a.text) ? `${paraText(a.id)} 고침: "${head(a.text)}"` : `${paraText(a.id)} 고침`) },
   insert_paragraphs: { op: "insertParagraphs", mutates: true, say: (_a, r) => `문단 ${r.count}개 넣음` },
   delete_paragraphs: { op: "deleteParagraphs", mutates: true, say: (_a, r) => `문단 ${r.deleted}개 지움` },

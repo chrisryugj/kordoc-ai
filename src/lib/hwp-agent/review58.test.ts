@@ -75,6 +75,20 @@ describe("L3: 편집기 시간 초과·멈추기", () => {
   });
 });
 
+describe("L4: 활동 줄은 찾을 글·바꿀 글의 앞 몇 자만", () => {
+  it("긴 찾을 글·바꿀 글은 잘라 보인다", async () => {
+    const bridge = new Proxy({} as AgentBridge, { get: (_t, m: string) => async () => (m === "find" ? { count: 1, matches: [] } : { replaced: 1 }) });
+    const { skill } = createHwpSkill({ bridge });
+    const long = "가온시 디지털 행정 혁신 추진계획의 세부 과제와 일정을 아래와 같이 정리한다".repeat(20);
+    const f = await skill.executeTool({ id: "1", name: "find_text", input: { text: long } });
+    const r = await skill.executeTool({ id: "2", name: "replace_text", input: { find: long, replace: `${long} 수정` } });
+    expect(f.summary.length).toBeLessThan(40);
+    expect(r.summary.length).toBeLessThan(60);
+    expect(r.summary).toBe('"가온시 디지털 행정 혁신…" → "가온시 디지털 행정 혁신…" · 1곳');
+    expect((await skill.executeTool({ id: "3", name: "replace_text", input: { find: "금번", replace: "이번" } })).summary).toBe('"금번" → "이번" · 1곳');
+  });
+});
+
 describe("L2: 도구 정의 밖 인자는 연산에 넘기지 않는다", () => {
   it("read_document 의 count·maxChars 는 빼고 from 만 (연산이 앱용 인자를 그대로 먹었다)", async () => {
     const got: unknown[] = [];
