@@ -11,7 +11,7 @@ function translateError(msg: string): string {
   return msg;
 }
 
-/** 엔진 상태 감시: 3초마다 확인하고, 멈추면 스스로 다시 켠다. 켜진 뒤 1분을 못 넘기고 또 멈추면 세 번까지, 갈수록 늦게
+/** 엔진 상태 감시: 3초마다(켜는 중이면 0.2초마다) 확인하고, 멈추면 스스로 다시 켠다. 켜진 뒤 1분을 못 넘기고 또 멈추면 세 번까지, 갈수록 늦게
  *  (셈은 lib/engine-restarts: 죽은 엔진에 보낸 읽기 호출의 다시 켜기와 함께 센다) */
 export function useSidecar() {
   const [status, setStatus] = useState<SidecarStatus>(isTauri ? "starting" : "ready");
@@ -24,15 +24,18 @@ export function useSidecar() {
 
     const check = async () => {
       if (cancelled) return;
+      /** 켜는 중(또는 아직 답 없음)이면 0.2초 뒤 다시 본다: 엔진이 0.3초에 켜져도 3초 주기를 기다려 화면·빠른 동작·카드 창이 늦게 준비됐다 */
+      let soon = true;
       try {
         const s = await invokeCmd<SidecarStatus | { error: string }>("sidecar_status");
         if (cancelled) return;
+        soon = s === "starting" || s === "stopped";
         if (typeof s === "object" && s !== null && "error" in s) {
           noteEngineDown();
           setStatus("error");
           setErrorMessage(translateError(s.error || "알 수 없는 오류"));
           if (claimEngineRestart()) {
-            try { await invokeCmd("sidecar_start"); if (!cancelled) setStatus("starting"); } catch { /* 다음 확인에서 다시 */ }
+            try { await invokeCmd("sidecar_start"); if (!cancelled) setStatus("starting"); soon = true; } catch { /* 다음 확인에서 다시 */ }
           }
         } else {
           setStatus(s);
@@ -41,7 +44,7 @@ export function useSidecar() {
       } catch {
         /* 아직 준비 전 */
       }
-      if (!cancelled) timer = setTimeout(check, 3000);
+      if (!cancelled) timer = setTimeout(check, soon ? 200 : 3000);
     };
     void check();
 
