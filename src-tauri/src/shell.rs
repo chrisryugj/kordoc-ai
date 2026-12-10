@@ -1853,6 +1853,24 @@ mod tests {
         assert_eq!(card_close_step(&mut c, "card-2", t0 + s(31)), CloseStep::Close);
     }
 
+    /// 55차 리뷰 낮음2: 완전 종료 중 카드가 묻는 상자를 2분(QUIT_CARDS_WAIT_SECS) 넘게 띄운 뒤 사용자가 "닫기"를 고른다.
+    /// card_close 는 물음 기록을 먼저 지우고 창을 닫아, 닫힘의 card_closed 가 보는 quit_after_cards 가 "묻는 카드 없음 + 2분 지남"으로
+    /// 깃발을 내렸다: 마지막 카드가 닫혀도 앱이 꺼지지 않았다
+    #[test]
+    fn long_ask_then_close_still_quits() {
+        let label = "card-r55-quit";
+        QUIT_AFTER_CARDS_AT.store(now_secs() - (QUIT_CARDS_WAIT_SECS + 10), Ordering::SeqCst);
+        CARD_CLOSING.lock().unwrap().push((label.to_string(), Instant::now(), true));
+        // 상자가 떠 있는 동안은 기다린다
+        let waiting = quit_after_cards();
+        // "닫기": card_close 와 같은 차례로 기록을 지운 뒤(창 destroy → card_closed) quit_after_cards 를 본다
+        let close = card_close_answer(&mut CARD_CLOSING.lock().unwrap(), label, "close");
+        let still_quitting = quit_after_cards();
+        QUIT_AFTER_CARDS_AT.store(0, Ordering::SeqCst);
+        assert!(waiting && close);
+        assert!(still_quitting, "2분 넘게 고민한 뒤 닫기를 골랐는데 완전 종료가 없던 일이 됐다");
+    }
+
     #[test]
     fn outside_batch_links_only_stage_quick_actions() {
         // MSIX 런처·링크가 넘긴 묶음 주소: 빠른 동작·수합은 한 파일 주소처럼 "여러 파일" 화면에 올리기만, 화면 동작은 그대로

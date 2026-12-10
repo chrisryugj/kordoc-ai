@@ -658,6 +658,85 @@ mod tests {
         });
     }
 
+    /// 55차 리뷰 낮음3: 다시 켜기를 거듭할 때 옛 엔진의 stdout 스레드가 세대 확인을 세대 올리기보다 먼저 지나면, 새 엔진을 켜는 중(Starting)인
+    /// 상태를 "프로세스 종료됨"으로 덮거나 새 엔진의 ping 대기를 지웠다(150번에 2~5번). ping 에만 답하는 가짜 엔진으로 다시 켜기를 거듭하며 상태를 엿본다
+    #[cfg(unix)]
+    #[test]
+    fn restart_keeps_new_engine_state_from_old_reader() {
+        use std::sync::atomic::AtomicBool;
+        if std::process::Command::new("node").arg("--version").output().map(|o| !o.status.success()).unwrap_or(true) {
+            println!("node 가 없어 건너뜀");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("kordoc-fake-engine-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("dist")).unwrap();
+        std::fs::create_dir_all(dir.join("node_modules")).unwrap();
+        std::fs::write(
+            dir.join("dist").join("main.js"),
+            r#"let buf = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (d) => {
+  buf += d;
+  for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+    const line = buf.slice(0, i);
+    buf = buf.slice(i + 1);
+    let req;
+    try { req = JSON.parse(line); } catch { continue; }
+    if (req.method === 'ping') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: 'pong' }) + '\n');
+  }
+});
+process.stdin.on('end', () => process.exit(0));
+"#,
+        )
+        .unwrap();
+        std::env::set_var("KORDOC_SIDECAR_DIR", &dir);
+        let mgr = SidecarManager::new();
+        let starting = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let overwritten = Arc::new(AtomicU64::new(0));
+        let spy = {
+            let (mgr, starting, stop, overwritten) = (Arc::clone(&mgr), Arc::clone(&starting), Arc::clone(&stop), Arc::clone(&overwritten));
+            std::thread::spawn(move || {
+                // 한 번의 다시 켜기 안에서 Starting 을 본 뒤 "프로세스 종료됨"이 보이면 센다 (Starting 전은 옛 엔진이 죽은 상태라 맞다)
+                let (mut saw_starting, mut counted) = (false, false);
+                while !stop.load(Ordering::SeqCst) {
+                    if !starting.load(Ordering::SeqCst) {
+                        (saw_starting, counted) = (false, false);
+                    } else if let Ok(s) = mgr.status.try_read() {
+                        match &*s {
+                            SidecarStatus::Starting => saw_starting = true,
+                            SidecarStatus::Error(m) if m.contains("프로세스 종료") && saw_starting && !counted => {
+                                counted = true;
+                                overwritten.fetch_add(1, Ordering::SeqCst);
+                            }
+                            _ => {}
+                        }
+                    }
+                    std::thread::sleep(Duration::from_micros(20));
+                }
+            })
+        };
+        let mut fails = Vec::new();
+        tauri::async_runtime::block_on(async {
+            for i in 0..150 {
+                // 2초 안에 켠 엔진은 그대로 쓰는 묶기를 건너뛰어 매번 다시 켠다
+                *mgr.last_start.lock().unwrap() = None;
+                starting.store(true, Ordering::SeqCst);
+                let r = mgr.start().await;
+                starting.store(false, Ordering::SeqCst);
+                if let Err(e) = r {
+                    fails.push(format!("{i}: {e}"));
+                }
+            }
+            mgr.stop().await;
+        });
+        stop.store(true, Ordering::SeqCst);
+        let _ = spy.join();
+        let _ = std::fs::remove_dir_all(&dir);
+        let n = overwritten.load(Ordering::SeqCst);
+        assert!(fails.is_empty() && n == 0, "다시 켜는 중 옛 stdout 스레드가 새 엔진을 건드렸다: 실패 {fails:?}, 켜는 중 상태 덮음 {n}번");
+    }
+
     #[test]
     fn engine_stopped_keeps_frontend_retry_marker() {
         // src/lib/rpc.ts 의 DEAD = /not started|closed|write failed|프로세스 종료/i
