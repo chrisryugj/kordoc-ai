@@ -104,14 +104,22 @@ export const maskForCloud = (text: string): string => redactForCloud(text, { rul
  *  source 는 보낸 글(가리기 전). 고쳐 쓴 글·칸 값은 문서에 그대로 들어가므로, 되돌리지 않으면 전화·전자우편·주소가 ● 로 바뀐 문서가 만들어진다.
  *  같은 가림 모양이 서로 다른 값에서 나왔거나(끝자리가 같은 전화 둘) literal 에 그 모양이 글자 그대로 있었으면(사용자가 이미 가려 둔 자리)
  *  어느 값인지 알 수 없어 뺀다. 긴 모양부터 (짧은 모양이 긴 모양 안을 먼저 바꾸지 않게) */
-/** 가린 모양마다 원래 값들 — 보낸 글과 같은 가리기로 (칸에 나눠 적은 번호·끊긴 번호까지), 자리는 끊긴 곳을 붙인 글(r.source) 기준 */
-function masksOf(source: string): Map<string, Set<string>> {
+/** 모두 ● 인 가림 꼴 (띄어 쓰지 않은 주소 "시청로1" → "●●●●") */
+const allDots = (s: string) => /^●+$/.test(s);
+/** 글 끝의 낱말 (빈칸 앞, 글자·숫자만): 모두 ● 인 꼴을 되돌릴 때 보낸 글과 답에서 그 꼴 바로 앞 낱말을 견준다 */
+const wordBefore = (s: string) => /([가-힣A-Za-z0-9]+)\s*$/.exec(s.slice(-24))?.[1] ?? '';
+
+/** 가린 모양마다 원래 값들 — 보낸 글과 같은 가리기로 (칸에 나눠 적은 번호·끊긴 번호까지), 자리는 끊긴 곳을 붙인 글(r.source) 기준.
+ *  모두 ● 인 꼴은 보낸 글에서 그 꼴 바로 앞에 있던 낱말(시·구 이름 등)도 모은다 */
+function masksOf(source: string): Map<string, { originals: Set<string>; before: Set<string> }> {
   const r = redactForCloud(source, { rules: CLOUD_RULES });
-  const byMask = new Map<string, Set<string>>();
+  const byMask = new Map<string, { originals: Set<string>; before: Set<string> }>();
   for (const h of r.hits) {
     if (!h.masked.includes('●')) continue;
-    if (!byMask.has(h.masked)) byMask.set(h.masked, new Set());
-    byMask.get(h.masked)!.add(r.source.slice(h.index, h.index + h.length));
+    if (!byMask.has(h.masked)) byMask.set(h.masked, { originals: new Set(), before: new Set() });
+    const e = byMask.get(h.masked)!;
+    e.originals.add(r.source.slice(h.index, h.index + h.length));
+    if (allDots(h.masked)) { const w = wordBefore(r.source.slice(Math.max(0, h.index - 24), h.index)); if (w) e.before.add(w); }
   }
   return byMask;
 }
@@ -119,31 +127,35 @@ function masksOf(source: string): Map<string, Set<string>> {
 /** 서로 다른 값이 같은 모양으로 가려져 되돌릴 수 없는 가림 모양 (같은 구·같은 길이 주소 둘, 끝 4자리가 같은 전화 둘) */
 export function ambiguousMasks(source: string, literal = source): string[] {
   const dots = literal.includes('●');
-  return [...masksOf(source)].filter(([masked, originals]) => originals.size > 1 && !(dots && literal.includes(masked))).map(([m]) => m);
+  return [...masksOf(source)].filter(([masked, e]) => e.originals.size > 1 && !(dots && literal.includes(masked))).map(([m]) => m);
 }
 
-export function maskTable(source: string, literal = source): Array<[string, string]> {
+/** 가린 모양 → 원래 값 (모두 ● 인 꼴은 셋째 칸에 보낸 글에서 그 꼴 앞에 있던 낱말들) */
+export type MaskTable = Array<[string, string, string[]?]>;
+
+export function maskTable(source: string, literal = source): MaskTable {
   const byMask = masksOf(source);
   // 가린 모양에는 늘 ● 가 든다: 글에 ● 가 없으면 모양마다 글 전체를 훑지 않는다 (명부 1만 줄에서 2초 넘게 걸렸다)
   const dots = literal.includes('●');
   return [...byMask]
-    .filter(([masked, originals]) => originals.size === 1 && !(dots && literal.includes(masked)))
-    .map(([masked, originals]): [string, string] => [masked, [...originals][0]])
+    .filter(([masked, e]) => e.originals.size === 1 && !(dots && literal.includes(masked)))
+    .map(([masked, e]): [string, string, string[]?] => (allDots(masked) ? [masked, [...e.originals][0], [...e.before]] : [masked, [...e.originals][0]]))
     .sort((a, b) => b[0].length - a[0].length);
 }
 
-type Shape = { off: number; len: number; m: Map<string, string> };
-const shapeCache = new WeakMap<Array<[string, string]>, Shape[]>();
+type Shape = { off: number; len: number; m: Map<string, string>; before: Map<string, string[]> };
+const shapeCache = new WeakMap<MaskTable, Shape[]>();
 /** 대응표를 (첫 ● 앞 글자 수, 모양 길이) 묶음으로 (표마다 한 번: 편집기 AI 는 칸마다 되돌린다) */
-function shapesOf(table: Array<[string, string]>): Shape[] {
+function shapesOf(table: MaskTable): Shape[] {
   const hit = shapeCache.get(table);
   if (hit) return hit;
   const byShape = new Map<string, Shape>();
-  for (const [masked, original] of table) {
+  for (const [masked, original, before] of table) {
     const off = masked.indexOf('●');
     const k = `${off}:${masked.length}`;
-    if (!byShape.has(k)) byShape.set(k, { off, len: masked.length, m: new Map() });
+    if (!byShape.has(k)) byShape.set(k, { off, len: masked.length, m: new Map(), before: new Map() });
     byShape.get(k)!.m.set(masked, original);
+    byShape.get(k)!.before.set(masked, before ?? []);
   }
   const shapes = [...byShape.values()].sort((a, b) => b.len - a.len);
   shapeCache.set(table, shapes);
@@ -151,7 +163,7 @@ function shapesOf(table: Array<[string, string]>): Shape[] {
 }
 
 /** 대응표로 답의 가린 값을 되돌린다 */
-export function restoreWith(table: Array<[string, string]>, answer: string): string {
+export function restoreWith(table: MaskTable, answer: string): string {
   if (!answer.includes('●') || !table.length) return answer;
   // 더 긴 가림 모양의 일부로 든 것은 바꾸지 않는다("●●● ●●●" 안의 "●●● ●●"): 앞뒤가 가림 글자가 아닌 자리만.
   // 빈칸·쉼표·괄호를 사이에 둔 ● 도 같은 덩이다: 주소 "●●● ●● ●●●● ●●●●●" 의 앞부분을 다른 사람 주소 "●●● ●●" 로 되돌렸다.
@@ -176,7 +188,10 @@ export function restoreWith(table: Array<[string, string]>, answer: string): str
       // 앞뒤 ● 는 후보가 ● 로 시작·끝날 때만 본다: 후보가 "010-" 처럼 글자로 시작하면 앞의 ● 는 다른 가린 값이다
       // (모양 전체 앞뒤를 보았더니 "900101-●●●●●●●, 010-●●●●-5678"·"(주소, 전화)"·"● 글머리표 뒤 전화"의 전화를 되돌리지 않았다)
       if (original === undefined || (cand.startsWith('●') && dotBefore(start)) || (cand.endsWith('●') && dotAfter(start + s.len))) continue;
-      if (/^●+$/.test(cand) && (numberSide(answer[start - 1], answer[start - 2]) || numberSide(answer[start + s.len], answer[start + s.len + 1]))) continue;
+      if (allDots(cand) && (numberSide(answer[start - 1], answer[start - 2]) || numberSide(answer[start + s.len], answer[start + s.len + 1]))) continue;
+      // 모두 ● 인 꼴은 보낸 글에서 그 꼴 바로 앞에 있던 낱말(시·구 이름)이 답에서도 바로 앞에 있을 때만: 모델이 스스로 쓴 자리표시
+      // "참석 인원 ●●●●명"·"행사 장소: ●●●●" 가 같은 길이 주소로 바뀌어 "참석 인원 시청로1명" 이 되었다
+      if (allDots(cand) && !s.before.get(cand)?.includes(wordBefore(answer.slice(Math.max(0, start - 24), start)))) continue;
       out += answer.slice(at, start) + original;
       at = start + s.len;
       break;
@@ -264,7 +279,7 @@ export async function ask(opts: AskOptions): Promise<{ text: string; redacted: n
   // 사용자가 이미 가려 둔 자리 판정은 시스템·사용자 글에서만 — 다시 받기에 실은 앞 답(모델이 쓴 가린 꼴)까지 보면 되돌리기가 통째로 꺼졌다.
   // 대응표는 한 번만 만든다(도구 인자마다 대화 전체를 다시 가리면 30만 자 기록에서 50번에 5초, 그동안 엔진이 멈췄다)
   const literal = [opts.system ?? '', ...opts.messages.filter((m) => m.role !== 'assistant').map((m) => m.content)].join('\n');
-  let table: Array<[string, string]> | undefined;
+  let table: MaskTable | undefined;
   let unsure: string[] | undefined;
   const restore = (answer: string) => (redacted && answer.includes('●') ? restoreWith((table ??= maskTable(source, literal)), answer) : answer);
   /** 되돌린 글에 원래 값으로 바꾸지 못한 가림 꼴이 남았다. 그 글을 문서에 쓰면 개인정보 자리가 ● 로 바뀐다(부르는 쪽이 거절·알림).
