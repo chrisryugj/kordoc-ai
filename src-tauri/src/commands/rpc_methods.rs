@@ -55,6 +55,7 @@ pub const ALLOWED_METHODS: &[&str] = &[
     "image_resize_batch",
     "images_to_hwpx",
     "inbox_add",
+    "inbox_dismiss_broken",
     "inbox_export",
     "inbox_list",
     "inbox_remove",

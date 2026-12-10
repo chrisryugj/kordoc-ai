@@ -261,6 +261,14 @@ export interface InboxItem {
   note?: string;
 }
 
+/** 받은 공문 목록 파일(inbox.json)이 깨져 옆으로 옮기고 새로 시작했다 (inbox_list). file 은 옮겨 둔 파일, at 은 틀린 곳(줄·칸),
+ *  empty 는 빈 파일(되살릴 내용 없음). 안내 닫기(inbox_dismiss_broken)까지 남는다 */
+export interface InboxBroken {
+  file: string;
+  at?: string;
+  empty?: boolean;
+}
+
 /** 파일 하나에 붙는 알림 (print_files·bundle_pdf): path 는 요청에 준 경로 그대로 */
 export interface FileNote {
   path: string;

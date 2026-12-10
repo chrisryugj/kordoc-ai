@@ -1,17 +1,18 @@
-/** 받은 공문 목록 — 앱 데이터 폴더 inbox.json { version: 1, items } 에 이 PC 에만 보관
+/** 받은 공문 목록 — 앱 데이터 폴더 inbox.json { version: 1, broken?, items } 에 이 PC 에만 보관
  *
- * 같은 파일(경로)을 다시 넣으면 뽑은 값만 새로 읽고, 사람이 정한 상태·메모·고친 기한은 그대로 둔다.
- * id 는 경로 해시(맥 끌어 놓기 경로의 NFD·고르기 창의 NFC 를 같은 파일로 친다).
+ * 같은 파일(경로)에 같은 공문(문서번호, 없으면 내용 지문)을 다시 넣으면 뽑은 값만 새로 읽고, 사람이 정한 상태·메모·고친 기한은 그대로 둔다.
+ * 같은 경로에 다른 공문을 덮어 받아 넣으면 앞 공문 줄은 두고 새 줄을 더한다.
+ * id 는 경로 해시(맥 끌어 놓기 경로의 NFD·고르기 창의 NFC 를 같은 파일로 친다), 그 경로에 다른 공문 줄이 이미 있으면 경로 + 문서번호(지문) 해시.
  */
 
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { link, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { IRBlock } from 'kordoc';
-import type { InboxItem } from '../../types/rpc-contract.js';
-import { renameRetry } from '../../infra/rename.js';
+import type { InboxBroken, InboxItem } from '../../types/rpc-contract.js';
 import { dataDir } from '../../infra/config.js';
+import { brokenMark, writeListFile } from '../../infra/list-file.js';
 import { logger } from '../../infra/logger.js';
 import { sendProgress } from '../../infra/progress.js';
 import { parseBytes, parseDoc } from '../converter/index.js';
@@ -21,8 +22,10 @@ import { ocrModelsReady } from '../system/index.js';
 import { isIsoDate, todayIso } from './dates.js';
 import { extractInbox } from './extract.js';
 
-/** manual_due: 사람이 고친 기한 ('' 은 "기한 없음"으로 정함). 화면에는 due 하나로 나간다 */
-type Stored = InboxItem & { manual_due?: string };
+/** manual_due: 사람이 고친 기한 ('' 은 "기한 없음"으로 정함). 화면에는 due 하나로 나간다. fp: 읽은 글의 지문(문서번호 없는 공문끼리 견줌) */
+type Stored = InboxItem & { manual_due?: string; fp?: string };
+/** 목록과 깨진 목록 표지 (안내를 닫을 때까지 inbox.json 에 함께 적는다) */
+type Loaded = { items: Stored[]; broken?: InboxBroken };
 
 const READABLE = new Set(['hwp', 'hwp3', 'hwpx', 'hwpml', 'pdf', 'docx', 'image', 'txt', 'md']);
 const file = () => join(dataDir(), 'inbox.json');
@@ -74,37 +77,63 @@ async function locked<T>(fn: () => Promise<T>): Promise<T> {
 }
 const mutate = <T>(fn: () => Promise<T>) => serial(() => locked(fn));
 
-async function load(): Promise<Stored[]> {
-  if (!existsSync(file())) return [];
+/** inbox.json 에 적어 둔 깨진 목록 표지 (꼴이 틀리면 없음) */
+function keptMark(b: unknown): InboxBroken | undefined {
+  if (!b || typeof b !== 'object') return undefined;
+  const { file: f, at, empty } = b as Record<string, unknown>;
+  if (typeof f !== 'string' || !f) return undefined;
+  return { file: f, ...(typeof at === 'string' && at ? { at } : {}), ...(empty === true ? { empty: true } : {}) };
+}
+
+const TEXT_KEYS = ['sender', 'doc_number', 'sent_date', 'title', 'due', 'note', 'manual_due', 'fp'] as const;
+
+/** 손으로 고쳤거나 예전 판이 쓴 줄의 꼴을 맞춘다 (requests 가 빠진 줄의 상태를 바꾸면 영어 TypeError 로 실패했다) */
+function shape(x: Stored): Stored {
+  const o: Record<string, unknown> = { ...x };
+  for (const k of TEXT_KEYS) if (k in o && typeof o[k] !== 'string') delete o[k];
+  const requests = Array.isArray(x.requests)
+    ? x.requests.filter((r) => r && typeof r.text === 'string').map((r) => (typeof r.due === 'string' ? { text: r.text, due: r.due } : { text: r.text }))
+    : [];
+  return {
+    ...(o as unknown as Stored), requests, status: x.status === 'done' ? 'done' : 'todo',
+    name: typeof x.name === 'string' ? x.name : basename(x.path).normalize('NFC'), added_at: typeof x.added_at === 'string' ? x.added_at : '',
+  };
+}
+
+async function load(): Promise<Loaded> {
+  if (!existsSync(file())) {
+    // 깨진 목록을 옆으로 옮긴 뒤 아직 새로 저장하지 않았다: 이 엔진이 옮겼든 다른 엔진(MCP)이 옮겼든 화면에 알린다
+    const left = (await readdir(dataDir()).catch(() => [] as string[])).filter((n) => n.startsWith(`${basename(file())}.broken-`)).sort().at(-1);
+    if (!left) return { items: [] };
+    const kept = join(dataDir(), left);
+    const text = await readFile(kept, 'utf-8').catch(() => null);
+    return { items: [], broken: text === null ? { file: kept } : brokenMark(kept, text) };
+  }
   // 잠깐 못 읽은 것(백신이 쥠·바꿔 넣는 중)은 깨진 것이 아니다: 그대로 알린다. 여기서 "깨진 파일"로 옮기고 빈 목록으로 시작하면
   // 목록 조회 한 번에 받은 공문의 상태·메모·고친 기한이 모두 사라진다
   const text = await readFile(file(), 'utf-8').catch((err: NodeJS.ErrnoException) => {
     throw new Error(`받은 공문 목록 파일을 읽지 못했습니다(${err.code ?? err}). 잠시 뒤 다시 시도하세요.`);
   });
-  try {
-    const j = JSON.parse(text) as { items?: Stored[] };
-    return Array.isArray(j.items) ? j.items.filter((x) => x && typeof x.id === 'string' && typeof x.path === 'string') : [];
-  } catch (err) {
-    // 깨진 파일은 옆에 남겨 두고 새로 시작 (다음 저장이 덮어쓰지 않게)
+  let j: { items?: unknown; broken?: unknown } | null = null;
+  try { j = JSON.parse(text); } catch { /* 아래에서 깨진 파일로 */ }
+  if (!j || typeof j !== 'object' || !Array.isArray(j.items)) {
+    // 깨진 파일은 옆에 남겨 두고 새로 시작 (다음 저장이 덮어쓰지 않게). 못 옮기면 읽은 글을 그 이름으로 써 둔다.
+    // 표지를 돌려 화면이 되살리기를 안내한다(설정 파일과 같게): 전에는 빈 목록만 돌려줘 받은 공문·상태·메모가 말없이 사라진 것으로 보였다
     const keep = `${file()}.broken-${Date.now()}`;
-    await rename(file(), keep).catch(() => undefined);
-    logger.warn(`[inbox] 목록 파일을 못 읽어 ${basename(keep)} 로 옮기고 새로 시작: ${err}`);
-    return [];
+    if (!(await rename(file(), keep).then(() => true, () => false))) await writeFile(keep, text, { flag: 'wx' }).catch(() => undefined);
+    logger.warn(`[inbox] 목록 파일을 못 읽어 ${basename(keep)} 로 옮기고 새로 시작`);
+    return { items: [], broken: brokenMark(existsSync(keep) ? keep : file(), text) };
   }
+  const items = (j.items as Stored[]).filter((x) => x && typeof x.id === 'string' && typeof x.path === 'string').map(shape);
+  const broken = keptMark(j.broken);
+  return broken ? { items, broken } : { items };
 }
 
-async function save(items: Stored[]): Promise<void> {
+/** 쓴 뒤 sync 하고 바꿔 넣는다(writeListFile): sync 없이 바꿔 넣으면 정전 때 0바이트 inbox.json 이 남았다.
+ *  깨진 목록 표지는 안내를 닫을 때까지 함께 적는다: 공문을 넣어 새로 저장해도(다른 엔진·다음 실행에서도) 사용자가 안내를 보기 전에 사라지지 않게 */
+async function save(items: Stored[], broken?: InboxBroken): Promise<void> {
   await mkdir(dataDir(), { recursive: true });
-  // 임시 이름이 같으면 두 엔진의 쓰기가 한 임시 파일에 섞이고 늦은 쪽의 바꿔 넣기가 ENOENT 로 실패했다
-  const tmp = `${file()}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`;
-  try {
-    await writeFile(tmp, JSON.stringify({ version: 1, items }, null, 2), 'utf-8');
-    // 백신·색인 프로그램이 잠깐 쥐면 Windows 에서 EPERM: 설정·목록 파일처럼 몇 번 더 해 본다
-    await renameRetry(tmp, file());
-  } catch (err) {
-    await unlink(tmp).catch(() => undefined);
-    throw err;
-  }
+  await writeListFile(file(), JSON.stringify({ version: 1, ...(broken ? { broken } : {}), items }, null, 2));
 }
 
 export function inboxId(path: string): string {
@@ -123,8 +152,19 @@ function withDue(it: Stored): Stored {
 }
 
 function view(it: Stored): InboxItem {
-  const { manual_due: _m, ...rest } = it;
+  const { manual_due: _m, fp: _f, ...rest } = it;
   return rest;
+}
+
+/** 같은 공문인가: 문서번호가 둘 다 있으면 문서번호로, 아니면 읽은 글의 지문으로(지문이 없는 예전 줄은 제목으로) */
+const sameLetter = (x: Stored, ex: { doc_number?: string; title?: string; fp: string }) =>
+  x.doc_number && ex.doc_number ? x.doc_number === ex.doc_number : x.fp ? x.fp === ex.fp : (x.title ?? '') === (ex.title ?? '');
+
+/** 새 줄의 id: 처음 넣는 경로는 경로 해시, 그 id 가 이미 있으면(같은 경로의 다른 공문 줄) 경로 + 문서번호(없으면 지문) 해시 */
+function newId(list: Stored[], path: string, key: string): string {
+  let id = inboxId(path);
+  for (let n = 0; list.some((x) => x.id === id); n++) id = inboxId(`${path}\n${key}${n ? `\n${n}` : ''}`);
+  return id;
 }
 
 /** 할 일 먼저 기한 순(기한 없는 것은 뒤), 끝난 것은 아래 */
@@ -182,7 +222,9 @@ async function readOne(path: string, signal?: AbortSignal) {
   if (r.markdown.replace(/\s/g, '').length < 20 && !hangulPictures) {
     throw new Error('글자를 읽지 못했습니다. 스캔한 공문이면 설정 › 저장과 연결에서 스캔한 쪽 글자 읽기를 켜고 다시 넣으세요.');
   }
-  const ex = extractInbox(r.markdown, todayIso());
+  // 읽은 글의 지문: 문서번호 없는 공문이 같은 경로에 다시 들어왔을 때 같은 공문인지 가른다
+  const fp = createHash('sha256').update(r.markdown.replace(/\s+/g, '')).digest('hex').slice(0, 16);
+  const ex = { ...extractInbox(r.markdown, todayIso()), fp };
   if (!hangulPictures) return ex;
   // 한글 공문 속 그림(기한 안내·붙임 표를 그림으로 넣은 것)은 OCR 모델이 있을 때만 다시 읽어 요청·기한을 보탠다.
   // 보낸 곳·문서번호·제목은 글로 읽은 값을 그대로 쓴다 (기관 상징·캠페인 그림 글자가 끼어들어 발신명의를 흐린다).
@@ -195,7 +237,7 @@ async function readOne(path: string, signal?: AbortSignal) {
   const more = extractInbox(withTexts, todayIso());
   const have = new Set(ex.requests.map((q) => q.text));
   const requests = [...ex.requests, ...more.requests.filter((q) => !have.has(q.text) && (q.due || !ex.requests.length))];
-  if (!requests.length && r.markdown.replace(/\s/g, '').length < 20) return more;
+  if (!requests.length && r.markdown.replace(/\s/g, '').length < 20) return { ...more, fp };
   return { ...ex, requests };
 }
 
@@ -209,18 +251,19 @@ export async function inboxAdd(paths: string[], signal?: AbortSignal): Promise<{
     try {
       const ex = await readOne(path, signal);
       items.push(await mutate(async () => {
-        const list = await load();
+        const { items: list, broken } = await load();
+        const here = inboxId(path);
         // 같은 공문(문서번호·제목·보낸 곳·요청 기한이 모두 같음)을 다른 파일(HWPX·PDF 사본)로 또 넣으면 새 줄을 만들지 않고 있는 줄을 그대로 둔다:
         // 두 줄이 생겨 기한 배지·접수대장에 두 번 셌다
         const dues = (r: Array<{ due?: string }>) => r.map((q) => q.due ?? '').sort().join(',');
-        const twin = ex.doc_number ? list.find((x) => x.id !== inboxId(path) && x.doc_number === ex.doc_number && (x.title ?? '') === (ex.title ?? '')
+        const twin = ex.doc_number ? list.find((x) => inboxId(x.path) !== here && x.doc_number === ex.doc_number && (x.title ?? '') === (ex.title ?? '')
           && (x.sender ?? '') === (ex.sender ?? '') && dues(x.requests) === dues(ex.requests)) : undefined;
         if (twin) return view(twin);
-        const id = inboxId(path);
-        const found = list.find((x) => x.id === id);
-        // 같은 이름으로 새 공문을 받아 덮어쓴 파일(Downloads\공문.hwpx)은 다른 공문이다: 문서번호(없으면 제목)가 같을 때만
-        // 사람이 정한 끝냄·메모·기한을 이어받는다. 이어받으면 새 공문의 기한이 끝냄 목록에 숨었다
-        const prev = found && (found.doc_number && ex.doc_number ? found.doc_number === ex.doc_number : (found.title ?? '') === (ex.title ?? '')) ? found : undefined;
+        // 같은 경로의 같은 공문(문서번호, 없으면 지문)일 때만 뽑은 값을 갱신하고 사람이 정한 끝냄·메모·기한을 이어받는다.
+        // 같은 이름으로 새 공문을 받아 덮어쓴 파일(Downloads\공문.hwpx)은 다른 공문이다: 이어받으면 새 공문의 기한이 끝냄 목록에 숨었고,
+        // 앞 줄을 바꿔 넣으면 앞 공문의 끝냄·메모·접수일이 목록과 접수대장에서 사라졌다 → 앞 줄은 두고 새 줄을 다른 id 로 더한다
+        const prev = list.find((x) => inboxId(x.path) === here && sameLetter(x, ex));
+        const id = prev?.id ?? newId(list, path, ex.doc_number || ex.fp);
         const next = withDue({
           id, path, name: basename(path).normalize('NFC'), added_at: prev?.added_at ?? new Date().toISOString(),
           ...ex,
@@ -228,7 +271,7 @@ export async function inboxAdd(paths: string[], signal?: AbortSignal): Promise<{
           ...(prev?.note ? { note: prev.note } : {}),
           ...(prev?.manual_due !== undefined ? { manual_due: prev.manual_due } : {}),
         });
-        await save(found ? list.map((x) => (x.id === id ? next : x)) : [...list, next]);
+        await save(prev ? list.map((x) => (x.id === id ? next : x)) : [...list, next], broken);
         return view(next);
       }));
     } catch (err) {
@@ -239,15 +282,27 @@ export async function inboxAdd(paths: string[], signal?: AbortSignal): Promise<{
   return { items, failed };
 }
 
-export async function inboxList(): Promise<{ items: InboxItem[] }> {
-  return { items: (await serial(load)).sort(order).map(view) };
+/** broken: 목록 파일이 깨져 옆으로 옮기고 새로 시작했다 (화면이 되살리기를 안내하고, 안내 닫기는 inboxDismissBroken) */
+export async function inboxList(): Promise<{ items: InboxItem[]; broken?: InboxBroken }> {
+  const { items, broken } = await serial(load);
+  return { items: items.sort(order).map(view), ...(broken ? { broken } : {}) };
+}
+
+/** 깨진 목록 안내 닫기 (되살리지 않고 이대로 씀): 표지 없이 다시 쓴다. 옮겨 둔 깨진 파일은 그대로 둔다 */
+export function inboxDismissBroken(): Promise<boolean> {
+  return mutate(async () => {
+    const { items, broken } = await load();
+    if (!broken) return false;
+    await save(items);
+    return true;
+  });
 }
 
 /** 상태·메모·기한 고치기 — due: null 이면 뽑은 기한으로, '' 이면 기한 없음 */
 export function inboxUpdate(p: { id: string; status?: 'todo' | 'done'; due?: string | null; note?: string }): Promise<InboxItem> {
   if (typeof p.due === 'string' && p.due !== '' && !isIsoDate(p.due)) throw new Error('기한은 2026-10-23처럼 연-월-일로 넣으세요.');
   return mutate(async () => {
-    const list = await load();
+    const { items: list, broken } = await load();
     const cur = list.find((x) => x.id === p.id);
     if (!cur) throw new Error('목록에 없는 공문입니다. 받은 공문 화면을 다시 열어 목록을 확인하세요.');
     const next: Stored = { ...cur, ...(p.status ? { status: p.status } : {}) };
@@ -259,17 +314,17 @@ export function inboxUpdate(p: { id: string; status?: 'todo' | 'done'; due?: str
       else delete next.note;
     }
     const done = withDue(next);
-    await save(list.map((x) => (x.id === p.id ? done : x)));
+    await save(list.map((x) => (x.id === p.id ? done : x)), broken);
     return view(done);
   });
 }
 
 export function inboxRemove(id: string): Promise<boolean> {
   return mutate(async () => {
-    const list = await load();
+    const { items: list, broken } = await load();
     const next = list.filter((x) => x.id !== id);
     if (next.length === list.length) return false;
-    await save(next);
+    await save(next, broken);
     return true;
   });
 }

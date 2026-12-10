@@ -1,12 +1,13 @@
 /** 54차 리뷰: 접수대장 엑셀(inbox_export)·시작 서식(template_starter)이 이름 잡기 없이 결과 자리에 바로 써서,
- *  쓰다 끊기면(공간 부족·꺼짐) 반쯤 쓴 결과가 폴더에 남았다 → 이름을 잡고 원자적으로 쓰고, 실패하면 잡아 둔 빈 파일을 지운다 (53차와 같은 처리) */
+ *  쓰다 끊기면(공간 부족·꺼짐) 반쯤 쓴 결과가 폴더에 남았다 → 이름을 잡고 원자적으로 쓰고, 실패하면 잡아 둔 빈 파일을 지운다 (53차와 같은 처리).
+ *  받은 공문·서식함 목록은 쓴 뒤 sync 없이 바꿔 넣어 정전 때 0바이트 목록이 남을 수 있었다 */
 
 import { describe, it, expect, vi, beforeAll } from 'vitest';
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// 결과 폴더 안 쓰기만 반쯤 쓰고 끊는다(쓰다 꺼짐·공간 부족)
-const io = vi.hoisted(() => ({ failIn: '' }));
+// 결과 폴더 안 쓰기만 반쯤 쓰고 끊는다(쓰다 꺼짐·공간 부족). sync 한 파일은 적어 둔다
+const io = vi.hoisted(() => ({ failIn: '', synced: [] as string[] }));
 vi.mock('node:fs/promises', async (orig) => {
   const real = await orig<typeof import('node:fs/promises')>();
   const writeFile = async (path: Parameters<typeof real.writeFile>[0], data: string | Uint8Array, opts?: Parameters<typeof real.writeFile>[2]) => {
@@ -17,11 +18,17 @@ vi.mock('node:fs/promises', async (orig) => {
     }
     return real.writeFile(path, data, opts);
   };
-  return { ...real, writeFile, default: { ...real, writeFile } };
+  const open = async (...args: Parameters<typeof real.open>) => {
+    const fh = await real.open(...args);
+    const sync = fh.sync.bind(fh);
+    fh.sync = async () => { io.synced.push(String(args[0])); return sync(); };
+    return fh;
+  };
+  return { ...real, writeFile, open, default: { ...real, writeFile, open } };
 });
 vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof import('../src/infra/progress.js')>()), sendProgress: vi.fn(), sendNotification: vi.fn() }));
 
-import { call, setupEnv } from './doc-helpers.js';
+import { call, sample, setupEnv } from './doc-helpers.js';
 
 let env: ReturnType<typeof setupEnv>;
 beforeAll(() => {
@@ -54,5 +61,18 @@ describe('쓰기가 실패하면 결과 자리에 아무것도 남기지 않는�
     expect(readdirSync(out)).toEqual([]);
     const ok = await call('inbox_export', { output_path: join(out, '접수대장.xlsx') });
     expect(ok).toMatchObject({ output_path: join(out, '접수대장.xlsx'), count: 1 });
+  }, 60_000);
+});
+
+describe('목록 파일은 디스크에 내린(sync) 뒤 바꿔 넣는다', () => {
+  it('받은 공문 inbox.json·서식함 index.json', async () => {
+    io.synced.length = 0;
+    const id = (await call('inbox_list')).items[0].id;
+    await call('inbox_update', { id, note: '확인' });
+    expect(io.synced.some((p) => /[\\/]inbox\.json\.\d+-[0-9a-f]{8}\.tmp$/.test(p))).toBe(true);
+    const tpl = join(env.work, '서식.hwpx');
+    copyFileSync(sample('2-결재전점검_연습.hwpx'), tpl);
+    await call('template_add', { path: tpl });
+    expect(io.synced.some((p) => /[\\/]templates[\\/]index\.json\.\d+-[0-9a-f]{8}\.tmp$/.test(p))).toBe(true);
   }, 60_000);
 });

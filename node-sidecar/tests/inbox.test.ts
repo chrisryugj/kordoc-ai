@@ -252,16 +252,17 @@ describe('저장·다시 넣기·상태 유지', () => {
     await expect(call('inbox_update', { id: 'nope', status: 'done' })).rejects.toThrow(/목록에 없는 공문/);
   });
 
-  it('같은 이름으로 덮어쓴 다른 공문(문서번호가 다름)은 끝냄·메모를 이어받지 않는다', async () => {
+  it('같은 이름으로 덮어쓴 다른 공문(문서번호가 다름)은 끝냄·메모를 이어받지 않고, 앞 공문 줄은 그대로 둔다', async () => {
     const a = write('공문.txt', '1. 신청서를 10. 23.(금)까지 제출하여 주시기 바랍니다.');
     const first = (await call('inbox_add', { paths: [a] })).items[0];
     await call('inbox_update', { id: first.id, status: 'done', note: '끝낸 일' });
     writeFileSync(a, letter('1. 명단을 10. 30.(금)까지 제출하여 주시기 바랍니다.').replace('총무과-100', '총무과-200'));
     const again = (await call('inbox_add', { paths: [a] })).items[0];
-    expect(again).toMatchObject({ id: first.id, status: 'todo', due: '2026-10-30' });
+    expect(again).toMatchObject({ status: 'todo', due: '2026-10-30' });
+    expect(again.id).not.toBe(first.id);
     expect(again.note).toBeUndefined();
-    expect((await call('inbox_list')).items.filter((x: { id: string }) => x.id === first.id)).toHaveLength(1);
-    await call('inbox_remove', { id: first.id }).catch(() => undefined);
+    expect((await call('inbox_list')).items.filter((x: { id: string }) => x.id === first.id)).toEqual([expect.objectContaining({ status: 'done', note: '끝낸 일' })]);
+    for (const id of [first.id, again.id]) await call('inbox_remove', { id });
   });
 
   it('할 일 먼저 기한 순(기한 없는 것 뒤), 끝난 것은 아래 · 빼기', async () => {
