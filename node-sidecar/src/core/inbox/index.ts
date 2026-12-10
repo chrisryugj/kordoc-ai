@@ -7,7 +7,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { link, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { IRBlock } from 'kordoc';
 import type { InboxBroken, InboxItem } from '../../types/rpc-contract.js';
@@ -15,7 +15,7 @@ import { dataDir } from '../../infra/config.js';
 import { brokenMark, writeListFile } from '../../infra/list-file.js';
 import { logger } from '../../infra/logger.js';
 import { sendProgress } from '../../infra/progress.js';
-import { parseBytes, parseDoc } from '../converter/index.js';
+import { decodeText, parseBytes, parseDoc } from '../converter/index.js';
 import { errorText } from '../errors.js';
 import { formatOf } from '../files/format.js';
 import { ocrModelsReady } from '../system/index.js';
@@ -213,11 +213,36 @@ async function imageTextsBeforeEnd(path: string, signal?: AbortSignal): Promise<
   return out.join('\n\n');
 }
 
+/** 글 파일(.txt·.md)에서 읽는 앞부분 바이트. 통째로 읽으면 글 정리·뽑기를 주 스레드에서 해 50MB 파일에 엔진이 11초 멈췄다.
+ *  공문 본문·요청·시행 줄은 앞에 있다(PDF 를 앞 10쪽만 읽는 것과 같다). 공문 한 건은 몇십 KB 라 넉넉히 */
+const TEXT_HEAD = 256 * 1024;
+
+/** 글 파일의 앞부분만 읽는다. 끝은 마지막 줄바꿈에서 자른다: 글자 가운데서 자르면 UTF-8 로 못 읽어 CP949 로 잘못 읽는다
+ *  (줄바꿈 0x0A 는 UTF-8·CP949 어느 쪽에서도 여러 바이트 글자 안에 들지 않는다. UTF-16 은 두 바이트 단위로) */
+async function textHead(path: string): Promise<string> {
+  const fh = await open(path, 'r');
+  try {
+    const buf = Buffer.alloc(TEXT_HEAD);
+    const { bytesRead } = await fh.read(buf, 0, TEXT_HEAD, 0);
+    let head = buf.subarray(0, bytesRead);
+    if (bytesRead === TEXT_HEAD) {
+      const utf16 = (head[0] === 0xff && head[1] === 0xfe) || (head[0] === 0xfe && head[1] === 0xff);
+      const nl = head.lastIndexOf(0x0a);
+      head = utf16 ? head.subarray(0, bytesRead - (bytesRead % 2)) : nl > 0 ? head.subarray(0, nl + 1) : head;
+    }
+    return decodeText(head);
+  } finally {
+    await fh.close();
+  }
+}
+
 async function readOne(path: string, signal?: AbortSignal) {
   const format = formatOf(path);
   if (!READABLE.has(format)) throw new Error('받은 공문으로 읽을 수 없는 형식입니다. HWP·HWPX·PDF(스캔본 포함) 파일을 넣으세요.');
-  // PDF 는 붙임까지 합친 긴 파일이 있어 앞 10쪽만 (공문 본문·시행 줄은 앞에 있다)
-  const r = await parseDoc(path, { images: false, plain: true, pages: format === 'pdf' ? '1-10' : undefined, signal });
+  // PDF 는 붙임까지 합친 긴 파일이 있어 앞 10쪽만 (공문 본문·시행 줄은 앞에 있다). 글 파일은 앞 TEXT_HEAD 바이트만
+  const r = format === 'txt' || format === 'md'
+    ? { markdown: await textHead(path), blocks: [] as IRBlock[] }
+    : await parseDoc(path, { images: false, plain: true, pages: format === 'pdf' ? '1-10' : undefined, signal });
   const hangulPictures = (format === 'hwp' || format === 'hwpx') && hasImage(beforeEnd(r.blocks ?? [])) && ocrModelsReady();
   if (r.markdown.replace(/\s/g, '').length < 20 && !hangulPictures) {
     throw new Error('글자를 읽지 못했습니다. 스캔한 공문이면 설정 › 저장과 연결에서 스캔한 쪽 글자 읽기를 켜고 다시 넣으세요.');
