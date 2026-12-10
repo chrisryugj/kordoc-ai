@@ -7,7 +7,7 @@
  */
 
 import { readFileSync, existsSync, mkdirSync, chmodSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { open, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { homedir, totalmem } from 'node:os';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
@@ -571,10 +571,19 @@ async function persist(next: Obj): Promise<void> {
     }
     await renameRetry(tmp, p);
   } catch (err) {
+    // 다 쓰지 못한 임시 파일은 지운다 (남으면 앱 데이터 폴더에 settings.json.<pid>.<n>.tmp 가 쌓였다)
+    await rm(tmp, { force: true }).catch(() => undefined);
+    const e = err as NodeJS.ErrnoException;
     // 문서 저장 오류 안내("설정 > 저장 위치를 바꾸세요")는 여기와 맞지 않는다
-    if (/^(EACCES|EPERM|EROFS)$/.test((err as NodeJS.ErrnoException).code ?? '')) {
+    if (/^(EACCES|EPERM|EROFS)$/.test(e.code ?? '')) {
       throw new Error(`설정 파일을 저장할 권한이 없습니다. 앱 데이터 폴더(${dir})에 쓸 수 있는지 확인하거나 IT 담당자에게 문의하세요.`);
     }
+    if (e.code === 'ENOSPC' || e.code === 'EDQUOT') {
+      throw new Error(`디스크 공간이 부족해 설정을 저장하지 못했습니다. 앱 데이터 폴더(${dir})가 있는 디스크의 공간을 비운 뒤 다시 저장하세요.`);
+    }
+    // 그 밖의 오류도 안내에 내부 임시 이름이 아니라 settings.json 이 보이게
+    if (e.path === tmp) e.path = p;
+    if (typeof e.message === 'string') e.message = e.message.split(tmp).join(p);
     throw err;
   }
   // 바꿔 넣은 폴더 항목도 디스크에 (Windows 는 폴더를 열어 sync 할 수 없어 건너뛴다)
