@@ -91,9 +91,21 @@ export function toMessages(events: AgentEvent[], resultChars = RESULT_CHARS, lat
       out.push({ role: 'assistant', content: JSON.stringify({ say: e.text, calls: e.calls.map((c) => ({ tool: c.name, args: c.input })) }) });
     } else {
       // 상한은 한 차례 결과 전체 몫: 결과가 여럿이면 나눠 싣는다(결과 하나에 최소 1,000자). 결과마다 따로 걸면 "세 문서 비교해 줘"가
-      // 상한의 세 배를 실어 8K 로컬 모델 맥락을 128% 넘겼다(서버가 지시문·도구 목록을 조용히 잘라 답 형식이 깨진다)
-      const cap = Math.max(1_000, Math.floor((at === lastTool ? latestChars : resultChars) / Math.max(1, e.results.length)));
-      const lines = e.results.map((r) => {
+      // 상한의 세 배를 실어 8K 로컬 모델 맥락을 128% 넘겼다(서버가 지시문·도구 목록을 조용히 잘라 답 형식이 깨진다).
+      // 결과 하나의 바닥(1,000자)을 결과 수만큼 더하면 다시 상한을 넘으니(결과 20개면 2만 자) 합이 상한에 닿으면 나머지는 싣지 않고 한 줄로 알린다.
+      // 짧은 결과(고치기 확인·실패 까닭)부터 자리를 준다: 고친 결과가 빠지면 모델이 한 일을 모르고 다시 고친다
+      const total = at === lastTool ? latestChars : resultChars;
+      const cap = Math.max(1_000, Math.floor(total / Math.max(1, e.results.length)));
+      let room = total;
+      const fits = new Set<number>();
+      for (const i of e.results.map((_, k) => k).sort((a, b) => e.results[a].output.length - e.results[b].output.length)) {
+        if (room <= 0) break;
+        room -= Math.min(e.results[i].output.length, cap);
+        fits.add(i);
+      }
+      const kept = e.results.filter((_, k) => fits.has(k));
+      const dropped = e.results.flatMap((r, k) => (fits.has(k) ? [] : [{ r, k }]));
+      const lines = kept.map((r) => {
         // 잘렸으면 얼마나 실었는지·이어 읽는 법을 적는다 (전체를 본 것처럼 문서를 다시 써 저장하지 않게)
         // 낱말·번호 가운데서 자르지 않는다: "010-2345-67" 처럼 반쪽 번호는 가리기 규칙에 안 걸려 원문 그대로 나갔다
         let end = cap;
@@ -105,6 +117,10 @@ export function toMessages(events: AgentEvent[], resultChars = RESULT_CHARS, lat
           : r.output;
         return `### ${r.name}${r.isError ? ' (실패)' : ''}\n${body}`;
       });
+      if (dropped.length) {
+        const nth = dropped.slice(0, 20).map(({ k }) => k + 1).join('·');
+        lines.push(`(이 차례 도구 결과가 많아 ${dropped.length}개(${nth}${dropped.length > 20 ? '…' : ''}번째 호출, ${[...new Set(dropped.map(({ r }) => r.name))].join(', ')})는 싣지 못했습니다. 그 호출만 한 차례에 몇 개씩 나눠 다시 부르세요)`);
+      }
       out.push({ role: 'user', content: `도구 결과:\n${lines.join('\n\n')}` });
     }
   }
