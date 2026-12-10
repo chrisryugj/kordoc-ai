@@ -75,4 +75,14 @@ describe('목록 파일은 디스크에 내린(sync) 뒤 바꿔 넣는다', () =
     await call('template_add', { path: tpl });
     expect(io.synced.some((p) => /[\\/]templates[\\/]index\.json\.\d+-[0-9a-f]{8}\.tmp$/.test(p))).toBe(true);
   }, 60_000);
+
+  it('저장한 서식 styles/index.json', async () => {
+    io.synced.length = 0;
+    const format = {
+      version: 1, margins: { top: 15, bottom: 15, left: 20, right: 20 }, body: { font: '', pt: 15, line_spacing: 160 },
+      numbering: { markers: [] }, levels: [], title: { kind: 'none' }, paper: { size: 'A4' },
+    };
+    await call('style_save', { name: '가온시 보고서', format });
+    expect(io.synced.some((p) => /[\\/]styles[\\/]index\.json\.\d+-[0-9a-f]{8}\.tmp$/.test(p))).toBe(true);
+  });
 });
