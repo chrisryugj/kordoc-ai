@@ -40,7 +40,8 @@
     "license": "MIT",
     "resources": {
       "resources/node/": "node/",
-      "../node-sidecar/dist/": "node-sidecar/dist/",
+      "../node-sidecar/dist/bundle.mjs": "node-sidecar/dist/bundle.mjs",
+      "../node-sidecar/dist/node_modules/": "node-sidecar/dist/node_modules/",
       "../node-sidecar/models/": "node-sidecar/models/",
       "../node-sidecar/editor/": "node-sidecar/editor/",
       "../node-sidecar/samples/": "node-sidecar/samples/",

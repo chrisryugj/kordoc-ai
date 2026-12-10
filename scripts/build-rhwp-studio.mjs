@@ -17,6 +17,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statS
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { AI_PLUGIN_FILES, ALLOW_FILE, allowAiPlugin } from './rhwp-patches.mjs';
+import { shareStudioWasm } from './studio-wasm.mjs';
 
 const RHWP_VERSION = '0.9.0'; // 올릴 땐 이 줄과 아래 커밋을 같이 (studio·core·editor SDK 를 같은 버전으로 맞춘다)
 // v${RHWP_VERSION} 태그가 가리키는 커밋 (`git ls-remote https://github.com/edwardkim/rhwp.git refs/tags/v<판>`). 태그가 다른 커밋으로
@@ -34,9 +35,10 @@ const pluginHash = hash.digest('hex').slice(0, 16);
 const versionFile = join(OUT, 'version.json');
 const built = existsSync(versionFile) ? JSON.parse(readFileSync(versionFile, 'utf-8')) : null;
 if (!force && built?.studio === RHWP_VERSION && built?.plugin === pluginHash) {
-  // 중계 페이지만 고쳤을 수 있으니 그건 늘 다시 복사
+  // 중계 페이지만 고쳤을 수 있으니 그건 늘 다시 복사 (WASM 자리도 다시 맞춘다: 예전 빌드의 두 벌도 여기서 한 벌로)
   for (const f of readdirSync(HOST_SRC)) cpSync(join(HOST_SRC, f), join(OUT, f));
-  console.log(`[rhwp-studio] 이미 ${RHWP_VERSION} — 중계 페이지만 갱신`);
+  shareStudioWasm(OUT);
+  console.log(`[rhwp-studio] 이미 ${RHWP_VERSION}: 중계 페이지만 갱신`);
   process.exit(0);
 }
 
@@ -137,7 +139,10 @@ for (const dep of Object.keys(JSON.parse(readFileSync(join(studioDir, 'package.j
 }
 writeFileSync(versionFile, JSON.stringify({ studio: RHWP_VERSION, sdk: RHWP_VERSION, plugin: pluginHash, built_at: new Date().toISOString() }, null, 2));
 
-for (const must of ['studio/index.html', 'studio/rhwp_bg.wasm', 'studio/rhwp.js', 'sdk/index.js', 'host.html', 'host.js']) {
+// 중계 페이지가 쓰는 WASM 은 스튜디오의 것 하나로 (같은 26.8MB 가 두 벌 실렸다)
+const hostWasm = shareStudioWasm(OUT);
+
+for (const must of ['studio/index.html', hostWasm, 'studio/rhwp.js', 'sdk/index.js', 'host.html', 'host.js']) {
   if (!existsSync(join(OUT, must))) throw new Error(`[rhwp-studio] 빠진 파일: ${must}`);
 }
 console.log(`[rhwp-studio] ✅ ${RHWP_VERSION} → ${OUT}`);

@@ -15,6 +15,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { hostWasmPath } from './studio-wasm.mjs';
 
 const ROOT = resolve('.');
 const SIDECAR = join(ROOT, 'node-sidecar');
@@ -530,7 +531,9 @@ function defineChecks(f, sc) {
   check('insight', 'editor_server (편집기 파일 응답)', async () => {
     const r = await sc.call('editor_server');
     const h = await fetch(r.host_url);
-    const w = await fetch(new URL('./studio/rhwp_bg.wasm', r.host_url), { method: 'HEAD' });
+    // 중계 페이지가 실제로 부르는 WASM (편집기 빌드가 스튜디오의 것 하나로 맞춘다: scripts/studio-wasm.mjs)
+    const hostJs = await (await fetch(new URL('./host.js', r.host_url))).text();
+    const w = await fetch(new URL(`./${hostWasmPath(hostJs)}`, r.host_url), { method: 'HEAD' });
     assert(h.ok && w.ok, '편집기 파일 응답 이상');
     return `${r.host_url} studio ${r.studio_version}`;
   });

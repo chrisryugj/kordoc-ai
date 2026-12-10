@@ -11,10 +11,11 @@
  * 사용: node scripts/smoke-bundle.mjs   (node-sidecar 에서, build:bundle 다음)
  */
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hostWasmPath } from '../../scripts/studio-wasm.mjs';
 
 // 어디서 실행해도 node-sidecar 기준으로
 process.chdir(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
@@ -34,7 +35,11 @@ if (!existsSync(bundledNode)) {
 const nodeBin = bundledNode;
 
 const stage = mkdtempSync(join(tmpdir(), 'kordoc-smoke-'));
-cpSync('dist', join(stage, 'dist'), { recursive: true });
+// 설치본이 싣는 것만 (src-tauri/tauri.conf.json bundle.resources): 번들 하나와 스테이징된 node_modules.
+// tsc 산출물(dist/core 등)·소스맵은 싣지 않으니 여기서도 빼야 엔진이 그것에 기대면 잡힌다
+mkdirSync(join(stage, 'dist'));
+cpSync(join('dist', 'bundle.mjs'), join(stage, 'dist', 'bundle.mjs'));
+cpSync(join('dist', 'node_modules'), join(stage, 'dist', 'node_modules'), { recursive: true });
 if (existsSync('models')) cpSync('models', join(stage, 'models'), { recursive: true });
 const withEditor = existsSync('editor');
 if (withEditor) cpSync('editor', join(stage, 'editor'), { recursive: true });
@@ -110,9 +115,12 @@ child.stdout.on('data', async () => {
       try {
         const host = await fetch(msg.result.host_url);
         const studio = await fetch(new URL('./studio/index.html', msg.result.host_url));
-        const wasm = await fetch(new URL('./studio/rhwp_bg.wasm', msg.result.host_url), { method: 'HEAD' });
+        // 중계 페이지가 실제로 부르는 WASM (편집기 빌드가 스튜디오의 것 하나로 맞춘다: scripts/studio-wasm.mjs)
+        const hostJs = await (await fetch(new URL('./host.js', msg.result.host_url))).text();
+        const wasmPath = hostWasmPath(hostJs);
+        const wasm = await fetch(new URL(`./${wasmPath}`, msg.result.host_url), { method: 'HEAD' });
         const ok = host.ok && studio.ok && wasm.ok && wasm.headers.get('content-type') === 'application/wasm';
-        console.log(`  ${ok ? '✓' : '✗'} editor_server ${msg.result.host_url} (studio ${msg.result.studio_version})`);
+        console.log(`  ${ok ? '✓' : '✗'} editor_server ${msg.result.host_url} (studio ${msg.result.studio_version}, ${wasmPath})`);
         return finish(ok, '편집기 파일 응답 이상');
       } catch (e) {
         return finish(false, `편집기 서버 접속 실패: ${e.message}`);

@@ -86,8 +86,9 @@ jobs:
       - name: 빌드 산출물 자리표시 (tauri 설정의 리소스 경로 확인용)
         shell: bash
         run: |
-          mkdir -p dist node-sidecar/dist node-sidecar/models node-sidecar/editor src-tauri/resources/node
+          mkdir -p dist node-sidecar/dist/node_modules node-sidecar/models node-sidecar/editor src-tauri/resources/node
           echo "<!doctype html>" > dist/index.html
+          touch node-sidecar/dist/bundle.mjs
       - name: cargo check · test
         working-directory: src-tauri
         run: |
