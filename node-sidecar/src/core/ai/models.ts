@@ -234,7 +234,7 @@ export function stopDownload(id: string): boolean {
   return true;
 }
 
-/** 모델 받기 — 이어받기(Range), 진행률 알림, 취소 시 .part 보존. stallMs 는 시험용 */
+/** 모델 받기: 이어받기(Range), 진행률 알림, 취소 시 .part 보존. stallMs 는 시험용 */
 export async function downloadModel(item: CatalogEntry, signal: AbortSignal, stallMs = STALL_MS): Promise<string> {
   if (getSettings().privacy.offline) {
     throw new Error('폐쇄망 모드에서는 모델을 받을 수 없습니다. 인터넷이 되는 PC에서 받은 .gguf 파일을 "가져오기"로 넣으세요.');

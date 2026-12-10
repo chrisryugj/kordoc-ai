@@ -33,7 +33,7 @@ export function downloadingHere(): boolean {
   return !!cur;
 }
 
-/** 멈추기 — 엔진은 받은 조각(.part)을 남겨 두어 다음 받기가 거기서 이어 받는다.
+/** 멈추기: 엔진은 받은 조각(.part)을 남겨 두어 다음 받기가 거기서 이어 받는다.
  *  이 창에서 시작한 것은 취소를 보내고, 다른 창에서 시작한 것은 id 로 엔진에 멈추라고 한다. 엔진이 멈춤을 받으면 끝난다 */
 export async function stopModelDownload(): Promise<void> {
   const d = cur ?? remote;
