@@ -148,8 +148,9 @@ function Detail({ entry, onStyleSample }: { entry: TemplateEntry; onStyleSample:
         )
       )}
 
+      {/* 이름은 서식함에 넣을 때의 이름으로: 사본 파일 이름(a1b2c3d4.hwpx)이면 도우미 제목·저장 이름이 내부 id 였다 */}
       {wizard && entry.path && (
-        <FillWizard file={{ path: entry.path, name: baseName(entry.path), size: 0, type: detectFileType(entry.path) }} sidecarCall={callRaw}
+        <FillWizard file={{ path: entry.path, name: `${entry.name}.${entry.format}`, size: 0, type: detectFileType(entry.path) }} sidecarCall={callRaw}
           outputDir={settings?.convert.output_dir ?? ""} saveDir={settings?.convert.output_dir ?? ""} showToast={toast} onClose={() => setWizard(false)}
           onOpenFolder={(p) => void rpc("reveal_file", { path: p }).catch((e) => toast(`열지 못했습니다: ${errorText(e)}`, "error"))} />
       )}
