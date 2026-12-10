@@ -19,6 +19,7 @@ import { baseName, dirName, num, stem, timeAgo } from "../../lib/format";
 import type { RecoveryEntry, UsageReport } from "../../lib/contract";
 import { daysLeft, dueBadge, dueText, sortItems, type InboxItem } from "../inbox/dday";
 import { useToday } from "../inbox/useToday";
+import { InboxBrokenNote, type InboxBroken } from "../inbox/BrokenNote";
 import { unitCounts, unitText } from "../impact/units";
 
 /** 기한 임박: 할 일 가운데 기한이 지났거나 7일 안인 것 */
@@ -88,19 +89,32 @@ function Recovered({ active }: { active: boolean }) {
   );
 }
 
-/** 접수함에서 기한이 다가온 공문 셋까지 (없으면 자리도 없다) */
+/** 접수함에서 기한이 다가온 공문 셋까지 (없으면 자리도 없다). 받은 공문 목록 파일이 깨졌으면 접수함과 같은 안내를 맨 위에
+ *  (기한 공문이 비어 보이는 까닭: 홈만 보는 사람은 받은 공문이 말없이 사라진 것으로 봤다) */
 function DueSoon({ active }: { active: boolean }) {
-  const { ready, go, openDocs } = useApp();
+  const { ready, go, openDocs, toast } = useApp();
   const menu = useFileMenu();
   const [items, setItems] = useState<InboxItem[]>([]);
+  const [broken, setBroken] = useState<InboxBroken | null>(null);
   useEffect(() => {
     if (!ready || !active) return;
-    rpc("inbox_list", {}).then((r) => setItems(sortItems(r.items))).catch(() => setItems([]));
+    rpc("inbox_list", {}).then((r) => { setItems(sortItems(r.items)); setBroken(r.broken ?? null); }).catch(() => setItems([]));
   }, [ready, active]);
+  const dismissBroken = async () => {
+    try {
+      await rpc("inbox_dismiss_broken", {});
+      setBroken(null);
+    } catch (e) {
+      toast(`안내를 닫지 못했습니다: ${errorText(e)}`, "error");
+    }
+  };
   const today = useToday();
   const soon = items.filter((it) => it.status === "todo" && it.due && daysLeft(it.due, today) <= SOON_DAYS).slice(0, 3);
-  if (!soon.length) return null;
+  const note = broken && <InboxBrokenNote broken={broken} onDismiss={() => void dismissBroken()} />;
+  if (!soon.length) return note || null;
   return (
+    <>
+    {note}
     <section className="kd-home-block" aria-labelledby="due-t">
       <div className="kd-block-head">
         <h2 id="due-t" className="kd-h2 flex items-center gap-2"><CalendarClock size={16} className="kd-muted" /> 기한이 다가온 공문</h2>
@@ -122,6 +136,7 @@ function DueSoon({ active }: { active: boolean }) {
         })}
       </div>
     </section>
+    </>
   );
 }
 
