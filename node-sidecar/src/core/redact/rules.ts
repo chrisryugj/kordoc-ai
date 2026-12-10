@@ -362,12 +362,17 @@ function joinBreaks(text: string, opts: Opts): string {
   return out + text.slice(i);
 }
 
+/** 폭 없는 글자: 폭 없는 빈칸·이음·끊음, 낱말 잇기, 바이트 순서 표지, 줄 나눔 권고 붙임표, 방향 표지 */
+const INVISIBLE = /[­᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
+
 /** 외부 AI 로 보낼 글 가리기 — 문서 가리기·결재 전 점검과 같은 범위: 칸에 나눠 적은 번호(마크다운 표·JSON 칸 배열)와
  *  줄바꿈(칸 안 <br>, JSON 의 \n, 강제 줄바꿈)으로 갈린 번호·전자우편·주소, 전화 열의 앞 0 빠진 숫자, 이름표 달린 카드번호까지.
  *  갈린 곳은 가릴 것이 걸칠 때만 붙인 글로 보낸다(되돌리기 대응표도 같은 글로 만든다) */
 export function redactForCloud(text: string, opts: Opts = {}): ReturnType<typeof kordocMarkdown> & { source: string } {
   const o: Opts = { ...opts, breaks: true };
-  const source = joinBreaks(text, o);
+  // 폭 없는 글자(U+200B 등)는 빼고 본다: 번호 사이에 끼면 "010-1234-​5678" 이 어느 규칙에도 안 걸려 그대로 나갔다.
+  // 보낼 글·되돌리기 대응표(source)·걸린 자리가 모두 뺀 글 기준이라 자리가 어긋나지 않는다(보이지 않는 글자라 뜻은 그대로)
+  const source = joinBreaks(text.replace(INVISIBLE, ''), o);
   const base = redactMarkdownCells(source, o);
   const rows = notOverlapping(jsonRowHits(source, o), base.hits);
   const more = [...rows, ...notOverlapping(cloudExtraHits(source, o), [...base.hits, ...rows])];
