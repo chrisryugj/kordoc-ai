@@ -24,14 +24,19 @@ const SYSTEM = [
   '- 불릿(-)으로만 쓰고, 머리말·맺음말은 쓰지 마세요.',
 ].join('\n');
 
+/** 글에 남은 ● 덩이 가운데 runs 에 든 것이 있는지 (줄여 읽기에서 되돌리지 못한 가림 꼴이 최종 글에 남았나) */
+export const hasLeftMasks = (text: string, runs?: string[]): boolean => Boolean(runs?.length) && (text.match(/●+/g) ?? []).some((r) => runs!.includes(r));
+
 /** text 가 budgetChars 를 넘으면 요점으로 줄여 돌려준다. focus = 무엇을 중심으로 남길지 (예: "결정 사항과 할 일").
- *  partial = 너무 길어 일부 조각만 읽었을 때 (읽은 수·전체 수) */
+ *  partial = 너무 길어 일부 조각만 읽었을 때 (읽은 수·전체 수).
+ *  unresolved = 요점에 남은, 원래 값으로 되돌리지 못한 가림 꼴(● 덩이. 끝 4자리가 같은 전화 둘 등): 요점은 다음 질문에 사용자 글처럼
+ *  실려 그 질문의 "되돌리지 못함" 판정에서 빠지므로, 부른 쪽이 최종 글에 이 덩이가 남았는지 보고 알린다 */
 export async function condense(
   text: string,
   budgetChars: number,
   signal: AbortSignal,
   focus = '핵심 내용, 숫자·날짜·고유명사, 결정·요청 사항',
-): Promise<{ text: string; redacted: number; partial?: { read: number; total: number }; cut?: boolean }> {
+): Promise<{ text: string; redacted: number; partial?: { read: number; total: number }; cut?: boolean; unresolved?: string[] }> {
   let redacted = 0;
   let cur = text;
   let partial: { read: number; total: number } | undefined;
@@ -65,5 +70,8 @@ export async function condense(
   // 세 번 줄여도 넘치면 뒤를 자른다 — 말없이 자르면 요약이 문서 끝을 본 것처럼 보였다(cut 으로 알린다)
   const cut = cur.length > budgetChars;
   if (cut) cur = cur.slice(0, budgetChars);
-  return { text: cur, redacted, ...(partial ? { partial } : {}), ...(cut ? { cut } : {}) };
+  // 원문에 없던 ● 덩이 = 가려 보냈다가 되돌리지 못한 꼴 (원문에 사용자가 가려 둔 ● 는 뺀다)
+  const own = new Set(text.match(/●+/g) ?? []);
+  const unresolved = redacted ? [...new Set(cur.match(/●+/g) ?? [])].filter((r) => !own.has(r)) : [];
+  return { text: cur, redacted, ...(partial ? { partial } : {}), ...(cut ? { cut } : {}), ...(unresolved.length ? { unresolved } : {}) };
 }

@@ -3,10 +3,10 @@
  * 문서는 kordoc 으로 읽고(core/ai/docs 캐시), 모델 컨텍스트보다 길면 조각별 요점 → 합쳐서 최종 요약(core/ai/condense).
  */
 
-import { ask, contextCharBudget } from '../../infra/llm/index.js';
+import { ask, contextCharBudget, UNRESOLVED_NOTE } from '../../infra/llm/index.js';
 import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
-import { condense } from '../ai/condense.js';
+import { condense, hasLeftMasks } from '../ai/condense.js';
 import { loadDoc } from '../ai/docs.js';
 import { cleanOutput, escapeLineDates, FIDELITY_RULES } from '../ai/prompts.js';
 
@@ -147,7 +147,9 @@ export async function summarize(params: SummarizeParams, signal: AbortSignal): P
   sendProgress({ current: 3, total: 3, message: '요약 완료' });
   const note = (c.partial ? `\n\n※ 문서가 길어 ${c.partial.total}부분으로 나눈 뒤 처음부터 끝까지 고르게 ${c.partial.read}부분만 읽고 요약했습니다.` : '')
     + (c.cut ? '\n\n※ 줄인 요점도 이 AI 모델이 한 번에 읽는 길이를 넘어 끝부분을 잘라 요약했습니다. 쪽 범위를 나눠 요약하거나 더 긴 글을 읽는 모델을 고르세요.' : '')
-    + (r.truncated ? '\n\n※ AI 답이 길이 한도에서 끊겨 요약의 끝부분이 빠졌습니다. 길이를 줄이거나 다시 요약해 보세요.' : '');
+    + (r.truncated ? '\n\n※ AI 답이 길이 한도에서 끊겨 요약의 끝부분이 빠졌습니다. 길이를 줄이거나 다시 요약해 보세요.' : '')
+    // 되돌리지 못한 가림 꼴: 이번 답의 것과, 줄여 읽은 요점에 남아 이번 질문에선 사용자 글로 보인 것
+    + (r.unresolved?.(summary) || hasLeftMasks(summary, c.unresolved) ? `\n\n※ ${UNRESOLVED_NOTE}` : '');
   // 줄인 요점은 나눠 읽을 때 가린 값을 되돌려 두었다가 마지막 질문에서 다시 가린다 — 더하면 같은 값을 두 번 세어 건수가 두 배로 나왔다
   return { summary: escapeLineDates(summary) + note, redacted: c.text !== text ? Math.max(c.redacted, r.redacted) : r.redacted };
 }

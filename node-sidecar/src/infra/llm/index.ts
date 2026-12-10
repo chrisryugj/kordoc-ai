@@ -161,6 +161,9 @@ export function restoreWith(table: Array<[string, string]>, answer: string): str
   const joined = /[\s,()]/;
   const dotBefore = (i: number) => { for (let j = i - 1; j >= 0; j--) { if (answer[j] === '●') return true; if (!joined.test(answer[j])) return false; } return false; };
   const dotAfter = (i: number) => { for (let j = i; j < answer.length; j++) { if (answer[j] === '●') return true; if (!joined.test(answer[j])) return false; } return false; };
+  // 모두 ● 인 꼴(띄어 쓰지 않은 주소 "시청로1" → "●●●●")은 앞뒤가 숫자·줄표·숫자 옆 점이면 번호의 가린 자리다:
+  // 되돌리지 못한 전화 "010-●●●●-5678" 의 가운데를 같은 길이 주소로 바꿔 "010-시청로1-5678" 이 되었다
+  const numberSide = (a: string | undefined, b: string | undefined) => /[\d-]/.test(a ?? '') || (a === '.' && /\d/.test(b ?? ''));
   let out = '';
   let at = 0;
   for (const run of answer.matchAll(/●+(?:[\s,()]*●+)*/g)) {
@@ -173,6 +176,7 @@ export function restoreWith(table: Array<[string, string]>, answer: string): str
       // 앞뒤 ● 는 후보가 ● 로 시작·끝날 때만 본다: 후보가 "010-" 처럼 글자로 시작하면 앞의 ● 는 다른 가린 값이다
       // (모양 전체 앞뒤를 보았더니 "900101-●●●●●●●, 010-●●●●-5678"·"(주소, 전화)"·"● 글머리표 뒤 전화"의 전화를 되돌리지 않았다)
       if (original === undefined || (cand.startsWith('●') && dotBefore(start)) || (cand.endsWith('●') && dotAfter(start + s.len))) continue;
+      if (/^●+$/.test(cand) && (numberSide(answer[start - 1], answer[start - 2]) || numberSide(answer[start + s.len], answer[start + s.len + 1]))) continue;
       out += answer.slice(at, start) + original;
       at = start + s.len;
       break;

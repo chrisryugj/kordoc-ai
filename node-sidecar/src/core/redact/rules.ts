@@ -6,9 +6,10 @@
  * redactText·redactMarkdown 과 같은 모양으로 돌려줘 부르는 곳은 이름만 바꿔 쓴다.
  */
 
-import { redactMarkdown as kordocMarkdown, redactText as kordocText, type RedactHit, type RedactRule } from 'kordoc';
+import { DEFAULT_REDACT_RULES, redactMarkdown as kordocMarkdown, redactText as kordocText, type RedactHit, type RedactRule } from 'kordoc';
 
-interface Opts { rules?: readonly RedactRule[]; maskChar?: string }
+/** breaks: 표 칸 안 줄바꿈(<br>)도 주소 사이 빈칸으로 본다 (외부 AI 로 보낼 글만. 문서 가리기는 kordoc 이 칸 글을 고쳐 쓰는 길이라 그대로) */
+interface Opts { rules?: readonly RedactRule[]; maskChar?: string; breaks?: boolean }
 
 // 평범한 행정 문장을 주소로 잡지 않게 좁힌다. 넓게 잡으면 "2026년도 추가 3명"·"광진구 평가 2회"·"필요시 추가로 10일" 같은 글의
 // 낱말과 숫자가 가려져, 외부 AI 로 보내는 글과 가린 사본의 뜻이 달라진다 (그런데도 결과는 정상처럼 보인다):
@@ -20,19 +21,26 @@ const FIRST = '(?<![가-힣0-9])[가-힣]{2,5}(?:특별자치시|특별자치도
 const NEXT = '[가-힣]{1,5}(?:시|군|구)';
 const COUNTED = '(?!\\d)(?!\\s*(?:명|건|개|회|일|년|월|주|시간|분|초|%|퍼센트|위|차|단계|억|만|천|백|원|배|점|세|살|장|쪽|매|권|부|대|곳|종|가지|차례|번째|평|톤))';
 const NOT_ADVERB = '(?!(?:추가|별도|실제|대체|임의|강제|수시|자체|일부|전부|일괄|개별|각자|단계|순서|차례|기준|평균|최대|최소|합계|총계|서면|우편|구두|전화|직접|별지|그대|스스|절대|상대|대대적으|새|따|주|바)로\\s*\\d)';
-const ROAD = `${NOT_ADVERB}[가-힣0-9]{2,15}(?<!으)(?:로|길)(?:\\s*\\d{1,4}번?길)?\\s*\\d{1,5}(?:-\\d{1,5})?${COUNTED}`;
-const UNIT_HO = '(?:\\s*,?\\s*(?:[가-힣A-Za-z0-9]{1,15}\\s+)?\\d{1,4}동|\\s*\\d{1,5}호)';
-const LOT = `[가-힣0-9]{1,10}(?:동|읍|면|리|가)\\s*\\d{1,5}(?:-\\d{1,5}(?:번지)?(?!\\d)|번지|(?!\\d)(?=${UNIT_HO}))`;
-const DETAIL = '(?:\\s*,?\\s*(?:[가-힣A-Za-z0-9]{1,15}\\s+)?\\d{1,4}동)?(?:\\s*\\d{1,5}호)?(?:\\s*\\([가-힣0-9,·\\s]{1,20}\\))?';
-const ADDRESS = new RegExp(`(${FIRST}\\s+(?:${NEXT}\\s+){0,2})((?:${ROAD}|${LOT})${DETAIL})`, 'g');
+/** s = 낱말 사이 빈칸 자리 */
+function addressRe(s: string): RegExp {
+  const road = `${NOT_ADVERB}[가-힣0-9]{2,15}(?<!으)(?:로|길)(?:${s}*\\d{1,4}번?길)?${s}*\\d{1,5}(?:-\\d{1,5})?${COUNTED}`;
+  const unitHo = `(?:${s}*,?${s}*(?:[가-힣A-Za-z0-9]{1,15}${s}+)?\\d{1,4}동|${s}*\\d{1,5}호)`;
+  // 산 번지("중앙동 산 12-3")도
+  const lot = `[가-힣0-9]{1,10}(?:동|읍|면|리|가)${s}*(?:산${s}*)?\\d{1,5}(?:-\\d{1,5}(?:번지)?(?!\\d)|번지|(?!\\d)(?=${unitHo}))`;
+  const detail = `(?:${s}*,?${s}*(?:[가-힣A-Za-z0-9]{1,15}${s}+)?\\d{1,4}동)?(?:${s}*\\d{1,5}호)?(?:${s}*\\([가-힣0-9,·\\s]{1,20}\\))?`;
+  return new RegExp(`(${FIRST}${s}+(?:${NEXT}${s}+){0,2})((?:${road}|${lot})${detail})`, 'g');
+}
+const ADDRESS = addressRe('\\s');
+/** 표 칸 안에서 줄이 바뀐 주소("가온시 한빛로<br>123", "서울특별시 광진구<br>자양로 117") */
+const ADDRESS_BR = addressRe('(?:\\s|<br\\s*/?>)');
 
-/** 띄어쓰기·쉼표·괄호는 두고 나머지를 가림 글자로 (kordoc 주소 가림과 같은 모양) */
-const maskOf = (s: string, maskChar: string) => s.replace(/[^\s,()]/g, maskChar);
+/** 띄어쓰기·쉼표·괄호·칸 안 줄바꿈(<br>)은 두고 나머지를 가림 글자로 (kordoc 주소 가림과 같은 모양) */
+const maskOf = (s: string, maskChar: string) => s.replace(/<br\s*\/?>|[^\s,()]/g, (c) => (c.length > 1 ? c : maskChar));
 
-/** kordoc 이 놓친 주소 (도로명·지번 + 동·호). 시·군·구 이름 뒤부터 */
-export function extraAddressHits(text: string, maskChar = '●'): RedactHit[] {
+/** kordoc 이 놓친 주소 (도로명·지번 + 동·호). 시·군·구 이름 뒤부터. breaks 면 칸 안 줄바꿈(<br>)도 빈칸으로 */
+export function extraAddressHits(text: string, maskChar = '●', breaks = false): RedactHit[] {
   const out: RedactHit[] = [];
-  for (const m of text.matchAll(ADDRESS)) {
+  for (const m of text.matchAll(breaks ? ADDRESS_BR : ADDRESS)) {
     const index = m.index! + m[1].length;
     out.push({ rule: 'address', index, length: m[2].length, masked: maskOf(m[2], maskChar) });
   }
@@ -73,7 +81,7 @@ export function applyHits(text: string, hits: RedactHit[]): string {
 
 function withAddress(text: string, base: { text: string; hits: RedactHit[] }, opts: Opts) {
   if (!(opts.rules ?? []).includes('address')) return base;
-  const more = notOverlapping(extraAddressHits(text, opts.maskChar || '●'), base.hits);
+  const more = notOverlapping(extraAddressHits(text, opts.maskChar || '●', opts.breaks), base.hits);
   if (!more.length) return base;
   return { ...base, text: applyHits(base.text, more), hits: [...base.hits, ...more].sort((a, b) => a.index - b.index) };
 }
@@ -196,15 +204,173 @@ export function jsonRowHits(text: string, opts: Opts = {}): RedactHit[] {
   return out;
 }
 
+/** 마크다운 표(머리 줄 + 나눔 줄 + 칸 줄)의 칸마다 자리(글 안)·칸 글·그 열의 머리 칸 글 */
+function tableCells(markdown: string): Array<{ index: number; text: string; head: string }> {
+  const out: Array<{ index: number; text: string; head: string }> = [];
+  const lines = markdown.split('\n');
+  const isRow = (l: string) => /^\s*\|.*\|\s*$/.test(l);
+  const isSep = (l: string) => /^\s*\|(?:\s*:?-{3,}:?\s*\|)+\s*$/.test(l);
+  const cells = (l: string) => {
+    const bars: number[] = [];
+    for (let i = 0; i < l.length; i++) if (l[i] === '|' && l[i - 1] !== '\\') bars.push(i);
+    return bars.slice(0, -1).map((b, k) => ({ from: b + 1, text: l.slice(b + 1, bars[k + 1]) }));
+  };
+  let start = 0;
+  const starts = lines.map((l) => { const s = start; start += l.length + 1; return s; });
+  for (let i = 0; i + 1 < lines.length; i++) {
+    if (!isRow(lines[i]) || !isSep(lines[i + 1])) continue;
+    const heads = cells(lines[i]).map((c) => c.text);
+    let j = i + 2;
+    for (; j < lines.length && isRow(lines[j]); j++) {
+      for (const [k, c] of cells(lines[j]).entries()) out.push({ index: starts[j] + c.from, text: c.text, head: heads[k] ?? '' });
+    }
+    i = j - 1;
+  }
+  return out;
+}
+
+// 전화 열의 일반 숫자 칸: 엑셀은 앞 0 이 빠진 숫자로 준다(1023456789). 명부 여러 장 만들기(template formatCell)가 010-… 로
+// 고쳐 쓰는 것과 같은 규칙(머리 칸이 전화·연락처·휴대폰·핸드폰·팩스, 8자리는 서울 02 만)으로 보고 앞에 0 을 붙여 전화 규칙에 대 본다
+const PHONE_HEAD = /(전화|연락처|휴대폰|핸드폰|팩스)/;
+/** 전화를 세거나 값을 매긴 열("전화 상담 건수"·"전화 요금")은 번호 열이 아니다 */
+const PHONE_HEAD_NOT = /(건수|횟수|요금|금액|비용|시간|수량|통화량|\(원\))/;
+const PHONE_NO_ZERO = /^(?:2\d{7,8}|[13-7]\d{8,9})$/;
+// 카드번호 4-4-4-4 (빈칸이나 줄표로 같게 띄움). 카드번호 검사(룬)에 맞는 것은 kordoc 이 이름표 없이 가리고,
+// 여기서는 검사에 안 맞아도 앞(같은 줄 40자 안)이나 그 열 머리 칸에 "카드"가 있을 때만 가린다
+const CARD4 = /(?<![\w-])(\d{4})([- ])(\d{4})\2(\d{4})\2(\d{4})(?![\w-])(?![- ]\d)/g;
+const CARD_LABEL = /카\s*드/;
+
+/** kordoc·주소 규칙 밖에서 외부 AI 로 보낼 글만 더 가리는 곳: 전화 열의 앞 0 빠진 숫자, 이름표 달린 카드번호 */
+function cloudExtraHits(text: string, opts: Opts): RedactHit[] {
+  const rules = opts.rules ?? DEFAULT_REDACT_RULES;
+  const maskChar = opts.maskChar || '●';
+  const out: RedactHit[] = [];
+  const phone = rules.includes('phone');
+  const card = rules.includes('card');
+  if (!phone && !card) return out;
+  const cells = tableCells(text);
+  if (phone) {
+    for (const c of cells) {
+      const t = c.text.trim();
+      const head = c.head.replace(/\s+/g, '');
+      if (!PHONE_NO_ZERO.test(t) || !PHONE_HEAD.test(head) || PHONE_HEAD_NOT.test(head)) continue;
+      const h = kordocText(`0${t}`, { rules: ['phone'], maskChar }).hits[0];
+      if (h?.index === 0 && h.length === t.length + 1) out.push({ rule: 'phone', index: c.index + c.text.indexOf(t), length: t.length, masked: h.masked.slice(1) });
+    }
+  }
+  if (card) {
+    for (const m of text.matchAll(CARD4)) {
+      const at = m.index;
+      const line = text.slice(Math.max(0, at - 40), at);
+      // 칸은 자리 순: 이분 찾기 (카드번호 명부 1만 줄에서 칸마다 다 훑지 않게)
+      let lo = 0;
+      let hi = cells.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (cells[mid].index <= at) lo = mid + 1; else hi = mid; }
+      const cell = lo > 0 && at < cells[lo - 1].index + cells[lo - 1].text.length ? cells[lo - 1] : undefined;
+      if (/^(\d)\1*$/.test(m[1] + m[3] + m[4] + m[5])) continue;
+      if (!CARD_LABEL.test(line.slice(line.lastIndexOf('\n') + 1)) && !CARD_LABEL.test(cell?.head ?? '')) continue;
+      const sep = m[2];
+      out.push({ rule: 'card', index: at, length: m[0].length, masked: `${m[1]}${sep}${maskChar.repeat(4)}${sep}${maskChar.repeat(4)}${sep}${m[5]}` });
+    }
+  }
+  return out;
+}
+
+/** 줄이 바뀐 자리: 표 칸 안 줄바꿈(<br>), JSON 글의 \n, 실제 줄바꿈(한글 강제 줄바꿈은 문서 읽기에서 실제 줄바꿈으로 온다). 앞뒤 빈칸까지 */
+const BREAK = /[ \t]*(?:<br\s*\/?>|\\n|\r?\n)[ \t]*/gi;
+/** 붙여 볼 자리. ways = 붙일 때 넣을 글(차례대로 해 봄), rules = 붙인 글에서 이 규칙이 그 자리를 넘어 걸려야 붙인다(없으면 아무 규칙) */
+type Gap = { from: number; to: number; ways: string[]; rules?: readonly string[]; joined?: string };
+
+function gapsOf(text: string): Gap[] {
+  const out: Gap[] = [];
+  for (const m of text.matchAll(BREAK)) {
+    const from = m.index;
+    const to = from + m[0].length;
+    const before = text.slice(Math.max(0, from - 64), from);
+    const after = text.slice(to, to + 16);
+    const p = before.at(-1) ?? '';
+    const n = after[0] ?? '';
+    // 전자우편: @ 앞뒤에서 갈림("hong<br>@gaon.go.kr"), @ 뒤 도메인의 점 앞뒤에서 갈림("hong@gaon.⏎go.kr")
+    const domain = ((p === '.' && /[A-Za-z0-9]/.test(n)) || (/[A-Za-z0-9]/.test(p) && n === '.')) && /[\w.%+-]@[A-Za-z0-9.-]*$/.test(before);
+    if (p === '@' || n === '@' || domain) out.push({ from, to, ways: [''], rules: ['email'] });
+    // 줄표 자리에서 갈린 번호("010-1234-⏎5678", "900101⏎-1234568"). "- 항목" 목록 줄은 줄표 뒤가 빈칸이라 보지 않는다
+    else if ((/\d-$/.test(before) && /^\d/.test(after)) || (/\d$/.test(before) && /^-\d/.test(after))) out.push({ from, to, ways: [''] });
+    // 숫자와 숫자 사이: 번호 꼴(전화 3·4·4, 주민 6·7, 카드)로 이어질 때만. 번호 안에 줄표·빈칸이 있으면 같은 것으로 이어 본다("010 2345⏎6789")
+    else if (/\d$/.test(before) && /^\d/.test(after)) {
+      const run = `${/\d[\d -]*$/.exec(before)?.[0] ?? ''}|${/^[\d -]*\d/.exec(after)?.[0] ?? ''}`;
+      const sep = /\d-\d/.test(run) ? '-' : /\d \d/.test(run) ? ' ' : '';
+      out.push({ from, to, ways: sep ? [sep, ''] : [''], rules: ['rrn', 'phone', 'card'] });
+    }
+  }
+  return out;
+}
+
+/** hits 가운데 rules 에 든 것이 [p, q) 를 덮고 그 앞뒤 글자까지 걸치는지 (자리 순 + 앞에서부터 가장 먼 끝으로 이분 찾기) */
+function crossing(hits: RedactHit[]): (p: number, q: number) => boolean {
+  const sorted = [...hits].sort((a, b) => a.index - b.index);
+  const far: number[] = [];
+  let f = -Infinity;
+  for (const h of sorted) { f = Math.max(f, h.index + h.length); far.push(f); }
+  return (p, q) => {
+    let lo = 0;
+    let hi = sorted.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (sorted[mid].index < p) lo = mid + 1; else hi = mid; }
+    return lo > 0 && far[lo - 1] > q;
+  };
+}
+
+/** 줄이 바뀌어 갈린 번호·전자우편을 붙인 글. 붙여 본 글에서 가릴 것이 그 자리를 넘어 걸릴 때만 붙이고, 아니면 원래 글(줄바꿈 그대로)로 둔다:
+ *  숫자 사이 줄바꿈을 다 지웠더니 칸 안 두 줄 "12⏎30"·"2026-10-01⏎2026-10-05"·"1,000⏎2,000" 이 "1230"·"2026-10-012026-10-05" 로 나갔다 */
+function joinBreaks(text: string, opts: Opts): string {
+  const gaps = gapsOf(text);
+  if (!gaps.length) return text;
+  const rules = opts.rules ?? DEFAULT_REDACT_RULES;
+  for (let pass = 0; pass < 2; pass++) {
+    const todo = gaps.filter((g) => g.joined === undefined && g.ways[pass] !== undefined && (!g.rules || g.rules.some((r) => rules.includes(r as RedactRule))));
+    if (!todo.length) break;
+    const trying = new Set(todo);
+    let trial = '';
+    let i = 0;
+    const at = new Map<Gap, number>();
+    for (const g of gaps) {
+      const w = g.joined ?? (trying.has(g) ? g.ways[pass] : undefined);
+      if (w === undefined) continue;
+      trial += text.slice(i, g.from);
+      at.set(g, trial.length);
+      trial += w;
+      i = g.to;
+    }
+    trial += text.slice(i);
+    const hits = [...redactMarkdown(trial, opts).hits, ...cloudExtraHits(trial, opts)];
+    const any = crossing(hits);
+    const email = crossing(hits.filter((h) => h.rule === 'email'));
+    const number = crossing(hits.filter((h) => h.rule === 'rrn' || h.rule === 'phone' || h.rule === 'card'));
+    for (const g of todo) {
+      const p = at.get(g)!;
+      const w = g.ways[pass];
+      const check = !g.rules ? any : g.rules.includes('email') ? email : number;
+      if (check(p, p + w.length)) g.joined = w;
+    }
+  }
+  let out = '';
+  let i = 0;
+  for (const g of gaps) {
+    if (g.joined === undefined) continue;
+    out += text.slice(i, g.from) + g.joined;
+    i = g.to;
+  }
+  return out + text.slice(i);
+}
+
 /** 외부 AI 로 보낼 글 가리기 — 문서 가리기·결재 전 점검과 같은 범위: 칸에 나눠 적은 번호(마크다운 표·JSON 칸 배열)와
- *  칸 안 줄바꿈(<br>, JSON 의 \n)으로 끊긴 번호까지. 끊긴 곳은 붙인 글로 보낸다(되돌리기 대응표도 같은 글로 만든다) */
+ *  줄바꿈(칸 안 <br>, JSON 의 \n, 강제 줄바꿈)으로 갈린 번호·전자우편·주소, 전화 열의 앞 0 빠진 숫자, 이름표 달린 카드번호까지.
+ *  갈린 곳은 가릴 것이 걸칠 때만 붙인 글로 보낸다(되돌리기 대응표도 같은 글로 만든다) */
 export function redactForCloud(text: string, opts: Opts = {}): ReturnType<typeof kordocMarkdown> & { source: string } {
-  // 강제 줄바꿈(hp:lineBreak)은 문서 읽기에서 실제 줄바꿈으로 온다: "900101-⏎1234568" 이 원문 그대로 나갔다.
-  // 줄표가 붙은 쪽("숫자-⏎숫자"·"숫자⏎-숫자")과 @ 앞뒤만 붙인다 (목록 줄 "- 항목" 을 앞 줄에 붙이지 않게)
-  const source = text.replace(/(?<=[\d@-])\s*<br\s*\/?>\s*(?=[\d@-])/gi, '').replace(/(?<=[\d@-])\\n(?=[\d@-])/g, '')
-    .replace(/(?<=\d-)\r?\n(?=\d)|(?<=\d)\r?\n(?=-\d)|(?<=@)\r?\n|\r?\n(?=@)/g, '');
-  const base = redactMarkdownCells(source, opts);
-  const more = notOverlapping(jsonRowHits(source, opts), base.hits);
+  const o: Opts = { ...opts, breaks: true };
+  const source = joinBreaks(text, o);
+  const base = redactMarkdownCells(source, o);
+  const rows = notOverlapping(jsonRowHits(source, o), base.hits);
+  const more = [...rows, ...notOverlapping(cloudExtraHits(source, o), [...base.hits, ...rows])];
   if (!more.length) return { ...base, source };
   return { ...base, text: applyHits(base.text, more), hits: [...base.hits, ...more].sort((a, b) => a.index - b.index), source };
 }
