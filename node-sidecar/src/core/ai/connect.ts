@@ -89,6 +89,19 @@ export async function localServers(signal: AbortSignal): Promise<{ servers: Loca
 export async function subscriptionUpdate(params: { provider?: unknown }, signal: AbortSignal): Promise<{ ok: boolean; before?: string; after?: string; message: string }> {
   if (!isSubscriptionProvider(params.provider)) throw new Error('구독 프로그램을 고르세요 (claude-code, codex, gemini-cli).');
   const provider = params.provider;
+  // 같은 프로그램의 업데이트는 하나만: 설정에서 회사를 바꿨다 돌아오면 업데이트 단추가 다시 풀려 두 업데이트가 같은 설치를 함께 고쳤다
+  if (updating.has(provider)) throw new Error(`${PROGRAM_LABEL[provider]} 업데이트가 이미 도는 중입니다. 끝나면 결과를 알려 드립니다.`);
+  updating.add(provider);
+  try {
+    return await runUpdate(provider, signal);
+  } finally {
+    updating.delete(provider);
+  }
+}
+
+const updating = new Set<SubscriptionProviderId>();
+
+async function runUpdate(provider: SubscriptionProviderId, signal: AbortSignal): Promise<{ ok: boolean; before?: string; after?: string; message: string }> {
   const stop = blocked();
   if (stop) throw new Error(stop.message);
   // 허용 전에는 프로그램을 띄우지 않는다 (상태 확인·모델 목록과 같은 규칙)

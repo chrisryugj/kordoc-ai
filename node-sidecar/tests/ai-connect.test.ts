@@ -274,6 +274,13 @@ describe('구독 업데이트 — 성공 경로 (PATH 에서 찾은 가짜 프�
     expect(netLogSnapshot().entries.some((e) => e.host.includes('Claude Code 업데이트'))).toBe(true);
   });
 
+  it('57차 L5: 같은 프로그램 업데이트를 동시에 두 번 부르면 뒤의 것은 띄우지 않고 알린다 (끝나면 다시 된다)', async () => {
+    const first = subscriptionUpdate({ provider: 'claude-code' }, signal());
+    await expect(subscriptionUpdate({ provider: 'claude-code' }, signal())).rejects.toThrow('Claude Code 업데이트가 이미 도는 중입니다. 끝나면 결과를 알려 드립니다.');
+    expect((await first).ok).toBe(true);
+    expect((await subscriptionUpdate({ provider: 'claude-code' }, signal())).ok).toBe(true);
+  });
+
   it('Codex(npm 으로 깐 것): update 뒤 판이 바뀐다', async () => {
     const r = await subscriptionUpdate({ provider: 'codex' }, signal());
     expect(r).toEqual({ ok: true, before: '0.157.0', after: '0.158.0', message: 'Codex를 0.157.0에서 0.158.0로 업데이트했습니다.' });
