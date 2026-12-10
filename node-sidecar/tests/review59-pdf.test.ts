@@ -5,7 +5,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import { toUserError } from '../src/core/errors.js';
-import { pdfOpen } from '../src/core/pdf-pages/index.js';
+import { pdfCompose, pdfOpen } from '../src/core/pdf-pages/index.js';
 import { MAX_WORK_PAGES } from '../src/core/pdf-pages/tree.js';
 import { tempDir } from './tmp-dirs.js';
 
@@ -64,4 +64,27 @@ describe('59차 M2: 작은 PDF 가 쪽 수를 부풀림', () => {
     const ok = put('ok.pdf', await make(MAX_WORK_PAGES));
     expect((await pdfOpen({ path: ok })).page_count).toBe(MAX_WORK_PAGES);
   }, 60_000);
+});
+
+describe('59차 L1: 깨진 PDF 는 영어 오류 대신 손상 안내', () => {
+  it('MediaBox 가 숫자가 아님', async () => {
+    const p = put('box.pdf', handPdf([[1, '<< /Type /Catalog /Pages 2 0 R >>'], [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'], [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 /a (b)] /Contents 9 0 R >>'], content]));
+    const msg = await shown(pdfOpen({ path: p }));
+    expect(msg).toMatch(/손상/);
+    expect(english(msg), msg).toBe(false);
+  });
+
+  it('뒤가 잘린 PDF', async () => {
+    const d = await PDFDocument.create();
+    for (let i = 0; i < 20; i++) d.addPage([595, 842]);
+    const b = await d.save();
+    const msg = await shown(pdfOpen({ path: put('cut.pdf', b.subarray(0, Math.floor(b.length * 0.6))) }));
+    expect(english(msg), msg).toBe(false);
+  });
+
+  it('없는 내용 객체를 가리키는 쪽도 A4로 맞춰 저장한다 (빈 내용으로)', async () => {
+    const p = put('nocontents.pdf', handPdf([[1, '<< /Type /Catalog /Pages 2 0 R >>'], [2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'], [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 77 0 R >>']]));
+    const r = await pdfCompose({ output_dir: dir, source: p, fit_a4: true, outputs: [{ name: 'a4', pages: [{ path: p, page: 1 }] }] }, new AbortController().signal);
+    expect(r.outputs[0].page_count).toBe(1);
+  });
 });

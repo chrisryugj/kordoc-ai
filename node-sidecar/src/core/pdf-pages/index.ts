@@ -411,8 +411,15 @@ async function buildFitted(out: PDFDocument, pages: PdfComposePage[], src: Retur
     for (const pg of new Set(pgs)) {
       const c = flattenAnnots(pg);
       if (annots) { annots.drawn += c.drawn; annots.dropped += c.dropped; annots.links += c.links; }
-      // 내용(/Contents)이 없는 쪽(이 화면이 넣은 빈 쪽)은 빈 내용을 넣어 둔다: embedPages 가 "Can't embed page with missing Contents" 로 실패했다
-      if (!pg.node.get(PDFName.of('Contents'))) pg.node.set(PDFName.of('Contents'), doc.context.register(doc.context.stream('')));
+      // 내용(/Contents)이 없는 쪽(이 화면이 넣은 빈 쪽)은 빈 내용을 넣어 둔다: embedPages 가 "Can't embed page with missing Contents" 로 실패했다.
+      // 없는 객체를 가리키거나 내용 스트림이 아닌 것만 든 쪽(깨진 PDF)도 풀 수 있는 내용만 남기고, 하나도 없으면 빈 내용으로
+      const raw = pg.node.get(PDFName.of('Contents'));
+      const got = raw instanceof PDFRef ? doc.context.lookup(raw) : raw;
+      const streamOf = (v: PDFObject | undefined) => (v instanceof PDFRef ? doc.context.lookup(v) : v) instanceof PDFStream;
+      if (!(got instanceof PDFStream)) {
+        const parts = got instanceof PDFArray ? got.asArray().filter(streamOf) : [];
+        pg.node.set(PDFName.of('Contents'), parts.length ? doc.context.obj(parts) : doc.context.register(doc.context.stream('')));
+      }
     }
     const boxes = pgs.map((pg) => { const c = pageBox(pg); return { left: c.x, bottom: c.y, right: c.x + c.width, top: c.y + c.height }; });
     embedded.set(path, await out.embedPages(pgs, boxes));

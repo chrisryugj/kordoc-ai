@@ -26,6 +26,7 @@ const HOLD_MAX = 4;
 const isEncrypted = (err: unknown) => /encrypt/i.test(err instanceof Error ? `${err.name} ${err.message}` : String(err));
 const norm = (deg: number) => (((Math.round(deg / 90) * 90) % 360) + 360) % 360;
 const DAMAGED = 'PDF가 손상되어 열 수 없습니다. 원본을 다시 받아 시도하세요.';
+const DAMAGED_PAGES = 'PDF의 쪽 정보(쪽 목록·쪽 크기)가 손상되어 열 수 없습니다. PDF 보기 프로그램에서 열리면 다른 이름으로 저장하거나 PDF로 인쇄한 사본을 넣으세요.';
 
 // ── 작업자 쪽: 연 PDFium 문서를 잠깐 들고 있는다. 쓰는 중인 문서는 닫지 않는다 ──
 
@@ -86,18 +87,25 @@ async function inspect(cache: Holder, path: string): Promise<Inspected> {
   } catch (err) {
     if (!isEncrypted(err)) throw new Error(DAMAGED);
   }
-  if (doc) checkPageTree(doc);
-  // 그대로 옮길 수 없는 객체를 쓰는 쪽은 쪽 조립에서 쪽 그림으로 넣는다(sources): 화면에도 보안 PDF 처럼 알린다
-  if (doc && unreadablePages(doc).size) doc = null;
   const r2 = (v: number) => Math.round(v * 100) / 100;
   let pages: PdfWorkSource['pages'] | null = null;
-  if (doc) {
-    pages = doc.getPages().map((pg) => {
-      const box = pageBox(pg);
-      const turned = norm(pg.getRotation().angle) % 180 !== 0;
-      return turned ? { width: r2(box.height), height: r2(box.width) } : { width: r2(box.width), height: r2(box.height) };
-    });
-    doc = null;
+  try {
+    if (doc) checkPageTree(doc);
+    // 그대로 옮길 수 없는 객체를 쓰는 쪽은 쪽 조립에서 쪽 그림으로 넣는다(sources): 화면에도 보안 PDF 처럼 알린다
+    if (doc && unreadablePages(doc).size) doc = null;
+    if (doc) {
+      pages = doc.getPages().map((pg) => {
+        const box = pageBox(pg);
+        const turned = norm(pg.getRotation().angle) % 180 !== 0;
+        return turned ? { width: r2(box.height), height: r2(box.width) } : { width: r2(box.width), height: r2(box.height) };
+      });
+      doc = null;
+    }
+  } catch (err) {
+    // 우리 안내(한국어)는 그대로. pdf-lib 의 영어 오류(쪽 크기가 숫자가 아님 "Expected instance of PDFNumber", 잘린 파일의
+    // "Cannot read properties of undefined")는 손상 안내로
+    if (err instanceof Error && /[가-힣]/.test(err.message)) throw err;
+    throw new Error(DAMAGED_PAGES);
   }
   const secured = !pages;
   // 보안 PDF 도 PDFium 은 열린다 (열기 암호가 없으면). 연 문서는 들고 있어 바로 뒤의 쪽 그림이 다시 읽지 않는다
