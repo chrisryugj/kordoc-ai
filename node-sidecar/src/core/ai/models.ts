@@ -162,6 +162,24 @@ export function downloadFailure(err: unknown, what: { subject: string; host: str
   return null;
 }
 
+/** 받는 동안 이만큼 바이트가 오지 않으면 끊고 이어 받기를 안내한다 (멈춘 연결은 끝없이 "받는 중"으로 남았다) */
+export const STALL_MS = 60_000;
+
+/** 받기 멈춤 감시: 바이트가 올 때마다 시계를 다시 맞추고, ms 동안 없으면 signal 을 끊는다 (응답 머리를 기다리는 동안 포함) */
+function stallGuard(ms: number) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), ms);
+  return {
+    signal: ac.signal,
+    watch: async function* (source: AsyncIterable<Buffer>) {
+      for await (const c of source) { timer.refresh(); yield c; }
+    },
+    stop: () => clearTimeout(timer),
+    message: (subject: string, resume: boolean) =>
+      `${subject}을 받지 못했습니다. ${Math.round(ms / 1000)}초 동안 받은 것이 없어 끊었습니다. 연결을 확인한 뒤 다시 받기를 누르세요.${resume ? ' 받은 데까지는 남아 있어 이어서 받습니다.' : ''}`,
+  };
+}
+
 /** 흘러가는 바이트를 세며 0.3초마다 진행률 알림 */
 function counter(start: number, total: number, label: (got: number) => string) {
   return async function* (source: AsyncIterable<Buffer>) {
@@ -181,8 +199,8 @@ function counter(start: number, total: number, label: (got: number) => string) {
 
 const inflight = new Set<string>();
 
-/** 모델 받기 — 이어받기(Range), 진행률 알림, 취소 시 .part 보존 */
-export async function downloadModel(item: CatalogEntry, signal: AbortSignal): Promise<string> {
+/** 모델 받기 — 이어받기(Range), 진행률 알림, 취소 시 .part 보존. stallMs 는 시험용 */
+export async function downloadModel(item: CatalogEntry, signal: AbortSignal, stallMs = STALL_MS): Promise<string> {
   if (getSettings().privacy.offline) {
     throw new Error('폐쇄망 모드에서는 모델을 받을 수 없습니다. 인터넷이 되는 PC에서 받은 .gguf 파일을 "가져오기"로 넣으세요.');
   }
@@ -201,8 +219,10 @@ export async function downloadModel(item: CatalogEntry, signal: AbortSignal): Pr
     if (free !== undefined && free < need) throw new Error(`디스크 공간이 부족합니다 (필요 ${gb(need)}, 남은 ${gb(free)}). 공간을 비운 뒤 다시 시도하세요.`);
 
     if (start < item.size) {
+      const stall = stallGuard(stallMs);
+      const sig = AbortSignal.any([signal, stall.signal]);
       try {
-        const res = await getFollow(item.url, start ? { range: `bytes=${start}-` } : {}, signal);
+        const res = await getFollow(item.url, start ? { range: `bytes=${start}-` } : {}, sig);
         if (res.statusCode === 200) start = 0; // 서버가 이어받기를 모르면 처음부터
         else if (res.statusCode === 206 && start && !String(res.headers['content-range'] ?? '').startsWith(`bytes ${start}-`)) {
           // 다른 자리부터 보낸 206(일부 프록시): 이어 붙이면 해시 검사에서 수 GB 를 통째로 버린다 → 이번 응답은 버리고 처음부터 다시
@@ -214,10 +234,13 @@ export async function downloadModel(item: CatalogEntry, signal: AbortSignal): Pr
           throw new Error(`모델을 받지 못했습니다 (${res.statusCode}). 인터넷 연결을 확인하고 다시 시도하세요.`);
         }
         const label = (got: number) => `${item.name} 받는 중 ${gb(got)} / ${gb(item.size)}`;
-        await pipeline(res, counter(start, item.size, label), createWriteStream(part, { flags: start ? 'a' : 'w' }), { signal });
+        await pipeline(res, stall.watch, counter(start, item.size, label), createWriteStream(part, { flags: start ? 'a' : 'w' }), { signal: sig });
       } catch (err) {
         if (signal.aborted) throw err;
+        if (stall.signal.aborted) throw new Error(stall.message('모델', true));
         throw downloadFailure(err, { subject: '모델', host: new URL(item.url).host, resume: true, elsewhere: '인터넷이 되는 다른 PC에서 받은 .gguf 파일을 "가진 모델 파일 가져오기"로 넣으세요.' }) ?? err;
+      } finally {
+        stall.stop();
       }
     }
 
@@ -318,8 +341,8 @@ const mb = (n: number) => `${(n / 1024 ** 2).toFixed(1)}MB`;
 let handwritingBusy = false;
 
 /** 손글씨 다시 읽기 모델(약 15MB) 받기. kordoc 이 스스로 받지 않게 막은 대신(core/ocr/models.ts gatedOcr) 여기서 받는다:
- *  넘겨주기마다 관문(assertAllowed)·통신 기록을 지나고, 검사값이 맞을 때만 모델 캐시에 넣는다. src 는 시험용(가짜 서버) */
-export async function downloadHandwritingModel(signal: AbortSignal, src: { url: string; sha256: string } = HANDWRITING_REC): Promise<string> {
+ *  넘겨주기마다 관문(assertAllowed)·통신 기록을 지나고, 검사값이 맞을 때만 모델 캐시에 넣는다. src·stallMs 는 시험용(가짜 서버) */
+export async function downloadHandwritingModel(signal: AbortSignal, src: { url: string; sha256: string } = HANDWRITING_REC, stallMs = STALL_MS): Promise<string> {
   const dest = handwritingPath();
   if (getSettings().privacy.offline) {
     throw new Error(`폐쇄망 모드에서는 손글씨 모델을 받을 수 없습니다. 인터넷이 되는 PC에서 받은 ${HANDWRITING_REC.file} 파일을 이 PC의 ${dirname(dest)} 폴더에 복사하세요.`);
@@ -331,8 +354,10 @@ export async function downloadHandwritingModel(signal: AbortSignal, src: { url: 
   try {
     await mkdir(dirname(dest), { recursive: true });
     let total = HANDWRITING_REC.size_mb * 1024 ** 2;
+    const stall = stallGuard(stallMs);
+    const sig = AbortSignal.any([signal, stall.signal]);
     try {
-      const res = await getFollow(src.url, {}, signal);
+      const res = await getFollow(src.url, {}, sig);
       if (res.statusCode !== 200) {
         res.resume();
         throw new Error(`손글씨 모델을 받지 못했습니다 (${res.statusCode}). 인터넷 연결을 확인하고 다시 시도하세요.`);
@@ -347,14 +372,17 @@ export async function downloadHandwritingModel(signal: AbortSignal, src: { url: 
           yield c;
         }
       };
-      await pipeline(res, counter(0, total, (got) => `손글씨 모델 받는 중 ${mb(got)} / ${mb(total)}`), cap, createWriteStream(part), { signal });
+      await pipeline(res, stall.watch, counter(0, total, (got) => `손글씨 모델 받는 중 ${mb(got)} / ${mb(total)}`), cap, createWriteStream(part), { signal: sig });
     } catch (err) {
       // 이름 풀기·연결 실패·받다 끊김·인증서 오류는 운영체제 영어 대신 할 일로. 폐쇄망 차단·멈춤은 그대로
       if (signal.aborted) throw err;
+      if (stall.signal.aborted) throw new Error(stall.message('손글씨 모델', false));
       throw downloadFailure(err, {
         subject: '손글씨 모델', host: new URL(src.url).host, resume: false,
         elsewhere: `인터넷이 되는 다른 PC에서 받은 ${HANDWRITING_REC.file} 파일을 이 PC의 ${dirname(dest)} 폴더에 복사하세요.`,
       }) ?? err;
+    } finally {
+      stall.stop();
     }
     if ((await sha256Of(part, signal)) !== src.sha256) throw new Error('받은 손글씨 모델이 손상되었습니다(검사값 불일치). 다시 받으세요.');
     await rename(part, dest);

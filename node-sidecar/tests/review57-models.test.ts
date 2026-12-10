@@ -38,6 +38,14 @@ beforeAll(async () => {
       res.write(blob.subarray(0, 256 * 1024), () => setTimeout(() => req.socket.destroy(), 50));
       return;
     }
+    // 앞 128KB 만 보내고 연결은 연 채 더 보내지 않는다 (멈춘 회선)
+    if (req.url?.startsWith('/hang/')) {
+      res.writeHead(200, { 'content-length': String(blob.length) });
+      res.write(blob.subarray(0, 128 * 1024));
+      return;
+    }
+    // 머리조차 보내지 않는다
+    if (req.url?.startsWith('/silent/')) return;
     res.writeHead(404);
     res.end();
   });
@@ -101,4 +109,34 @@ describe('M2 받기 오류 문장', () => {
     // 화면 문장에 줄표 금지
     for (const m of [dns, slow]) expect(m).not.toMatch(/[—–]/);
   });
+});
+
+describe('M3 받기 멈춤 감시', () => {
+  const STALL = /모델을 받지 못했습니다\. \d+초 동안 받은 것이 없어 끊었습니다\. 연결을 확인한 뒤 다시 받기를 누르세요\./;
+
+  it('바이트가 오다 멈추면 정한 시간 뒤 끊고 이어 받기를 안내한다 (받은 조각은 남는다)', async () => {
+    const e = entry({ id: 'r57-hang', file: 'r57-hang.gguf', url: `${base}/hang/r57.gguf` });
+    const t = Date.now();
+    const err = await downloadModel(e, signal(), 400).catch((x: Error) => x);
+    expect((err as Error).message).toMatch(STALL);
+    expect((err as Error).message).toMatch(/받은 데까지는 남아 있어 이어서 받습니다/);
+    expect(Date.now() - t).toBeLessThan(4000);
+    expect(statSync(join(llmDir(), `${e.file}.part`)).size).toBe(128 * 1024);
+  }, 8000);
+
+  it('응답 머리조차 오지 않아도 끊는다', async () => {
+    const e = entry({ id: 'r57-silent', file: 'r57-silent.gguf', url: `${base}/silent/r57.gguf` });
+    await expect(downloadModel(e, signal(), 400)).rejects.toThrow(STALL);
+  }, 8000);
+
+  it('바이트가 계속 오면 끊지 않는다 (느려도 받는 중이면 그대로)', async () => {
+    const e = entry({ id: 'r57-cut2', file: 'r57-cut2.gguf' });
+    // 끊는 서버라 끊김 문장이 나와야 한다: 멈춤 문장이 아님
+    await expect(downloadModel(e, signal(), 400)).rejects.toThrow(RESUME);
+  }, 8000);
+
+  it('손글씨 모델도 멈추면 끊는다', async () => {
+    await expect(downloadHandwritingModel(signal(), { url: `${base}/hang/hw.onnx`, sha256: '0'.repeat(64) }, 400))
+      .rejects.toThrow(/^손글씨 모델을 받지 못했습니다\. \d+초 동안 받은 것이 없어 끊었습니다\. 연결을 확인한 뒤 다시 받기를 누르세요\.$/);
+  }, 8000);
 });
