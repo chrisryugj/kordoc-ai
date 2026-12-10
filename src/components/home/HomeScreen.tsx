@@ -19,6 +19,7 @@ import { baseName, dirName, num, stem, timeAgo } from "../../lib/format";
 import type { RecoveryEntry, UsageReport } from "../../lib/contract";
 import { daysLeft, dueBadge, dueText, sortItems, type InboxItem } from "../inbox/dday";
 import { useToday } from "../inbox/useToday";
+import { unitCounts, unitText } from "../impact/units";
 
 /** 기한 임박: 할 일 가운데 기한이 지났거나 7일 안인 것 */
 const SOON_DAYS = 7;
@@ -32,14 +33,16 @@ function ImpactLine({ active }: { active: boolean }) {
     rpc("usage_report", { range: "month" }).then(setR).catch(() => setR(null));
   }, [ready, active]);
   // 처음 쓰는 달(처리 0건)에는 "0건 · 0시간" 을 보이지 않는다
-  if (!r || !r.total_count) return null;
+  if (!r || !unitCounts(r).length) return null;
   const hours = Math.round(r.total_saved_min / 60);
+  // 쪽·장·파일은 건수와 더하지 않고 따로, 아낀 시간은 기준 시간이 가정치라고 밝힌다 (문구 규칙)
   return (
-    <button type="button" className="kd-impact-line" onClick={() => go("impact")}>
-      <span>이번 달 처리 문서 <b className="kd-num">{num(r.total_count)}</b>건</span>
+    <button type="button" className="kd-impact-line" onClick={() => go("impact")}
+      data-tip="아낀 시간은 일마다 손으로 할 때 걸리는 시간을 가정해 계산한 값입니다. 눌러서 효과 화면에서 기준 시간을 기관 실정에 맞게 바꾸세요">
+      <span>이번 달 처리 <b className="kd-num">{unitText(r)}</b></span>
       {hours > 0 && <>
         <span aria-hidden="true" className="kd-dot" />
-        <span>아낀 시간 약 <b className="kd-num">{num(hours)}</b>시간</span>
+        <span>아낀 시간 약 <b className="kd-num">{num(hours)}</b>시간(가정치)</span>
       </>}
       <ChevronRight size={14} />
     </button>

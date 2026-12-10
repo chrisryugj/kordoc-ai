@@ -17,10 +17,13 @@ import { Modal } from "../ui/Modal";
 import { Seg } from "../common/Field";
 import { ErrorLine, Note, SavedFile, Working } from "../common/Status";
 import { editedBaselines, keepEdits } from "./baselines";
+import { unitText } from "./units";
 
+/** 분을 먼저 반올림한 뒤 시간으로 나눈다 (59.5분이 "60분", 119.5분이 "1시간 60분"이었다) */
 const hm = (min: number) => {
-  const h = Math.floor(min / 60);
-  const m = Math.round(min % 60);
+  const total = Math.round(min);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
   return h ? `${num(h)}시간${m ? ` ${m}분` : ""}` : `${m}분`;
 };
 const day = (ymd: string) => { const [y, m, d] = ymd.split("-").map(Number); return y ? `${y}. ${m}. ${d}.` : ymd; };
@@ -86,7 +89,8 @@ export function ImpactScreen({ active }: { active: boolean }) {
     const md = [
       `# ${title}`, "",
       `- 집계 시작: ${day(report.since)}`,
-      `- 처리 문서: ${num(report.total_count)}건`,
+      // 쪽·장·파일은 건수와 더하지 않고 따로 적는다
+      `- 처리: ${unitText(report)}`,
       `- 아낀 시간: 약 ${hm(report.total_saved_min)} (아래 기준 시간 가정치로 계산)`, "",
       "| 일 | 건수 | 한 건 기준 시간 | 아낀 시간 |", "|---|---|---|---|",
       ...report.items.map((i) => `| ${i.label} | ${num(i.count)}${i.unit} | ${i.baseline_min}분 | ${hm(i.saved_min)} |`), "",
@@ -113,7 +117,7 @@ export function ImpactScreen({ active }: { active: boolean }) {
           <ErrorLine message={error} />
           {report && (
             <>
-              <p className="kd-impact-total kd-num">처리 문서 <b>{num(report.total_count)}</b>건 · 아낀 시간 약 <b>{hm(report.total_saved_min)}</b></p>
+              <p className="kd-impact-total kd-num">처리 <b>{unitText(report)}</b> · 아낀 시간 약 <b>{hm(report.total_saved_min)}</b></p>
               <table className="kd-table kd-impact-table">
                 <thead><tr><th>일</th><th className="text-right">건수</th><th className="text-right">한 건 기준 시간</th><th className="text-right">아낀 시간</th></tr></thead>
                 <tbody>
