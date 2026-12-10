@@ -6,7 +6,8 @@
 
 import { existsSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import { stat, readFile, writeFile } from 'node:fs/promises';
+import { stat, readFile } from 'node:fs/promises';
+import { atomicWriteFile } from '../files/io.js';
 import { rhwpCompat } from './rhwp-compat.js';
 import { rhwpConvert } from '../render/rhwp.js';
 import {
@@ -219,7 +220,8 @@ export async function generateHwpx(p: GenerateParams, signal?: AbortSignal): Pro
     return { warnings: clean, lint, preview: await previewPages(buf, p.preview_pages ?? 2) };
   }
   const outPath = outputFile({ output_path: p.output_path, name: `${safeFileName(firstHeading(md) ?? '', '공문서')}.hwpx` });
-  await writeFile(outPath, Buffer.from(await rhwpCompat(buf)));
+  // 옆에 다 쓴 뒤 빈 이름에만 붙인다: 제자리로 쓰다 끊기면(공간 부족·드라이브 끊김) 반쪽 HWPX 가 결과로 남았다
+  await atomicWriteFile(outPath, Buffer.from(await rhwpCompat(buf)), false);
   return { output_path: outPath, warnings: clean, lint };
 }
 
