@@ -322,6 +322,12 @@ export function PdfScreen({ active }: { active: boolean }) {
     else if (mod && e.code === "KeyA") { e.preventDefault(); setSel(selectKeys(all(), b.items[0]?.key ?? null)); }
     else if (mod && e.code === "KeyD") { e.preventDefault(); commit(duplicate(b, pickedOr(() => one(key)))); }
     else if (e.key === "Escape" && sel.keys.size) { e.preventDefault(); setSel(NO_SELECTION); }
+    // 나눌 곳(가위)을 키보드로: 초점 쪽 앞에서 나누기·풀기 (가위 단추는 Tab 차례에 없다)
+    else if (e.code === "KeyX" && !mod && !e.altKey && key) {
+      e.preventDefault();
+      if (b.items[0]?.key === key) toast("첫 쪽 앞에서는 나눌 수 없습니다. 둘째 쪽부터 X를 누르세요.", "info");
+      else commit(toggleCut(b, key));
+    }
     else if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowUp")) { e.preventDefault(); commit(nudge(b, pickedOr(() => one(key)), -1)); }
     else if (e.altKey && (e.key === "ArrowRight" || e.key === "ArrowDown")) { e.preventDefault(); commit(nudge(b, pickedOr(() => one(key)), 1)); }
   };
@@ -351,7 +357,7 @@ export function PdfScreen({ active }: { active: boolean }) {
         { label: "왼쪽으로 돌리기", shortcut: "Shift+R", icon: <RotateCcw size={14} />, onClick: () => commit(rotate(boardRef.current, keys, -90)) },
         { label: "복제", shortcut: "Ctrl+D", icon: <Copy size={14} />, onClick: () => commit(duplicate(boardRef.current, keys)) },
         { label: "뒤에 빈 쪽 넣기", icon: <FilePlus2 size={14} />, onClick: () => commit(insertBlank(boardRef.current, [...boardRef.current.items].reverse().find((it) => keys.has(it.key))?.key ?? key)) },
-        { label: b.cuts.includes(key) ? "나누기 풀기" : "이 쪽부터 새 파일로 나누기", icon: <Scissors size={14} />, disabled: first, onClick: () => commit(toggleCut(boardRef.current, key)) },
+        { label: b.cuts.includes(key) ? "나누기 풀기" : "이 쪽부터 새 파일로 나누기", shortcut: "X", icon: <Scissors size={14} />, disabled: first, onClick: () => commit(toggleCut(boardRef.current, key)) },
         SEP,
         { label: "맨 앞으로", icon: <ArrowUpToLine size={14} />, onClick: () => commit(move(boardRef.current, keys, 0)) },
         { label: "맨 뒤로", icon: <ArrowDownToLine size={14} />, onClick: () => commit(move(boardRef.current, keys, boardRef.current.items.length)) },
@@ -546,7 +552,7 @@ export function PdfScreen({ active }: { active: boolean }) {
               {keysOpen && (
                 <div id="pdf-keys" className="kd-pdf-keylist">
                   <span><kbd>끌기</kbd> 옮기기</span><span><kbd>Shift·Ctrl</kbd>+누르기 여러 쪽</span><span><kbd>R</kbd> 돌리기</span>
-                  <span><kbd>Delete</kbd> 지우기</span><span><kbd>Alt+화살표</kbd> 한 칸 옮기기</span><span><kbd>두 번 누르기</kbd> 크게 보기</span><span><kbd>쪽 사이 가위</kbd> 나눌 곳</span>
+                  <span><kbd>Delete</kbd> 지우기</span><span><kbd>Alt+화살표</kbd> 한 칸 옮기기</span><span><kbd>두 번 누르기</kbd> 크게 보기</span><span><kbd>쪽 사이 가위</kbd>·<kbd>X</kbd> 이 쪽부터 새 파일로 나누기</span><span><kbd>Enter</kbd> 크게 보기</span>
                   <span><kbd>Ctrl+S</kbd> PDF 하나로 저장</span><span><kbd>Ctrl+Z</kbd> 되돌리기</span>
                 </div>
               )}

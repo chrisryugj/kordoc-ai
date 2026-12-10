@@ -443,7 +443,7 @@ const Card = memo(function Card({ pageKey, index, row, col, size, page, rotate, 
       onFocus={() => onFocus(pageKey)} onDoubleClick={() => onOpen(pageKey)}
       onContextMenu={(e) => { e.preventDefault(); onMenu(pageKey, e.clientX, e.clientY); }}>
       {index > 0 && (
-        <button type="button" className="kd-pg-cut" tabIndex={-1} aria-pressed={cut} title={cut ? "나누기 풀기" : "여기서 나누기 (이 쪽부터 새 파일)"}
+        <button type="button" className="kd-pg-cut" tabIndex={-1} aria-pressed={cut} title={cut ? "나누기 풀기 (X)" : "여기서 나누기 (이 쪽부터 새 파일, X)"}
           aria-label={cut ? "나누기 풀기" : "여기서 나누기"} onClick={() => onCut(pageKey)}>
           <Scissors size={13} />
         </button>

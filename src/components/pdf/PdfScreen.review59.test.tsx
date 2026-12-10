@@ -69,4 +69,23 @@ describe.skipIf(!hasDom)("59차: PDF 작업 키보드", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(document.activeElement?.getAttribute("data-key")).toBe(card(3).dataset.key);
   });
+
+  it("L3: X 키로 초점 쪽 앞에서 나누고 다시 누르면 푼다, 첫 쪽은 안내만. 단축키 목록에 있다", async () => {
+    await open();
+    act(() => card(2).focus());
+    press(card(2), "x", "KeyX");
+    await settle();
+    expect(card(2).dataset.cut).toBe("true");
+    expect(card(2).getAttribute("aria-label")).toContain("이 쪽부터 새 파일");
+    press(card(2), "x", "KeyX");
+    await settle();
+    expect(card(2).dataset.cut).toBe("false");
+    act(() => card(1).focus());
+    press(card(1), "x", "KeyX");
+    await settle();
+    expect(card(1).dataset.cut).toBe("false");
+    expect(toasts.join(" ")).toMatch(/첫 쪽 앞에서는 나눌 수 없습니다/);
+    act(() => [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("단축키"))!.click());
+    expect(document.getElementById("pdf-keys")?.textContent).toMatch(/X.*나누기/);
+  });
 });
