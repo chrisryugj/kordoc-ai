@@ -109,7 +109,7 @@ const allDots = (s: string) => /^●+$/.test(s);
 /** 글 끝의 낱말 (빈칸 앞, 글자·숫자만): 모두 ● 인 꼴을 되돌릴 때 보낸 글과 답에서 그 꼴 바로 앞 낱말을 견준다 */
 const wordBefore = (s: string) => /([가-힣A-Za-z0-9]+)\s*$/.exec(s.slice(-24))?.[1] ?? '';
 
-/** 가린 모양마다 원래 값들 — 보낸 글과 같은 가리기로 (칸에 나눠 적은 번호·끊긴 번호까지), 자리는 끊긴 곳을 붙인 글(r.source) 기준.
+/** 가린 모양마다 원래 값들: 보낸 글과 같은 가리기로 (칸에 나눠 적은 번호·끊긴 번호까지), 자리는 끊긴 곳을 붙인 글(r.source) 기준.
  *  모두 ● 인 꼴은 보낸 글에서 그 꼴 바로 앞에 있던 낱말(시·구 이름 등)도 모은다 */
 function masksOf(source: string): Map<string, { originals: Set<string>; before: Set<string> }> {
   const r = redactForCloud(source, { rules: CLOUD_RULES });

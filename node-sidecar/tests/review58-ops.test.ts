@@ -1,4 +1,4 @@
-/** 58차 리뷰: 편집기 AI 문서 연산 (studio-plugin/kordoc-ai-ops.mjs) — 실제 rhwp 엔진에서 고치고 HWP·HWPX 로 저장해 다시 읽는다 */
+/** 58차 리뷰: 편집기 AI 문서 연산 (studio-plugin/kordoc-ai-ops.mjs): 실제 rhwp 엔진에서 고치고 HWP·HWPX 로 저장해 다시 읽는다 */
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
