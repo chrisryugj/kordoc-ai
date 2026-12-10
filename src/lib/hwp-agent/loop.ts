@@ -54,7 +54,9 @@ export function failSummary(e: unknown): string {
   return /[가-힣]/.test(msg) ? `하지 못함 · ${msg.slice(0, 40)}` : "하지 못함";
 }
 
-const STOPPED_MAYBE = "멈췄습니다. 멈출 때 하던 일은 이미 적용됐을 수 있으니 결과를 확인하세요.";
+/** 읽기만 하는 도구 (시간 초과·멈춤에도 문서가 바뀌지 않았다) */
+const READ_TOOL = /^(?:read|find|list|search|get|check)_/;
+const STOPPED_MAYBE ="멈췄습니다. 멈출 때 하던 일은 이미 적용됐을 수 있으니 결과를 확인하세요.";
 /** 멈춘 요청의 화면 글 (고치기 도중에 멈췄으면 적용됐을 수 있다고) */
 export const stoppedText = (e: unknown): string => (e instanceof Error && e.message === STOPPED_MAYBE ? STOPPED_MAYBE : "멈췄습니다.");
 
@@ -192,7 +194,7 @@ export async function runAgent(opts: {
         } catch (e) {
           // 멈추기를 눌러 끊긴 도구는 실패가 아니다 (실패로 적으면 진행 줄에 가짜 실패가 뜬다)
           if (signal.aborted) throw new DOMException("멈췄습니다", "AbortError");
-          if (e instanceof EditorTimeoutError) {
+          if (e instanceof EditorTimeoutError && !READ_TOOL.test(call.name)) {
             // 시간 초과는 실패가 아니라 모름이다: 편집기는 그 일을 끝까지 했을 수 있다(큰 문서 모두 바꾸기). 모델이 다시 하면 두 번 들어가니
             // 루프를 끊고 사용자에게 확인하게 한다
             executed.push({ name: call.name, ok: true });
@@ -252,7 +254,7 @@ export async function runAgent(opts: {
     // 서버가 대화를 거부한다. 이 요청을 걷어 내고, 그 전에 실제로 한 일이 있으면 한 줄로만 남긴다
     events.length = mark;
     const did = executed.filter((x) => x.ok).map((x) => x.name);
-    const maybe = inFlight && !/^(?:read|find|list|search|get|check)_/.test(inFlight) ? ` 멈출 때 답을 기다리던 ${inFlight} 는 적용됐을 수 있습니다.` : "";
+    const maybe = inFlight && !READ_TOOL.test(inFlight) ?` 멈출 때 답을 기다리던 ${inFlight} 는 적용됐을 수 있습니다.` : "";
     if (did.length || maybe) events.push({ role: "user", text: opts.request }, { role: "assistant", text: `(중간에 멈췄습니다.${did.length ? ` 그 전에 실행한 도구: ${did.join(", ")}.` : ""}${maybe})`, calls: [] });
     if (maybe && e instanceof Error && e.name === "AbortError") throw new DOMException(STOPPED_MAYBE, "AbortError");
     throw e;

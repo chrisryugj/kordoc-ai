@@ -48,6 +48,18 @@ describe("L3: 편집기 시간 초과·멈추기", () => {
     expect(events.at(-1)).toMatchObject({ role: "assistant", calls: [] });
   });
 
+  it("읽기 도구의 시간 초과는 종전대로 실패로 돌려 모델이 다시 읽게 한다 (문서가 바뀌지 않았다)", async () => {
+    const run = vi.fn().mockRejectedValueOnce(new EditorTimeoutError("agent")).mockResolvedValue({ output: "글", summary: "읽음" });
+    step.mockReset()
+      .mockResolvedValueOnce({ text: "", redacted: 0, calls: [{ id: "1", name: "read_document", input: {} }] })
+      .mockResolvedValueOnce({ text: "", redacted: 0, calls: [{ id: "2", name: "read_document", input: { from: 0 } }] })
+      .mockResolvedValue({ text: "끝", redacted: 0, calls: [] });
+    const r = await runAgent({ skill: plain(run), events: [], request: "읽어", signal: new AbortController().signal, hooks: hooks() });
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(r).toMatchObject({ text: "끝" });
+    expect(r.cut).toBeUndefined();
+  });
+
   it("멈추기는 답이 없는 도구 호출을 기다리지 않는다", async () => {
     const ac = new AbortController();
     const run = vi.fn(() => { setTimeout(() => ac.abort(), 0); return new Promise<never>(() => {}); });
