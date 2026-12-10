@@ -18,7 +18,7 @@ vi.mock("../../lib/native", () => ({ pickSavePath: async () => null }));
 const { FillWizard } = await import("./FillWizard");
 
 const schema = { success: true, fillable: true, confidence: 1, doc_b64: "AA==", fields: [{ label: "성명", value: "", type: "text", empty: true }] };
-/** 미리보기 호출마다 받은 신호 — 끝나지 않는다(엔진이 오래 걸림), 멈추면 거절 */
+/** 미리보기 호출마다 받은 신호. 호출은 끝나지 않고(엔진이 오래 걸림) 멈추면 거절한다 */
 const signals: AbortSignal[] = [];
 const sidecarCall = vi.fn((m: string, _p?: unknown, o?: { signal?: AbortSignal }) => {
   if (m === "form_schema") return Promise.resolve(schema);
