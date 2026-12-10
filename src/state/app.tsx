@@ -5,7 +5,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AiStatus, DeepPartial, DocFormat, DocInfo, Settings, SystemInfo } from "../lib/contract";
-import { rpc, errorText, isEngineDead, listenEvent, onNotify } from "../lib/rpc";
+import { rpc, errorText, isAbort, isEngineDead, listenEvent, onNotify } from "../lib/rpc";
 import { baseName, formatOf, pathKey } from "../lib/format";
 import { notifySystem } from "../lib/native";
 import { loadRecent, pushRecent, readPref, saveRecent, writePref, type RecentDoc } from "../lib/recent";
@@ -330,6 +330,19 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
   }, [rearm]);
   // 멈춘 엔진을 Rust 가 스스로 다시 켠 경우(manager.rs watchdog): 걸려 있던 호출이 다시 보내지 않는 것뿐이면 위 두 길 모두 모르고 지나간다
   useEffect(() => listenEvent("sidecar:restarted", () => void rearm()), [rearm]);
+
+  // 아무 곳도 받지 않은 실패(단추에서 시작한 일의 오류를 받는 곳이 없음)는 말없이 사라졌다: 한국어로 알리고 개발자 도구에 남긴다
+  useEffect(() => {
+    const on = (e: PromiseRejectionEvent) => {
+      e.preventDefault();
+      if (isAbort(e.reason)) return;
+      console.error("[처리하지 않은 오류]", e.reason);
+      const why = errorText(e.reason);
+      toast(`하던 일을 끝내지 못했습니다: ${why}${/[.!?]$/.test(why) ? "" : "."} 다시 해 보고, 계속되면 앱을 다시 켜세요.`, "error");
+    };
+    window.addEventListener("unhandledrejection", on);
+    return () => window.removeEventListener("unhandledrejection", on);
+  }, [toast]);
   // 폴더를 오래 못 봐 엔진이 지켜보기를 스스로 멈춘 경우: 여러 파일 화면을 열어 두지 않았어도 알린다(창을 닫고 알림 영역에서 돌리는 기능).
   // 기억한 목록에서도 빼서 엔진이 다시 켜질 때 몰래 되살리지 않는다(멈췄다고 알렸으니 사용자가 다시 고른다)
   useEffect(() => onNotify("watch_event", (p) => {

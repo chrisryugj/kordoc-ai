@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Combine, EyeOff, FilePlus2, FileText, FolderOpen, Printer, Save, Stamp } from "lucide-react";
 import { useApp } from "../../state/app";
 import { useCreate, visibleField } from "./session";
-import { rpc, errorText } from "../../lib/rpc";
+import { rpc, errorText, isAbort } from "../../lib/rpc";
 import { pickFiles, pickSavePath } from "../../lib/native";
 import { baseName, formatOf, joinPath, stem } from "../../lib/format";
 import { firstPage } from "../../lib/rhwp-preview";
@@ -127,6 +127,18 @@ export function OutputStep({ active }: { active: boolean }) {
   // 바뀐 첫 쪽 그림의 Blob 주소는 놓아 준다
   useEffect(() => () => { if (thumb?.data_url.startsWith("blob:")) URL.revokeObjectURL(thumb.data_url); }, [thumb]);
 
+  /** 묻기·저장 창 단계(작업 시작 전)가 도는 중이다. 그 사이 다른 출력 단추를 끄고(또 누르면 같은 일이 두 번 돌았다),
+   *  거기서 난 오류(편집기에 칸 묻기 실패·저장 창 실패)는 알린다: 작업 밖이라 받는 곳 없이 말없이 사라졌다 */
+  const [prepping, setPrepping] = useState(false);
+  const prepRef = useRef(false);
+  const guard = (fail: string, fn: () => Promise<void>) => {
+    if (prepRef.current) return;
+    prepRef.current = true;
+    setPrepping(true);
+    fn().catch((e) => { if (!isAbort(e)) toast(`${fail}: ${errorText(e)}`, "error"); })
+      .finally(() => { prepRef.current = false; setPrepping(false); });
+  };
+
   /** 빈 누름틀 안내 글자를 지울지 먼저 묻는다 (작업 시작 전) — 지울 칸 이름들, 취소면 null */
   const askGuides = async (): Promise<Prep | null> => {
     if (!ready) return { clear: [] };
@@ -164,7 +176,7 @@ export function OutputStep({ active }: { active: boolean }) {
   /** 저장 창 — 처음 위치는 출력 폴더 또는 사용자 파일 옆 (작업 사본 폴더가 아니다) */
   const askTarget = (file: string, filter: { name: string; extensions: string[] }) => pickSavePath(near ? joinPath(near, file) : file, [filter]);
 
-  const saveAs = (format: "hwp" | "hwpx") => void (async () => {
+  const saveAs = (format: "hwp" | "hwpx") => guard("한글 파일로 저장하지 못했습니다", async () => {
     const p = await askGuides();
     if (!p) return;
     const target = await askTarget(`${name}.${format}`, { name: format === "hwp" ? "HWP 문서" : "HWPX 문서", extensions: [format] });
@@ -184,11 +196,11 @@ export function OutputStep({ active }: { active: boolean }) {
         throw e;
       }
     });
-  })();
+  });
 
   // PDF·인쇄는 편집기가 열려 있어도 엔진으로 — 편집기 안의 브라우저 인쇄 창·팝업은 앱 창(WebView)에서 뜨지 않을 수 있다.
   // 엔진도 같은 rhwp 조판으로 그려서 결과 모양은 같다.
-  const toPdf = () => void (async () => {
+  const toPdf = () => guard("PDF로 저장하지 못했습니다", async () => {
     const p = await askGuides();
     if (!p) return;
     const target = await askTarget(`${name}.pdf`, { name: "PDF", extensions: ["pdf"] });
@@ -200,33 +212,26 @@ export function OutputStep({ active }: { active: boolean }) {
       if (r.warnings?.length) toast(r.warnings.join(" "), "info");
       return r.output_path;
     });
-  })();
+  });
 
-  // 인쇄는 되돌릴 수 없다: 물음을 기다리거나 보내는 중에 단추를 또 누르면 두 부가 나간다 → 끝날 때까지 한 번만
-  const printing = useRef(false);
-  const doPrint = () => void (async () => {
-    if (printing.current) return;
-    printing.current = true;
-    try {
-      const p = await askGuides();
-      if (!p) return;
-      await print.run(async () => {
-        const path = await latest(p);
-        const r = await rpc("print_files", { files: [path], ...(printer ? { printer } : {}) });
-        if (r.failed.length) throw new Error(r.failed[0].reason);
-        // 다른 방식으로 그린 문서: 인쇄물이 원본과 다를 수 있다
-        if (r.warnings?.length) toast(r.warnings.join(" "), "info");
-        return printer || "기본 프린터";
-      });
-    } finally {
-      printing.current = false;
-    }
-  })();
+  // 인쇄는 되돌릴 수 없다: 물음을 기다리거나 보내는 중에 단추를 또 누르면 두 부가 나간다 → 끝날 때까지 한 번만 (guard 가 끝날 때까지 쥔다)
+  const doPrint = () => guard("인쇄하지 못했습니다", async () => {
+    const p = await askGuides();
+    if (!p) return;
+    await print.run(async () => {
+      const path = await latest(p);
+      const r = await rpc("print_files", { files: [path], ...(printer ? { printer } : {}) });
+      if (r.failed.length) throw new Error(r.failed[0].reason);
+      // 다른 방식으로 그린 문서: 인쇄물이 원본과 다를 수 있다
+      if (r.warnings?.length) toast(r.warnings.join(" "), "info");
+      return printer || "기본 프린터";
+    });
+  });
 
   /** 사본 저장 자리 — 출력 폴더·사용자 파일 옆이 있으면 거기(같은 이름은 (2)), 초안이면 저장 창 */
   const copyTarget = async (suffix: string, ext: string) => (near ? joinPath(near, `${name}_${suffix}.${ext}`) : (await askTarget(`${name}_${suffix}.${ext}`, { name: ext.toUpperCase(), extensions: [ext] }))?.path ?? null);
 
-  const doSeal = () => void (async () => {
+  const doSeal = () => guard("도장 찍은 사본을 만들지 못했습니다", async () => {
     const p = await askGuides();
     if (!p) return;
     const target = await copyTarget("날인", "hwpx");
@@ -236,9 +241,9 @@ export function OutputStep({ active }: { active: boolean }) {
       if (!path.toLowerCase().endsWith(".hwpx")) throw new Error("도장은 HWPX 문서에 찍습니다. 위에서 HWPX로 저장한 뒤 그 파일로 다시 누르세요.");
       return rpc("seal", { path, image_path: sealImage, anchor: "(인)", output_path: target });
     });
-  })();
+  });
 
-  const doRedact = () => void (async () => {
+  const doRedact = () => guard("공개용 사본을 만들지 못했습니다", async () => {
     const p = await askGuides();
     if (!p) return;
     const ext = session?.format ?? "hwpx";
@@ -249,9 +254,9 @@ export function OutputStep({ active }: { active: boolean }) {
       // 기관 대표번호·팩스·담당자는 남긴다 (가리기 도구·서무 도구와 같게. 안 넘기면 공개용 사본의 문의처까지 가려진다)
       return rpc("redact", { path, rules: RULES.filter((r) => r.on).map((r) => r.id), keep: keepFromSettings(settings?.org), ...(target ? { output_path: target } : { output_dir: near }) });
     });
-  })();
+  });
 
-  const doBundle = () => void (async () => {
+  const doBundle = () => guard("합본을 만들지 못했습니다", async () => {
     const p = await askGuides();
     if (!p) return;
     const target = await askTarget(`${name}_합본.pdf`, { name: "PDF", extensions: ["pdf"] });
@@ -264,13 +269,13 @@ export function OutputStep({ active }: { active: boolean }) {
       if (r.warnings?.length) toast(r.warnings.join(" "), "info");
       return r;
     });
-  })();
+  });
 
   /** 작업 사본만 있는 초안이면 한글 파일도 저장하라고 권한다 */
   const keepHangul = session?.working && !save.result && (
     <div className="flex flex-wrap items-center gap-2">
       <span className="kd-small kd-muted">한글 파일은 아직 저장하지 않았습니다.</span>
-      <Button variant="secondary" size="sm" onClick={() => saveAs("hwpx")}><Save size={13} /> 한글 파일도 저장</Button>
+      <Button variant="secondary" size="sm" disabled={prepping} onClick={() => saveAs("hwpx")}><Save size={13} /> 한글 파일도 저장</Button>
     </div>
   );
 
@@ -296,8 +301,8 @@ export function OutputStep({ active }: { active: boolean }) {
             <Row mark="가." title="한글 파일로 저장" desc="HWPX 권장 · 받는 곳이 옛 한글이면 HWP">
               {save.busy ? <Working label="저장하는 중" /> : (
                 <div className="flex flex-wrap gap-2">
-                  <Button onClick={() => saveAs("hwpx")} data-tip="저장할 곳을 고릅니다. 같은 이름이 있으면 바꿀지 묻습니다"><Save size={14} /> HWPX로 저장</Button>
-                  <Button variant="secondary" onClick={() => saveAs("hwp")} data-tip="한글 2010 이전 등 옛 한글에서 열 파일"><Save size={14} /> HWP로 저장</Button>
+                  <Button disabled={prepping} onClick={() => saveAs("hwpx")} data-tip="저장할 곳을 고릅니다. 같은 이름이 있으면 바꿀지 묻습니다"><Save size={14} /> HWPX로 저장</Button>
+                  <Button variant="secondary" disabled={prepping} onClick={() => saveAs("hwp")} data-tip="한글 2010 이전 등 옛 한글에서 열 파일"><Save size={14} /> HWP로 저장</Button>
                 </div>
               )}
               <ErrorLine message={save.error} />
@@ -305,7 +310,7 @@ export function OutputStep({ active }: { active: boolean }) {
             </Row>
 
             <Row mark="나." title="PDF로 저장" desc="지금 편집기 내용 그대로">
-              {pdf.busy ? <Working label="PDF를 만드는 중" onCancel={pdf.cancel} /> : <div><Button variant="secondary" onClick={toPdf} data-tip="편집기와 같은 조판으로 만듭니다. 한글 파일을 따로 저장하지 않아도 됩니다"><FileText size={14} /> PDF로 저장</Button></div>}
+              {pdf.busy ? <Working label="PDF를 만드는 중" onCancel={pdf.cancel} /> : <div><Button variant="secondary" disabled={prepping} onClick={toPdf} data-tip="편집기와 같은 조판으로 만듭니다. 한글 파일을 따로 저장하지 않아도 됩니다"><FileText size={14} /> PDF로 저장</Button></div>}
               <ErrorLine message={pdf.error} />
               {pdf.result && <SavedFile path={pdf.result} />}
               {pdf.result && keepHangul}
@@ -324,7 +329,7 @@ export function OutputStep({ active }: { active: boolean }) {
                       <SelectField label="프린터" value={printer} onChange={setPrinter} options={printers.map((p) => ({ value: p.name, label: p.isDefault ? `${p.name} (기본)` : p.name }))} />
                     </div>
                   )}
-                  <Button variant="secondary" disabled={!printers} onClick={doPrint} data-tip="한 부를 바로 보냅니다. 여러 부·양면은 PDF로 저장해 열어서 인쇄하세요"><Printer size={14} /> 인쇄</Button>
+                  <Button variant="secondary" disabled={!printers || prepping} onClick={doPrint} data-tip="한 부를 바로 보냅니다. 여러 부·양면은 PDF로 저장해 열어서 인쇄하세요"><Printer size={14} /> 인쇄</Button>
                 </div>
               )}
               <ErrorLine message={print.error} />
@@ -335,7 +340,7 @@ export function OutputStep({ active }: { active: boolean }) {
               {!sealImage ? (
                 <Note tone="info">관인·서명 그림이 없습니다. <button type="button" className="kd-link" onClick={() => openSettings("set-org")}>설정 › 내 기관 정보</button>에서 관인 그림을 넣으세요.</Note>
               ) : seal.busy ? <Working label="도장을 찍는 중" /> : (
-                <div><Button variant="secondary" onClick={doSeal} data-tip="이름_날인.hwpx 사본을 만듭니다. 지금 문서는 그대로입니다"><Stamp size={14} /> 도장 찍기</Button></div>
+                <div><Button variant="secondary" disabled={prepping} onClick={doSeal} data-tip="이름_날인.hwpx 사본을 만듭니다. 지금 문서는 그대로입니다"><Stamp size={14} /> 도장 찍기</Button></div>
               )}
               <ErrorLine message={seal.error} />
               {seal.result && (seal.result.placed > 0
@@ -345,7 +350,7 @@ export function OutputStep({ active }: { active: boolean }) {
 
             <Row mark="마." title="공개용 사본" desc="개인정보를 가린 정보공개·게시용">
               {redact.busy ? <Working label="개인정보를 가리는 중" /> : (
-                <div><Button variant="secondary" onClick={doRedact} data-tip="주민번호·전화번호 등을 가린 사본을 만들고 남은 곳이 없는지 다시 검사합니다. 지금 문서는 그대로입니다"><EyeOff size={14} /> 공개용 사본 만들기</Button></div>
+                <div><Button variant="secondary" disabled={prepping} onClick={doRedact} data-tip="주민번호·전화번호 등을 가린 사본을 만들고 남은 곳이 없는지 다시 검사합니다. 지금 문서는 그대로입니다"><EyeOff size={14} /> 공개용 사본 만들기</Button></div>
               )}
               <ErrorLine message={redact.error} />
               {redact.result?.output_path && (
@@ -370,7 +375,7 @@ export function OutputStep({ active }: { active: boolean }) {
                 <Check label="쪽 번호" checked={pageNums} onChange={setPageNums} />
               </div>
               {bundle.busy ? <Working label="합본을 만드는 중" onCancel={bundle.cancel} /> : (
-                <div><Button variant="secondary" onClick={doBundle}><Combine size={14} /> 합본 만들기{attach.length ? ` (본문 + 붙임 ${attach.length}건)` : ""}</Button></div>
+                <div><Button variant="secondary" disabled={prepping} onClick={doBundle}><Combine size={14} /> 합본 만들기{attach.length ? ` (본문 + 붙임 ${attach.length}건)` : ""}</Button></div>
               )}
               <ErrorLine message={bundle.error} />
               {bundle.result && <SavedFile path={bundle.result.output_path} label={`${bundle.result.page_count}쪽짜리 합본을 저장했습니다`} />}
@@ -396,7 +401,7 @@ export function OutputStep({ active }: { active: boolean }) {
               <div className="kd-inset flex flex-col gap-2 p-3">
                 <p className="kd-small">앱 작업 폴더에만 있는 작업 사본입니다.</p>
                 <div className="flex flex-wrap gap-1.5">
-                  <Button variant="secondary" size="sm" onClick={() => saveAs("hwpx")}><Save size={13} /> 한글 파일도 저장</Button>
+                  <Button variant="secondary" size="sm" disabled={prepping} onClick={() => saveAs("hwpx")}><Save size={13} /> 한글 파일도 저장</Button>
                   <Button variant="ghost" size="sm" onClick={() => void rpc("reveal_file", { path: session.path }).catch((e) => toast(`열지 못했습니다: ${errorText(e)}`, "error"))}><FolderOpen size={13} /> 작업 폴더</Button>
                 </div>
               </div>
