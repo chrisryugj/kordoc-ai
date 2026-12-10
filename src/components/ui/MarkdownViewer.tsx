@@ -1,4 +1,4 @@
-import { memo, useState, useCallback } from "react";
+import { memo, useState, useCallback, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
@@ -11,6 +11,9 @@ import { showMenu } from "./menu";
 import { useAsk } from "./useAsk";
 import { openExternal } from "../../lib/native";
 import { displayHref, isExternalHref, linkMismatch, showsOwnHref } from "../../lib/links";
+import { clipMarkdown } from "../../lib/markdown-clip";
+import { num } from "../../lib/format";
+import { Note } from "../common/Status";
 // "글만" 저장과 같은 변환 (엔진 정본, 의존 없는 순수 함수): 표시를 걷고 표는 탭으로 이은 줄
 import { markdownToPlain } from "../../../node-sidecar/src/core/converter/plain";
 
@@ -57,6 +60,8 @@ const REHYPE: React.ComponentProps<typeof ReactMarkdown>["rehypePlugins"] = [reh
 export function MarkdownViewer({ markdown, onSummarize, isSummarizing, maxHeight = 500, fillHeight, plain }: MarkdownViewerProps) {
   const [view, setView] = useState<"rendered" | "source">("rendered");
   const [copied, setCopied] = useState<"" | "md" | "plain">("");
+  // 그릴 양의 상한: 큰 표는 앞부분만 그린다(react-markdown 이 주 스레드를 몇 분씩 잡았다). 상한 아래는 글 그대로. 복사·원문은 전체
+  const clip = useMemo(() => (plain ? { markdown, hiddenRows: 0, cut: false } : clipMarkdown(markdown)), [markdown, plain]);
 
   const handleCopy = useCallback(async (kind: "md" | "plain") => {
     // 메신저용: 마크다운 표시(#·|·**·\~)를 걷고 표는 칸을 탭으로 이은 줄로. 글 파일은 이미 꾸밈이 없다
@@ -153,7 +158,14 @@ export function MarkdownViewer({ markdown, onSummarize, isSummarizing, maxHeight
           <pre className="p-5 ts-sm whitespace-pre-wrap" style={{ color: "var(--color-text-secondary)", fontFamily: "inherit", lineHeight: 1.7, overflowWrap: "anywhere" }}>{markdown}</pre>
         ) : view === "rendered" ? (
           <div className="markdown-body p-5 ts-sm">
-            <Rendered markdown={markdown} onLink={openLink} />
+            {clip.cut && (
+              <div className="mb-4">
+                <Note tone="info">{clip.hiddenRows > 0
+                  ? `표가 커서 앞부분만 보입니다. 나머지 ${num(clip.hiddenRows)}행은 오른쪽 읽기 › 표 뽑기로 엑셀에 담거나, 내보내기 › 다른 형식으로 저장으로 파일을 만들어 확인하세요.`
+                  : "글이 길어 앞부분만 보입니다. 나머지는 오른쪽 내보내기 › 다른 형식으로 저장으로 파일을 만들어 확인하세요."}</Note>
+              </div>
+            )}
+            <Rendered markdown={clip.markdown} onLink={openLink} />
           </div>
         ) : (
           <pre
