@@ -19,7 +19,24 @@ const FS_HINTS: Record<string, string> = {
   ENOTDIR: '폴더 자리에 파일이 지정됐습니다. 폴더를 고르세요.',
   ENAMETOOLONG: '파일 이름이나 경로가 너무 깁니다. 더 짧은 이름으로 저장하거나 덜 깊은 폴더를 고르세요.',
   EINVAL: '파일 이름에 쓸 수 없는 글자(\\ / : * ? " < > |)가 있습니다. 그 글자를 빼고 다시 저장하세요.',
+  // 네트워크 드라이브·USB·할당량에서 나는 것: 영어 원문과 전체 경로째 화면에 나갔다
+  EIO: '파일을 읽거나 쓰다가 장치 오류가 났습니다. USB·네트워크 드라이브가 빠지거나 끊기지 않았는지 확인하고, 다시 하거나 다른 폴더에 저장하세요.',
+  ETIMEDOUT: '네트워크 드라이브(공유 폴더)가 제때 답하지 않았습니다. 연결을 확인하고 다시 하거나 내 PC 폴더에 저장하세요.',
+  ECONNRESET: '네트워크 드라이브(공유 폴더)와의 연결이 끊겼습니다. 연결을 확인하고 다시 하거나 내 PC 폴더에 저장하세요.',
+  EDQUOT: '이 위치에 쓸 수 있는 용량(할당량)을 다 썼습니다. 그 폴더의 파일을 정리하거나 다른 폴더에 저장하세요.',
+  UNKNOWN: '알 수 없는 파일 오류가 났습니다. 파일이 다른 프로그램에서 열려 있지 않은지, 네트워크 드라이브가 연결돼 있는지 확인하고 다시 하세요.',
+  EXDEV: '다른 드라이브로 옮기는 작업이라 하지 못했습니다. 같은 드라이브의 폴더에 저장하거나 설정 › 저장 위치를 바꾸세요.',
+  ENOTSUP: '이 드라이브(USB·공유 폴더)가 지원하지 않는 파일 작업입니다. 내 PC 폴더에 저장하거나 설정 › 저장 위치를 바꾸세요.',
+  EMFILE: '열린 파일이 너무 많아 더 열지 못했습니다. 돌던 작업이 끝난 뒤 다시 하거나 앱을 다시 켜세요.',
+  ENFILE: '열린 파일이 너무 많아 더 열지 못했습니다. 돌던 작업이 끝난 뒤 다시 하거나 앱을 다시 켜세요.',
+  ESTALE: '네트워크 드라이브의 파일 정보가 그사이 바뀌어 읽지 못했습니다. 폴더를 다시 열어 파일을 고른 뒤 다시 하세요.',
 };
+
+/** 위 표에 없는 파일 오류(경로나 시스템 호출이 붙은 E… 코드): 영어 원문 대신 할 일 문장 */
+const FS_UNKNOWN = '파일을 읽거나 쓰지 못했습니다. 파일이 다른 프로그램에서 열려 있지 않은지, 저장 위치(네트워크 드라이브·USB)가 연결돼 있는지 확인하고 다시 하세요.';
+const isFsError = (e: NodeJS.ErrnoException) => typeof e?.code === 'string' && /^E[A-Z0-9]+$/.test(e.code) && !!e.path;
+/** 소켓에서도 나는 코드: 파일 경로가 붙었을 때만 파일 안내로 (AI·법령 서버 연결 오류를 "네트워크 드라이브"로 알리지 않게) */
+const SOCKET_TOO = new Set(['ETIMEDOUT', 'ECONNRESET', 'UNKNOWN']);
 
 const OPEN_ELSEWHERE = '파일이 다른 프로그램(한글·엑셀 등)에서 열려 있거나 읽기 전용이라 저장하지 못했습니다. 그 프로그램에서 파일을 닫고 다시 저장하세요. 읽기 전용 파일이면 다른 이름으로 저장하세요.';
 
@@ -40,7 +57,8 @@ export function toUserError(err: unknown): unknown {
   if (err instanceof DOMException && err.name === 'AbortError') return err;
   const e = err as NodeJS.ErrnoException & { dest?: string };
   // EINVAL 은 경로가 붙은 파일 작업일 때만 파일 이름 안내 (프로그램 띄우기 같은 다른 EINVAL 에 이름 탓을 하지 않게)
-  if (e && typeof e.code === 'string' && FS_HINTS[e.code] && !(e.code === 'EINVAL' && !e.path)) {
+  const known = e && typeof e.code === 'string' && Object.hasOwn(FS_HINTS, e.code) && !(e.code === 'EINVAL' && !e.path) && !(SOCKET_TOO.has(e.code) && !e.path);
+  if (known || (e && isFsError(e) && !(e.code === 'EINVAL' && !e.path))) {
     // 바꿔 넣기(rename)·지우기가 막힌 것은 거의 그 파일이 다른 프로그램에서 열려 있는 것이다(Windows 는 이것을 EPERM 으로 알린다).
     // 이름은 사용자가 아는 파일 이름으로: 바꿔 넣기의 대상(dest), 임시 파일 꼬리(.kordoc-tmp)는 뗀다
     const locked = (e.code === 'EPERM' || e.code === 'EACCES' || e.code === 'EBUSY') && (e.syscall === 'rename' || e.syscall === 'unlink');
@@ -48,7 +66,7 @@ export function toUserError(err: unknown): unknown {
     const macPrivate = process.platform === 'darwin' && (e.code === 'EPERM' || e.code === 'EACCES') && /\/(Documents|Desktop|Downloads)(\/|$)/.test(e.path ?? '');
     const hint = locked ? OPEN_ELSEWHERE : macPrivate
       ? '이 폴더에 접근할 권한이 없습니다. 시스템 설정 › 개인정보 보호 및 보안 › 파일 및 폴더에서 KorDoc AI 를 켜거나, 다른 폴더를 고르세요.'
-      : FS_HINTS[e.code];
+      : known ? FS_HINTS[e.code!] : FS_UNKNOWN;
     const shown = (e.syscall === 'rename' ? e.dest : undefined) ?? e.path;
     // Windows 꼴 경로(드라이브 문자·네트워크 경로)는 어느 OS 에서 읽든 Windows 규칙으로 이름을 뗀다 — 맥 엔진 시험이 "D:\\a\\문서.hwpx" 를 통째로 보였다
     const name = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(shown ?? '') ? win32.basename(shown!) : basename(shown ?? '');
