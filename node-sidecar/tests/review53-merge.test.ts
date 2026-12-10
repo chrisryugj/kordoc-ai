@@ -56,20 +56,24 @@ describe('H2 이름이 앞부분만 같은 다른 칸', () => {
     }
   }, 60_000);
 
-  it('기관 정보로 채우기를 켜도 막은 칸은 기관 정보로 채우지 않는다 (미리보기와 결과가 같게)', async () => {
-    // "부서" 열이 "부서명" 칸(기관 정보 칸 이름)의 글을 지웠다
+  it('명부 열 "부서" 는 "부서" 칸에만 들어가고, 기관 정보 칸 "부서명" 은 미리보기대로 채운다 (미리보기와 결과가 같게)', async () => {
+    // kordoc 4.25.69 까지는 "부서" 열이 앞부분만 같은 "부서명" 칸의 글을 지워 앱이 그 칸을 막았다.
+    // 4.25.70 부터 kordoc 이 이름이 꼭 같은 칸이 있으면 앞부분 맞춤을 하지 않아 "부서명" 은 기관 정보 칸으로 남는다
     const tpl = await form('부서.hwpx', '| 항목 | 내용 |\n| --- | --- |\n| 부서명 | 항목 구분 |\n\n| 부서 | 비고 |\n| --- | --- |\n| | |\n');
     const data = csv('부서.csv', '부서,비고\n민원과,가\n세무과,나\n');
     const plan = await call<Plan>('mail_merge_plan', { template_path: tpl, data_path: data, org: true });
     expect(colFields(plan, '부서')).toEqual(['부서']);
-    const blocked = field(plan, '부서명');
-    expect(blocked?.column).toBeUndefined();
-    expect(blocked?.org).toBeUndefined();
-    expect(blocked?.clears).toBeUndefined();
-    expect(blocked?.value).toBe('항목 구분');
-    const before = await textOf(tpl);
+    const dept = field(plan, '부서명');
+    expect(dept?.column).toBeUndefined();
+    expect(dept?.org).toBeTruthy();
     const r = await call('mail_merge', { template_path: tpl, data_path: data, org: true, output_dir: join(env.out, 'meter-org') });
-    for (const o of r.outputs) expect(count(await textOf(o), '항목 구분')).toBe(count(before, '항목 구분'));
+    expect(r.outputs).toHaveLength(2);
+    const mds = await Promise.all(r.outputs.map((o: string) => textOf(o)));
+    for (const md of mds) expect(md).toContain(dept!.org!);
+    expect(mds[0]).toContain('민원과');
+    expect(mds[0]).not.toContain('세무과');
+    expect(mds[1]).toContain('세무과');
+    expect(mds[1]).not.toContain('민원과');
   }, 60_000);
 
   it('작업 도구·MCP 가 쓰는 template_fill 도 다른 칸의 글을 지우지 않는다', async () => {
@@ -89,23 +93,21 @@ describe('H2 이름이 앞부분만 같은 다른 칸', () => {
       copyFileSync(corpus(`licbyl/${f}`), p);
       return p;
     };
-    it('18269889: 명부 열 "신고" 가 "(전화번호 )" 를 지우지 않고, 미리보기 짝은 "신고" 칸 하나', async () => {
+    // kordoc 4.25.70 부터 "신고" 와 이름이 같은 칸은 처리 절차 상자뿐이라 칸으로 보지 않는다: 맞는 칸이 없다고 알리고 서식은 그대로
+    it('18269889: 명부 열 "신고" 는 맞는 칸이 없다고 알리고 "(전화번호 )" 를 지우지 않는다', async () => {
       const tpl = licbyl('18269889');
+      const before = readFileSync(tpl);
       const data = csv('신고.csv', '신고\n2026. 12. 10.\n2026. 12. 11.\n');
       const plan = await call<Plan>('mail_merge_plan', { template_path: tpl, data_path: data });
-      expect(colFields(plan, '신고')).toEqual(['신고']);
-      const before = await textOf(tpl);
-      const r = await call('mail_merge', { template_path: tpl, data_path: data, output_dir: join(env.out, 'licbyl') });
-      expect(r.outputs).toHaveLength(2);
-      for (const o of r.outputs) expect(count(await textOf(o), '(전화번호 )')).toBe(count(before, '(전화번호 )'));
+      expect(colFields(plan, '신고')).toEqual([]);
+      await expect(call('mail_merge', { template_path: tpl, data_path: data, output_dir: join(env.out, 'licbyl') })).rejects.toThrow(/맞지 않습니다/);
+      expect(readFileSync(tpl).equals(before)).toBe(true);
     }, 60_000);
-    it('18269889: template_fill 의 "신고" 값도 "(전화번호 )" 를 지우지 않는다', async () => {
+    it('18269889: template_fill 의 "신고" 값도 맞는 칸이 없다고 알리고 아무 칸도 덮지 않는다', async () => {
       const tpl = licbyl('18269889');
-      const r = await call('template_fill', { path: tpl, values: { 신고: '2026. 12. 10.' }, output_path: join(env.out, '신고_채움.hwpx') });
-      const before = await textOf(tpl);
-      const after = await textOf(r.output_path);
-      expect(count(after, '(전화번호 )')).toBe(count(before, '(전화번호 )'));
-      expect(count(after, '2026. 12. 10.')).toBe(count(before, '2026. 12. 10.') + 1);
+      const before = readFileSync(tpl);
+      await expect(call('template_fill', { path: tpl, values: { 신고: '2026. 12. 10.' }, output_path: join(env.out, '신고_채움.hwpx') })).rejects.toThrow(/맞는 칸을 찾지 못해/);
+      expect(readFileSync(tpl).equals(before)).toBe(true);
     }, 60_000);
   });
 });

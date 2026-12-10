@@ -60,18 +60,22 @@ describe('H2 이름이 앞부분만 같은 다른 칸', () => {
     return p;
   };
   describe.skipIf(!hasCorpus('licbyl'))('법정 서식 (실문서)', () => {
+    // placed: 제 이름 칸이 있어 그 칸에 넣는지. kordoc 4.25.70 부터 "신고"·"신청" 처럼 같은 이름이 처리 절차 상자에만 있는 키는
+    // 칸이 없다고 보고 넣지 않는다(unmatched). 어느 쪽이든 이름이 다른 칸의 글은 그대로여야 한다
     it.each([
-      ['18269889', '신고', '(전화번호 )'],
-      ['18201177', '검침시간', '항목 구분'],
-      ['17649905', '신청', '(서명 또는 인)'],
-    ])('%s: "%s" 값이 이름이 다른 칸에 들어가지 않는다 (그 칸 글: "%s")', async (key, label, kept) => {
+      ['18269889', '신고', '(전화번호 )', false],
+      ['18201177', '검침시간', '항목 구분', true],
+      ['17649905', '신청', '(서명 또는 인)', false],
+    ] as const)('%s: "%s" 값이 이름이 다른 칸에 들어가지 않는다 (그 칸 글: "%s")', async (key, label, kept, placed) => {
       const p = licbyl(key);
       const r = await call('form_fill', { input_path: p, values: { [label]: '2026. 12. 10.' }, dry_run: true });
-      expect(labels(r)).toEqual([label]);
+      expect(labels(r)).toEqual(placed ? [label] : []);
+      if (!placed) expect(r.unmatched).toContain(label);
+      expect(r.elsewhere).toBeUndefined();
       const before = await textOf(readFileSync(p));
       const after = await textOf(Buffer.from(r.doc_b64, 'base64'));
       expect(count(after, kept)).toBe(count(before, kept));
-      expect(count(after, '2026. 12. 10.')).toBe(count(before, '2026. 12. 10.') + 1);
+      expect(count(after, '2026. 12. 10.')).toBe(count(before, '2026. 12. 10.') + (placed ? 1 : 0));
     }, 60_000);
   });
 });
