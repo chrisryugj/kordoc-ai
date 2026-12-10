@@ -1,6 +1,6 @@
 /** 비교 — 원본/비교본 두 칸(끌어다 놓으면 바로 비교) → 나란히 보기(쪽 모양 그대로, 바뀐 곳 칠함) 또는 대조표 → 한글·HTML·마크다운·엑셀로 저장 */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftRight, ChevronDown, ChevronUp, Columns2, FileUp, Maximize2, Minus, Plus, RefreshCw } from "lucide-react";
 import type { CompareVisualResult, VisualChange } from "../../lib/contract";
 import { useApp } from "../../state/app";
@@ -90,6 +90,21 @@ function ChangeText({ c }: { c: VisualChange }) {
 }
 
 const where = (c: VisualChange) => [c.old_page && `원본 ${c.old_page}쪽`, c.new_page && `비교본 ${c.new_page}쪽`].filter(Boolean).join(" · ");
+
+/** 바뀐 곳 목록의 한 줄. N·P 로 고른 줄이 바뀌면 그 두 줄만 다시 그린다: 목록 전체를 다시 그리면 줄마다 낱말 차이를 다시 세어
+ *  바뀐 곳 2,000개(줄당 120낱말)에서 누를 때마다 0.5초씩 멈췄다 */
+const ChangeItem = memo(function ChangeItem({ c, k, on, goTo }: { c: VisualChange; k: number; on: boolean; goTo: (c: VisualChange) => void }) {
+  return (
+    <button type="button" className="kd-cmp-item" data-type={c.type} aria-current={on || undefined} onClick={() => goTo(c)}>
+      <span className="flex items-center gap-2">
+        <span className="kd-small kd-muted kd-num">{k + 1}</span>
+        <span className="kd-badge" data-tone={TYPE[c.type].tone || undefined}>{TYPE[c.type].label}</span>
+        <span className="kd-small kd-muted">{where(c) || "쪽 자리를 찾지 못함"}</span>
+      </span>
+      <span className="kd-cmp-item-text"><ChangeText c={c} /></span>
+    </button>
+  );
+});
 
 export function CompareScreen({ active }: { active: boolean }) {
   const { compareIntent, registerDrop, settings } = useApp();
@@ -211,16 +226,7 @@ export function CompareScreen({ active }: { active: boolean }) {
   const listRef = useRef<HTMLElement>(null);
   const list = useMemo(() => (
     <nav ref={listRef} className="kd-cmp-list" aria-label="바뀐 곳 목록">
-      {changes.map((c, k) => (
-        <button key={c.id} type="button" className="kd-cmp-item" data-type={c.type} aria-current={current === c.id || undefined} onClick={() => goTo(c)}>
-          <span className="flex items-center gap-2">
-            <span className="kd-small kd-muted kd-num">{k + 1}</span>
-            <span className="kd-badge" data-tone={TYPE[c.type].tone || undefined}>{TYPE[c.type].label}</span>
-            <span className="kd-small kd-muted">{where(c) || "쪽 자리를 찾지 못함"}</span>
-          </span>
-          <span className="kd-cmp-item-text"><ChangeText c={c} /></span>
-        </button>
-      ))}
+      {changes.map((c, k) => <ChangeItem key={c.id} c={c} k={k} on={current === c.id} goTo={goTo} />)}
     </nav>
   ), [changes, current, goTo]);
   // N·P·상자 누르기로 고른 줄이 목록 밖이면 보이게
