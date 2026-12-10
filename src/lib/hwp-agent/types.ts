@@ -39,4 +39,6 @@ export interface AgentSkill {
   verifyResponse?(text: string, executed: ExecutedToolCall[]): string | { retry: string; failure: string } | null;
   /** 성공하면 문단·줄 번호가 바뀌는 도구. 한 차례에 이것 뒤로 온 호출은 옛 번호라 실행하지 않고 다시 읽게 한다 */
   reshapes?: ReadonlySet<string>;
+  /** 같은 차례에 앞서 성공한 고치기(earlier) 때문에 later 의 순번(occurrence)이 달라졌을 수 있다. 그러면 later 는 하지 않고 다시 찾게 한다 */
+  renumbers?(earlier: AgentToolCall, later: AgentToolCall): boolean;
 }

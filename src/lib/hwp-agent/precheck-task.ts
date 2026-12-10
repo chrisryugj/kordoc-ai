@@ -61,7 +61,7 @@ export function precheckTask(items: PrecheckPoint[]): string {
   const points = sentPoints(items);
   const lines = [
     "결재 전 점검에서 나온 표기 지적입니다. 이 문서를 고쳐 주세요.",
-    "- 지적마다 원문을 find_text 로 찾아 그 자리만 고칩니다. 같은 원문이 여러 곳이면 find_text 결과의 context(앞뒤 글)가 맞는 자리의 n 을 occurrence 로 주어 그 하나만 고치고, all 은 바르게 쓸 값이 적힌 지적에만 씁니다.",
+    "- 지적마다 원문을 find_text 로 찾아 그 자리만 고칩니다. 같은 원문이 여러 곳이면 find_text 결과의 context(앞뒤 글)가 맞는 자리의 n 을 occurrence 로 주어 그 하나만 고치고, all 은 바르게 쓸 값이 적힌 지적에만 씁니다. 하나를 고치면 뒤 순번이 당겨질 수 있으니 occurrence 로 고치는 호출은 한 차례에 하나만 넣고 다음 차례에 find_text 로 다시 찾습니다.",
     "- 낱말 가운데를 바꾸지 않습니다(\"금일백만원\"의 \"금일\"은 지적 대상이 아닙니다).",
     "- 바르게 쓸 값이 적힌 지적은 그 값으로, 값이 없는 지적은 같은 뜻을 지키며 표기만 고칩니다.",
     "- 날짜·금액·이름·번호 같은 내용은 바꾸지 않습니다. 표기를 고치려면 내용을 바꿔야 하는 지적은 고치지 말고 끝에 알려 주세요.",
@@ -74,7 +74,7 @@ export function precheckTask(items: PrecheckPoint[]): string {
   points.forEach((p, i) => {
     const head = [LABEL[p.severity as "error" | "warning"], p.category].filter(Boolean).join(" · ");
     const many = places.get(keyOf(p)) ?? 1;
-    lines.push(`${i + 1}. [${head}] ${p.message}${many > 1 ? ` (같은 글이 ${many}곳: find_text 결과의 자리마다 고칩니다)` : ""}`);
+    lines.push(`${i + 1}. [${head}] ${p.message}${many > 1 ? ` (같은 글이 ${many}곳: 한 곳을 고칠 때마다 find_text 로 다시 찾아 자리마다 고칩니다)` : ""}`);
     const flat = (t: string) => t.replace(/\s+/g, " ").trim().slice(0, 160);
     const quote = p.excerpt ?? p.context;
     if (quote) lines.push(`   원문: "${flat(quote)}"`);

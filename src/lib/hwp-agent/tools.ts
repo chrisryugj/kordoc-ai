@@ -20,6 +20,7 @@ const SYSTEM = [
   "- 문단은 \"구역.문단\" (예: 0.12). 문서 문맥과 read_document 결과의 [ ] 안 값을 그대로 씁니다.",
   "- 표는 \"구역.문단.번호\" (예: 0.5.0). 칸 안의 표는 read_table 이 알려 주는 \"0.5.0>3.0.0\" 꼴. 칸은 행·열 번호(0부터)로 가리킵니다.",
   "- 문단·표·줄을 넣거나 지우면 그 뒤 번호가 바뀝니다. 그런 호출(insert_paragraphs·delete_paragraphs·insert_table·add_rows·remove_rows·insert_footnote) 뒤에는 같은 차례에 다른 자리 호출을 넣지 말고, 다음 차례에 read_document·read_table 로 자리를 다시 확인합니다.",
+  "- 글을 바꾸면 find_text 의 순번(n)도 바뀔 수 있습니다. occurrence 를 준 replace_text 는 글을 바꾼 호출 뒤 같은 차례에 넣지 말고, 다음 차례에 find_text 로 다시 찾아 부릅니다.",
   "",
   "일하는 순서:",
   "1. 고칠 곳이 문맥에 없으면 read_document·find_text·read_table 로 먼저 확인합니다.",
@@ -58,6 +59,27 @@ const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
 /** 성공하면 문단·줄 번호가 바뀌는 도구 (loop.ts 가 같은 차례의 뒤 호출을 막는다) */
 // 각주 넣기도: 같은 문단의 표 번호가 하나씩 밀려(0.0.2 → 0.0.3) 같은 차례에 옛 번호로 둘째 표를 채우면 첫째 표가 바뀌었다
 const RESHAPES: ReadonlySet<string> = new Set(["insert_paragraphs", "delete_paragraphs", "insert_table", "add_rows", "remove_rows", "insert_footnote"]);
+/** 글을 바꾸는 도구: 같은 차례 뒤의 replace_text 순번(occurrence)이 달라질 수 있다 (넣기·지우기는 RESHAPES 가 뒤 호출을 모두 막는다) */
+const TEXT_EDITS: ReadonlySet<string> = new Set(["replace_text", "rewrite_paragraph", "fill_cells", "fill_field"]);
+/** 찾아 바꾸기가 실제로 바꾸는 가운데 글자 (연산 replaceOp 처럼 같은 앞뒤는 빼고, 대리 쌍 글자가 있으면 통째로) */
+function changedChars(find: string, by: string): string {
+  if (/[\uD800-\uDFFF]/.test(find + by)) return find + by;
+  let pre = 0;
+  while (pre < find.length && pre < by.length && find[pre] === by[pre]) pre++;
+  let suf = 0;
+  while (suf < find.length - pre && suf < by.length - pre && find[find.length - 1 - suf] === by[by.length - 1 - suf]) suf++;
+  return find.slice(pre, find.length - suf) + by.slice(pre, by.length - suf);
+}
+/** 앞서 성공한 고치기가 뒤 replace_text(occurrence)의 순번을 바꿨을 수 있나. 앞이 찾아 바꾸기면 바뀐 가운데 글자가 뒤 찾을 글에 들 때만:
+ *  바뀐 자리와 겹치지 않는 찾은 곳은 글도 차례도 그대로다. 다른 글 고치기(문단·칸·누름틀)는 바뀐 글을 몰라 늘 막는다 */
+export function renumbers(earlier: AgentToolCall, later: AgentToolCall): boolean {
+  const l = later.input ?? {};
+  if (later.name !== "replace_text" || l.all === true || l.occurrence === undefined || l.occurrence === null) return false;
+  if (earlier.name !== "replace_text") return TEXT_EDITS.has(earlier.name);
+  const e = earlier.input ?? {};
+  const find = String(l.find ?? "");
+  return [...changedChars(String(e.find ?? ""), String(e.replace ?? ""))].some((c) => find.includes(c));
+}
 /** 같은 값으로 또 부르면 또 더해지는 도구 (루프가 되풀이로 센다). 지우기는 뺀다: 같은 번호로 한 줄씩 지우는 것은 정상(뒤 줄이 당겨 온다) */
 const ADDS: ReadonlySet<string> = new Set(["insert_paragraphs", "insert_table", "add_rows", "insert_footnote"]);
 
@@ -204,6 +226,7 @@ export function createHwpSkill(deps: { bridge: AgentBridge; onChange?: (change: 
     systemPrompt: SYSTEM,
     tools: TOOLS,
     reshapes: RESHAPES,
+    renumbers,
     buildContext: () => context,
     verifyResponse(text: string, executed: ExecutedToolCall[]) {
       if (executed.some((e) => e.ok && RUN[e.name]?.mutates)) return null;

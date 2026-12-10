@@ -6,7 +6,7 @@
 
 import { rpc } from "../rpc";
 import type { RpcParams } from "../contract";
-import type { AgentSkill, ExecutedToolCall } from "./types";
+import type { AgentSkill, AgentToolCall, ExecutedToolCall } from "./types";
 
 export type AgentEvent = RpcParams<"ai_agent_step">["events"][number];
 
@@ -118,6 +118,8 @@ export async function runAgent(opts: {
       let additive = false;
       /** 이 차례에 이미 한 호출(이름 + 값) — 작은 모델이 같은 호출을 배열에 여러 번 넣으면 새 파일이 그만큼 생겼다 */
       const doneKeys = new Set<string>();
+      /** 이 차례에 성공한 고치기 (뒤 호출의 순번이 달라졌는지 skill.renumbers 로 본다) */
+      const edits: AgentToolCall[] = [];
       for (const call of turn.calls) {
         if (signal.aborted) throw new DOMException("멈췄습니다", "AbortError");
         const key = `${call.name}\u0000${JSON.stringify(call.input ?? {})}`;
@@ -133,6 +135,15 @@ export async function runAgent(opts: {
           blocked = true;
           results.push({ id: call.id, name: call.name, output: why, isError: true });
           hooks.onTool({ name: call.name, summary: "번호가 바뀌어 다음 차례로 미룸", isError: true });
+          continue;
+        }
+        const moved = skill.renumbers && edits.find((e) => skill.renumbers!(e, call));
+        if (moved) {
+          // 모델은 찾기 결과의 순번을 이 차례 앞의 문서로 적었다: 앞 바꾸기가 그 글을 없애거나 새로 만들면 순번이 당겨져
+          // 엉뚱한 곳을 고쳤다("②·④ 바꿔" → ②·⑤ 가 바뀜)
+          blocked = true;
+          results.push({ id: call.id, name: call.name, output: `앞의 ${moved.name} 로 글이 바뀌어 이 호출의 순번(occurrence)이 달라졌을 수 있어 하지 않았습니다(앞 호출은 이미 했으니 다시 부르지 마세요). find_text 로 다시 찾아 순번을 확인한 뒤 이 호출만 다음 차례에 부르세요.`, isError: true });
+          hooks.onTool({ name: call.name, summary: "순번이 바뀌었을 수 있어 다음 차례로 미룸", isError: true });
           continue;
         }
         if (call.inputError) {
@@ -160,6 +171,7 @@ export async function runAgent(opts: {
         executed.push({ name: call.name, ok: !out.isError });
         if (allKey && !out.isError) replacedAll.add(allKey);
         if (out.mutated) changed = true;
+        if (out.mutated && !out.isError) edits.push({ id: call.id, name: call.name, input: call.input });
         if (!out.isError && skill.reshapes?.has(call.name)) shiftedBy = call.name;
         if (!out.isError && out.adds) additive = true;
         results.push({ id: call.id, name: call.name, output: out.output, ...(out.isError ? { isError: true } : {}) });
