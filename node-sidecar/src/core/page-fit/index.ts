@@ -525,7 +525,8 @@ export async function fitBytes(bytes: Uint8Array, progress?: (message: string) =
     notes.push(`${pages.slice(0, 8).join('·')}쪽${pages.length > 8 ? ' 등' : ''}에 넘어간 내용은 줄 간격과 빈 줄 간격을 줄여도 앞 쪽에 들어가지 않아 그대로 두었습니다. 내용이나 빈 줄을 조금 줄이면 쪽이 줄어듭니다.`);
   }
   const rest = spills(L, w).filter((x) => !failed.has(`${x.s}:${x.from}`)).map((x) => x.page);
-  if (rest.length) notes.push(`그 밖에 ${rest.slice(0, 8).join('·')}쪽${rest.length > 8 ? ' 등' : ''}에 넘친 줄은 이번에 보지 않았습니다.${changes.length ? ' 다듬은 사본에서 쪽 다듬기를 한 번 더 하세요.' : ''}`);
+  // 사본이 없으면 다시 해도 같으니 한글에서 할 일을 적는다 (할 일 없이 "보지 않았습니다"만 남았다)
+  if (rest.length) notes.push(`그 밖에 ${rest.slice(0, 8).join('·')}쪽${rest.length > 8 ? ' 등' : ''}에 넘친 줄은 이번에 보지 않았습니다.${changes.length ? ' 다듬은 사본에서 쪽 다듬기를 한 번 더 하세요.' : ' 한글에서 그 쪽의 줄 간격이나 빈 줄을 조금 줄여 맞추세요.'}`);
   const result: PageFitResult = { pages_before: before, pages_after: L.pages, changes: changes.sort((a, b) => a.page - b.page), notes, ...(rest.length && changes.length ? { more: true } : {}) };
   if (!changes.length) return { result };
   // 고친 구역은 줄 배치 정보를 지운다 (한글이 열 때 다시 조판). 손대지 않은 구역은 원본 그대로
@@ -534,19 +535,54 @@ export async function fitBytes(bytes: Uint8Array, progress?: (message: string) =
   return { bytes: await withVersionXml(await pack(w.zip, 6)), result };
 }
 
+const spillKey = (x: Spill) => `${x.s}:${x.from}`;
+const spillRange = (x: Spill) => Array.from({ length: x.to - x.from + 1 }, (_, i) => x.from + i);
+
+/** 덩어리가 걸친 쪽 수 (자리를 아는 문단만) */
+function spanOf(L: Layout, x: Spill): number {
+  const its = L.items.filter((it) => it.s === x.s && it.para.index >= x.from && it.para.index <= x.to);
+  return its.length ? Math.max(...its.map((it) => it.last)) - Math.min(...its.map((it) => it.first)) + 1 : 0;
+}
+
+/** 가장 센 단계를 넘친 덩어리 모두에 한꺼번에 걸어 한 번 잰다. 덩어리는 쪽 나누기·구역으로 갈려 서로의 쪽에 영향이 없어
+ *  덩어리마다 걸친 쪽 수가 줄었는지 보면 된다. 줄지 않은 덩어리는 약한 단계로도 안 되니 바로 못 당긴 것으로 둔다.
+ *  돌려주는 것: 가장 센 단계로 줄어든 덩어리 (덩어리마다 따로 다시 재 보지 않는다) */
+async function strongestOnce(w: Work, L: Layout, failed: Set<string>, unpulled: number[], progress?: (message: string) => void): Promise<Set<string>> {
+  const cands = spills(L, w).filter((x) => !x.blanks.length && !failed.has(spillKey(x)));
+  const hopeful = new Set<string>();
+  if (!cands.length) return hopeful;
+  progress?.('넘친 줄을 당길 수 있는 곳을 찾는 중');
+  const snap = snapshot(w);
+  const top = STEPS[STEPS.length - 1];
+  const edited = cands.filter((x) => setShapes(w, x.s, spillRange(x), (p) => (p.blank ? top.blank : top.body)).length);
+  const next = edited.length ? await measure(w) : L;
+  restore(w, snap);
+  for (const x of cands) {
+    if (edited.includes(x) && spanOf(next, x) < spanOf(L, x)) hopeful.add(spillKey(x));
+    else {
+      failed.add(spillKey(x));
+      unpulled.push(x.page);
+    }
+  }
+  return hopeful;
+}
+
 /** 넘친 줄 당기기 (덩어리마다 한 번, 줄 간격을 줄여도 안 되던 덩어리는 다시 해 보지 않는다).
- *  한 번에 당긴 곳 5곳까지(시도는 20곳까지): 당기지 못한 곳까지 세면 고칠 수 없는 덩어리에 한도를 다 써 사본 없이 "다시 하기"만 남았다 */
+ *  한 번에 당긴 곳 5곳까지(시도는 20곳까지): 당기지 못한 곳까지 세면 고칠 수 없는 덩어리에 한도를 다 써 사본 없이 "다시 하기"만 남았다.
+ *  가장 센 단계로도 못 당기는 덩어리는 먼저 한 번에 걸러 20곳에 세지 않는다(못 당길 덩어리 25개가 앞에 있으면 뒤의 당길 수 있는
+ *  덩어리를 끝내 보지 못해 55쪽 문서가 바뀐 곳 없이 그대로였다) */
 async function pullSpills(w: Work, L: Layout, changes: PageFitChange[], failed: Set<string>, unpulled: number[], progress?: (message: string) => void): Promise<Layout> {
   const tried = new Set<string>();
+  const hopeful = await strongestOnce(w, L, failed, unpulled, progress);
   let pulled = 0;
-  for (let pass = 0; pass < 20 && pulled < 5; pass++) {
-    const sp = spills(L, w).find((x) => !tried.has(`${x.s}:${x.from}`) && !failed.has(`${x.s}:${x.from}`));
+  for (let pass = 0; pass < 20 && pulled < 5;) {
+    const sp = spills(L, w).find((x) => !tried.has(spillKey(x)) && !failed.has(spillKey(x)));
     if (!sp) break;
-    tried.add(`${sp.s}:${sp.from}`);
+    tried.add(spillKey(sp));
     progress?.(`${sp.page}쪽에 넘친 줄을 당겨 보는 중`);
     const snap = snapshot(w);
     let done = false;
-    const range = Array.from({ length: sp.to - sp.from + 1 }, (_, i) => sp.from + i);
+    const range = spillRange(sp);
     if (sp.blanks.length) {
       const list = topParas(w.xml[sp.s]);
       w.xml[sp.s] = cutRanges(w.xml[sp.s], sp.blanks.map((i) => list[i]));
@@ -560,8 +596,9 @@ async function pullSpills(w: Work, L: Layout, changes: PageFitChange[], failed: 
     }
     // 단계는 갈수록 세다: 가장 센 단계로도 쪽이 줄지 않으면 약한 단계도 안 된다. 못 당길 덩어리에 단계 수만큼 조판하지 않게 먼저 한 번 본다
     // (쪽 나누기로 갈린 24덩어리 47쪽 문서: 조판 102번·8초를 쓰고 바꾼 곳 없음)
+    // 한꺼번에 잰 것에서 줄어든 덩어리는 다시 재지 않는다 (빈 줄 지우기 덩어리·당긴 뒤 새로 생긴 덩어리만 여기서 잰다)
     let hopeless = false;
-    if (!done) {
+    if (!done && !hopeful.has(spillKey(sp))) {
       const top = STEPS[STEPS.length - 1];
       hopeless = !setShapes(w, sp.s, range, (p) => (p.blank ? top.blank : top.body)).length || (await measure(w)).pages >= L.pages;
       restore(w, snap);
@@ -582,9 +619,11 @@ async function pullSpills(w: Work, L: Layout, changes: PageFitChange[], failed: 
     }
     if (done) pulled++;
     else {
-      failed.add(`${sp.s}:${sp.from}`);
+      failed.add(spillKey(sp));
       unpulled.push(sp.page);
     }
+    // 가장 센 단계로도 안 되던 덩어리는 시도 20곳에 세지 않는다
+    if (!hopeless) pass++;
   }
   return L;
 }
