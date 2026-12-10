@@ -65,7 +65,8 @@ export function StyleCopy({ active }: { active: boolean }) {
   }, [format]);
 
   const readSample = (path: string) => void extract.run(async () => {
-    if (!/[.](hwpx?|hml)$/i.test(path)) throw new Error("견본은 HWP·HWPX 한글 문서로 넣으세요.");
+    // 엔진(style_extract)이 받는 것과 같게: HWPML(.hml)은 엔진이 견본으로 읽지 않는다
+    if (!/[.]hwpx?$/i.test(path)) throw new Error("견본은 HWP·HWPX 한글 문서로 넣으세요.");
     const r = await rpc("style_extract", { path });
     setChosen({ kind: "sample", path, format: r.format, warnings: r.warnings });
     setName(stem(path).slice(0, 30));
