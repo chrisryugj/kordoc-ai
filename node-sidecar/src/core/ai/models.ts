@@ -385,6 +385,20 @@ export async function importModel(src: string, signal: AbortSignal): Promise<str
 const mb = (n: number) => `${(n / 1024 ** 2).toFixed(1)}MB`;
 let handwritingBusy = false;
 
+/** 엔진이 손글씨 모델을 받다 꺼져 남은 임시 조각(이름.part-<pid>-<난수>: 목록·화면에 안 보여 지울 길이 없다)을 그 엔진이 더 없을 때 치운다.
+ *  엔진을 켤 때(main.ts)와 받기 전에 부른다. 지운 수 */
+export async function sweepHandwritingLeftovers(): Promise<number> {
+  const dest = handwritingPath();
+  const prefix = `${basename(dest)}.part-`;
+  let n = 0;
+  for (const f of await readdir(dirname(dest)).catch(() => [] as string[])) {
+    const m = f.startsWith(prefix) ? /^(\d+)-[0-9a-f]+$/.exec(f.slice(prefix.length)) : null;
+    if (!m || alive(Number(m[1]))) continue;
+    await rm(join(dirname(dest), f), { force: true }).then(() => { n++; }, () => undefined);
+  }
+  return n;
+}
+
 /** 손글씨 다시 읽기 모델(약 15MB) 받기. kordoc 이 스스로 받지 않게 막은 대신(core/ocr/models.ts gatedOcr) 여기서 받는다:
  *  넘겨주기마다 관문(assertAllowed)·통신 기록을 지나고, 검사값이 맞을 때만 모델 캐시에 넣는다. src·stallMs 는 시험용(가짜 서버) */
 export async function downloadHandwritingModel(signal: AbortSignal, src: { url: string; sha256: string } = HANDWRITING_REC, stallMs = STALL_MS): Promise<string> {
@@ -398,6 +412,7 @@ export async function downloadHandwritingModel(signal: AbortSignal, src: { url: 
   const part = `${dest}.part-${process.pid}-${randomUUID().slice(0, 8)}`;
   try {
     await mkdir(dirname(dest), { recursive: true });
+    await sweepHandwritingLeftovers();
     let total = HANDWRITING_REC.size_mb * 1024 ** 2;
     const stall = stallGuard(stallMs);
     const sig = AbortSignal.any([signal, stall.signal]);

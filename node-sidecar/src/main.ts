@@ -22,6 +22,7 @@ import { sweepStaleTempDirs } from './infra/llm/subscription/program.js';
 import { sweepAgyLeftovers } from './infra/llm/gemini-cli.js';
 import { sweepWorkDir } from './core/pdf-pages/index.js';
 import { sweepRedactLeftovers } from './core/redact/index.js';
+import { sweepHandwritingLeftovers } from './core/ai/models.js';
 import { removeMcpConfig } from './core/mcp-setup/index.js';
 import { enableChildLedger, sweepOrphanChildren } from './infra/child-ledger.js';
 
@@ -85,6 +86,8 @@ async function main(): Promise<void> {
     void sweepAgyLeftovers().catch(() => {});
     // 엔진이 꺼지며 남은 가리기 작업 사본 (임시 폴더, 예전 판은 결과 폴더의 숨은 .kordoc-redact-*)
     void sweepRedactLeftovers().then((n) => { if (n) logger.info(`[main] 남은 가리기 작업 사본 ${n}개를 지웠습니다`); }).catch(() => {});
+    // 앞 엔진이 손글씨 모델을 받다 꺼져 남긴 임시 조각 (그 엔진이 더 없을 때만)
+    void sweepHandwritingLeftovers().then((n) => { if (n) logger.info(`[main] 받다 만 손글씨 모델 조각 ${n}개를 지웠습니다`); }).catch(() => {});
     // 앞 엔진이 SIGKILL 로 끝나며(멈춤 감시의 다시 켜기) 남긴 자식(kordoc CLI·구독 프로그램): 고아로 일을 끝까지 했다.
     // 장부는 이 줄에서 바로 읽는다(이 엔진이 자식을 띄워 제 장부를 적기 전에)
     void sweepOrphanChildren().then((n) => { if (n) logger.info(`[main] 앞 엔진이 남긴 자식 프로세스 ${n}개를 껐습니다`); }).catch(() => {});

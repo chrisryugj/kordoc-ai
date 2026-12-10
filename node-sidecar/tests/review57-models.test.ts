@@ -3,7 +3,7 @@
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -15,7 +15,8 @@ vi.mock('../src/infra/progress.js', async (importOriginal) => ({
 }));
 
 import { updateSettings } from '../src/infra/config.js';
-import { CATALOG, catalog, deleteModel, downloadFailure, downloadHandwritingModel, downloadModel, llmDir, type CatalogEntry } from '../src/core/ai/models.js';
+import { CATALOG, catalog, deleteModel, downloadFailure, downloadHandwritingModel, downloadModel, llmDir, sweepHandwritingLeftovers, type CatalogEntry } from '../src/core/ai/models.js';
+import { HANDWRITING_REC } from '../src/core/ocr/models.js';
 import { RpcRouter } from '../src/rpc/router.js';
 import { registerAi } from '../src/rpc/methods/ai.js';
 import { tempDir } from './tmp-dirs.js';
@@ -205,4 +206,28 @@ describe('M4 받다 만 조각 알리기·지우기', () => {
       CATALOG.splice(CATALOG.indexOf(e), 1);
     }
   }, 8000);
+});
+
+describe('L7 손글씨 모델 임시 조각 치우기', () => {
+  // 없는 프로세스 번호 (pid 상한보다 큼)
+  const DEAD = 2 ** 30;
+  const ppocr = () => join(dir, 'models', 'ppocr');
+  const left = (pid: number) => join(ppocr(), `${HANDWRITING_REC.file}.part-${pid}-ab12cd34`);
+
+  it('엔진을 켤 때: 꺼진 엔진이 남긴 조각만 지우고, 살아 있는 엔진(받는 중)의 조각은 둔다', async () => {
+    mkdirSync(ppocr(), { recursive: true });
+    writeFileSync(left(DEAD), 'x'.repeat(1000));
+    writeFileSync(left(process.pid), 'y');
+    writeFileSync(join(ppocr(), 'det.onnx.part-1-zz'), 'z'); // 우리 꼴이 아닌 이름은 그대로
+    expect(await sweepHandwritingLeftovers()).toBe(1);
+    expect(existsSync(left(DEAD))).toBe(false);
+    expect(existsSync(left(process.pid))).toBe(true);
+    expect(existsSync(join(ppocr(), 'det.onnx.part-1-zz'))).toBe(true);
+  });
+
+  it('다시 받을 때도 먼저 치운다 (받기가 실패해도)', async () => {
+    writeFileSync(left(DEAD), 'x'.repeat(1000));
+    await expect(downloadHandwritingModel(signal(), { url: `${base}/cut/hw.onnx`, sha256: '0'.repeat(64) })).rejects.toThrow();
+    expect(existsSync(left(DEAD))).toBe(false);
+  });
 });
