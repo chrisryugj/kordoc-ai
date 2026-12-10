@@ -8,6 +8,24 @@ import { todayIso } from './dates.js';
 import { inboxList } from './index.js';
 
 const HEADER = ['접수일', '보낸 곳', '문서번호', '시행일', '제목', '요청 사항', '기한', '상태', '메모', '파일'];
+/** 엑셀 칸 하나의 글자 한도 (넘으면 엑셀이 파일을 고쳐 열거나 칸을 자른다. 요청 600개 공문의 요청 사항 칸이 54,497자였다) */
+const CELL_MAX = 32_767;
+
+/** 요청 줄을 칸 한도 안에서 앞에서부터 넣고 남은 것은 "외 n건" 으로 */
+function requestCell(lines: string[]): string {
+  const all = lines.join('\n');
+  if (all.length <= CELL_MAX) return all;
+  const room = CELL_MAX - `\n외 ${lines.length}건`.length;
+  let out = '';
+  let n = 0;
+  for (const l of lines) {
+    const next = n ? `${out}\n${l}` : l;
+    if (next.length > room) break;
+    out = next;
+    n++;
+  }
+  return `${out}${n ? '\n' : ''}외 ${lines.length - n}건`;
+}
 
 /** ISO 시각 → 이 PC 시간대의 YYYY-MM-DD */
 const localDate = (iso: string) => {
@@ -25,7 +43,7 @@ export async function inboxExport(p: { output_path?: string }): Promise<{ output
     it.doc_number ?? '',
     it.sent_date ?? '',
     it.title ?? '',
-    it.requests.map((r) => (r.due ? `${r.text} (${r.due}까지)` : r.text)).join('\n'),
+    requestCell(it.requests.map((r) => (r.due ? `${r.text} (${r.due}까지)` : r.text))),
     it.due ?? '',
     it.status === 'done' ? '끝냄' : '할 일',
     it.note ?? '',

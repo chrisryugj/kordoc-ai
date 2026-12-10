@@ -54,4 +54,28 @@ describe('M2 큰 글 파일', () => {
   }, 60_000);
 });
 
+describe('L1 접수대장 엑셀 칸 한도', () => {
+  it('요청 600개 공문의 요청 사항 칸은 32,767자 안에서 자르고 "외 n건"', async () => {
+    const env = setupEnv();
+    const lines = ['가온시', '수신 각 부서장', '제목 사업별 추진 실적 제출'];
+    for (let i = 0; i < 600; i++) {
+      const d = new Date(Date.UTC(2027, 0, 1 + i));
+      lines.push(`(${i + 1}) 가온시 디지털 행정 혁신 추진 과제 세부 사업 ${i + 1}번의 추진 실적과 예산 집행 현황 및 향후 계획 자료를 서식에 맞추어 ${d.getUTCFullYear()}. ${d.getUTCMonth() + 1}. ${d.getUTCDate()}.까지 제출하여 주시기 바랍니다.`);
+    }
+    lines.push('끝.');
+    const p = join(env.work, '요청많은공문.txt');
+    writeFileSync(p, lines.join('\n'));
+    const added = await call('inbox_add', { paths: [p] });
+    expect(added.items[0].requests.length).toBeGreaterThan(300);
+    const x = await call('inbox_export', { output_path: join(env.out, '접수대장.xlsx') });
+    const zip = await JSZip.loadAsync(readFileSync(x.output_path));
+    const sheet = await zip.file('xl/worksheets/sheet1.xml')!.async('string');
+    const texts = [...sheet.matchAll(/<t\b[^>]*>([^<]*)<\/t>/g)].map((m) => m[1].replace(/&(?:amp|lt|gt|quot|apos);/g, '_'));
+    const longest = texts.reduce((a, t) => (t.length > a.length ? t : a), '');
+    expect(longest.length).toBeLessThanOrEqual(32_767);
+    expect(longest).toMatch(/\n외 \d+건$/);
+    const kept = longest.split('\n').length - 1;
+    expect(Number(/외 (\d+)건$/.exec(longest)![1]) + kept).toBe(added.items[0].requests.length);
+  }, 60_000);
+});
 
