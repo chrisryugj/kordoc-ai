@@ -106,9 +106,9 @@ export async function rosterFromFile(path: string, signal?: AbortSignal): Promis
 /** 과·실·동·국으로 끝나지만 부서가 아닌 흔한 낱말 ("조사 결과"의 결과, "추진 성과"의 성과) */
 const NOT_DEPT = /(?:결과|성과|효과|통과|초과|부과|경과|일과|교과|활동|행동|운동|이동|변동|연동|자동|공동|합동|사실|현실|확실|진실|전국|결국)$/;
 
-/** 파일 이름에서 부서처럼 생긴 토막 (명단이 없을 때) */
-function deptFromFileName(path: string): string {
-  const tokens = basename(path, extname(path)).normalize('NFC').split(/[_\-\s()[\]]+/).filter(Boolean);
+/** 파일 이름(확장자 뺀 것)·폴더 이름에서 부서처럼 생긴 토막 (명단이 없을 때) */
+function deptFromName(name: string): string {
+  const tokens = name.normalize('NFC').split(/[_\-\s()[\]]+/).filter(Boolean);
   for (let i = tokens.length - 1; i >= 0; i--) {
     const t = tokens[i];
     if (t.length >= 2 && t.length <= 12 && DEPT_TOKEN.test(t) && !NOT_DEPT.test(t) && /[가-힣]/.test(t)) return t;
@@ -122,6 +122,8 @@ export interface DeptHints {
   values: string[];
   /** 본문 글 (앞부분만 봐도 된다) */
   text: string;
+  /** 제출 파일이 든 폴더 이름 (넣은 파일들의 공통 위 폴더 아래만, 가까운 것부터). 파일 이름에 부서가 없을 때 본다 */
+  folders?: string[];
 }
 
 /** 본문에서 이 뒤에 오면 제출처다("총무과로 제출"·"총무과로 회신"), 앞에 오면 받는 곳이다("수신 총무과") */
@@ -167,8 +169,14 @@ function deptMatcher(roster: string[]): (h: DeptHints) => { dept: string; in_ros
         if (got) return got;
       }
       if (h.path) {
-        const byFile = fromFileName(keys, h.path);
+        const byFile = fromFileName(keys, basename(h.path, extname(h.path)));
         if (byFile) return { dept: byFile.name, in_roster: true };
+      }
+      // 2-1) 위 폴더 이름: 부서마다 폴더를 만들어 같은 이름(교육대상자명단.csv)으로 받은 제출물. 안 보면 모두 "부서 확인 필요"로
+      // 미제출에 잡혀 낸 부서에 독촉 글이 갔다
+      for (const f of h.folders ?? []) {
+        const byFolder = fromFileName(keys, f);
+        if (byFolder) return { dept: byFolder.name, in_roster: true };
       }
       // 3) 본문: 온이름 또는 "줄기+과·팀·동·실" 이 가장 먼저 나오는 부서. 제출처("총무과로 제출")·받는 곳("수신 총무과")은 건너뛴다:
       // 낸 부서 대신 제출처가 "제출"로 잡혀 독촉 글이 낸 부서로 갔다. 같은 자리면 온이름(총무팀)이 줄기 꼴(총무과의 총무+팀)보다 먼저
@@ -189,14 +197,15 @@ function deptMatcher(roster: string[]): (h: DeptHints) => { dept: string; in_ros
         if (found) return { dept: found.k.name, in_roster: true };
       }
     }
-    const guess = h.values.map((v) => v.trim()).find((v) => v && v.length <= 20) ?? deptFromFileName(h.path);
+    const guess = h.values.map((v) => v.trim()).find((v) => v && v.length <= 20)
+      ?? (deptFromName(basename(h.path, extname(h.path))) || (h.folders ?? []).map(deptFromName).find(Boolean) || '');
     return { dept: guess, in_roster: false };
   };
 }
 
-/** 2) 파일 이름: 온이름이 든 것 중 가장 긴 것, 없으면 줄기 (같은 길이면 뒤에 나온 것: 서식 이름_부서 꼴) */
-function fromFileName(keys: Key[], path: string): Key | undefined {
-  const raw = basename(path, extname(path)).normalize('NFC');
+/** 2) 파일 이름(확장자 뺀 것)·폴더 이름: 온이름이 든 것 중 가장 긴 것, 없으면 줄기 (같은 길이면 뒤에 나온 것: 서식 이름_부서 꼴) */
+function fromFileName(keys: Key[], name: string): Key | undefined {
+  const raw = name.normalize('NFC');
   const n = norm(raw);
   const paren = keys.find((k) => k.parts.length > 1 && k.parts.every((p) => n.includes(p)));
   if (paren) return paren;

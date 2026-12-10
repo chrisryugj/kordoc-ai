@@ -1,10 +1,13 @@
 /** 54차 리뷰: 문서 수합
- *  COLLECT-USAGE 효과 집계가 모은 제출 파일 수가 아니라 엑셀 줄 수를 셈 (400명 명단 CSV 하나 = 400문서) */
+ *  COLLECT-USAGE 효과 집계가 모은 제출 파일 수가 아니라 엑셀 줄 수를 셈 (400명 명단 CSV 하나 = 400문서)
+ *  COLLECT-FOLDER 부서 폴더마다 같은 이름으로 받은 제출물이 "부서 확인 필요"·미제출로 잡힘 (위 폴더 이름을 안 봄) */
 
 import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { call, setupEnv } from './doc-helpers.js';
+
+type Status = { dept: string; submitted: boolean; files: string[] };
 
 vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof import('../src/infra/progress.js')>()), sendProgress: vi.fn(), sendNotification: vi.fn() }));
 
@@ -36,5 +39,47 @@ describe('54차: 문서 수합 효과 집계', () => {
     writeFileSync(fixed, '부서,희망인원\r\n총무과,5\r\n');
     const r = await call('collect_gather', { paths: [old, fixed], roster: ['총무과'], output_dir: join(d, 'out') });
     expect(r.submissions).toBe(1);
+  }, 60_000);
+});
+
+/** 부서마다 폴더를 만들고 같은 이름의 명단(부서 열 없음)을 받는다 */
+const deptFolders = (root: string, name: string) => {
+  for (const [dept, people] of [['총무과', ['이가람', '박하늘']], ['기획예산과', ['최누리']]] as const) {
+    mkdirSync(join(root, dept), { recursive: true });
+    writeFileSync(join(root, dept, name), ['성명,직급,희망과정', ...people.map((x) => `${x},주무관,문서 실무`)].join('\r\n'));
+  }
+};
+
+describe('54차: 부서 폴더에 같은 이름으로 받은 제출물', () => {
+  it('파일 이름에 부서가 없으면 위 폴더 이름으로 맞춘다 (미제출은 민원봉사과뿐)', async () => {
+    const root = join(fresh(), '제출물');
+    deptFolders(root, '교육대상자명단.csv');
+    const files = (await call('scan_paths', { paths: [root] })).files.map((f: { path: string }) => f.path);
+    const r = await call('collect_gather', { paths: files, roster: ['총무과', '기획예산과', '민원봉사과'], output_dir: join(root, '..', 'out') });
+    expect(r.missing).toEqual(['민원봉사과']);
+    const st = (dept: string) => (r.status as Status[]).find((s) => s.dept === dept)!;
+    expect(st('총무과').submitted).toBe(true);
+    // 같은 이름 파일은 제출 파일 칸에 폴더부터의 경로로 (이름만이면 두 줄 다 "교육대상자명단.csv")
+    expect(st('총무과').files).toEqual([join('총무과', '교육대상자명단.csv')]);
+    expect(st('기획예산과').files).toEqual([join('기획예산과', '교육대상자명단.csv')]);
+  }, 60_000);
+
+  it('명단이 없어도 위 폴더 이름을 부서로 짐작한다', async () => {
+    const root = join(fresh(), '제출물');
+    deptFolders(root, '명단.csv');
+    const files = (await call('scan_paths', { paths: [root] })).files.map((f: { path: string }) => f.path);
+    const r = await call('collect_gather', { paths: files, output_dir: join(root, '..', 'out') });
+    expect((r.status as Status[]).map((s) => s.dept).sort()).toEqual(['기획예산과', '총무과']);
+  }, 60_000);
+
+  it('모든 파일이 든 공통 위 폴더의 이름은 부서로 보지 않는다 (모으는 부서의 폴더)', async () => {
+    const root = join(fresh(), '총무과 수합자료');
+    mkdirSync(root, { recursive: true });
+    const a = join(root, '명단 1.csv');
+    const b = join(root, '명단 2.csv');
+    writeFileSync(a, '성명,직급\r\n이가람,주무관\r\n');
+    writeFileSync(b, '성명,직급\r\n최누리,주무관\r\n');
+    const r = await call('collect_gather', { paths: [a, b], roster: ['총무과', '기획예산과'], output_dir: join(root, '..', 'out') });
+    expect(r.missing).toEqual(['총무과', '기획예산과']);
   }, 60_000);
 });

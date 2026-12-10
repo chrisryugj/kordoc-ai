@@ -10,7 +10,7 @@
 import { access, constants, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import type { BatchItemResult, CollectGatherParams, CollectGatherResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
 import { aiStatus } from '../ai/status.js';
@@ -224,6 +224,21 @@ async function isOwnOutput(path: string): Promise<boolean> {
   }
 }
 
+/** 제출 파일 → 든 폴더 이름 (넣은 파일들의 공통 위 폴더 아래만, 가까운 것부터). 공통 위 폴더는 보지 않는다:
+ *  모든 파일이 "총무과 수합자료" 폴더에 들었으면 이름에 부서가 없는 파일이 다 총무과로 잡힌다 */
+function folderNames(paths: string[]): (path: string) => string[] {
+  const parts = (x: string) => resolve(dirname(x)).split(sep);
+  const first = paths.length ? parts(paths[0]) : [];
+  let n = first.length;
+  for (const x of paths) {
+    const d = parts(x);
+    let i = 0;
+    while (i < n && i < d.length && d[i] === first[i]) i++;
+    n = i;
+  }
+  return (path) => parts(path).slice(n).filter(Boolean).reverse();
+}
+
 export async function collectGather(p: CollectGatherParams, signal: AbortSignal): Promise<CollectGatherResult> {
   const own = new Set<string>();
   for (const x of p.paths) if (await isOwnOutput(x)) own.add(x);
@@ -231,6 +246,11 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   if (!p.paths.length) throw new Error(own.size ? '넣은 파일이 모두 앞서 만든 수합 결과입니다. 부서가 낸 제출 파일을 넣으세요.' : '수합할 제출 파일을 넣으세요.');
   const roster = rosterFromText((p.roster ?? []).join('\n'));
   const total = p.paths.length + 1;
+  const foldersOf = folderNames(p.paths);
+  // 제출 파일 칸: 이름이 같은 파일(부서 폴더마다 받은 교육대상자명단.csv)은 공통 위 폴더부터의 경로로. 이름만 적으면 어느 부서 것인지 가리지 못했다
+  const names = new Map<string, number>();
+  for (const x of p.paths) names.set(basename(x), (names.get(basename(x)) ?? 0) + 1);
+  const shown = (x: string) => ((names.get(basename(x)) ?? 0) > 1 ? [...foldersOf(x).reverse(), basename(x)].join(sep) : basename(x));
 
   // ── 읽기 ──
   const subs: Array<DocSub | ExcelSub> = [];
@@ -314,18 +334,18 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   const rows: GatherRow[] = [];
   const filed: Array<{ file: string; path: string; dept: string; in_roster: boolean; failed?: boolean }> = [];
   const separate: CollectGatherResult['separate'] = [];
-  const docDept = (d: DocSub) => matchDept(roster, { path: d.path, values: d.fields.filter((f) => colKey(f.label) === DEPT_KEY).map((f) => f.value), text: d.text });
+  const docDept = (d: DocSub) => matchDept(roster, { path: d.path, values: d.fields.filter((f) => colKey(f.label) === DEPT_KEY).map((f) => f.value), text: d.text, folders: foldersOf(d.path) });
   /** 문서 한 건 = 한 줄인 행 → 그 문서 경로 (같은 부서가 다시 낸 판 가리기) */
   const docRows = new Map<GatherRow, string>();
   /** 행 → 제출 파일 경로 (모은 제출 파일 수를 센다) */
   const rowPath = new Map<GatherRow, string>();
   const pushDoc = (d: DocSub, cells: Map<string, string>, note?: string, skip = false) => {
     const m = docDept(d);
-    const row: GatherRow = { file: basename(d.path), dept: m.dept, cells, ...(note ? { note } : {}), ...(skip ? { skip } : {}) };
+    const row: GatherRow = { file: shown(d.path), dept: m.dept, cells, ...(note ? { note } : {}), ...(skip ? { skip } : {}) };
     rows.push(row);
     docRows.set(row, d.path);
     rowPath.set(row, d.path);
-    filed.push({ file: basename(d.path), path: d.path, ...m });
+    filed.push({ file: shown(d.path), path: d.path, ...m });
     return m;
   };
   for (const d of same) {
@@ -338,9 +358,9 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   /** 한 부서만 든 엑셀 제출본 → 그 행들 (같은 부서가 다시 낸 판 가리기) */
   const excelFiles: Array<{ path: string; dept: string; rows: GatherRow[] }> = [];
   for (const x of excels) {
-    const file = basename(x.path);
+    const file = shown(x.path);
     const mine: GatherRow[] = [];
-    const fileM = matchDept(roster, { path: x.path, values: [], text: x.text ?? [x.header, ...x.rows].map((r) => r.join(' ')).join('\n') });
+    const fileM = matchDept(roster, { path: x.path, values: [], text: x.text ?? [x.header, ...x.rows].map((r) => r.join(' ')).join('\n'), folders: foldersOf(x.path) });
     const keys = excelKeys.get(x)!;
     const deptCol = keys.findIndex((k) => k.key === DEPT_KEY);
     const depts = new Map<string, boolean>();
@@ -403,9 +423,9 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
     }
   }
   for (const f of failed) {
-    const m = matchDept(roster, { path: f.path, values: [], text: '' });
-    rows.push({ file: basename(f.path), dept: m.dept, cells: new Map(), note: '읽지 못함', skip: true });
-    filed.push({ file: basename(f.path), path: f.path, ...m, failed: true });
+    const m = matchDept(roster, { path: f.path, values: [], text: '', folders: foldersOf(f.path) });
+    rows.push({ file: shown(f.path), dept: m.dept, cells: new Map(), note: '읽지 못함', skip: true });
+    filed.push({ file: shown(f.path), path: f.path, ...m, failed: true });
   }
   // 같은 부서가 고쳐 다시 낸 문서(…_수정.hwpx)는 가장 늦게 고친 판만 합계에 넣는다. 둘 다 넣으면 그 부서가 합계에 두 번 들어갔다.
   // 같은 부서의 같은 문서인지는 판 표시(수정·최종·(2)·날짜)를 뗀 이름으로 본다: 사람마다 따로 낸 문서(…_홍길동)는 모두 센다.
@@ -423,7 +443,7 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
     const key = `${dept}|${core}|${byPerson ? personOf(list) : ''}`;
     // 번호만 다른 이름(_1·_2·(1))은 판일 수도, 같은 부서 두 팀이 따로 낸 파일일 수도 있다
     const numbered = markers.length > 0 && markers.every((m) => /^\(?\d{1,2}\)?$/.test(m));
-    byDept.set(key, [...(byDept.get(key) ?? []), { rows: list, file: basename(path), at, mark: versionRank(markers), excel: !byPerson && (numbered || !markers.length) }]);
+    byDept.set(key, [...(byDept.get(key) ?? []), { rows: list, file: shown(path), at, mark: versionRank(markers), excel: !byPerson && (numbered || !markers.length) }]);
   };
   for (const [row, path] of docRows) if (!row.skip && row.dept) await addVersion(row.dept, path, [row]);
   for (const x of excelFiles) await addVersion(x.dept, x.path, x.rows, false);
