@@ -209,7 +209,7 @@ function formatCell(column: string, v: string): string {
 
 type MergeParams = { template_path?: string; template?: string; data_path: string; name_column?: string; output_dir?: string; org?: boolean };
 
-/** 명부 열 ↔ 양식 칸 짝 — 열마다 실제로 채워 보고 어느 칸에 들어가는지 잰다.
+/** 명부 열 ↔ 양식 칸 짝: 열마다 실제로 채워 보고 어느 칸에 들어가는지 잰다.
  *  blocked: 이름이 앞부분만 같은 다른 칸이라 막은 칸(정규화 이름). 만들기는 이것을 모든 줄에 그대로 넘긴다(줄마다 다시 읽지 않는다) */
 async function planMerge(p: MergeParams, t: LoadedTemplate, header: string[], rows: Array<{ row: number; cells: string[] }>, hidden = 0): Promise<{ plan: MailMergePlan; blocked: Set<string> }> {
   const tf = await templateFields({ template: p.template, path: p.template_path });
