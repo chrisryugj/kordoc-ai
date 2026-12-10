@@ -5,14 +5,18 @@
  */
 
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { extname, isAbsolute, join, relative, resolve } from 'node:path';
-import { BUILTIN_TEMPLATES, extractClickHereFields, extractFormSchema, markdownToHwpx, readBuiltinTemplate, type GongmunOptions, type GongmunPreset } from 'kordoc';
+import {
+  BUILTIN_TEMPLATES, detectFormat, detectOle2Format, detectZipFormat, extractClickHereFields, extractFormSchema, markdownToHwpx, readBuiltinTemplate,
+  type GongmunOptions, type GongmunPreset,
+} from 'kordoc';
 import { rhwpCompat } from '../gongmun/rhwp-compat.js';
 import type { TemplateAnalysis, TemplateEntry } from '../../types/rpc-contract.js';
 import { dataDir, getSettings } from '../../infra/config.js';
-import { readListFile, serial } from '../../infra/list-file.js';
+import { readListFile, serial, writeListFile } from '../../infra/list-file.js';
+import { logger } from '../../infra/logger.js';
 import { cleanMessage } from '../errors.js';
 import { sampleBytes } from '../style/extract.js';
 import { parseDoc } from '../converter/index.js';
@@ -24,21 +28,71 @@ import { gongmunDate, orgDocFoot } from './org.js';
 
 const libDir = () => join(dataDir(), 'templates');
 const indexPath = () => join(libDir(), 'index.json');
+/** 사본 옆 기록(그 서식의 목록 줄): 목록이 깨지면 이것으로 이름·갈래·분석을 되살린다 */
+const metaPath = (id: string) => join(libDir(), `${id}.json`);
+/** 서식함 사본 이름: <8자리 id>.hwpx · .hwp */
+const COPY_NAME = /^([0-9a-f]{8})\.(hwpx?)$/;
 
 type StoredEntry = TemplateEntry & { analysis?: TemplateAnalysis };
 
-/** forWrite: 고쳐서 다시 쓸 목록. 잠깐 못 읽은 것을 빈 목록으로 받아 저장하면 등록해 둔 서식이 다 지워진다 → 그때는 던진다 */
+/** forWrite: 고쳐서 다시 쓸 목록. 잠깐 못 읽은 것을 빈 목록으로 받아 저장하면 등록해 둔 서식이 다 지워진다 → 그때는 던진다.
+ *  목록이 깨졌거나(쓰다 끊김) 없는데 서식함 폴더에 사본이 있으면 사본으로 목록을 다시 세운다: 전에는 보기에서 말없이 빠지고
+ *  다음 등록이 새 목록을 만들어, 앞서 넣은 서식이 사본만 폴더에 남은 채 다시는 보이지 않았다 */
 async function readIndex(forWrite = false): Promise<StoredEntry[]> {
-  const j = await readListFile(indexPath(), '서식함', forWrite) as { templates?: StoredEntry[] } | null;
+  const seen: { broken?: string } = {};
+  const j = await readListFile(indexPath(), '서식함', forWrite, (text) => { seen.broken = text; }) as { templates?: StoredEntry[] } | null;
+  if (seen.broken !== undefined || (j === null && !existsSync(indexPath()) && (await copiesIn()).length > 0)) {
+    // 다시 세우기는 고치는 줄에서만: 보기에서 만나면 줄에 서서 한 번 더 읽는다(그새 등록이 목록을 썼을 수 있다)
+    return forWrite ? rebuildIndex(seen.broken ?? '') : changing(() => readIndex(true));
+  }
   return Array.isArray(j?.templates) ? j.templates.filter((t) => t && typeof t.id === 'string' && typeof t.path === 'string') : [];
 }
 
 async function writeIndex(templates: StoredEntry[]): Promise<void> {
   await mkdir(libDir(), { recursive: true });
-  await atomicWriteFile(indexPath(), JSON.stringify({ version: 1, templates }, null, 2));
+  await writeListFile(indexPath(), JSON.stringify({ version: 1, templates }, null, 2));
 }
 /** 등록·지우기가 겹치면 한쪽이 사라졌다(같은 임시 이름이면 늦은 쪽은 ENOENT) */
 const changing = serial();
+
+/** 서식함 폴더의 사본 */
+async function copiesIn(): Promise<Array<{ id: string; file: string }>> {
+  const names = await readdir(libDir()).catch(() => [] as string[]);
+  return names.sort().flatMap((f) => {
+    const m = COPY_NAME.exec(f);
+    return m ? [{ id: m[1], file: f }] : [];
+  });
+}
+
+/** 깨진 목록 글에서 그 서식 줄의 값 하나 (쓰다 끊긴 목록은 앞쪽 줄이 온전하다) */
+function salvage(text: string, id: string, key: 'name' | 'category'): string | undefined {
+  const m = new RegExp(`"id":\\s*"user:${id}"[^{}]*?"${key}":\\s*("(?:[^"\\\\]|\\\\.)*")`).exec(text);
+  try { return m ? String(JSON.parse(m[1])) : undefined; } catch { return undefined; }
+}
+
+/** 사본으로 목록을 다시 세운다. 이름·갈래·분석은 사본 옆 기록에서, 기록이 없으면(예전 판이 넣은 서식) 깨진 목록 글에서 이름·갈래를 건지고
+ *  사본을 다시 분석한다(이름도 못 건지면 "되살린 서식 n"). 읽지 못하는 사본은 목록에 넣지 않고 그대로 둔다 */
+async function rebuildIndex(brokenText: string): Promise<StoredEntry[]> {
+  const out: StoredEntry[] = [];
+  for (const { id, file } of await copiesIn()) {
+    const path = join(libDir(), file);
+    const kept = await readFile(metaPath(id), 'utf-8').then((t) => JSON.parse(t) as StoredEntry, () => null);
+    if (kept?.id === `user:${id}` && typeof kept.name === 'string') {
+      out.push({ ...kept, path });
+      continue;
+    }
+    const analysis = await templateAnalyze(path).catch(() => null);
+    if (!analysis) continue;
+    const added = await stat(path).then((s) => s.mtime.toISOString(), () => undefined);
+    const entry = entryOf(id, path, salvage(brokenText, id, 'name') ?? `되살린 서식 ${out.length + 1}`, salvage(brokenText, id, 'category'), analysis, added);
+    // 건진 이름을 사본 옆에 남긴다 (다음에 또 다시 세울 때는 깨진 글이 없다)
+    await writeListFile(metaPath(id), JSON.stringify(entry, null, 2)).catch(() => undefined);
+    out.push(entry);
+  }
+  await writeIndex(out);
+  logger.warn(`[template] 서식함 목록을 폴더의 사본 ${out.length}개로 다시 만들었습니다`);
+  return out;
+}
 
 let builtinCache: Promise<TemplateEntry[]> | null = null;
 
@@ -73,9 +127,29 @@ export async function templateLibrary(): Promise<{ templates: TemplateEntry[] }>
   return { templates: [...(await builtinEntries()), ...starters, ...user] };
 }
 
-export async function templateAnalyze(path: string, signal?: AbortSignal): Promise<TemplateAnalysis> {
+const SAVE_AS_HWPX = '한글에서 열어 HWPX로 저장한 뒤 넣으세요.';
+const KIND_NAME: Record<string, string> = { xlsx: '엑셀', xls: '엑셀', docx: '워드', pptx: '파워포인트', odt: 'ODT', pdf: 'PDF', image: '그림' };
+
+/** 서식으로 넣을 수 있는 파일인가: 이름과 함께 내용 형식(kordoc 판별)도 본다. 이름만 .hwpx 인 엑셀이 서식으로 등록됐고,
+ *  한글 97 이전 판(HWP 3.0) .hwp 는 "HWP·HWPX 파일만 됩니다"로 할 일 없이 거절됐다 */
+async function templateFormat(path: string): Promise<'hwp' | 'hwpx'> {
   const format = formatOf(path);
-  if (format !== 'hwp' && format !== 'hwpx') throw new Error('서식은 HWP·HWPX 파일만 됩니다.');
+  const hwp3 = `한글 97 이전 판(HWP 3.0) 문서는 서식으로 넣을 수 없습니다. ${SAVE_AS_HWPX}`;
+  if (format === 'hwp3') throw new Error(hwp3);
+  if (format === 'hwpml') throw new Error(`HWPML(.hml) 문서는 서식으로 넣을 수 없습니다. ${SAVE_AS_HWPX}`);
+  if (format !== 'hwp' && format !== 'hwpx') throw new Error(`서식은 한글 문서(HWP·HWPX)만 넣을 수 있습니다. ${SAVE_AS_HWPX}`);
+  const buf = await readFile(path);
+  const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+  const sniff = detectFormat(ab);
+  const kind = sniff === 'hwpx' ? await detectZipFormat(ab) : sniff === 'hwp' ? detectOle2Format(ab) : sniff;
+  if (kind === format) return format;
+  if (kind === 'hwp3') throw new Error(hwp3);
+  if (kind === 'hwp' || kind === 'hwpx') throw new Error(`이름은 ${format.toUpperCase()} 파일인데 내용은 ${kind.toUpperCase()} 문서입니다. ${SAVE_AS_HWPX}`);
+  throw new Error(`이름은 ${format.toUpperCase()} 파일인데 내용은 ${KIND_NAME[kind] ?? '한글 문서가 아닌'} 파일이라 서식으로 넣지 않았습니다. 한글에서 만든 HWP·HWPX 서식을 넣으세요.`);
+}
+
+export async function templateAnalyze(path: string, signal?: AbortSignal): Promise<TemplateAnalysis> {
+  const format = await templateFormat(path);
   const r = await parseDoc(path, { images: false, ocr: 'off', keepLayout: true, signal });
   const schema = extractFormSchema(r.blocks).fields;
   const seen = new Set<string>();
@@ -103,10 +177,18 @@ export async function templateAnalyze(path: string, signal?: AbortSignal): Promi
   };
 }
 
+function entryOf(id: string, path: string, name: string, category: string | undefined, analysis: TemplateAnalysis, added_at?: string): StoredEntry {
+  return {
+    id: `user:${id}`, name, category: category?.trim() || guessCategory(name), source: 'user', path, format: analysis.format,
+    has_fields: analysis.fields.length > 0, field_count: analysis.fields.length || analysis.label_fields.length,
+    description: STRATEGY_TEXT[analysis.strategy], ...(added_at ? { added_at } : {}), analysis,
+  };
+}
+
 export async function templateAdd(p: { path: string; name?: string; category?: string }, signal?: AbortSignal): Promise<TemplateEntry> {
   // HWP 는 HWPX 사본으로 둔다 (기관 문서 모음과 같게): HWP 로 두면 누름틀·단계 서식을 읽지 못해 칸 채우기·명부 채우기·견본 글꼴이 모두 막혔다.
-  // 바꾸지 못하면 예전처럼 HWP 그대로
-  const hwpx = formatOf(p.path) === 'hwp' ? await sampleBytes(p.path, signal).catch(() => null) : null;
+  // 바꾸지 못하면 예전처럼 HWP 그대로. 내용이 한글 문서가 아니면 바꾸기 전에 거절한다
+  const hwpx = await templateFormat(p.path) === 'hwp' ? await sampleBytes(p.path, signal).catch(() => null) : null;
   const first = hwpx ? null : await templateAnalyze(p.path, signal);
   return changing(async () => {
     const list = await readIndex(true);
@@ -116,13 +198,17 @@ export async function templateAdd(p: { path: string; name?: string; category?: s
     if (hwpx) await writeFile(dest, hwpx);
     else await copyFile(p.path, dest);
     const analysis = first ?? await templateAnalyze(dest, signal).catch(async (err) => { await unlink(dest).catch(() => undefined); throw err; });
-    const name = p.name?.trim() || stemOf(p.path);
-    const entry: StoredEntry = {
-      id: `user:${id}`, name, category: p.category?.trim() || guessCategory(name), source: 'user', path: dest, format: analysis.format,
-      has_fields: analysis.fields.length > 0, field_count: analysis.fields.length || analysis.label_fields.length,
-      description: STRATEGY_TEXT[analysis.strategy], added_at: new Date().toISOString(), analysis,
-    };
-    await writeIndex([...list, entry]);
+    const entry = entryOf(id, dest, p.name?.trim() || stemOf(p.path), p.category, analysis, new Date().toISOString());
+    try {
+      // 사본 옆에 목록 줄을 남긴다: 목록이 깨지면 이것으로 이름까지 되살린다
+      await writeListFile(metaPath(id), JSON.stringify(entry, null, 2));
+      await writeIndex([...list, entry]);
+    } catch (err) {
+      // 목록에 못 넣었으면 사본도 남기지 않는다 (목록이 없어질 때 다시 세우기가 실패한 등록을 되살리지 않게)
+      await unlink(metaPath(id)).catch(() => undefined);
+      await unlink(dest).catch(() => undefined);
+      throw err;
+    }
     return entry;
   });
 }
@@ -136,6 +222,8 @@ export async function templateRemove(id: string): Promise<boolean> {
     // 지우는 건 서식함 폴더에 둔 사본뿐: 목록 파일을 손으로 고쳐(또는 깨져) 사용자 문서를 가리키면 그 문서를 지울 뻔했다
     const rel = relative(libDir(), resolve(hit.path!));
     if (rel && !rel.startsWith('..') && !isAbsolute(rel)) await unlink(hit.path!).catch(() => undefined);
+    const own = /^user:([0-9a-f]{8})$/.exec(id);
+    if (own) await unlink(metaPath(own[1])).catch(() => undefined);
     await writeIndex(list.filter((t) => t.id !== id));
     return true;
   });
@@ -179,9 +267,10 @@ export async function templateStarter(p: { preset: string; agency?: string; outp
     if (who) gongmun.reportInfo = `(${today}, ${who}${org.phone ? `, ☎${org.phone}` : ''})`;
     if (org.approval_line.length) gongmun.approval = org.approval_line;
   }
-  const buf = await markdownToHwpx(SKELETON[preset], { gongmun, warnings: [] });
+  const data = Buffer.from(await rhwpCompat(await markdownToHwpx(SKELETON[preset], { gongmun, warnings: [] })));
   const label = PRESETS.find((x) => x.id === preset)?.label ?? preset;
-  const outPath = outputFile({ output_path: p.output_path, name: `${label} 시작 서식.hwpx` });
-  await writeFile(outPath, Buffer.from(await rhwpCompat(buf)));
+  // 이름을 먼저 잡고(같은 이름을 고른 두 작업이 서로 덮지 않게) 원자적으로 쓴다. 쓰기가 실패하면 잡아 둔 빈 파일을 지운다
+  const outPath = outputFile({ output_path: p.output_path, name: `${label} 시작 서식.hwpx`, claim: true });
+  await atomicWriteFile(outPath, data).catch(async (err) => { await rm(outPath, { force: true }).catch(() => undefined); throw err; });
   return { output_path: outPath };
 }

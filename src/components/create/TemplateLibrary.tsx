@@ -198,7 +198,8 @@ export function TemplateLibrary({ focus, onStyleSample, onDraft }: {
     if (last) { toast("서식함에 넣었습니다", "success"); void refresh(last); }
   }, [refresh, toast]);
   useEffect(() => registerDrop("templates", (paths) => {
-    const hangul = paths.filter((p) => /\.(hwpx?|hml)$/i.test(p));
+    // 엔진(template_add)이 받는 것과 같게: HWPML(.hml)은 엔진이 거절한다
+    const hangul = paths.filter((p) => /\.hwpx?$/i.test(p));
     const skipped = paths.length - hangul.length;
     if (skipped) toast(`서식함에는 한글 문서(HWP·HWPX)만 넣습니다. ${skipped}개는 넣지 않았습니다. PDF·워드는 '가진 파일을 한글로'에서 바꾸세요`, "info");
     if (hangul.length) void add(hangul);
