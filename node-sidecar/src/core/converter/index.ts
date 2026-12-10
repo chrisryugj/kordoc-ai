@@ -206,7 +206,8 @@ export async function convert(p: ConvertParams & { path: string; save?: boolean;
     plain: format === 'txt',
     htmlTables: p.html_tables,
     keepLayout: p.keep_layout,
-    progressLabel: save ? (quiet ? '읽는 중' : `${basename(p.path)} 읽는 중`) : undefined,
+    // 저장하지 않는 읽기(글 보기·글자 세기)도 쪽 진행을 낸다: 큰 문서의 글 보기가 "글을 뽑는 중"만 보였다
+    progressLabel: quiet ? '읽는 중' : `${basename(p.path)} 읽는 중`,
     signal,
   });
 

@@ -151,7 +151,8 @@ export function DocViewer({ doc, info, scrollTo, live, onPageCount }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownPages]);
 
-  const readText = () => void text.run(() => rpc("convert", { path: doc.path, format: "md", save: false, ...pw }).then((r) => r.content));
+  // 큰 문서(수만 줄 엑셀)는 글을 뽑는 데 수십 초: 쪽 진행을 보이고 멈추면 엔진 일도 끊는다
+  const readText = () => void text.run(({ signal, onProgress }) => rpc("convert", { path: doc.path, format: "md", save: false, ...pw }, { signal, onProgress }).then((r) => r.content));
   // 글 보기는 처음 고를 때 한 번 읽는다 (실패하면 오류 줄의 다시 읽기로)
   useEffect(() => {
     if (mode !== "text" || text.result != null || text.busy || text.error || ocr.result) return;
@@ -222,7 +223,7 @@ export function DocViewer({ doc, info, scrollTo, live, onPageCount }: {
       ) : (
         <div className="kd-textview">
           {pagesOff && <Note tone="info">암호가 걸린 문서라 쪽 모양은 아직 볼 수 없습니다. 글 보기로 내용을 확인하세요.</Note>}
-          {text.busy && <Empty title="글을 뽑는 중" />}
+          {text.busy && <Working label="글을 뽑는 중" progress={text.progress} onCancel={text.cancel} />}
           <ErrorLine message={text.error} />
           {text.error && <div><Button variant="secondary" size="sm" onClick={readText}>다시 읽기</Button></div>}
           {/* 글자 수는 정보 탭 하나로 (여기서는 세지 않는다). 글 파일(.txt·.csv)은 마크다운으로 해석하지 않고 그대로 */}
