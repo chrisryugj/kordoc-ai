@@ -26,7 +26,7 @@ import type { PrintPreset } from 'kordoc';
 import { docToPdf } from '../export/index.js';
 import { validatePath } from '../../infra/pathGuard.js';
 import { logger } from '../../infra/logger.js';
-import { sendProgress } from '../../infra/progress.js';
+import { progressScope, sendProgress } from '../../infra/progress.js';
 import { errorText } from '../errors.js';
 import { winTool } from '../../infra/win-tools.js';
 
@@ -142,7 +142,8 @@ export async function printFiles(
     let pdfPath: string | undefined;
     try {
       const notes: string[] = [];
-      const pdfBuf = await docToPdf(safePath, signal, (w) => notes.push(w));
+      // 문서 안 쪽 진행(PDF 만드는 중 n쪽)은 파일 단계 안에서: 파일 수는 그대로 두고 글만 덧붙는다 (밖에서 내면 "파일 n/m" 을 n쪽/0 으로 덮었다)
+      const pdfBuf = await progressScope.run(step, () => docToPdf(safePath, signal, (w) => notes.push(w)));
       // 임시 이름은 ASCII 로만(원래 이름은 인쇄 대기열에 보일 필요가 없다). 요청마다 겹치지 않게 난수로: 시각·차례로 지으면
       // 함께 도는 두 인쇄(doc 차선은 둘씩)가 같은 이름을 골라 한쪽이 남의 문서를 인쇄하고 지웠다
       const pdfName = `print-${randomUUID()}.pdf`;
