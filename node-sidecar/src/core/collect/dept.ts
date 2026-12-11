@@ -69,12 +69,13 @@ export async function rosterFromFile(path: string, signal?: AbortSignal): Promis
 /** 과·실·동·국으로 끝나지만 부서가 아닌 흔한 낱말 ("조사 결과"의 결과, "추진 성과"의 성과) */
 const NOT_DEPT = /(?:결과|성과|효과|통과|초과|부과|경과|일과|교과|활동|행동|운동|이동|변동|연동|자동|공동|합동|사실|현실|확실|진실|전국|결국)$/;
 
-/** 파일 이름(확장자 뺀 것)·폴더 이름에서 부서처럼 생긴 토막 (명단이 없을 때) */
-function deptFromName(name: string): string {
+/** 파일 이름(확장자 뺀 것)·폴더 이름에서 부서처럼 생긴 토막 (명단이 없을 때).
+ *  people: 그 문서의 사람 칸 값. "신청서_홍길동" 의 홍길동처럼 동·국·실·과로 끝나는 사람 이름을 부서로 짐작했다 */
+function deptFromName(name: string, people: Set<string>): string {
   const tokens = name.normalize('NFC').split(/[_\-\s()[\]]+/).filter(Boolean);
   for (let i = tokens.length - 1; i >= 0; i--) {
     const t = tokens[i];
-    if (t.length >= 2 && t.length <= 12 && DEPT_TOKEN.test(t) && !NOT_DEPT.test(t) && /[가-힣]/.test(t)) return t;
+    if (t.length >= 2 && t.length <= 12 && DEPT_TOKEN.test(t) && !NOT_DEPT.test(t) && /[가-힣]/.test(t) && !people.has(norm(t))) return t;
   }
   return '';
 }
@@ -87,6 +88,8 @@ export interface DeptHints {
   text: string;
   /** 제출 파일이 든 폴더 이름 (넣은 파일들의 공통 위 폴더 아래만, 가까운 것부터). 파일 이름에 부서가 없을 때 본다 */
   folders?: string[];
+  /** 사람 칸(담당자·성명·신청자 등) 값: 파일·폴더 이름의 이 토막은 부서로 짐작하지 않는다 */
+  people?: string[];
 }
 
 /** 본문에서 이 뒤에 오면 제출처다("총무과로 제출"·"총무과로 회신"), 앞에 오면 받는 곳이다("수신 총무과") */
@@ -160,8 +163,9 @@ function deptMatcher(roster: string[]): (h: DeptHints) => { dept: string; in_ros
         if (found) return { dept: found.k.name, in_roster: true };
       }
     }
+    const people = new Set((h.people ?? []).map(norm).filter(Boolean));
     const guess = h.values.map((v) => v.trim()).find((v) => v && v.length <= 20)
-      ?? (deptFromName(basename(h.path, extname(h.path))) || (h.folders ?? []).map(deptFromName).find(Boolean) || '');
+      ?? (deptFromName(basename(h.path, extname(h.path)), people) || (h.folders ?? []).map((f) => deptFromName(f, people)).find(Boolean) || '');
     return { dept: guess, in_roster: false };
   };
 }

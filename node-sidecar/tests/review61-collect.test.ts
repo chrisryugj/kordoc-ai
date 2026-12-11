@@ -2,8 +2,9 @@
  *  M  사람 칸 이름이 "신청자"면 같은 부서 세 사람의 같은 서식(내려받기 번호)을 한 문서의 판으로 보아 합계 10이 7 */
 
 import { describe, it, expect, beforeAll, vi } from 'vitest';
-import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import JSZip from 'jszip';
 import { markdownToHwpx } from 'kordoc';
 import { call, setupEnv } from './doc-helpers.js';
 
@@ -24,6 +25,13 @@ async function doc(path: string, md: string, ago: number) {
   return path;
 }
 const totalOf = (r: { columns: Array<{ label: string; total?: number }> }, label: string) => r.columns.find((c) => c.label === label)?.total;
+/** 결과 엑셀 첫 시트의 줄 (칸 글) */
+async function sheetRows(path: string): Promise<string[][]> {
+  const zip = await JSZip.loadAsync(readFileSync(path));
+  const xml = await zip.file('xl/worksheets/sheet1.xml')!.async('string');
+  return [...xml.matchAll(/<row r="\d+">([\s\S]*?)<\/row>/g)].map((m) => [...m[1].matchAll(/<c r="[A-Z]+\d+"[^>]*?(?:\/>|>([\s\S]*?)<\/c>)/g)]
+    .map((c) => /<t[^>]*>([\s\S]*?)<\/t>/.exec(c[1] ?? '')?.[1] ?? /<v>([\s\S]*?)<\/v>/.exec(c[1] ?? '')?.[1] ?? ''));
+}
 
 describe('61차: 사람 칸 이름이 "신청자"·"신청인"이어도 사람마다 센다', () => {
   it.each(['신청자', '신청인', '참석자'])('같은 부서 세 사람이 같은 이름(내려받기 번호)으로 낸 신청서: %s', async (label) => {
@@ -51,5 +59,20 @@ describe('61차: 사람 칸 이름이 "신청자"·"신청인"이어도 사람�
     const r = await call('collect_gather', { paths, roster: ['총무과', '기획예산과'], output_dir: join(d, 'out') });
     expect(totalOf(r, '신청 인원')).toBe(9);
     expect(r.submissions).toBe(2);
+  }, 60_000);
+});
+
+describe('61차: 동·국·실·과로 끝나는 사람 이름을 부서로 짐작하지 않는다', () => {
+  it('명단 없이 "신청서_홍길동" 은 부서를 비워 두고, "신청서_가온동" 은 그대로 가온동', async () => {
+    const d = fresh();
+    const paths = [
+      await doc(join(d, '신청서_홍길동.hwpx'), form('홍길동', 2, '성명'), 300),
+      await doc(join(d, '신청서_가온동.hwpx'), form('김가온', 1, '성명'), 100),
+    ];
+    const r = await call('collect_gather', { paths, output_dir: join(d, 'out') });
+    const rows = await sheetRows(r.output_path);
+    const deptOf = (file: string) => rows.find((x) => x[0] === file)?.[1];
+    expect(deptOf('신청서_홍길동.hwpx')).toBe('');
+    expect(deptOf('신청서_가온동.hwpx')).toBe('가온동');
   }, 60_000);
 });

@@ -339,7 +339,11 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   const rows: GatherRow[] = [];
   const filed: Array<{ file: string; path: string; dept: string; in_roster: boolean; failed?: boolean; separate?: boolean }> = [];
   const separate: CollectGatherResult['separate'] = [];
-  const docDept = (d: DocSub) => matchDept(roster, { path: d.path, values: d.fields.filter((f) => colKey(f.label) === DEPT_KEY).map((f) => f.value), text: d.text, folders: foldersOf(d.path) });
+  // 사람 칸 값은 파일·폴더 이름에서 부서로 짐작하지 않는다("신청서_홍길동" 의 홍길동이 부서가 됐다)
+  const docDept = (d: DocSub) => matchDept(roster, {
+    path: d.path, values: d.fields.filter((f) => colKey(f.label) === DEPT_KEY).map((f) => f.value), text: d.text, folders: foldersOf(d.path),
+    people: d.fields.filter((f) => isPersonLabel(f.label)).map((f) => f.value),
+  });
   /** 문서 한 건 = 한 줄인 행 → 그 문서 경로 (같은 부서가 다시 낸 판 가리기) */
   const docRows = new Map<GatherRow, string>();
   /** 행 → 제출 파일 경로 (모은 제출 파일 수를 센다) */
