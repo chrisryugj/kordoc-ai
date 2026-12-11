@@ -1,5 +1,6 @@
 /** Chromium(Edge·Chrome) 으로 HTML → PDF — kordoc 과 같은 탐지 순서·같은 잠금(스크립트 끔, data: 외 요청 차단) */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
@@ -123,12 +124,17 @@ export async function htmlToPdf(html: string, signal?: AbortSignal, assets?: str
   };
   return withBrowser(signal, (browser) => inBrowser(async () => {
     const tab = await browser.newPage();
-    await tab.setJavaScriptEnabled(false);
-    await tab.setRequestInterception(true);
-    tab.on('request', (req) => void (/^(?:data|about):/i.test(req.url()) || inAssets(req.url()) ? req.continue() : req.abort()));
-    if (page) await tab.goto(pathToFileURL(page).href, { waitUntil: 'load', timeout: 300_000 });
-    else await tab.setContent(html, { waitUntil: 'load', timeout: 300_000 });
-    return new Uint8Array(await tab.pdf({ format: 'A4', printBackground: true, timeout: 600_000 }));
+    // 묶음 안에서는 브라우저를 같이 쓴다: 다 쓴 탭은 닫는다 (문서 하나를 다 든 탭이 파일마다 쌓였다)
+    try {
+      await tab.setJavaScriptEnabled(false);
+      await tab.setRequestInterception(true);
+      tab.on('request', (req) => void (/^(?:data|about):/i.test(req.url()) || inAssets(req.url()) ? req.continue() : req.abort()));
+      if (page) await tab.goto(pathToFileURL(page).href, { waitUntil: 'load', timeout: 300_000 });
+      else await tab.setContent(html, { waitUntil: 'load', timeout: 300_000 });
+      return new Uint8Array(await tab.pdf({ format: 'A4', printBackground: true, timeout: 600_000 }));
+    } finally {
+      await tab.close().catch(() => undefined);
+    }
   }));
 }
 
@@ -150,8 +156,61 @@ export function preferredBrowser(): string | undefined {
   return found.find((p) => !unusable.has(p)) ?? found[0];
 }
 
-/** 브라우저를 띄워 run 에 넘기고 끝나면 닫는다: 후보마다 시도, 샌드박스가 막힌 PC 기억, 멈추면 브라우저를 닫음 */
-async function withBrowser<T>(signal: AbortSignal | undefined, run: (browser: import('puppeteer-core').Browser) => Promise<T>): Promise<T> {
+type Browser = import('puppeteer-core').Browser;
+/** 띄운 브라우저와 그 임시 프로필 폴더 */
+interface Launched { browser: Browser; profile: string }
+
+async function closeBrowser(l: Launched): Promise<void> {
+  await l.browser.close().catch(() => undefined);
+  await rm(l.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+}
+
+/** 한 묶음(인쇄 여러 파일·합본) 동안 같이 쓰는 브라우저 */
+const session = new AsyncLocalStorage<{ open?: Promise<Launched> }>();
+
+/** run 안의 PDF 만들기는 브라우저 하나를 같이 쓴다: 처음 쓸 때 띄우고 run 이 끝나면 닫는다.
+ *  파일마다 띄우면 다섯 파일에 2.36초(한 번 띄우면 0.48초)였다. 못 띄웠으면 그 실패를 다음 파일에도 그대로 (같은 띄우기를 파일마다 기다리지 않게) */
+export async function withBrowserSession<T>(run: () => Promise<T>): Promise<T> {
+  if (session.getStore()) return run();
+  const box: { open?: Promise<Launched> } = {};
+  try {
+    return await session.run(box, run);
+  } finally {
+    const l = await box.open?.catch(() => null);
+    if (l) await closeBrowser(l);
+  }
+}
+
+/** 브라우저를 run 에 넘긴다: 묶음 안이면 같이 쓰는 브라우저(죽었으면 새로), 아니면 띄우고 끝나면 닫는다. 멈추면 브라우저를 닫음 */
+async function withBrowser<T>(signal: AbortSignal | undefined, run: (browser: Browser) => Promise<T>): Promise<T> {
+  const box = session.getStore();
+  let l: Launched;
+  if (box) {
+    const prev = await box.open?.catch(() => null);
+    // 앞 파일에서 브라우저가 죽었거나 닫혔다 (못 띄운 실패는 prev 가 없어 그대로 둔다)
+    if (prev && !prev.browser.connected) { await closeBrowser(prev); box.open = undefined; }
+    box.open ??= launchBrowser(signal);
+    l = await box.open;
+  } else l = await launchBrowser(signal);
+  const open = l.browser;
+  // 멈추면 브라우저를 닫는다: setContent·page.pdf 는 취소를 보지 않아(제한 시간 5·10분) 큰 묶음은 멈춘 뒤에도 PDF 를 끝까지 만들었다
+  const onAbort = () => { void open.close().catch(() => undefined); };
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    signal?.throwIfAborted();
+    return await run(open);
+  } catch (err) {
+    // 닫아서 난 연결 오류(Target closed 등)는 멈춤으로 알린다
+    signal?.throwIfAborted();
+    throw err;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    if (!box) await closeBrowser(l);
+  }
+}
+
+/** 브라우저 하나를 띄운다: 후보마다 시도, 샌드박스가 막힌 PC 기억, 띄우는 동안 멈추면 그만. 못 띄우면 BrowserError */
+async function launchBrowser(signal: AbortSignal | undefined): Promise<Launched> {
   const found = findBrowsers();
   if (!found.length) throw new BrowserError(NO_BROWSER);
   const order = [...found.filter((p) => !unusable.has(p)), ...found.filter((p) => unusable.has(p))];
@@ -204,23 +263,10 @@ async function withBrowser<T>(signal: AbortSignal | undefined, run: (browser: im
       logger.warn(`[pdf] 브라우저를 띄우지 못함 (${order.length}개 후보): ${lastErr instanceof Error ? lastErr.message : lastErr}`);
       throw new BrowserError(BROWSER_BLOCKED, { cause: lastErr });
     }
-    const open = browser;
-    // 멈추면 브라우저를 닫는다: setContent·page.pdf 는 취소를 보지 않아(제한 시간 5·10분) 큰 묶음은 멈춘 뒤에도 PDF 를 끝까지 만들었다
-    const onAbort = () => { void open.close().catch(() => undefined); };
-    signal?.addEventListener('abort', onAbort, { once: true });
-    try {
-      signal?.throwIfAborted();
-      return await run(open);
-    } catch (err) {
-      // 닫아서 난 연결 오류(Target closed 등)는 멈춤으로 알린다
-      signal?.throwIfAborted();
-      throw err;
-    } finally {
-      signal?.removeEventListener('abort', onAbort);
-      await open.close().catch(() => undefined);
-    }
-  } finally {
+    return { browser, profile: userDataDir };
+  } catch (err) {
     await rm(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+    throw err;
   }
 }
 
@@ -248,13 +294,18 @@ async function printPages(browser: import('puppeteer-core').Browser, pages: Asyn
     chunk = [];
     size = 0;
   };
-  for await (const p of pages) {
-    chunk.push(p);
-    size += p.svg.length;
-    onPage?.(++done);
-    if (size >= CHUNK_CHARS) await flush();
+  try {
+    for await (const p of pages) {
+      chunk.push(p);
+      size += p.svg.length;
+      onPage?.(++done);
+      if (size >= CHUNK_CHARS) await flush();
+    }
+    await flush();
+  } finally {
+    // 묶음 안에서는 브라우저를 같이 쓴다: 다 쓴 탭은 닫는다
+    await page.close().catch(() => undefined);
   }
-  await flush();
   if (parts.length === 1) return parts[0];
   const out = await PDFDocument.create();
   for (const part of parts) {

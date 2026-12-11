@@ -21,7 +21,7 @@ import { outputFile, sameFile, stemOf } from '../output/index.js';
 import { openPdf, rasterPdfPage } from '../render/pdfium.js';
 import { rhwpPages, tooBigForRhwp } from '../render/rhwp.js';
 import { kordocPages } from '../render/kordoc-preview.js';
-import { BrowserError, htmlToPdf, pagesToPdf, withAssetDir } from './chromium.js';
+import { BrowserError, htmlToPdf, pagesToPdf, withAssetDir, withBrowserSession } from './chromium.js';
 import { stampPdf } from './stamp.js';
 import { MAX_WORK_BYTES } from '../pdf-pages/tree.js';
 
@@ -201,10 +201,15 @@ export async function exportPdf(p: { path: string; output_path?: string; overwri
   return { output_path: outPath, ...(warnings.length ? { warnings } : {}) };
 }
 
-export async function bundlePdf(
-  p: { paths: string[]; output_path?: string; watermark?: string; page_numbers?: boolean; overwrite?: boolean },
-  signal: AbortSignal,
-): Promise<{ output_path: string; page_count: number; failed: BatchItemResult[]; warnings?: string[]; file_notes?: Array<{ path: string; note: string }> }> {
+type BundleParams = { paths: string[]; output_path?: string; watermark?: string; page_numbers?: boolean; overwrite?: boolean };
+type BundleResult = { output_path: string; page_count: number; failed: BatchItemResult[]; warnings?: string[]; file_notes?: Array<{ path: string; note: string }> };
+
+/** 합본 PDF. 넣을 문서들의 PDF 만들기는 브라우저 하나를 같이 쓴다 (파일마다 띄우지 않게) */
+export async function bundlePdf(p: BundleParams, signal: AbortSignal): Promise<BundleResult> {
+  return withBrowserSession(() => bundleInto(p, signal));
+}
+
+async function bundleInto(p: BundleParams, signal: AbortSignal): Promise<BundleResult> {
   // 넣는 파일 합을 넣기 전에 본다: 합본은 넣은 쪽을 모두 한 문서에 들고 있어 큰 PDF 수십·수백 개면 엔진 메모리가 합의 몇 배로 늘었다.
   // 상한은 PDF 작업과 같다 (못 읽는 파일은 0 으로 셈해 아래에서 실패로 알린다)
   const sizes = await Promise.all(p.paths.map((x) => stat(x).then((s) => s.size, () => 0)));
