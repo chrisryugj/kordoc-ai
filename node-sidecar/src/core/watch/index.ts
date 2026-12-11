@@ -4,6 +4,7 @@
  * fs.watch 는 바쁠 때 이벤트를 놓치고 공유 폴더(SMB·NAS)에서는 아예 안 오기도 해서, 시작할 때 문서 목록을 기준으로 잡고
  * 주기적으로 다시 훑어 새로 생기거나 바뀐 문서를 보충한다 (훑는 데 오래 걸리면 간격을 늘림).
  * 결과는 out_dir 에 하위 폴더 구조 그대로, 같은 원본의 결과는 덮어쓴다 (감시 폴더의 거울 — 출력 규칙의 예외).
+ * 거울이어도 원본을 지우거나 이름을 바꾼 결과는 지우지 않는다(사용자 폴더의 파일이라). 그 원본의 기록만 다시 훑기에서 버린다.
  * 알림 `watch_event` { id, path, ok, output_path?, error? }. 앱이 끝날 때 전부 닫는다.
  */
 
@@ -281,11 +282,30 @@ async function rescan(w: Watcher): Promise<void> {
   if (!w.fsw) {
     try { attach(w); } catch (err) { logger.warn(`[watch] ${w.id} 감시 다시 걸기 실패: ${errorText(err)}`); }
   }
-  for (const [path, ver] of await listDocs(w.dir, w.out_dir)) {
+  const docs = await listDocs(w.dir, w.out_dir);
+  for (const [path, ver] of docs) {
     if (w.seen.get(path) === ver) continue;
     w.seen.set(path, ver);
     if (!w.timers.has(path) && !w.queue.includes(path) && w.done.get(path) !== ver) schedule(w, path);
   }
+  await forgetGone(w, docs);
+}
+
+/** 지웠거나 이름을 바꾼 원본의 기록(seen·done·locked, 건너뛴 문서의 watch-converting.json)을 버린다: 지켜보는 내내 쌓였다.
+ *  목록에서 빠졌어도 실제로 없는(ENOENT) 것만: 하위 폴더를 잠깐 못 읽은 것이면 다시 보일 때 처음 보는 문서로 바꾸게 된다.
+ *  결과 파일은 사용자 폴더의 파일이라 지우지 않는다(옮겨 쓰거나 고쳐 둔 결과일 수 있다) */
+async function forgetGone(w: Watcher, docs: Map<string, string>): Promise<void> {
+  const gone: string[] = [];
+  for (const path of new Set([...w.seen.keys(), ...w.done.keys()])) {
+    if (docs.has(path) || w.timers.has(path) || w.queue.includes(path) || converting.has(path)) continue;
+    const missing = await stat(path).then(() => false, (err: NodeJS.ErrnoException) => err.code === 'ENOENT');
+    if (!missing) continue;
+    w.seen.delete(path);
+    w.done.delete(path);
+    w.locked.delete(path);
+    gone.push(path);
+  }
+  if (gone.length) unmarkConverting(gone);
 }
 
 /** 폴더를 못 봤다: giveUpMs 안이면 다시 볼 차례를 기다리고, 넘으면 멈추고 알린다 */
@@ -387,7 +407,12 @@ async function startWatcher(p: { dir: string; out_dir?: string; format?: WatchFo
     let dirty = false;
     for (const [path, rec] of Object.entries(c)) {
       const ver = seen.get(path);
-      if (ver === undefined) continue; // 다른 폴더의 문서이거나 그새 지워짐
+      if (ver === undefined) {
+        // 이 폴더의 문서인데 꺼진 사이 지워졌으면 기록도 지운다 (다른 폴더의 문서는 그 지켜보기 몫)
+        const mine = inside(path, p.dir) && !inside(path, outDir);
+        if (mine && await stat(path).then(() => false, (err: NodeJS.ErrnoException) => err.code === 'ENOENT')) { delete c[path]; dirty = true; }
+        continue;
+      }
       if (rec.ver !== ver) { delete c[path]; dirty = true; } // 그새 다시 저장한 판: 처음부터 센다
       // 건너뛴 판은 기록에 남긴다: 지우면 그 뒤 다른 까닭으로 엔진이 또 다시 켜질 때 결과 없는 이 문서를 처음 보는 문서로 다시 열었다.
       // 다시 저장해 판이 바뀌면 위에서(꺼진 사이) 또는 바꾸기 시작할 때(markConverting) 새 판으로 센다
