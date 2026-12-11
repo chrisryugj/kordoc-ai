@@ -8,7 +8,7 @@
  */
 
 import { mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
-import { mkdir, readdir, stat } from 'node:fs/promises';
+import { mkdir, open, readdir, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { DocFormat } from '../../types/rpc-contract.js';
@@ -53,8 +53,9 @@ interface Watcher {
 
 const watchers = new Map<string, Watcher>();
 const GONE = '지켜보던 폴더를 한동안 볼 수 없어 지켜보기를 멈췄습니다. 네트워크 드라이브라면 연결을 확인하고, 폴더 이름을 바꿨거나 지웠다면 다시 골라 시작하세요.';
-/** 폴더를 못 볼 때: 처음엔 firstWaitMs 뒤, 그다음부터 두 배씩 maxWaitMs 까지 늘려 다시 보고, giveUpMs 동안 계속 못 보면 멈춘다. 시험은 짧게 바꿔 쓴다 */
-export const watchRetry = { firstWaitMs: 5000, maxWaitMs: 60_000, giveUpMs: 10 * 60_000 };
+/** 폴더를 못 볼 때: 처음엔 firstWaitMs 뒤, 그다음부터 두 배씩 maxWaitMs 까지 늘려 다시 보고, giveUpMs 동안 계속 못 보면 멈춘다.
+ *  writingMs: 바뀐 지 이만큼 안 된 문서가 끝이 없이(ZIP 끝 레코드·PDF %%EOF) 못 읽히면 쓰는 중으로 보고 알리지 않는다. 시험은 짧게 바꿔 쓴다 */
+export const watchRetry = { firstWaitMs: 5000, maxWaitMs: 60_000, giveUpMs: 10 * 60_000, writingMs: 60_000 };
 /** 지금 거는 중인 폴더 */
 const starting = new Set<string>();
 const WATCH_FORMATS = new Set<DocFormat>(['hwp', 'hwp3', 'hwpx', 'hwpml', 'pdf', 'xls', 'xlsx', 'docx', 'pptx']);
@@ -182,6 +183,10 @@ async function pump(w: Watcher): Promise<void> {
           w.seen.delete(path);
           if (w.locked.has(path)) continue;
           w.locked.add(path);
+        } else if (!w.ctrl.signal.aborted && await stillWriting(path, st)) {
+          // 공유 폴더 복사·스캐너가 아직 쓰는 문서를 읽어 "손상"으로 알렸다: 알리지 않고 다음 훑기(또는 바뀜 신호)에서 다시 본다
+          w.seen.delete(path);
+          continue;
         } else w.done.set(path, verOf(st));
         if (!watchers.has(w.id)) break;
         sendNotification('watch_event', { id: w.id, path, ok: false, error: errorText(err) });
@@ -192,6 +197,36 @@ async function pump(w: Watcher): Promise<void> {
   } finally {
     w.busy = false;
   }
+}
+
+const ZIP_FORMATS = new Set<DocFormat>(['hwpx', 'xlsx', 'docx', 'pptx']);
+const ZIP_END = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
+
+/** 끝까지 써진 꼴인가: ZIP 형식은 끝 레코드(뒤 22바이트+주석 64KB 안), PDF 는 끝 1KB 안의 %%EOF. 그 밖 형식은 알 수 없어 써진 것으로 본다 */
+async function hasEnd(path: string, size: number): Promise<boolean> {
+  const fmt = formatOf(path);
+  const span = ZIP_FORMATS.has(fmt) ? 22 + 0xffff : fmt === 'pdf' ? 1024 : 0;
+  if (!span) return true;
+  const fh = await open(path, 'r').catch(() => null);
+  if (!fh) return true;
+  try {
+    const len = Math.min(size, span);
+    const buf = Buffer.alloc(len);
+    await fh.read(buf, 0, len, size - len);
+    return fmt === 'pdf' ? buf.includes('%%EOF') : buf.includes(ZIP_END);
+  } finally {
+    await fh.close();
+  }
+}
+
+/** 못 읽은 문서가 아직 써지는 중인가: 바꾸는 사이 크기·수정 시각이 바뀌었거나, 바뀐 지 writingMs 안인데 끝이 없다.
+ *  복사는 원본 수정 시각을 지키므로 바뀐 시각(ctime)도 본다 */
+async function stillWriting(path: string, before: { size: number; mtimeMs: number }): Promise<boolean> {
+  const now = await stat(path).catch(() => null);
+  if (!now?.isFile()) return false;
+  if (now.size !== before.size || now.mtimeMs !== before.mtimeMs) return true;
+  if (Date.now() - Math.max(now.mtimeMs, now.ctimeMs) > watchRetry.writingMs) return false;
+  return !(await hasEnd(path, now.size));
 }
 
 /** 쓰기가 끝났는지 — 0.5초 사이 크기·수정 시각이 그대로면 대기열로 */
