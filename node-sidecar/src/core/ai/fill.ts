@@ -92,6 +92,12 @@ export async function suggestFill(params: FillParams, signal: AbortSignal): Prom
   } catch {
     throw new Error('AI 응답을 칸 값으로 읽지 못했습니다. 다시 시도하거나 더 큰 모델을 고르세요.');
   }
+  // 칸 이름을 키로 한 객체가 아닌 답(null·배열·글)은 모든 칸을 비우고 알린다: null 이면 영어 TypeError 로 실패했다
+  const shapeOff = !raw || typeof raw !== 'object' || Array.isArray(raw);
+  if (shapeOff) raw = {};
+  /** 글자·숫자(와 그 배열)가 아닌 칸 값: 객체는 "[object Object]" 로 칸에 들어갔다 → 빈칸 */
+  const odd: string[] = [];
+  const plain = (x: unknown) => typeof x === 'string' || typeof x === 'number';
   const sources = [instruction, note, org, today, refs, received?.ref ?? '', ...Object.values(guides)].join('\n');
   const known = new Set((sources.match(/\d+/g) ?? []).map(Number));
   const asked = `${instruction}\n${note}`;
@@ -102,7 +108,8 @@ export async function suggestFill(params: FillParams, signal: AbortSignal): Prom
   let unsure = false;
   for (const f of fields) {
     const v = raw[f];
-    const s = typeof v === 'string' ? v : v == null ? '' : Array.isArray(v) ? v.join('\n') : String(v);
+    const s = typeof v === 'string' ? v : v == null ? '' : typeof v === 'number' ? String(v) : Array.isArray(v) && v.every(plain) ? v.join('\n') : undefined;
+    if (s === undefined) { odd.push(f); values[f] = ''; continue; }
     // 보내기 전에 가린 값(기관 전화·전자우편)은 답에서 원래 값으로 되돌린 뒤 본다
     const got = restoreWith(table, s);
     if (r.redacted && r.unresolved?.(got)) unsure = true;
@@ -112,6 +119,11 @@ export async function suggestFill(params: FillParams, signal: AbortSignal): Prom
   }
   sendProgress({ current: 2, total: 2, message: '완료' });
   // 참고 문서가 길어 일부만 읽었으면 알린다 (빈 칸이 "문서에 없음"이 아니라 "보지 못함"일 수 있다)
-  const notes = [docs.length && !whole ? '참고 문서가 길어 칸과 가까운 대목 일부만 읽고 채웠습니다. 빈 칸과 채운 값을 원문과 견주세요.' : '', unsure ? UNRESOLVED_NOTE : ''].filter(Boolean);
+  const notes = [
+    docs.length && !whole ? '참고 문서가 길어 칸과 가까운 대목 일부만 읽고 채웠습니다. 빈 칸과 채운 값을 원문과 견주세요.' : '',
+    unsure ? UNRESOLVED_NOTE : '',
+    shapeOff ? 'AI 답이 칸 이름별 값의 꼴이 아니라 모든 칸을 비워 두었습니다. 다시 시도하거나 더 큰 모델을 고르세요.' : '',
+    odd.length ? `AI가 글자가 아닌 값을 준 칸은 비워 두었습니다: ${odd.join(', ')}. 다시 시도하거나 직접 채우세요.` : '',
+  ].filter(Boolean);
   return { values, redacted: r.redacted, ...(notes.length ? { note: notes.join(' ') } : {}) };
 }
