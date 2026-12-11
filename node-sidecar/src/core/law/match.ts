@@ -32,9 +32,12 @@ export function citingSentence(text: string, start: number, end: number, cites: 
   if (contentWords(out, cites).length < 3) {
     // 다음 문장: 같은 줄의 나머지, 없으면 다음 빈 줄 아닌 줄
     let rest = tidy(line.slice(s1));
-    if (!rest) {
-      const next = text.slice(lineEnd + 1).split('\n').map(tidy).find(Boolean);
-      rest = next ?? '';
+    // 다음 줄은 하나씩 찾는다: 글 나머지 전체를 줄로 쪼개 다듬으면 인용마다 문서 전체를 훑어 143만 자·인용 199개에 2.9초
+    for (let from = lineEnd + 1; !rest && from < text.length;) {
+      let to = text.indexOf('\n', from);
+      if (to < 0) to = text.length;
+      rest = tidy(text.slice(from, to));
+      from = to + 1;
     }
     if (rest) {
       const m = /^.*?[가-힣)]\.(?=\s|$)/.exec(rest);
