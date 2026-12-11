@@ -97,7 +97,7 @@ export function assertStillOnline(host: string): void {
   if (getSettings().privacy.offline) throw new OfflineBlockedError(host);
 }
 
-/** 요청 전에 호출 — 기록을 남기고, 폐쇄망 모드에서 외부 주소면 throw.
+/** 요청 전에 호출: 기록을 남기고, 폐쇄망 모드에서 외부 주소면 throw.
  *  signal: 요청의 시간 초과·멈추기. 주면 이름 풀기(DNS)를 그 안에서 기다린다(느린 기관 DNS 에 시간 초과가 듣지 않았다) */
 export async function assertAllowed(url: string, signal?: AbortSignal): Promise<void> {
   const host = new URL(url).hostname;

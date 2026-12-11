@@ -63,7 +63,7 @@ function imageExt(mime: string): string {
   return sub.startsWith('svg') ? '.svg' : sub === 'jpeg' ? '.jpg' : `.${sub.replace(/[^a-z0-9]/g, '')}`;
 }
 
-/** 글 변환본 PDF — 그림은 임시 폴더 파일로 두고 본문은 그 파일 이름으로 건다 (data URI 로 넣으면 사진 20MB 에 1.9GB) */
+/** 글 변환본 PDF: 그림은 임시 폴더 파일로 두고 본문은 그 파일 이름으로 건다 (data URI 로 넣으면 사진 20MB 에 1.9GB) */
 async function textToPdf(path: string, signal?: AbortSignal): Promise<Uint8Array> {
   const fmt = formatOf(path);
   // CSV 는 표로 (쉼표로 이은 한 문단이 됐다), 글자 파일은 줄 모양 그대로

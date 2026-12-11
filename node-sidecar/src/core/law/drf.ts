@@ -56,7 +56,7 @@ export interface LawRow {
 }
 
 
-/** 웹 페이지의 제목(없으면 앞 글) — 로그에 무엇이 왔는지 남긴다 */
+/** 웹 페이지의 제목(없으면 앞 글). 로그에 무엇이 왔는지 남긴다 */
 function htmlTitle(body: string): string {
   const t = /<title[^>]*>([^<]{1,200})<\/title>/i.exec(body)?.[1];
   return (t ?? body.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 120);
