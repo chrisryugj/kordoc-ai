@@ -37,7 +37,39 @@ fn absolutize(base: &std::path::Path, a: &str) -> String {
     base.join(a).to_string_lossy().into_owned()
 }
 
-/// 실행 인자 → (동작, 파일들). `--shell <동작> <파일…>` 또는 파일만(= open). base: 그 실행의 작업 폴더
+/// `--shell <동작> <파일…>` 실행의 동작 이름 (파일이 있는지는 보지 않는다: 켤 때 창을 띄울지 정하는 데만 쓴다)
+pub fn shell_action(args: &[String]) -> Option<String> {
+    let rest: Vec<&String> = args.iter().skip(1).collect();
+    (rest.len() >= 3 && rest[0] == "--shell" && is_action(rest[1])).then(|| rest[1].clone())
+}
+
+type ArgsJob = Box<dyn FnOnce() + Send>;
+static ARGS_LINE: std::sync::OnceLock<std::sync::mpsc::Sender<ArgsJob>> = std::sync::OnceLock::new();
+
+/// 실행 인자 풀기(parse_args)를 주 스레드 밖의 한 줄(스레드 하나)에서 들어온 차례대로 한다. 파일만 준 실행은 파일이 있는지 보는데(is_file),
+/// 네트워크 드라이브(Z:) 파일이면 그 서버 접속 시간 초과까지 멈춘다: 두 번째 실행의 인자는 Windows 에서 창 메시지 스레드(주 스레드)로 와
+/// 그동안 앱 화면 전체가 멈췄고, 첫 실행은 창을 띄우기 전에 멈췄다. 한 줄로 도니 탐색기가 넘긴 파일 차례(합치기 차례)는 그대로다
+pub fn off_main(job: impl FnOnce() + Send + 'static) {
+    let line = ARGS_LINE.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<ArgsJob>();
+        let spawned = std::thread::Builder::new().name("shell-args".into()).spawn(move || {
+            while let Ok(job) = rx.recv() {
+                job();
+            }
+        });
+        if let Err(e) = spawned {
+            tracing::error!("실행 인자 스레드를 띄우지 못했습니다: {}", e);
+        }
+        tx
+    });
+    if let Err(std::sync::mpsc::SendError(job)) = line.send(Box::new(job)) {
+        // 스레드를 못 띄웠으면 그 자리에서 (멈출 수는 있어도 동작은 잃지 않는다)
+        job();
+    }
+}
+
+/// 실행 인자 → (동작, 파일들). `--shell <동작> <파일…>` 또는 파일만(= open). base: 그 실행의 작업 폴더.
+/// 파일만 준 실행은 파일이 있는지 본다: 주 스레드에서 부르지 말고 off_main 으로
 pub fn parse_args(args: &[String], base: &std::path::Path) -> Option<(String, Vec<String>)> {
     let rest: Vec<&String> = args.iter().skip(1).collect();
     if rest.is_empty() {
@@ -149,6 +181,40 @@ pub fn from_quick_action(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn args_are_read_off_the_main_thread_in_arrival_order() {
+        // 파일 있는지 보기(is_file)는 네트워크 드라이브에서 접속 시간 초과까지 멈춘다: 주 스레드(Windows 창 메시지)에서 하지 않는다.
+        // 한 줄로 차례대로 돌아 탐색기가 넘긴 파일 차례(합치기)는 그대로다
+        let me = std::thread::current().id();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        for i in 0..5 {
+            let seen = std::sync::Arc::clone(&seen);
+            let tx = tx.clone();
+            off_main(move || {
+                if i == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                seen.lock().unwrap().push((i, std::thread::current().id(), std::thread::current().name().map(String::from)));
+                let _ = tx.send(());
+            });
+        }
+        for _ in 0..5 {
+            rx.recv_timeout(std::time::Duration::from_secs(5)).expect("인자 풀기가 돌지 않았다");
+        }
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.iter().map(|s| s.0).collect::<Vec<_>>(), vec![0, 1, 2, 3, 4]);
+        assert!(seen.iter().all(|s| s.1 != me && s.2.as_deref() == Some("shell-args")));
+        // 켤 때 창을 띄울지는 파일을 보지 않고 --shell 동작 이름만으로
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(shell_action(&a(&["app", "--shell", "pdf", "Z:\\공유\\a.hwp"])), Some("pdf".into()));
+        assert_eq!(shell_action(&a(&["app", "--shell", "evil", "Z:\\a.hwp"])), None);
+        assert_eq!(shell_action(&a(&["app", "Z:\\공유\\a.hwp"])), None);
+        // 켤 때·두 번째 실행 모두 이 길로 (lib.rs)
+        let lib = include_str!("../lib.rs");
+        assert_eq!(lib.matches("shell::off_main(move ||").count(), 2, "실행 인자 풀기가 주 스레드에 남았다");
+    }
 
     #[test]
     fn parses_shell_args() {

@@ -249,12 +249,16 @@ pub fn run() {
         // 두 번째 실행(우클릭 메뉴·파일 더블클릭) → 첫 인스턴스로 인자 전달.
         // features=["deep-link"] 라 kordoc:// 인자는 deep-link 플러그인 on_open_url 로 간다.
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-            if let Some((action, paths)) = shell::parse_args(&args, std::path::Path::new(&cwd)) {
-                app.state::<ShellCollector>().push(app, &action, paths);
-            } else if !args.iter().any(|a| a.starts_with("kordoc:")) {
-                // kordoc:// 주소는 deep-link 플러그인이 따로 넘긴다 (빠른 동작이면 창을 띄우지 않게 여기서 열지 않는다)
-                show_main(app);
-            }
+            // 이 콜백은 Windows 에서 창 메시지 스레드(주 스레드)다: 파일 있는지 보기가 네트워크 드라이브에서 멈출 수 있어 주 스레드 밖에서
+            let app = app.clone();
+            shell::off_main(move || {
+                if let Some((action, paths)) = shell::parse_args(&args, std::path::Path::new(&cwd)) {
+                    app.state::<ShellCollector>().push(&app, &action, paths);
+                } else if !args.iter().any(|a| a.starts_with("kordoc:")) {
+                    // kordoc:// 주소는 deep-link 플러그인이 따로 넘긴다 (빠른 동작이면 창을 띄우지 않게 여기서 열지 않는다)
+                    show_main(&app);
+                }
+            });
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
@@ -331,16 +335,17 @@ pub fn run() {
             // 첫 실행 인자 (우클릭 메뉴 `--shell <동작> <파일>` · 파일을 앱으로 열기).
             // 빠른 동작(창 없이 돌고 알림만)으로 켜졌으면 창을 띄우지 않는다
             let args: Vec<String> = std::env::args().collect();
-            let first = shell::parse_args(&args, &std::env::current_dir().unwrap_or_default());
+            // 창을 띄울지는 --shell 동작 이름만 보고 정한다 (파일만 준 실행은 "열기"라 빠른 동작·카드가 아니다). 파일 있는지 보기는 아래에서 주 스레드 밖에서
+            let first = shell::shell_action(&args);
             // macOS: 주소는 RunEvent::Opened 로 오고 플러그인이 그것을 아래 on_open_url 로 다시 쏜다. 구독을 걸기 전에 Opened 가 먼저 왔으면
             // 그 알림은 사라지고 get_current 에만 남는다 → 여기서 꺼낸다 (구독 뒤에 온 것은 여기서 비어 있어 두 번 돌지 않는다. 파일은 Opened 가 맡는다)
             let first_urls: Vec<String> =
                 app.deep_link().get_current().ok().flatten().unwrap_or_default().iter().filter(|u| u.scheme() == "kordoc").map(|u| u.to_string()).collect();
-            let quick_start = first.as_ref().map(|(a, _)| shell::is_quick(a)).unwrap_or(false)
+            let quick_start = first.as_deref().map(shell::is_quick).unwrap_or(false)
                 || (!first_urls.is_empty() && first_urls.iter().all(|u| shell::routed_action(u).map(|(a, _)| shell::is_quick(&a)).unwrap_or(false)));
             // 문서 카드(우클릭 "KorDoc AI에게 맡기기…"·"최종본 찾기")로 켜졌으면 본창은 띄우지 않고 작은 창만
-            let card_start = first.as_ref().map(|(a, _)| shell::is_card(a)).unwrap_or(false);
-            let compare_start = first.as_ref().is_some_and(|(action, _)| action == "compare");
+            let card_start = first.as_deref().map(shell::is_card).unwrap_or(false);
+            let compare_start = first.as_deref() == Some("compare");
             if quick_start {
                 shell::mark_cold_quick();
             } else if card_start || compare_start {
@@ -359,11 +364,15 @@ pub fn run() {
             } else {
                 show_main(&handle);
             }
-            if let Some((action, paths)) = first {
-                app.state::<ShellCollector>().push(&handle, &action, paths);
-            }
-            // 내 실행 인자를 넣었다: 그새 다른 프로세스가 넘긴 파일과 한 묶음으로 넘어간다
-            shell::mark_primed();
+            let h = handle.clone();
+            let cwd = std::env::current_dir().unwrap_or_default();
+            shell::off_main(move || {
+                if let Some((action, paths)) = shell::parse_args(&args, &cwd) {
+                    h.state::<ShellCollector>().push(&h, &action, paths);
+                }
+                // 내 실행 인자를 넣었다: 그새 다른 프로세스가 넘긴 파일과 한 묶음으로 넘어간다
+                shell::mark_primed();
+            });
             // 깔린 우클릭 메뉴가 옛 판이면 새 항목으로 (뒤에서)
             shell::refresh_menu_if_stale();
 
