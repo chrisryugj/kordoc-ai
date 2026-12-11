@@ -150,9 +150,10 @@ describe('C. 보내다 "로그인 안 됨"으로 끝나면 로그인됨 기억�
 describe('D. v1 평문 키를 처음 이관 때 못 지웠으면 다음 실행에서 다시 지운다', () => {
   const root = tempDir('kordoc-r49-v1-');
   const appdata = join(root, 'Roaming');
-  const v1dir = join(appdata, 'com.kordoc-ai.app', 'config');
-  const v1 = join(v1dir, 'settings.yaml');
   const data = join(root, 'data');
+  // 데이터 폴더를 따로 준 실행의 v1 자리는 그 폴더의 config/settings.yaml (실제 홈의 v1 은 보지 않는다)
+  const v1dir = join(data, 'config');
+  const v1 = join(v1dir, 'settings.yaml');
   const KEY = 'AIzaSy-r49-가온시-plain-key';
   const prev = { appdata: process.env.APPDATA, data: process.env.KORDOC_AI_DATA_DIR };
   afterAll(() => {
