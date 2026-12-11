@@ -96,10 +96,13 @@ export async function fitLinesWithAi(p: GenerateParams, signal: AbortSignal): Pr
       signal,
       stream: false,
     });
-    const items = parseJsonLoose<{ items?: Array<{ id?: unknown; text?: unknown }> }>(r.text).items ?? [];
+    // 꼴이 다른 답(null·items 가 배열이 아님·빈 항목)은 맞추지 않은 채로: 영어 TypeError 로 실패했다
+    const got = parseJsonLoose<{ items?: unknown } | null>(r.text)?.items;
+    const items = (Array.isArray(got) ? got : []) as Array<{ id?: unknown; text?: unknown } | null>;
     const next = [...lines];
     const tried: Array<{ i: number; before: string; after: string }> = [];
     for (const it of items) {
+      if (!it || typeof it !== 'object') continue;
       const t = targets[Number(String(it.id).replace(/\D/g, '')) - 1];
       const after = typeof it.text === 'string' ? r.restore(it.text).trim() : '';
       if (!t || !after) continue;

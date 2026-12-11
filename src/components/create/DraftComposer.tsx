@@ -367,6 +367,8 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
             <ErrorLine message={refit.error} />
           </div>
         )}
+        {/* 초안 뒤 첫 맞추기가 실패하면 결과 상자(fit)가 없어 오류가 숨었다. 멈춤(만들기·다시 쓰기가 끊음)은 알리지 않는다 */}
+        {!fit && refit.error && refit.error !== "멈췄습니다" && <ErrorLine message={`한 줄 맞춤을 하지 못해 초안은 그대로 두었습니다. ${refit.error}`} />}
 
         {/* 초안이 있을 때(또는 견본 모양으로 쓸 때)만 글을 고친다. 빈 글에서 직접 쓰기는 '빈 문서로 시작'으로 */}
         {(writing || opts.levelsFrom) && (

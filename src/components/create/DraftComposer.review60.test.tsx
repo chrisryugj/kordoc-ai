@@ -61,6 +61,17 @@ describe.skipIf(!hasDom)("60차 M2: 초안 고쳐 쓰기에서 멈춤", () => {
     expect(made?.[1].markdown).toBe(FIRST);
   });
 
+  it("L1: 초안 뒤 한 줄 맞춤이 실패하면 알리고 초안은 그대로 둔다", async () => {
+    engine.draft = async () => ({ markdown: FIRST, redacted: 0 });
+    engine.fit = async () => { throw new Error("AI 답을 읽지 못했습니다. 다시 시도하세요."); };
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root!.render(<DraftComposer seed={{ ...SEED, nonce: 3 }} />));
+    await settle();
+    expect(rpc.mock.calls.some((c) => c[0] === "ai_fit_lines")).toBe(true);
+    expect(document.body.textContent).toContain("한 줄 맞춤을 하지 못해 초안은 그대로 두었습니다. AI 답을 읽지 못했습니다.");
+    expect((document.querySelector('textarea[aria-label="공문서 글"]') as HTMLTextAreaElement).value).toBe(FIRST);
+  });
+
   it("첫 초안을 받기 전에 멈추면 중간까지 받은 글이라고 알린다", async () => {
     engine.draft = (o) => new Promise((_res, rej) => {
       o.onToken?.("# 체육대회 참가");
