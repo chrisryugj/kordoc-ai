@@ -12,7 +12,7 @@ import { DocWorkspace } from "./DocWorkspace";
 import { useLooksReceived } from "./docText";
 import { useReply } from "./reply";
 import { pickFiles } from "../../lib/native";
-import { FORMAT_KIND, fileSize, isHangul, num, stem } from "../../lib/format";
+import { FORMAT_KIND, fileSize, isHangul, pagesLabel, stem } from "../../lib/format";
 
 export function WorkbenchScreen({ active }: { active: boolean }) {
   const { docs, activePath, setActive, closeDoc, openDocs, registerDrop, dragTarget, setBadge, startCreate, startPdf } = useApp();
@@ -52,7 +52,7 @@ export function WorkbenchScreen({ active }: { active: boolean }) {
           ? { label: "쪽 정리·나누기", icon: <FileStack size={15} />, run: () => startPdf({ paths: [current.path] }), tip: "쪽을 빼고 돌리고 순서를 바꿔 새 PDF로 저장합니다. 원본은 그대로 둡니다." }
           : null;
   const sub = current
-    ? [FORMAT_KIND[current.format], info?.page_count ? `${num(info.page_count)}쪽` : "", info?.size ? fileSize(info.size) : ""].filter(Boolean).join(" · ")
+    ? [FORMAT_KIND[current.format], info ? pagesLabel(info) : "", info?.size ? fileSize(info.size) : ""].filter(Boolean).join(" · ")
     : "문서를 열어 읽고, 고치고, 검토하고, 내보냅니다.";
 
   return (
@@ -95,7 +95,7 @@ export function WorkbenchScreen({ active }: { active: boolean }) {
                       <FormatBadge format={d.format} />
                       <span className="min-w-0">
                         <span className="kd-docitem-name" title={d.name}>{stem(d.name)}</span>
-                        <span className="kd-row-desc block">{d.info?.page_count ? `${num(d.info.page_count)}쪽` : FORMAT_KIND[d.format]}</span>
+                        <span className="kd-row-desc block">{(d.info && pagesLabel(d.info)) || FORMAT_KIND[d.format]}</span>
                       </span>
                     </button>
                     <button type="button" className="kd-icon-btn kd-docitem-x" onClick={() => closeDoc(d.path)} aria-label={`${d.name} 닫기`}><X size={14} /></button>

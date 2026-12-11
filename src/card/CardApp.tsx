@@ -19,7 +19,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { rpc, errorText, invokeCmd, isTauri } from "../lib/rpc";
 import { canQuit, onQuitGuard } from "../lib/quit";
 import { downloadingHere, stopModelDownload } from "../lib/model-download";
-import { baseName, formatOf } from "../lib/format";
+import { baseName, formatOf, pagesLabel } from "../lib/format";
 import { isQuick } from "../lib/quick-actions";
 import { applyCardZoom } from "../lib/zoom";
 import type { DocInfo, VersionsResult } from "../lib/contract";
@@ -197,7 +197,7 @@ function Card({ input }: { input: CardInput }) {
             </button>
           ) : (
             <div className="kd-card-facts">
-              {single ? [KIND[fmt] ?? "문서", info?.page_count ? `${info.page_count}쪽` : "", info?.needs_ocr ? "스캔본" : "", info?.encrypted ? "암호 걸림" : ""].filter(Boolean).join(" · ") : "폴더 · 안의 문서를 모두 씁니다"}
+              {single ? [KIND[fmt] ?? "문서", info ? pagesLabel(info) : "", info?.needs_ocr ? "스캔본" : "", info?.encrypted ? "암호 걸림" : ""].filter(Boolean).join(" · ") : "폴더 · 안의 문서를 모두 씁니다"}
             </div>
           )}
           {multi && filesOpen && (

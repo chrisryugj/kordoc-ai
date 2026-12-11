@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { Calculator, History, Reply } from "lucide-react";
 import type { ToolProps } from "../ToolPanel";
 import { rpc } from "../../../lib/rpc";
-import { FORMAT_KIND, FORMAT_LABEL, charStats, fileSize, num } from "../../../lib/format";
+import { FORMAT_KIND, FORMAT_LABEL, charStats, fileSize, num, pagesLabel } from "../../../lib/format";
 import { useTask } from "../../../hooks/useTask";
 import { Button } from "../../ui/Button";
 import { ErrorLine, Note, Working } from "../../common/Status";
@@ -53,7 +53,7 @@ export function InfoTool({ doc, info }: ToolProps) {
 
   const rows: Array<[string, string]> = [
     ["형식", `${FORMAT_KIND[info.format]} (${FORMAT_LABEL[info.format]})`],
-    ["쪽수", info.page_count ? `${num(info.page_count)}쪽` : "쪽 구분 없음"],
+    ["쪽수", pagesLabel(info) || "쪽 구분 없음"],
     ["크기", fileSize(info.size)],
     // 브라우저로 만든 PDF 의 "about:blank"·"Untitled"·파일 이름 그대로인 제목은 정보가 아니다
     ["제목", info.title && !/^(?:about:blank|untitled|제목 없음|무제)$/i.test(info.title.trim()) && info.title.trim() !== doc.name.replace(/\.[^.]+$/, "") ? info.title : ""],

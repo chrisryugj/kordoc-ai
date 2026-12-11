@@ -88,6 +88,11 @@ export function num(n: number): string {
   return n.toLocaleString("ko-KR");
 }
 
+/** 쪽 수 표시. 한글이 줄 배치 정보를 저장하지 않은 한글 문서는 엔진이 어림으로 세어(page_estimated) "약 n쪽" */
+export function pagesLabel(info: { page_count?: number; page_estimated?: boolean }): string {
+  return info.page_count ? `${info.page_estimated ? "약 " : ""}${num(info.page_count)}쪽` : "";
+}
+
 export function timeAgo(ms: number, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - ms) / 1000));
   if (s < 60) return "방금";

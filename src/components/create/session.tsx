@@ -517,7 +517,8 @@ export function CreateProvider({ children }: { children: ReactNode }) {
     let discardAfterOpen = false;
     try {
       // 쪽이 아주 많은 문서는 열기 전에 묻는다 (rhwp 는 쪽 수에 따라 여는 시간이 가파르게 는다)
-      const pages = await rpc("doc_info", { path }).then((d) => d.page_count ?? 0, () => 0);
+      // 쪽 수로 판단하니 어림(줄 배치 정보가 없는 한글 문서)이 아니라 조판으로 센 값을 받는다
+      const pages = await rpc("doc_info", { path, exact_pages: true }).then((d) => d.page_count ?? 0, () => 0);
       if (pages > RHWP_MAX_PAGES && (await askUser({
         title: "쪽이 아주 많은 문서",
         body: <p className="kd-text">이 문서는 {pages.toLocaleString("ko-KR")}쪽입니다. 한글 편집기로 열면 오래 걸릴 수 있고, 2분 안에 열리지 않으면 멈춥니다. 내용만 보려면 문서 화면에서 여세요.</p>,

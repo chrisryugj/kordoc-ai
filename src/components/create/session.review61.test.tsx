@@ -50,4 +50,11 @@ describe.skipIf(!hasDom)("엔진이 다시 켜진 뒤 저장 표 다시 받기",
     const opens = rpc.mock.calls.filter(([m]) => m === "editor_open").map(([, p]) => p);
     expect(opens).toEqual([{ path: "/가온/보고.hwpx", with_bytes: false, expect_mtime_ms: 1 }]);
   });
+
+  it("편집기 열기 전 쪽 수 묻기는 어림이 아니라 조판으로 센 쪽 수로 (doc_info exact_pages)", async () => {
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root!.render(<CreateProvider><Probe /></CreateProvider>));
+    await act(async () => { await ctx!.openInEditor("/가온/긴 보고.hwp", { existing: true }); });
+    expect(rpc.mock.calls.find(([m]) => m === "doc_info")?.[1]).toEqual({ path: "/가온/긴 보고.hwp", exact_pages: true });
+  });
 });
