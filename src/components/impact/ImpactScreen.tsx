@@ -91,10 +91,13 @@ export function ImpactScreen({ active }: { active: boolean }) {
   const exportHwpx = () => void exp.run(async () => {
     if (!report) throw new Error("집계를 아직 읽지 못했습니다");
     const [y, m] = report.since.split("-").map(Number);
-    const title = `KorDoc AI 활용 효과 (${range === "month" ? `${y}년 ${m}월` : `${day(report.since)}부터`})`;
+    // 제목은 보고서에 싣는 집계의 기간으로 (고른 기간 단추를 따르면 "전체"를 누르고 집계가 오기 전 저장한 이번 달 숫자에 "○○부터"가 붙었다)
+    const title = `KorDoc AI 활용 효과 (${report.range === "month" ? `${y}년 ${m}월` : `${day(report.since)}부터`})`;
+    const now = new Date();
     const md = [
       `# ${title}`, "",
       `- 집계 시작: ${day(report.since)}`,
+      `- 작성일: ${now.getFullYear()}. ${now.getMonth() + 1}. ${now.getDate()}.`,
       // 쪽·장·파일은 건수와 더하지 않고 따로 적는다
       `- 처리: ${unitText(report)}`,
       `- 아낀 시간: 약 ${hm(report.total_saved_min)} (아래 기준 시간 가정치로 계산)`, "",
