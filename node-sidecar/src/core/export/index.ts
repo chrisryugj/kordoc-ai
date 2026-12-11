@@ -6,9 +6,9 @@
  */
 
 import { saveCopied, unreadablePages } from './pdf-safe.js';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { atomicWriteFile } from '../files/io.js';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import { blocksToMarkdown, extractClickHereFields, fillHwpx, renderHtml } from 'kordoc';
 import { PDFDocument } from 'pdf-lib';
 import type { BatchItemResult } from '../../types/rpc-contract.js';
@@ -21,7 +21,7 @@ import { outputFile, sameFile, stemOf } from '../output/index.js';
 import { openPdf, rasterPdfPage } from '../render/pdfium.js';
 import { rhwpPages, tooBigForRhwp } from '../render/rhwp.js';
 import { kordocPages } from '../render/kordoc-preview.js';
-import { BrowserError, htmlToPdf, pagesToPdf } from './chromium.js';
+import { BrowserError, htmlToPdf, pagesToPdf, withAssetDir } from './chromium.js';
 import { stampPdf } from './stamp.js';
 import { MAX_WORK_BYTES } from '../pdf-pages/tree.js';
 
@@ -57,7 +57,13 @@ export function plainTextMarkdown(text: string): string {
     .join('  \n');
 }
 
-/** 글 변환본 PDF — 그림은 data URI 로 본문에 넣는다 */
+/** 그림 형식 → 파일 확장자 (파일 주소로 여는 그림은 브라우저가 확장자로 형식을 안다: SVG 는 .svg 여야 그린다) */
+function imageExt(mime: string): string {
+  const sub = /^image\/([a-z0-9.+-]+)/i.exec(mime)?.[1].toLowerCase() ?? 'bin';
+  return sub.startsWith('svg') ? '.svg' : sub === 'jpeg' ? '.jpg' : `.${sub.replace(/[^a-z0-9]/g, '')}`;
+}
+
+/** 글 변환본 PDF — 그림은 임시 폴더 파일로 두고 본문은 그 파일 이름으로 건다 (data URI 로 넣으면 사진 20MB 에 1.9GB) */
 async function textToPdf(path: string, signal?: AbortSignal): Promise<Uint8Array> {
   const fmt = formatOf(path);
   // CSV 는 표로 (쉼표로 이은 한 문단이 됐다), 글자 파일은 줄 모양 그대로
@@ -67,9 +73,22 @@ async function textToPdf(path: string, signal?: AbortSignal): Promise<Uint8Array
   }
   // 브라우저 인쇄라 BMP·TIFF 그림은 그려지지 않는다: 그런 그림만 PNG 로. PDF 그림은 읽는 차례 제자리에
   const r = await parseDoc(path, { images: true, drawableImages: true, imagePlacement: 'flow', signal });
-  const byName = new Map((r.images ?? []).map((i) => [i.filename, `data:${i.mimeType};base64,${Buffer.from(i.data).toString('base64')}`]));
-  const md = r.markdown.replace(/(!\[[^\]]*\]\()([^)\s]+)(\))/g, (m, a: string, src: string, b: string) => (byName.has(src) ? a + byName.get(src) + b : m));
-  return htmlToPdf(renderHtml(md, { preset: 'default' }), signal);
+  const images = r.images ?? [];
+  // PDF 제목은 문서 이름으로: 제목 태그가 없으면 브라우저가 연 주소(임시 폴더의 page.html)를 제목으로 적는다
+  const html = (md: string) => renderHtml(md, { preset: 'default' }).replace(/<head>/i, `<head><title>${stemOf(path).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}</title>`);
+  if (!images.length) return htmlToPdf(html(r.markdown), signal);
+  return withAssetDir(async (dir) => {
+    // 파일 이름은 차례 번호로 (문서 속 그림 이름은 쓰지 않는다: 경로 글자·겹침)
+    const byName = new Map<string, string>();
+    for (const [i, img] of images.entries()) {
+      signal?.throwIfAborted();
+      const name = `img${i + 1}${imageExt(img.mimeType)}`;
+      await writeFile(join(dir, name), img.data);
+      byName.set(img.filename, name);
+    }
+    const md = r.markdown.replace(/(!\[[^\]]*\]\()([^)\s]+)(\))/g, (m, a: string, src: string, b: string) => (byName.has(src) ? a + byName.get(src) + b : m));
+    return htmlToPdf(html(md), signal, dir);
+  });
 }
 
 /** 대체 렌더로 만든 PDF 에 붙이는 알림 — 표·쪽 나눔이 원본과 다를 수 있다 */

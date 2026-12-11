@@ -1,9 +1,10 @@
 /** Chromium(Edge·Chrome) 으로 HTML → PDF — kordoc 과 같은 탐지 순서·같은 잠금(스크립트 끔, data: 외 요청 차단) */
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { logger } from '../../infra/logger.js';
 
 export function findBrowser(): string | null {
@@ -112,15 +113,35 @@ export async function pagesToPdf(pages: AsyncIterable<{ svg: string; width: numb
 
 /** 다시 짠 HTML(글·워드·엑셀 문서) → A4 PDF. 쪽 그림과 같은 브라우저 고르기·잠금(스크립트 끔, data: 외 요청 차단).
  *  kordoc 의 PDF 만들기는 첫 후보 하나만 띄우고 샌드박스를 늘 켜서, 한글 PDF 는 되는데 워드·글 PDF 만 "Edge·Chrome 필요"로 끝났다 */
-export async function htmlToPdf(html: string, signal?: AbortSignal): Promise<Uint8Array> {
+export async function htmlToPdf(html: string, signal?: AbortSignal, assets?: string): Promise<Uint8Array> {
+  // 그림 폴더(assets)를 주면 HTML 도 그 폴더에 써서 파일 주소로 연다: 그림은 그 폴더의 파일만 받는다(그 밖의 파일·주소는 막는다)
+  const page = assets ? join(assets, 'page.html') : '';
+  if (page) await writeFile(page, html);
+  const inAssets = (url: string) => {
+    if (!assets || !/^file:/i.test(url)) return false;
+    try { return fileURLToPath(url).startsWith(assets + sep); } catch { return false; }
+  };
   return withBrowser(signal, (browser) => inBrowser(async () => {
-    const page = await browser.newPage();
-    await page.setJavaScriptEnabled(false);
-    await page.setRequestInterception(true);
-    page.on('request', (req) => void (/^(?:data|about):/i.test(req.url()) ? req.continue() : req.abort()));
-    await page.setContent(html, { waitUntil: 'load', timeout: 300_000 });
-    return new Uint8Array(await page.pdf({ format: 'A4', printBackground: true, timeout: 600_000 }));
+    const tab = await browser.newPage();
+    await tab.setJavaScriptEnabled(false);
+    await tab.setRequestInterception(true);
+    tab.on('request', (req) => void (/^(?:data|about):/i.test(req.url()) || inAssets(req.url()) ? req.continue() : req.abort()));
+    if (page) await tab.goto(pathToFileURL(page).href, { waitUntil: 'load', timeout: 300_000 });
+    else await tab.setContent(html, { waitUntil: 'load', timeout: 300_000 });
+    return new Uint8Array(await tab.pdf({ format: 'A4', printBackground: true, timeout: 600_000 }));
   }));
+}
+
+/** 그림 파일을 둘 임시 폴더를 만들어 run 에 넘기고 끝나면 지운다. 사진을 data URI 로 HTML 하나에 넣으면 사진 20MB 에 1.9GB 였다
+ *  (글자열·브라우저로 보내는 메시지·브라우저 안에서 몇 벌씩). 엔진이 도중에 꺼져 남은 것은 브라우저 프로필처럼 한 시간 뒤 다음 PDF 때 지운다 */
+export async function withAssetDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
+  sweepProfiles();
+  const dir = mkdtempSync(join(tmpdir(), `${PROFILE_PREFIX}img-`));
+  try {
+    return await run(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+  }
 }
 
 /** 쓸 차례의 첫 브라우저 (앞서 못 띄운 것은 뒤로). 대체 렌더(kordoc renderDocument)에 넘긴다 */
