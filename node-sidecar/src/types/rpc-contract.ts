@@ -304,7 +304,9 @@ export interface RpcMethods {
   /** 내장 편집기로 열 바이트. token 은 editor_write 에 넘겨 HWP 저장 때 rhwp 가 빠뜨린 것을 원본에서 메운다(core/hwp-save).
    *  tracked: 변경 추적 문서 (rhwp 는 검토 기록이 섞인 화면용 본문을 읽는다. 저장하면 보이는 그대로 본문이 되고 추적 기록은 남지 않으며, 저장 보정을 하지 않는다). recover: 그 경로의 복구 사본을 연다 */
   /** expect_mtime_ms: 엔진이 다시 켜져 표를 다시 받을 때, 앱이 마지막으로 본 파일 수정 시각. 그사이 바깥에서 고쳤으면 그 시각을 표에 적어 다음 저장이 묻게 한다 */
-  editor_open: [{ path: string; recover?: boolean; expect_mtime_ms?: number }, { data_b64: string; name: string; size: number; token: string; tracked: boolean; mtime_ms?: number }];
+  /** with_bytes: false 면 문서 바이트를 싣지 않는다(data_b64 는 빈 글자, size 는 그대로). 표만 다시 받을 때(엔진 다시 켜짐·저장 거절 뒤) 쓴다:
+   *  96MB 문서면 응답 한 줄이 128MB 였다. 빠지면 true */
+  editor_open: [{ path: string; recover?: boolean; expect_mtime_ms?: number; with_bytes?: boolean }, { data_b64: string; name: string; size: number; token: string; tracked: boolean; mtime_ms?: number }];
   /** 편집기 내보내기 저장 — HWP 는 token 의 원본으로 구역 끝 묶음·필드 글자 종류·새 탭 폭을 메우고, 편집기가 쓴 판이 아닌 파일을 덮기 전엔
    *  `.bak`(이미 있으면 날짜 백업)을 남긴다(token 이 없어도, core/files/backup).
    *  tails_lost: 되붙이지 못한 묶음이 있다 (한글에서 열어 확인하라고 알린다). backup: false 면 .bak 을 만들지 않는다 (앱 작업 사본) */

@@ -13,7 +13,7 @@ import { readFile } from 'node:fs/promises';
 import { logger } from '../../infra/logger.js';
 import { basename } from 'node:path';
 import { pathKey, writeWithBackup } from '../files/backup.js';
-import { readFileB64, writeFileB64 } from '../files/io.js';
+import { readFileChecked, writeFileB64 } from '../files/io.js';
 import { recoveryBytes } from '../recovery/index.js';
 import { loadRhwp } from '../render/rhwp.js';
 import { registerJob, runJob } from '../../infra/worker.js';
@@ -63,7 +63,8 @@ export function nameByBytes(name: string, bytes: Uint8Array): string {
   return name.replace(/\.[^.\\/]*$/, '') + ext;
 }
 
-export async function editorOpen(path: string, recover = false, expectMtime?: number): Promise<{ data_b64: string; name: string; size: number; token: string; tracked: boolean; mtime_ms?: number }> {
+/** withBytes false: 표(token)만 다시 받는다 (엔진이 다시 켜진 뒤·저장 거절 뒤). data_b64 는 빈 글자: 96MB 문서면 응답 한 줄이 128MB 였다 */
+export async function editorOpen(path: string, recover = false, expectMtime?: number, withBytes = true): Promise<{ data_b64: string; name: string; size: number; token: string; tracked: boolean; mtime_ms?: number }> {
   // 엔진이 다시 켜져 표를 다시 받는 경우: 그사이 바깥(한/글)에서 고친 판을 새 원본으로 잡으면 바깥 고침을 묻지 않고 덮었다.
   // 거절하면 HWP 는 세션 내내 "잠시 뒤 다시 저장하세요"로 실패했다 → 앱이 알던 수정 시각을 적은 표를 주어 다음 저장이 평소처럼 묻게 한다
   const now0 = expectMtime !== undefined ? diskOf(path) : undefined;
@@ -73,7 +74,8 @@ export async function editorOpen(path: string, recover = false, expectMtime?: nu
   let original: Buffer | null = null;
   let tracked = false;
   try {
-    original = Buffer.from((await readFileB64(path)).data_b64, 'base64');
+    // 바이트로 바로 읽는다: base64 로 읽어 되돌리면 같은 문서가 글자열·바이트로 한 벌씩 더 생겼다
+    original = (await readFileChecked(path)).data;
     tracked = isHwp5(original) && (headerFlags(original) & TRACKED) !== 0;
   } catch (err) {
     if (!copy) throw err;
@@ -93,7 +95,8 @@ export async function editorOpen(path: string, recover = false, expectMtime?: nu
   while (opened.size > KEEP) opened.delete(opened.keys().next().value!);
   const shown = (copy ?? original)!;
   return {
-    data_b64: Buffer.from(shown).toString('base64'),
+    // 한 번만 바꾼다 (Buffer.from(바이트) 는 복사본을 하나 더 만든다)
+    data_b64: withBytes ? Buffer.from(shown.buffer, shown.byteOffset, shown.byteLength).toString('base64') : '',
     // 복구 사본은 편집기가 내보낸 한글 문서다. PDF 를 가져와 고치던 문서면 원본 이름이 .pdf 라,
     // 그 이름으로 주면 편집기가 PDF 가져오기 창을 띄워 사본(HWPX)을 PDF 로 읽으려다 실패한다: 바이트에 맞는 확장자로
     name: copy ? nameByBytes(basename(path), copy) : basename(path),

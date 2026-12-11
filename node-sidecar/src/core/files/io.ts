@@ -143,14 +143,19 @@ export async function writeFileB64(p: { path: string; data_b64: string; overwrit
   return { path: p.path };
 }
 
-export async function readFileB64(path: string, preview = false): Promise<{ data_b64: string; name: string; size: number }> {
+/** read_file_b64 와 같은 검사(확장자·파일·200MB)를 거친 바이트. base64 를 거치지 않는다 (편집기 열기가 96MB 문서를 두 번 바꿔 엔진 RSS 1.2GB) */
+export async function readFileChecked(path: string): Promise<{ data: Buffer; size: number }> {
   checkExt(path, READ_EXT, '읽을');
   const st = await stat(path);
   if (!st.isFile()) throw new Error('파일이 아닙니다. 파일을 고르세요.');
   if (st.size > MAX_BYTES) throw new Error('파일이 너무 큽니다 (200MB까지).');
-  const data = await readFile(path);
+  return { data: await readFile(path), size: st.size };
+}
+
+export async function readFileB64(path: string, preview = false): Promise<{ data_b64: string; name: string; size: number }> {
+  const { data, size } = await readFileChecked(path);
   const out = preview && extname(path).toLowerCase() === '.hwpx' ? Buffer.from(await showFieldGuides(data)) : data;
-  return { data_b64: out.toString('base64'), name: basename(path), size: st.size };
+  return { data_b64: out.toString('base64'), name: basename(path), size };
 }
 
 /** 편집기에서 내보낸 HWPX 의 미리보기 사본 */
