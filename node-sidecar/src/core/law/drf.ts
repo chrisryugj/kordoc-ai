@@ -32,10 +32,12 @@ export interface DrfOptions {
 
 /** 법제처가 아이디(OC)를 확인하지 못함 */
 export class LawAuthError extends Error {}
-/** 연결 실패·시간 초과·알 수 없는 응답 */
-/** maintenance: 법제처가 점검 안내로 넘겼다(3xx·HTML 응답). 이 PC 의 인터넷 문제가 아니다 */
+/** 받지 못한 까닭: net 연결 실패·시간 초과·알 수 없는 응답 · maint 점검 안내로 넘김(3xx) · server 법제처 서버 오류(HTTP 4xx·5xx) ·
+ *  page 법령 자료 대신 웹 페이지(HTTP 200 HTML: 기관 보안 장비의 차단 안내나 점검 안내). maint·server·page 는 이 PC 의 인터넷 문제가 아니다 */
+export type LawNetKind = 'net' | 'maint' | 'server' | 'page';
 export class LawNetError extends Error {
-  constructor(message: string, readonly maintenance = false) { super(message); }
+  constructor(message: string, readonly kind: LawNetKind = 'net') { super(message); }
+  get maintenance(): boolean { return this.kind === 'maint'; }
 }
 /** 연결은 됐는데 법제처가 HTTP 200 으로 오류 안내를 줬다(아이디 오류 밖의 까닭: 요청 한도 등). reason 은 법제처가 준 글 그대로(아이디는 가림) */
 export class LawNoticeError extends LawNetError {
@@ -53,6 +55,12 @@ export interface LawRow {
   ef: string;
 }
 
+
+/** 웹 페이지의 제목(없으면 앞 글) — 로그에 무엇이 왔는지 남긴다 */
+function htmlTitle(body: string): string {
+  const t = /<title[^>]*>([^<]{1,200})<\/title>/i.exec(body)?.[1];
+  return (t ?? body.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 120);
+}
 
 /** 요청 사이 간격 — 문서 하나에 법령 수십 개를 물어도 법제처에 몰아치지 않게 */
 const GAP_MS = 150;
@@ -75,6 +83,12 @@ async function drfGet(path: 'lawSearch.do' | 'lawService.do', params: Record<str
   const timeout = AbortSignal.timeout(o.timeoutMs ?? TIMEOUT_MS);
   const signal = o.signal ? AbortSignal.any([o.signal, timeout]) : timeout;
   let body: string;
+  /** 받은 것을 로그에 (아이디는 가림) */
+  const fail = (e: LawNetError, got = ''): LawNetError => {
+    const said = got ? ` · ${got.split(o.oc).join('●').replace(/\s+/g, ' ').trim().slice(0, 120)}` : '';
+    logger.warn(`[law] ${path} ${params.target}: ${e.message}${said}`);
+    return e;
+  };
   try {
     // 관문의 이름 풀기(DNS)도 시간 초과·멈추기 안에서: 밖에 두면 0.5초 시간 초과에 7초를 기다렸다
     await assertAllowed(url.href, signal);
@@ -82,24 +96,24 @@ async function drfGet(path: 'lawSearch.do' | 'lawService.do', params: Record<str
     const res = await fetch(url, { signal, redirect: 'manual' });
     body = await res.text();
     // 점검 때는 모든 주소가 안내 쪽으로 넘어간다(3xx): "인터넷 연결을 확인"이 아니라 점검으로 알린다
-    if (res.status >= 300 && res.status < 400) throw new LawNetError(`HTTP ${res.status}`, true);
-    if (!res.ok) throw new LawNetError(`HTTP ${res.status}`);
+    if (res.status >= 300 && res.status < 400) throw fail(new LawNetError(`HTTP ${res.status}`, 'maint'), res.headers.get('location') ?? '');
+    // 서버가 오류로 답했다(503 등): 연결은 됐으니 "인터넷 연결을 확인"이 아니다
+    if (!res.ok) throw fail(new LawNetError(`HTTP ${res.status}`, 'server'), htmlTitle(body));
   } catch (err) {
     o.signal?.throwIfAborted();
-    if (err instanceof OfflineBlockedError) throw err;
-    const e = err instanceof LawNetError ? err : new LawNetError(timeout.aborted ? '시간 초과' : '연결 실패');
-    logger.warn(`[law] ${path} ${params.target}: ${e.message}`);
-    throw e;
+    if (err instanceof OfflineBlockedError || err instanceof LawNetError) throw err;
+    throw fail(new LawNetError(timeout.aborted ? '시간 초과' : '연결 실패'));
   }
-  if (!body.trim()) throw new LawNetError('빈 응답');
+  if (!body.trim()) throw fail(new LawNetError('빈 응답'));
   let j: Obj;
   try {
     j = JSON.parse(body) as Obj;
   } catch {
-    throw new LawNetError('JSON이 아닌 응답', /^\s*</.test(body));
+    // HTTP 200 으로 온 웹 페이지: 기관 보안 장비의 차단 안내이거나 점검 안내다(점검이라고 못 박지 않는다)
+    throw fail(new LawNetError('JSON이 아닌 응답', /^\s*</.test(body) ? 'page' : 'net'), htmlTitle(body));
   }
   // null·숫자·배열(JSON 이지만 객체가 아님): 그대로 두면 아래 j.result 에서 원문 TypeError 로 끝났다
-  if (!j || typeof j !== 'object' || Array.isArray(j)) throw new LawNetError('알 수 없는 응답');
+  if (!j || typeof j !== 'object' || Array.isArray(j)) throw fail(new LawNetError('알 수 없는 응답'), body);
   if (typeof j.result === 'string' && !j.LawSearch && !j['법령']) {
     if (/검증에 실패/.test(j.result)) throw new LawAuthError(j.result);
     const said = [j.result, typeof j.msg === 'string' ? j.msg : ''].join(' ').split(o.oc).join('●').replace(/\s+/g, ' ').trim().slice(0, 200);

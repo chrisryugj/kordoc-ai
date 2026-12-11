@@ -1,5 +1,6 @@
 /** 61차 법령 점검 (가짜 법제처, 127.0.0.1 만)
- *  M  검색이 한 번 되면 실패 셈이 0 으로 돌아가 조문만 막혀도 법령마다 시간 초과(6개면 6번, 뜻은 2번). 안내도 "이름부터 확인 못 함"으로 틀렸다 */
+ *  M  검색이 한 번 되면 실패 셈이 0 으로 돌아가 조문만 막혀도 법령마다 시간 초과(6개면 6번, 뜻은 2번). 안내도 "이름부터 확인 못 함"으로 틀렸다
+ *  L  503 을 "인터넷 연결을 확인", HTTP 200 웹 페이지(보안 장비 차단)를 "점검 중"으로 알렸고, 무엇이 왔는지 로그가 없었다 */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
@@ -12,13 +13,14 @@ import { tempDir } from './tmp-dirs.js';
 process.env.KORDOC_AI_DATA_DIR = tempDir('kordoc-law61-');
 
 import { updateSettings } from '../src/infra/config.js';
-import { lawCheck } from '../src/core/law/index.js';
+import { lawCheck, lawTest } from '../src/core/law/index.js';
+import { logger } from '../src/infra/logger.js';
 
 const N = 6;
 const names = Array.from({ length: N }, (_, i) => `가온 육일 시험${i + 1}법`);
 const row = (name: string, i: number, ef: string) => ({ 법령명한글: name, 법령약칭명: '', 법령일련번호: `96${i}002`, 법령ID: `96${i}000`, 현행연혁코드: '현행', 시행일자: ef });
 
-type Mode = 'article-hang' | 'history-hang' | 'ok';
+type Mode = 'article-hang' | 'history-hang' | '503' | 'page' | 'ok';
 let mode: Mode = 'ok';
 const hits = { search: 0, service: 0, eflaw: 0 };
 let server: Server;
@@ -27,6 +29,8 @@ let base = '';
 beforeAll(async () => {
   server = createServer((req, res) => {
     const u = new URL(req.url ?? '', 'http://x');
+    if (mode === '503') { res.writeHead(503, { 'content-type': 'text/html' }); res.end('<html><head><title>Service Unavailable</title></head><body>잠시 뒤</body></html>'); return; }
+    if (mode === 'page') { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<html><head><title>유해 사이트 차단 안내</title></head><body>보안 정책에 따라 차단된 사이트입니다.</body></html>'); return; }
     const target = u.searchParams.get('target');
     if (u.pathname.endsWith('lawSearch.do')) {
       if (target === 'eflaw') {
@@ -90,5 +94,30 @@ describe('61차 M: 갈래마다 받지 못함을 세어 두 번이면 멈춘다'
     expect(r.citations.every((c) => c.status === 'ok')).toBe(true);
     expect(uncheckedOf(r)).toBe(0);
     expect(r.checks?.skipped.join(' ')).toMatch(/그 당시 판을 받지 못해/);
+  });
+});
+
+describe('61차 L: 받은 것에 맞는 안내와 로그', () => {
+  it('503 은 인터넷 문제가 아니라 법제처 서버 오류로 알리고 로그에 남긴다', async () => {
+    mode = '503';
+    const warn = vi.spyOn(logger, 'warn');
+    const r = await check('「가온 오공삼 시험법」 제3조에 따라 처리한다.');
+    expect(r.note).toMatch(/서버가 오류\(HTTP 503\)/);
+    expect(r.note).not.toMatch(/인터넷 연결을 확인/);
+    expect((await lawTest(undefined, { base, timeoutMs: 300 })).error).toMatch(/서버가 오류\(HTTP 503\)/);
+    expect(warn.mock.calls.some(([m]) => /HTTP 503 · Service Unavailable/.test(String(m)))).toBe(true);
+    warn.mockRestore();
+  });
+
+  it('HTTP 200 웹 페이지(보안 장비 차단)는 점검이라 못 박지 않고, 받은 페이지 제목을 로그에 남긴다', async () => {
+    mode = 'page';
+    const warn = vi.spyOn(logger, 'warn');
+    const r = await check('「가온 차단 시험법」 제3조에 따라 처리한다.');
+    expect(r.note).toMatch(/웹 페이지가 와서/);
+    expect(r.note).not.toMatch(/점검 중/);
+    expect((await lawTest(undefined, { base, timeoutMs: 300 })).error).toMatch(/웹 페이지가 왔습니다/);
+    expect(warn.mock.calls.some(([m]) => /유해 사이트 차단 안내/.test(String(m)))).toBe(true);
+    expect(warn.mock.calls.some(([m]) => String(m).includes('r61-oc'))).toBe(false);
+    warn.mockRestore();
   });
 });

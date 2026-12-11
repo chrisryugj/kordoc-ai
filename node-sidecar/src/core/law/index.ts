@@ -20,7 +20,7 @@ import { articleFull, findLevel, josa, ro } from './article.js';
 import { documentDate, koDate, sameText, wordDiff, ymd } from './asof.js';
 import { findCitations, normalizeText, normName, type FoundCitation } from './cite.js';
 import { aiMatch, citingSentence, wordMatch } from './match.js';
-import { LawAuthError, LawNetError, LawNoticeError, articleKey, lawArticles, searchLaws, type ArticleInfo, type DrfOptions, type LawRow } from './drf.js';
+import { LawAuthError, LawNetError, LawNoticeError, articleKey, lawArticles, searchLaws, type ArticleInfo, type DrfOptions, type LawNetKind, type LawRow } from './drf.js';
 
 export const NOTE_OFFLINE = '폐쇄망 모드라 법제처에 묻지 않았습니다. 인용만 찾았습니다.';
 export const NOTE_NO_OC = '설정 › 법령 확인에서 법제처 Open API 아이디(OC)를 넣으면 현행 법령과 대조합니다.';
@@ -30,6 +30,10 @@ const NOTE_NET = '법제처에 연결하지 못한 인용은 확인하지 못했
 const NOTE_MAINT = '법제처 누리집이 점검 중이라(점검 안내로 넘겨짐) 대조하지 못한 인용이 있습니다. 점검이 끝난 뒤 다시 확인하세요.';
 /** 법령 검색은 됐는데 조문만 받지 못했다(시간 초과·연결 끊김): 인터넷은 된다 */
 const NOTE_ARTICLE_NET = '법제처에서 조문을 받지 못해(시간 초과·연결 끊김) 법령 이름만 확인한 인용이 있습니다. 잠시 뒤 다시 확인하세요.';
+/** 법령 자료 대신 웹 페이지(HTTP 200 HTML)가 왔다: 기관 보안 장비의 차단 안내이거나 점검 안내 */
+const NOTE_PAGE = '법제처 주소에서 법령 자료 대신 웹 페이지가 와서(기관 보안 장비의 차단 안내이거나 법제처 점검 안내) 대조하지 못한 인용이 있습니다. 브라우저로 www.law.go.kr 이 열리는지 확인하고, 막혀 있으면 기관 정보통신 담당자에게 문의하세요.';
+/** 연결은 됐는데 법제처 서버가 오류로 답했다(503 등) */
+const noteServer = (status: string) => `법제처 서버가 오류(${status})로 답해 대조하지 못한 인용이 있습니다. 인터넷 문제가 아니니 잠시 뒤 다시 확인하세요.`;
 /** 법제처가 연결은 됐는데 오류 안내(요청 한도 등)를 줬다: 인터넷 탓이 아니니 법제처가 준 까닭을 그대로 */
 const noteNotice = (reason: string) => `법제처가 "${reason}"라고 답해 대조하지 못한 인용이 있습니다. 법제처 안내대로 한 뒤 다시 확인하세요.`;
 const NOTE_LOCAL = '조례 같은 자치법규는 법제처 현행 법령 목록에 없어 대조하지 않았습니다.';
@@ -40,6 +44,8 @@ const NOTE_LIMIT = `법령이 많아 앞의 ${MAX_LAWS}개만 대조했습니다
 const ERR_AUTH = '법제처가 아이디(OC)를 확인하지 못했습니다. open.law.go.kr에 신청한 아이디가 맞는지, 신청할 때 등록한 IP 주소·도메인이 이 PC와 맞는지 확인하세요.';
 const ERR_NET = '법제처에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시험하세요.';
 const ERR_MAINT = '법제처 누리집이 점검 중입니다(점검 안내로 넘겨짐). 점검이 끝난 뒤 다시 시험하세요.';
+const ERR_PAGE = '법제처 주소에서 법령 자료 대신 웹 페이지가 왔습니다(기관 보안 장비의 차단 안내이거나 법제처 점검 안내). 브라우저로 www.law.go.kr 이 열리는지 확인하고, 막혀 있으면 기관 정보통신 담당자에게 문의하세요.';
+const errServer = (status: string) => `법제처 서버가 오류(${status})로 답했습니다. 인터넷 문제가 아니니 잠시 뒤 다시 시험하세요.`;
 const errNotice = (reason: string) => `법제처가 "${reason}"라고 답했습니다. 법제처 안내대로 한 뒤 다시 시험하세요.`;
 
 /** 저장한 법제처 아이디를 풀지 못해 빈 칸일 때의 안내. 없으면 null(정말 넣지 않음).
@@ -188,12 +194,14 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
   // 받지 못함이 잇달아 두 번이면 그 갈래(검색·조문·연혁)는 더 묻지 않는다: 시간 초과마다 10초씩 기다린다.
   // 갈래마다 센다: 하나로 세면 검색이 될 때마다 0 으로 돌아가 조문만 막힌 때 법령마다 시간 초과를 기다렸다(6개면 6번)
   const fails = { search: 0, article: 0, history: 0 };
-  /** 법제처 점검 안내를 받았다 */
-  let maint = false;
+  /** 받지 못한 까닭 (안내 문장을 고른다) */
+  const kinds = new Set<LawNetKind>();
+  let server = '';
   /** 법제처가 준 오류 안내(연결은 됨) */
   let notice = '';
   const sawNetError = (err: LawNetError) => {
-    if (err.maintenance) maint = true;
+    kinds.add(err.kind);
+    if (err.kind === 'server') server = err.message;
     if (err instanceof LawNoticeError) notice = err.reason;
   };
   let histAsked = 0;
@@ -402,8 +410,9 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
     return true;
   }).map((x) => x.c);
 
-  // 이름부터 못 받았으면 연결 안내, 이름은 확인하고 조문만 못 받았으면 그 안내
-  const netNote = maint ? NOTE_MAINT : notice ? noteNotice(notice) : reasons.has('net') ? NOTE_NET : NOTE_ARTICLE_NET;
+  // 받지 못한 까닭에 맞는 안내: 점검 넘김 → 법제처 오류 안내 → 웹 페이지(보안 장비·점검) → 서버 오류 → 연결(이름부터 못 받음·조문만 못 받음)
+  const netNote = kinds.has('maint') ? NOTE_MAINT : notice ? noteNotice(notice) : kinds.has('page') ? NOTE_PAGE : kinds.has('server') ? noteServer(server)
+    : reasons.has('net') ? NOTE_NET : NOTE_ARTICLE_NET;
   const notes = [
     ...(reasons.has('net') || artFailed ? [netNote] : []),
     ...(reasons.has('local') ? [NOTE_LOCAL] : []),
@@ -430,7 +439,7 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
       if (histFails.has('limit')) checks.skipped.push(`${asOfLabel} 당시 조문: 법령이 많아 앞의 ${MAX_HISTORY}개 법령만 비교했습니다`);
     }
   }
-  if (reasons.has('net')) checks.skipped.push(notice && !maint ? '법제처가 오류 안내로 답한 인용은 법령 이름부터 확인하지 못했습니다' : '법제처에서 답을 받지 못한 인용은 법령 이름부터 확인하지 못했습니다');
+  if (reasons.has('net')) checks.skipped.push(notice && !kinds.has('maint') ? '법제처가 오류 안내로 답한 인용은 법령 이름부터 확인하지 못했습니다' : '법제처에서 답을 받지 못한 인용은 법령 이름부터 확인하지 못했습니다');
   if (reasons.has('local')) checks.skipped.push('조례 같은 자치법규는 법제처 현행 법령 목록에 없어 대조하지 않았습니다');
 
   return {
@@ -451,7 +460,10 @@ export async function lawTest(signal?: AbortSignal, opts: Options = {}): Promise
     return exactRow(rows, '민법') ? { ok: true } : { ok: false, error: '법제처 응답에서 민법을 찾지 못했습니다. 잠시 뒤 다시 시험하세요.' };
   } catch (err) {
     if (err instanceof LawAuthError) return { ok: false, error: ERR_AUTH };
-    if (err instanceof LawNetError) return { ok: false, error: err.maintenance ? ERR_MAINT : err instanceof LawNoticeError ? errNotice(err.reason) : ERR_NET };
+    if (err instanceof LawNetError) {
+      const error = err instanceof LawNoticeError ? errNotice(err.reason) : err.kind === 'maint' ? ERR_MAINT : err.kind === 'page' ? ERR_PAGE : err.kind === 'server' ? errServer(err.message) : ERR_NET;
+      return { ok: false, error };
+    }
     if (err instanceof OfflineBlockedError) return { ok: false, error: err.message };
     throw err;
   } finally {
