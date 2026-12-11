@@ -78,6 +78,17 @@ const redactRow = (it: RedactItem): RowState => (it.ok
   ? { status: "ok", output: it.output_path, note: `${it.total ?? 0}건 가림${it.residual ? `, 남은 의심 ${it.residual}곳 확인 필요` : ""}${it.notes?.length ? ` · ${it.notes.join(" ")}` : ""}`, ...(it.residual || it.notes?.length ? { warn: true } : {}) }
   : { status: "fail", error: it.error });
 
+/** 진행 비율이 줄지 않게 한다: 앞 알림보다 비율이 낮은 알림은 글(과 끝난 파일)만 받고 수는 앞 것을 둔다.
+ *  문서 수합의 AI 뽑기가 제 문서 수로 0/n 부터 다시 내어 진행 막대가 99 → 0 → 100 으로 오갔다 (엔진도 고쳤지만 옛 엔진·다른 단계에도) */
+export function rising(onProgress: (p: Progress) => void): (p: Progress) => void {
+  let best: Progress | null = null;
+  const ratio = (p: Progress) => (p.total > 0 ? p.current / p.total : 0);
+  return (p) => {
+    if (!best || ratio(p) >= ratio(best)) { best = p; onProgress(p); return; }
+    onProgress({ ...p, current: best.current, total: best.total });
+  };
+}
+
 /** 일괄 메서드가 한 파일을 끝낼 때마다 그 줄을 바로 채운다. 중간에 멈추면 응답이 오지 않으니, 이것이 없으면
  *  이미 만든 파일(이미 프린터로 간 문서)이 "대기"로 돌아가 어디까지 됐는지 모르고 같은 일을 또 하게 된다 */
 function live<T extends { path: string }>(env: RunEnv, row: (item: T) => RowState) {
@@ -279,12 +290,13 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
       paths.forEach((p) => env.setRow(p, { status: "run" }));
       const g = env.gather;
       const roster = opts.roster.split("\n").map((x) => x.trim()).filter(Boolean);
+      const rows = live(env, (it: BatchItemResult) => (it.ok ? { status: "run", note: "읽음" } : { status: "fail", error: it.error }));
       const r = await rpc("collect_gather", {
         paths, roster, use_ai: !!g?.ai && opts.gatherAi,
         ...(opts.deadline.trim() ? { deadline: opts.deadline.trim() } : {}),
         ...(g?.previous ? { output_path: g.previous, overwrite: !!g.overwrite } : opts.outDir ? { output_dir: opts.outDir } : {}),
-        // 읽은 파일마다 줄을 채운다 (끝날 때까지 모두 "하는 중"이었다)
-      }, live(env, (it: BatchItemResult) => (it.ok ? { status: "run", note: "읽음" } : { status: "fail", error: it.error })));
+        // 읽은 파일마다 줄을 채운다 (끝날 때까지 모두 "하는 중"이었다). 진행 막대는 뒤로 가지 않게 (AI 뽑기 단계)
+      }, { ...rows, onProgress: rising(rows.onProgress) });
       // 제출 현황의 전체 경로로 부서를 찾는다 (하위 폴더의 같은 이름 파일도 가른다)
       const dept = new Map(r.status.flatMap((s) => s.paths.map((p) => [p, s.dept] as const)));
       const deptOf = (f: FileEntry) => dept.get(f.path);
