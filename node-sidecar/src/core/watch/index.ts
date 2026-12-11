@@ -170,6 +170,8 @@ async function pump(w: Watcher): Promise<void> {
         await mkdir(dirname(out), { recursive: true });
         // 결과 파일은 같은 원본이 바뀔 때마다 덮는다: 쓰다 끊기면 앞 결과까지 잃지 않게 옆에 쓴 뒤 바꿔 넣는다
         await atomicWriteFile(out, r.content);
+        // 쓰는 사이(바꿔 넣은 뒤 폴더 sync) 그만 보기를 눌렀으면 알리지 않는다: 멈춘 지켜보기의 성공 알림이 늦게 왔다
+        if (!watchers.has(w.id)) break;
         w.done.set(path, verOf(st));
         w.locked.delete(path);
         w.processed++;
