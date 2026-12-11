@@ -54,6 +54,15 @@ const FIELDS_LOST = "한글 편집기가 열리지 않아 채운 칸 값을 저�
 const OPEN_FAILED = "한글 편집기가 이 문서를 열지 못해 편집기를 닫았습니다. 고치지 않은 그대로 저장·출력하거나, 문서를 다시 열어 보세요.";
 const BIG_STOPPED = "한글 편집기가 2분 안에 이 문서를 열지 못해 멈췄습니다. 고치지 않은 그대로 저장·출력하거나 문서 화면에서 내용을 보세요.";
 const PDF_STOPPED = "PDF 가져오기가 10분 안에 끝나지 않아 편집기를 닫았습니다. 다시 열어 가져오기 창에서 가져오기를 누르세요.";
+/** 여는 동안 멈추기를 눌렀다 (편집기를 내려야 큰 문서 열기가 멈춘다) */
+export const OPEN_STOPPED = "문서 열기를 멈췄습니다. 고치지 않은 그대로 저장·출력하거나, 문서를 다시 열어 보세요.";
+
+/** 멈추기로 끝난 열기 (오류로 알리지 않는다) */
+function openStopped(): Error {
+  const e = new Error("멈췄습니다");
+  e.name = "AbortError";
+  return e;
+}
 
 export type PendingAgentTask = AgentTask & { seq: number };
 
@@ -117,6 +126,10 @@ interface CreateValue {
   saving: boolean;
   suggestedName: string;
   busyText: string;
+  /** 지금 여는 것이 PDF 가져오기다 (편집기 안 가져오기 창에서 사용자가 골라야 하니 편집기를 덮지 않는다) */
+  openingPdf: boolean;
+  /** 여는 중인 문서 열기를 멈춘다 (편집기를 내린다) */
+  cancelOpen: () => void;
 }
 
 const Ctx = createContext<CreateValue | null>(null);
@@ -142,6 +155,11 @@ export function CreateProvider({ children }: { children: ReactNode }) {
   const [docState, setDocState] = useState<EditorDocState | null>(null);
   const [frameSrc, setFrameSrc] = useState("");
   const [busyText, setBusyText] = useState("");
+  const [openingPdf, setOpeningPdf] = useState(false);
+  /** 도는 열기의 멈추기 (멈추기 단추) */
+  const openStop = useRef<AbortController | null>(null);
+  /** 편집기를 내릴 때마다 오른다: 그 전에 시작한 띄우기는 끝나도 편집기를 다시 붙이거나 안내를 덮지 않는다 */
+  const editorGen = useRef(0);
   const [docSeq, setDocSeq] = useState(0);
   const [openSeq, setOpenSeq] = useState(0);
   /** 열기 준비(쪽 수 확인·묻기) 중 — 그사이 두 번째 열기가 끼어들지 않게 */
@@ -228,6 +246,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
 
   /** 편집기를 내린다 — iframe 을 비워야 스튜디오가 하던 일(큰 문서 열기)을 멈추고 CPU 를 놓는다. 다음에 열 때 다시 띄운다 */
   const stopEditor = useCallback((message: string) => {
+    editorGen.current++;
     client.current?.destroy();
     client.current = null;
     starting.current = null;
@@ -240,13 +259,18 @@ export function CreateProvider({ children }: { children: ReactNode }) {
   /** 편집기 띄우기 — 쓸 수 없으면(브라우저 미리보기 등) false */
   const ensureEditor = useCallback((): Promise<boolean> => {
     if (starting.current) return starting.current;
+    const gen = editorGen.current;
+    /** 그사이 멈추기로 편집기를 내렸다 */
+    const dropped = () => gen !== editorGen.current;
     starting.current = (async () => {
       setEditorState("starting");
       try {
         const { host_url } = await rpc("editor_server", {});
+        if (dropped()) return false;
         if (!host_url) { setEditorState("unavailable"); return false; }
         hostOrigin.current = new URL(host_url).origin;
         for (let i = 0; i < 50 && !frameRef.current; i++) await new Promise((r) => setTimeout(r, 40));
+        if (dropped()) return false;
         if (!frameRef.current) throw new Error("편집기 자리를 찾지 못했습니다");
         client.current?.destroy(); // 앞서 실패한 연결이 남아 있으면 정리
         const ed = new HwpEditorClient();
@@ -267,9 +291,12 @@ export function CreateProvider({ children }: { children: ReactNode }) {
           new Promise((_, reject) => setTimeout(() => reject(new Error("한글 편집기가 열리지 않습니다. 앱을 다시 켜 보세요.")), 45_000)),
         ]);
         await ed.call("chrome", { menu: true, toolbar: true, statusbar: true }).catch(() => undefined);
+        if (dropped()) return false;
         setEditorState("ready");
         return true;
       } catch (e) {
+        // 멈추기로 이미 내렸으면 그 안내를 덮지 않는다 (내린 편집기는 준비 신호가 오지 않아 45초 뒤 이리로 온다)
+        if (dropped()) return false;
         // iframe 도 비운다: 같은 주소가 그대로면 다시 시도할 때 편집기가 다시 뜨지 않는다
         stopEditor(`${errorText(e)} 앱을 다시 켜도 같으면 설정 맨 아래 '모든 기능 화면으로'를 누른 뒤 엔진과 모델의 엔진 점검을 눌러 보세요.`);
         return false;
@@ -529,29 +556,40 @@ export function CreateProvider({ children }: { children: ReactNode }) {
     setSession({ path, name: baseName(path), format, title: opts?.title ?? stem(path), dirty: false, ...(fields ? { withFields: true } : {}), ...(opts?.working ? { working: true } : {}), ...(opts?.existing ? { existing: true } : {}) });
     setStep("edit");
     setBusyText("한글 편집기를 여는 중");
+    // 멈추기 (cancelOpen): 엔진 읽기는 끊고 편집기는 내린다
+    const stop = new AbortController();
+    openStop.current = stop;
+    setOpeningPdf(extOf(path) === "pdf");
     // 편집기에 이 문서가 실제로 들어갔는지 — 못 들어갔는데 편집기를 그대로 두면 앞 문서 내용이 이 경로로 저장된다
     let loaded = false;
     /** 이 문서가 지금 세션으로 남았나 (돌려줄 값: 취소·실패로 앞 세션으로 되돌리거나 비우면 false) */
     let held = true;
     try {
       if (!(await ensureEditor())) {
+        if (stop.signal.aborted) throw openStopped();
         if (recover || !/^hwpx?$/.test(extOf(path))) throw new Error("편집기를 준비하지 못했습니다. 편집기를 다시 연 뒤 시도하세요.");
         return true;
       }
       const ed = client.current!;
-      const file = await rpc("editor_open", { path, ...(recover ? { recover: true } : {}) });
+      const file = await rpc("editor_open", { path, ...(recover ? { recover: true } : {}) }, { signal: stop.signal });
       setSession((s) => (s && s.path === path ? { ...s, token: file.token, ...(file.mtime_ms !== undefined ? { diskMtime: file.mtime_ms } : {}) } : s));
       if (file.tracked) toast("변경 내용 추적이 든 문서입니다. 고친 흔적이 함께 보일 수 있고, 저장하면 보이는 그대로 본문이 되며 추적 기록은 남지 않습니다. 처음 덮어쓸 때 원본은 .bak 파일로 남습니다.", "info");
       const bytes = new Uint8Array(b64ToBuffer(file.data_b64));
       // PDF 는 가져오기 창이 답을 기다리는 10분, 그 밖은 2분: 안내 문장도 그에 맞춘다
-      const stopped = isPdfInput(bytes, file.name) ? PDF_STOPPED : BIG_STOPPED;
+      const pdf = isPdfInput(bytes, file.name);
+      const stopped = pdf ? PDF_STOPPED : BIG_STOPPED;
+      // PDF 는 편집기 안 가져오기 창에서 골라야 하니 편집기를 덮지 않고 안내만 한다
+      setOpeningPdf(pdf);
+      setBusyText(pdf ? "PDF를 가져오는 중입니다. 편집기에 뜬 가져오기 창에서 고르세요" : `한글 편집기로 여는 중: ${file.name}`);
       try {
         await ed.open(bytes, file.name);
       } catch (e) {
+        if (stop.signal.aborted) throw openStopped();
         // 제때 못 열면 iframe 을 내려야 편집기가 열기를 멈춘다 (그대로 두면 몇 분씩 CPU 를 쓴다)
         if (e instanceof EditorTimeoutError) { stopEditor(stopped); throw new Error(stopped); }
         throw e;
       }
+      if (stop.signal.aborted) throw openStopped();
       loaded = true;
       if (discardAfterOpen) dropRecovery(path);
       if (fields) await ed.call("put_fields", { values: fields });
@@ -565,7 +603,12 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       // 다 연 뒤에야 건다: 앞 문서가 열려 있는 동안 요청이 앞 문서로 가지 않게
       if (opts?.agentTask) putAgentTask({ seq, ...opts.agentTask });
     } catch (e) {
-      if (/PDF_IMPORT_CANCELLED/.test(errorText(e))) {
+      if (stop.signal.aborted) {
+        // 멈추기를 눌렀다: 편집기는 cancelOpen 이 이미 내렸다. 한글 문서는 "고치지 않은 그대로" 저장·출력할 수 있게 세션을 두고,
+        // 가져오다 만 PDF·되살리다 만 사본은 그대로 저장할 한글 문서가 없으니 작성 단계로
+        if (!loaded && (recover || !/^hwpx?$/.test(extOf(path)))) { setSession(null); setStep("compose"); held = false; }
+        toast("문서 열기를 멈췄습니다.", "info");
+      } else if (/PDF_IMPORT_CANCELLED/.test(errorText(e))) {
         // PDF 가져오기 설정 창에서 취소했다: 오류가 아니다. 편집기는 앞 문서를 그대로 들고 있으니 앞 문서·앞 단계로 되돌린다
         // (PDF 세션을 남기면 "편집기를 열지 못했습니다" 화면에 저장 단추가 켜진 채 갇힌다)
         setSession(back.session);
@@ -582,9 +625,19 @@ export function CreateProvider({ children }: { children: ReactNode }) {
     } finally {
       opening.current = false;
       setBusyText("");
+      setOpeningPdf(false);
+      if (openStop.current === stop) openStop.current = null;
     }
     return held;
   }, [askUser, settleCurrent, ensureEditor, stopEditor, toast, dropRecovery, step, editorState]);
+
+  const cancelOpen = useCallback(() => {
+    const stop = openStop.current;
+    if (!stop || stop.signal.aborted) return;
+    stop.abort();
+    // iframe 을 내려야 편집기가 하던 열기를 멈추고 CPU 를 놓는다 (앞 문서는 열기 전에 저장·버리기를 이미 물었다)
+    stopEditor(OPEN_STOPPED);
+  }, [stopEditor]);
 
   // 트레이 "완전 종료" 전에 편집 중인 문서를 묻는다
   useEffect(() => onQuitGuard(() => settleCurrent("앱을 끄기 전에")), [settleCurrent]);
@@ -632,7 +685,9 @@ export function CreateProvider({ children }: { children: ReactNode }) {
   const value = useMemo<CreateValue>(() => ({
     step, setStep, session, editorState, editorError, docState, docSeq, openSeq, agentTask, takeAgentTask, frameRef, frameSrc,
     openInEditor, call, focusEditor, saveTo, ensureSaved, outputFile, saveDir, syncDirty, canSave, saveBlock, saveCurrent, saving, suggestedName, busyText,
-  }), [step, session, editorState, editorError, docState, docSeq, openSeq, agentTask, takeAgentTask, frameSrc, openInEditor, call, focusEditor, saveTo, ensureSaved, outputFile, saveDir, syncDirty, canSave, saveBlock, saveCurrent, saving, suggestedName, busyText]);
+    openingPdf, cancelOpen,
+  }), [step, session, editorState, editorError, docState, docSeq, openSeq, agentTask, takeAgentTask, frameSrc, openInEditor, call, focusEditor, saveTo, ensureSaved, outputFile, saveDir, syncDirty, canSave, saveBlock, saveCurrent, saving, suggestedName, busyText,
+    openingPdf, cancelOpen]);
 
   return (
     <Ctx.Provider value={value}>

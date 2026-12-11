@@ -80,7 +80,6 @@
 .kd-editor-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .kd-editor-cover { position: absolute; inset: 0; display: grid; place-items: center; background: var(--color-desk); }
 .kd-editor-placeholder { max-width: 440px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px; text-align: center; color: var(--color-text-muted); font-size: var(--fs-body); line-height: 1.55; text-wrap: pretty; }
-.kd-editor-busy { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; font-size: var(--fs-small); border-radius: var(--radius-md); background: var(--color-bg-secondary); box-shadow: var(--shadow-lg); }
 .kd-assist { width: 340px; flex: none; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--color-border); }
 .kd-assist-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 24px; }
 @media (max-width: 1180px) { .kd-assist { width: 300px; } }
