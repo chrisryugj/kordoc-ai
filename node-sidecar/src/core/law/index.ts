@@ -122,6 +122,7 @@ function uncheckedAll(found: FoundCitation[], note: string, sentenceOf: Map<Foun
   return {
     checked: false,
     note,
+    unchecked: found.length,
     citations: found.map((f) => {
       const sentence = sentenceOf.get(f);
       return {
@@ -170,7 +171,7 @@ type Then = { arts: Record<string, ArticleInfo> } | { fail: 'none' | 'net' | 'li
 export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = {}): Promise<LawCheckResult> {
   const raw = await readText(p, signal);
   const found = findCitations(raw);
-  if (!found.length) return { citations: [], checked: false, note: NOTE_NONE };
+  if (!found.length) return { citations: [], checked: false, note: NOTE_NONE, unchecked: 0 };
   const text = normalizeText(raw);
   const cites = [...new Set(found.flatMap((f) => [...f.texts, ...f.names]))];
   const sentenceOf = new Map(found.map((f) => [f, citingSentence(text, f.start, f.end, cites)]));
@@ -444,6 +445,8 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
 
   return {
     citations, checked, ...(notes.length ? { note: notes.join(' ') } : {}),
+    // 대조하지 못한 인용 수 (묻지 못함·조문 못 받음·자치법규·상한): 고칠 것이 0 이어도 다 확인한 것은 아니다
+    unchecked: citations.filter((c) => c.status === 'unchecked').length,
     ...(asOf ? { as_of: asOf.date, as_of_source: asOf.source } : {}),
     checks,
   };

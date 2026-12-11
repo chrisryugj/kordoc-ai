@@ -224,7 +224,7 @@ describe('lawCheck (가짜 법제처 대조)', () => {
 
   it('인용이 없으면 안내만', async () => {
     const r = await check('이 문서에는 법령 인용이 없습니다.');
-    expect(r).toEqual({ citations: [], checked: false, note: '법령 인용이 없어 확인할 것이 없습니다.' });
+    expect(r).toEqual({ citations: [], checked: false, note: '법령 인용이 없어 확인할 것이 없습니다.', unchecked: 0 });
   });
 });
 

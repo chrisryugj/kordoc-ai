@@ -399,6 +399,9 @@ export interface LawCheckResult {
   /** 법제처에 실제로 물어봤는가 (폐쇄망·OC 없음이면 false, 인용 찾기만) */
   checked: boolean;
   note?: string;
+  /** 대조하지 못한 인용 수 (status unchecked: 묻지 못함·조문을 받지 못함·자치법규·상한). 엔진은 늘 채운다.
+   *  고칠 것이 0 이어도 이것이 있으면 다 확인한 것이 아니다 */
+  unchecked?: number;
   /** 그 당시 조문 비교 기준 날짜 YYYY-MM-DD 와 그 출처 */
   as_of?: string;
   as_of_source?: '시행일' | '문서 날짜' | '받은 공문 시행일';

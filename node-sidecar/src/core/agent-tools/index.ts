@@ -415,8 +415,15 @@ export const WORK_TOOLS: WorkTool[] = [
     inputSchema: obj({ path }, ['path']),
     async run(a, d) {
       const r = await d('law_check', { path: s(a.path) });
+      const n = r.citations.length;
+      if (!n) return { output: r.note ?? '법령 인용이 없습니다.', summary: '법령 인용 없음' };
       const lines = r.citations.map((c) => `- ${c.text}: ${c.status}${c.reason ? ` (${c.reason})` : ''}${c.match ? ` · 내용 ${c.match.verdict}` : ''}${c.changed_since ? ` · ${c.changed_since.reason}` : ''}`);
-      return { output: `${r.checked ? '' : '법제처에 묻지 못했습니다(인용 찾기만). '}${r.note ?? ''}\n${lines.join('\n') || '법령 인용이 없습니다.'}`, summary: `법령 인용 ${r.citations.length}건 확인` };
+      // 대조하지 못한 인용은 따로 센다: "n건 확인"이라 하면 묻지 못한 인용까지 확인한 것으로 읽혔다
+      const missed = r.unchecked ?? r.citations.filter((c) => c.status === 'unchecked').length;
+      const count = missed ? `인용 ${n}건 가운데 ${n - missed}건 대조, ${missed}건은 대조하지 못함` : `인용 ${n}건 모두 대조`;
+      // 안내(note)가 까닭을 말한다. 없을 때만 묻지 못했다고 적는다 (둘을 이어 같은 말이 두 번 나왔다)
+      const head = r.note ?? (r.checked ? '' : '법제처에 묻지 못해 인용만 찾았습니다.');
+      return { output: [count, head, lines.join('\n')].filter(Boolean).join('\n'), summary: `법령 ${count}` };
     },
   },
   {
