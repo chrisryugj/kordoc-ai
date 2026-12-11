@@ -118,6 +118,30 @@ describe('61차: 엑셀 제출물의 백분율 칸은 엑셀 화면 그대로', 
   }, 60_000);
 });
 
+describe('61차: 결과 엑셀 칸은 엑셀 한도(32,767자) 안', () => {
+  it('제출 CSV 한 칸의 4만 자 추진 내용을 한도 안에서 자르고 잘랐다고 적는다', async () => {
+    const d = fresh();
+    const long = '가온시 민원 응대 개선 추진 내용 '.repeat(2400).slice(0, 40_000);
+    const csv = join(d, '추진실적_총무과.csv');
+    writeFileSync(csv, `부서,담당자,추진 내용,인원\r\n총무과,홍길동,"${long}",3\r\n`);
+    const r = await call('collect_gather', { paths: [csv], roster: ['총무과'], output_dir: join(d, 'out') });
+    const rows = await sheetRows(r.output_path);
+    const cell = rows[1][rows[0].indexOf('추진 내용')];
+    expect(cell.length).toBeLessThanOrEqual(32_767);
+    expect(cell.startsWith(long.slice(0, 1000))).toBe(true);
+    expect(cell).toMatch(/32,767자를 넘어 뒤를 잘랐습니다/);
+  }, 60_000);
+
+  it('자르는 자리에 두 칸짜리 글자가 걸리면 반으로 자르지 않는다', async () => {
+    const { buildXlsx } = await import('../src/core/excel/xlsx.js');
+    const s = '😀'.repeat(20_000);
+    const zip = await JSZip.loadAsync(await buildXlsx([{ name: '시트', rows: [[s]] }]));
+    const t = /<t[^>]*>([\s\S]*?)<\/t>/.exec(await zip.file('xl/worksheets/sheet1.xml')!.async('string'))![1];
+    expect(t.length).toBeLessThanOrEqual(32_767);
+    expect(t.isWellFormed()).toBe(true);
+  });
+});
+
 describe('61차: 동·국·실·과로 끝나는 사람 이름을 부서로 짐작하지 않는다', () => {
   it('명단 없이 "신청서_홍길동" 은 부서를 비워 두고, "신청서_가온동" 은 그대로 가온동', async () => {
     const d = fresh();

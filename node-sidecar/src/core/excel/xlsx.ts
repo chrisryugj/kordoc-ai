@@ -28,6 +28,18 @@ export function colName(i: number): string {
   return s;
 }
 
+/** 엑셀 한 칸에 넣을 수 있는 글자 수. 넘으면 엑셀이 파일을 "복구"하며 칸을 자르거나 열지 못한다 */
+const CELL_MAX = 32_767;
+const CUT_NOTE = '\n(엑셀 한 칸에 넣을 수 있는 32,767자를 넘어 뒤를 잘랐습니다. 전체 글은 원본 파일에서 보세요)';
+/** 칸 글을 한도 안으로 (모든 결과 엑셀이 지나는 곳: 문서 수합 칸에 4만 자 추진 내용이 그대로 들어갔다) */
+function fitCell(s: string): string {
+  if (s.length <= CELL_MAX) return s;
+  let cut = CELL_MAX - CUT_NOTE.length;
+  // 두 칸짜리 글자(그림 문자 등)를 반으로 자르지 않는다
+  if (/[\uD800-\uDBFF]/.test(s[cut - 1])) cut--;
+  return `${s.slice(0, cut)}${CUT_NOTE}`;
+}
+
 // 쉼표 없는 12자리 이상은 글 칸으로 둔다: 계좌·등록·관리 번호가 숫자 칸이 되면 엑셀이 1.10123E+11 꼴로 보여 준다 (금액은 11자리면 충분하다)
 const NUMBER = /^-?(0|[1-9]\d{0,10}|[1-9]\d{0,2}(,\d{3})+)(\.\d+)?$/;
 
@@ -61,7 +73,7 @@ function sheetXml(s: Sheet): string {
   const bold = new Set(s.bold ?? []);
   const rowsXml = s.rows.map((row, r) => {
     const cells = Array.from({ length: cols }, (_, c) => {
-      const v = row[c] ?? '';
+      const v = fitCell(row[c] ?? '');
       const ref = `${colName(c)}${r + 1}`;
       if (s.header && r === 0) return `<c r="${ref}" t="inlineStr" s="1"><is><t xml:space="preserve">${esc(v)}</t></is></c>`;
       const t = v.trim();
