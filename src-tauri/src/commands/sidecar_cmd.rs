@@ -27,6 +27,12 @@ pub async fn sidecar_call(
     manager.call(&method, params).await?.extract_result()
 }
 
+/// 켜짐을 확인한 엔진의 세대 (sidecar:restarted 이벤트가 싣는 값과 같다). 화면이 다시 켜짐 한 번에 여러 길로 온 알림을 하나로 묶는다
+#[tauri::command]
+pub fn sidecar_generation(manager: State<'_, Arc<SidecarManager>>) -> u64 {
+    manager.ready_generation()
+}
+
 #[tauri::command]
 pub async fn sidecar_start(manager: State<'_, Arc<SidecarManager>>) -> Result<(), AppError> {
     manager.restart_if_crashed().await

@@ -39,6 +39,8 @@ pub struct SidecarManager {
     app_handle: RwLock<Option<tauri::AppHandle>>,
     /// 엔진을 켤 때마다 오른다. 옛 엔진의 stdout 스레드가 뒤늦게 끝나면서 새 엔진의 대기 표·상태를 건드리지 않게
     generation: Arc<AtomicU64>,
+    /// ping 답을 받아 켜짐을 확인한 엔진의 세대 (화면이 한 번 다시 켜짐에 여러 길로 온 알림을 하나로 묶는다: sidecar_generation)
+    ready_generation: AtomicU64,
     /// 마지막으로 엔진을 켠 때 (겹쳐 온 다시 켜기를 하나로)
     last_start: std::sync::Mutex<Option<Instant>>,
 }
@@ -165,8 +167,14 @@ impl SidecarManager {
             next_id: AtomicU64::new(1),
             app_handle: RwLock::new(None),
             generation: Arc::new(AtomicU64::new(0)),
+            ready_generation: AtomicU64::new(0),
             last_start: std::sync::Mutex::new(None),
         })
+    }
+
+    /// 켜짐을 확인한 엔진의 세대 (아직 한 번도 못 켰으면 0). 켜는 중인 새 엔진은 ping 답을 받기 전까지 세지 않는다
+    pub fn ready_generation(&self) -> u64 {
+        self.ready_generation.load(Ordering::SeqCst)
     }
 
     /// 엔진에 걸어 둔 호출이 아직 답을 기다리는가 (창 없이 켜진 앱을 끄기 전에 본다: 도는 일을 같이 죽이지 않게)
@@ -339,6 +347,7 @@ impl SidecarManager {
         match self.call("ping", None).await {
             Ok(resp) if resp.result.as_ref().and_then(|v| v.as_str()) == Some("pong") => {
                 *self.status.write().await = SidecarStatus::Ready;
+                self.ready_generation.store(generation, Ordering::SeqCst);
                 *self.last_start.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
                 tracing::info!("Sidecar ready");
                 // 다시 켠 것이면 화면에 알린다. 폴더 지켜보기는 엔진 메모리에만 있어 화면이 기억한 목록으로 다시 거는데, 화면의 3초 주기
@@ -622,6 +631,15 @@ mod tests {
         // 화면이 다른 이름을 들으면 엔진을 다시 켠 뒤 폴더 지켜보기가 알림 없이 멈춘다
         let app = include_str!("../../../src/state/app.tsx");
         assert!(app.contains(&format!("listenEvent(\"{ENGINE_RESTARTED}\"")), "app.tsx 가 {ENGINE_RESTARTED} 를 듣지 않는다");
+    }
+
+    #[test]
+    fn screen_groups_restart_notices_by_generation() {
+        // 화면은 다시 켜짐 알림(세 길)을 엔진 세대로 묶는다: 명령 이름이 어긋나면 세대를 몰라 길마다 다시 걸어 편집기 표를 세 번 받는다
+        let app = include_str!("../../../src/state/app.tsx");
+        assert!(app.contains("invokeCmd<number>(\"sidecar_generation\")"), "app.tsx 가 sidecar_generation 을 묻지 않는다");
+        let lib = include_str!("../lib.rs");
+        assert!(lib.contains("commands::sidecar_cmd::sidecar_generation,"), "lib.rs 에 sidecar_generation 명령이 없다");
     }
 
     #[test]

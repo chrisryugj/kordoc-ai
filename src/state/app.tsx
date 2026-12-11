@@ -5,7 +5,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AiStatus, DeepPartial, DocFormat, DocInfo, Settings, SystemInfo } from "../lib/contract";
-import { rpc, errorText, isAbort, isEngineDead, listenEvent, onNotify } from "../lib/rpc";
+import { rpc, errorText, invokeCmd, isAbort, isEngineDead, listenEvent, onNotify } from "../lib/rpc";
 import { baseName, formatOf, pathKey } from "../lib/format";
 import { notifySystem } from "../lib/native";
 import { loadRecent, pushRecent, readPref, saveRecent, writePref, type RecentDoc } from "../lib/recent";
@@ -266,8 +266,21 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
     watches.current = list.map((w) => ({ dir: w.dir, out_dir: w.out_dir, format: w.format, started_at: w.started_at }));
   }, []);
   const wasReady = useRef(false);
-  const rearm = useCallback(async () => {
-    // 엔진 메모리에만 있던 것을 화면마다 다시 걸게 알린다 (한글 편집기 서버 등). 한 번 다시 켜질 때 여러 길로 와도 받는 쪽이 같은 일을 한다
+  /** 마지막으로 다시 건 엔진 세대 (Rust 가 엔진을 켜서 ping 답을 받을 때마다 올린다) */
+  const rearmedGen = useRef<number | null>(null);
+  const rearm = useCallback(async (gen?: unknown) => {
+    // 한 번 다시 켜질 때 세 길(상태 확인의 ready·죽은 엔진에 보낸 읽기 호출의 다시 켜기·Rust 의 sidecar:restarted)이 함께 온다.
+    // 엔진 세대로 묶어 한 엔진에 한 번만 건다: 길마다 걸면 편집기 문서의 저장 표를 세 번 다시 받았다.
+    // 세대를 모르면(옛 Rust) 예전처럼 건다
+    let g: unknown = gen;
+    if (typeof g !== "number") {
+      try { g = await invokeCmd<number>("sidecar_generation"); } catch { g = null; }
+    }
+    if (typeof g === "number" && g > 0) {
+      if (g === rearmedGen.current) return;
+      rearmedGen.current = g;
+    }
+    // 엔진 메모리에만 있던 것을 화면마다 다시 걸게 알린다 (한글 편집기 서버·저장 표 등)
     window.dispatchEvent(new Event("kordoc:engine-rearmed"));
     // 거는 도중 또 다시 켜지면 그 엔진에는 앞서 건 것이 없다: 무시하면 걸지 못한 곳을 멈췄다고 세고 기억까지 지웠다
     if (rearming.current) { rearmAgain.current = true; return; }
@@ -328,8 +341,9 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
     window.addEventListener("kordoc:engine-restarted", on);
     return () => window.removeEventListener("kordoc:engine-restarted", on);
   }, [rearm]);
-  // 멈춘 엔진을 Rust 가 스스로 다시 켠 경우(manager.rs watchdog): 걸려 있던 호출이 다시 보내지 않는 것뿐이면 위 두 길 모두 모르고 지나간다
-  useEffect(() => listenEvent("sidecar:restarted", () => void rearm()), [rearm]);
+  // 멈춘 엔진을 Rust 가 스스로 다시 켠 경우(manager.rs watchdog): 걸려 있던 호출이 다시 보내지 않는 것뿐이면 위 두 길 모두 모르고 지나간다.
+  // 실어 오는 값은 그 엔진의 세대
+  useEffect(() => listenEvent<number>("sidecar:restarted", (gen) => void rearm(gen)), [rearm]);
 
   // 아무 곳도 받지 않은 실패(단추에서 시작한 일의 오류를 받는 곳이 없음)는 말없이 사라졌다: 한국어로 알리고 개발자 도구에 남긴다
   useEffect(() => {

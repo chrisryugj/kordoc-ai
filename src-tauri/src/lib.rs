@@ -275,6 +275,7 @@ pub fn run() {
             commands::sidecar_cmd::sidecar_status,
             commands::sidecar_cmd::sidecar_call,
             commands::sidecar_cmd::sidecar_start,
+            commands::sidecar_cmd::sidecar_generation,
             commands::settings::get_settings,
             commands::settings::update_settings,
             commands::clipboard::save_clipboard_image,
