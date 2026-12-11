@@ -62,6 +62,44 @@ describe('61차: 사람 칸 이름이 "신청자"·"신청인"이어도 사람�
   }, 60_000);
 });
 
+describe('61차: 부서를 모르는 제출물도 같은 사람이 고쳐 낸 판은 가린다', () => {
+  it('명단·부서 칸 없는 개인 신청서를 같은 사람이 고쳐 다시 내면 뒤 판만 (3+1 = 4, 옛 판은 6)', async () => {
+    const d = fresh();
+    const paths = [
+      await doc(join(d, '받은편지', '신청서_김가온.hwpx'), form('김가온', 2, '성명'), 300),
+      await doc(join(d, '받은편지', '신청서_김가온_수정.hwpx'), form('김가온', 3, '성명'), 100),
+      await doc(join(d, '받은편지', '신청서_박하늘.hwpx'), form('박하늘', 1, '성명'), 50),
+    ];
+    const r = await call('collect_gather', { paths, output_dir: join(d, 'out') });
+    expect(totalOf(r, '신청 인원')).toBe(4);
+    expect(r.submissions).toBe(2);
+    const rows = await sheetRows(r.output_path);
+    expect(rows.find((x) => x[0] === '신청서_김가온.hwpx')?.join(' ')).toMatch(/같은 사람이 나중에 낸 신청서_김가온_수정\.hwpx/);
+  }, 60_000);
+
+  it('부서 폴더 하나에만 든 판도 (공통 폴더라 부서를 모름) 뒤 판만', async () => {
+    const d = fresh();
+    const a = join(d, '제출', '총무과');
+    const paths = [
+      await doc(join(a, '교육신청서.hwpx'), form('홍길동', 1), 300),
+      await doc(join(a, '교육신청서_수정.hwpx'), form('홍길동', 5), 100),
+    ];
+    const r = await call('collect_gather', { paths, roster: ['총무과'], output_dir: join(d, 'out') });
+    expect(totalOf(r, '신청 인원')).toBe(5);
+  }, 60_000);
+
+  it('사람도 부서도 모르면 판을 가리지 않고 모두 센다', async () => {
+    const d = fresh();
+    const plain = (n: number) => `# 교육 신청서\n\n| 항목 | 기재 |\n| --- | --- |\n| 직급 | 주무관 |\n| 희망과정 | 문서 실무 |\n| 신청 인원 | ${n} |\n`;
+    const paths = [
+      await doc(join(d, '받은편지', '교육신청서.hwpx'), plain(2), 300),
+      await doc(join(d, '받은편지', '교육신청서 (1).hwpx'), plain(3), 100),
+    ];
+    const r = await call('collect_gather', { paths, output_dir: join(d, 'out') });
+    expect(totalOf(r, '신청 인원')).toBe(5);
+  }, 60_000);
+});
+
 describe('61차: 동·국·실·과로 끝나는 사람 이름을 부서로 짐작하지 않는다', () => {
   it('명단 없이 "신청서_홍길동" 은 부서를 비워 두고, "신청서_가온동" 은 그대로 가온동', async () => {
     const d = fresh();

@@ -455,7 +455,10 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
     const numbered = markers.length > 0 && markers.every((m) => /^\(?\d{1,2}\)?$/.test(m));
     byDept.set(key, [...(byDept.get(key) ?? []), { rows: list, file: shown(path), at, mark: versionRank(markers), excel: !byPerson && (numbered || !markers.length) }]);
   };
-  for (const [row, path] of docRows) if (!row.skip && row.dept) await addVersion(row.dept, path, [row]);
+  // 부서를 모르는 문서도 사람 칸 값이 있으면 그 사람의 판으로 가린다: 빼면 같은 사람이 고쳐 다시 낸 판(신청서_김가온_수정)이
+  // 앞 판과 함께 합계에 들어갔다(3+1 = 4 가 6). 사람도 모르면 누구의 판인지 가릴 수 없어 그대로 센다
+  const named = (row: GatherRow) => personKeys.some((k) => norm(row.cells.get(k) ?? ''));
+  for (const [row, path] of docRows) if (!row.skip && (row.dept || named(row))) await addVersion(row.dept, path, [row]);
   for (const x of excelFiles) await addVersion(x.dept, x.path, x.rows, false);
   // 이름의 판 표시(최종 > 수정 > 날짜·번호)를 먼저, 같으면 수정 시각: 고친 판을 먼저 내려받아 시각이 옛 판보다 이르면 옛 판이 합계에 들어갔다
   const rowKey = (r: GatherRow) => [...r.cells.values()].map((v) => norm(v)).join('|');
@@ -468,7 +471,7 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
       if (v.excel && list[0].excel && v.rows.filter((r) => newest.has(rowKey(r))).length < Math.ceil(Math.min(v.rows.length, newest.size) * 0.3)) continue;
       for (const row of v.rows) {
         row.skip = true;
-        row.note = `같은 부서가 나중에 낸 ${list[0].file}을(를) 합계에 넣고 이 판은 뺐습니다`;
+        row.note = `같은 ${row.dept ? '부서가' : '사람이'} 나중에 낸 ${list[0].file}을(를) 합계에 넣고 이 판은 뺐습니다`;
         // 뺀 판의 값은 비운다: 고친 판에서 지운 주민등록번호 같은 값이 수합 엑셀에 남았다
         row.cells = new Map();
       }
