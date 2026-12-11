@@ -1,0 +1,24 @@
+/** 60차 리뷰: 효과 집계가 하지 않은 일을 세거나 한 일을 빠뜨렸다
+ *  M5 표가 없어 아무 파일도 만들지 않은 표 뽑기(allow_empty 의 { tables: [] })도 "표를 엑셀로" 10분으로 셈 */
+
+import { describe, it, expect, vi } from 'vitest';
+import { tempDir } from './tmp-dirs.js';
+
+const fresh = async () => {
+  process.env.KORDOC_AI_DATA_DIR = tempDir('kordoc-r60-usage-');
+  vi.resetModules();
+  return import('../src/infra/usage.js');
+};
+type Usage = Awaited<ReturnType<typeof fresh>>;
+const count = (u: Usage, key: string, range: 'month' | 'all' = 'month') => u.usageReport(range).items.find((i) => i.key === key)?.count ?? 0;
+
+describe('60차: 효과 집계 셈', () => {
+  it('M5 표가 없어 파일을 만들지 않은 표 뽑기는 세지 않고, 표를 저장했으면 1문서', async () => {
+    const u = await fresh();
+    for (let i = 0; i < 3; i++) u.recordUsage('tables_extract', { path: `/x/${i}.hwpx`, format: 'xlsx', only_data: true, allow_empty: true }, { tables: [] });
+    expect(count(u, 'tables')).toBe(0);
+    u.recordUsage('tables_extract', { path: '/x/a.hwpx', format: 'xlsx' }, { tables: [{ index: 0, kind: 'data', rows: 2, cols: 2, preview: [] }], output_path: '/x/a_표.xlsx' });
+    expect(count(u, 'tables')).toBe(1);
+    u.flushUsage();
+  });
+});

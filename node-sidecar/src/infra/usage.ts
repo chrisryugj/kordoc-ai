@@ -40,7 +40,8 @@ export const TASKS: Record<string, { key: string; label: string; unit: string; b
   to_hwpx: { key: 'to_hwpx', label: 'PDF·스캔을 한글로', unit: '문서', baseline: 20, count: () => 1 },
   to_hwpx_batch: { key: 'to_hwpx', label: 'PDF·스캔을 한글로', unit: '문서', baseline: 20, count: (_p, r) => okCount(r) },
   ocr: { key: 'ocr', label: '스캔 읽기(OCR)', unit: '쪽', baseline: 3, count: (_p, r) => (r as { page_count?: number })?.page_count ?? 1 },
-  tables_extract: { key: 'tables', label: '표를 엑셀로', unit: '문서', baseline: 10, count: () => 1 },
+  // 표를 찾아 파일로 저장한 문서만. 일괄 "표를 엑셀로"·빠른 동작은 표 없는 문서도 { tables: [] } 로 끝나는데(allow_empty) 그것까지 10분씩 셌다
+  tables_extract: { key: 'tables', label: '표를 엑셀로', unit: '문서', baseline: 10, count: (_p, r) => ((r as { output_path?: string })?.output_path || len((r as { tables?: unknown[] })?.tables) ? 1 : 0) },
   // 화면에 띄운 비교만 센다 (같은 비교를 HTML·엑셀로 저장할 때 또 세지 않게)
   compare: { key: 'compare', label: '문서 비교', unit: '건', baseline: 20, count: (p) => (p.export ? 0 : 1) },
   compare_hwpx: { key: 'compare_hwpx', label: '신구대조표 만들기', unit: '건', baseline: 60, count: () => 1 },
