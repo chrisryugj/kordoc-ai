@@ -104,12 +104,21 @@ describe('꺼지며 남은 작업 사본 치우기', () => {
       writeFileSync(join(e.tmp, 'kordoc-redact-old', 'work.hwpx'), 'x');
       utimesSync(join(e.tmp, 'kordoc-redact-old'), old, old);
       mkdirSync(join(e.tmp, 'kordoc-redact-now'));
+      const live = join(e.tmp, 'kordoc-redact-' + process.pid + '-aabbcc');
+      const other = join(e.tmp, 'kordoc-redact-other');
+      for (const dir of [live, other]) {
+        mkdirSync(dir);
+        writeFileSync(join(dir, dir === live ? 'work.hwpx' : '원본.hwpx'), 'x');
+        utimesSync(dir, old, old);
+      }
       writeFileSync(join(e.out, '.kordoc-redact-1a2b3c4d.hwpx'), 'x');
       utimesSync(join(e.out, '.kordoc-redact-1a2b3c4d.hwpx'), old, old);
       writeFileSync(join(e.out, '보고서_가림.hwpx'), 'x');
       utimesSync(join(e.out, '보고서_가림.hwpx'), old, old);
       expect(await sweepRedactLeftovers()).toBe(2);
       expect(existsSync(join(e.tmp, 'kordoc-redact-old'))).toBe(false);
+      expect(existsSync(live)).toBe(true);
+      expect(existsSync(other)).toBe(true);
       expect(existsSync(join(e.tmp, 'kordoc-redact-now'))).toBe(true); // 도는 중일 수 있다
       expect(readdirSync(e.out)).toEqual(['보고서_가림.hwpx']);
     } finally {

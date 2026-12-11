@@ -100,7 +100,7 @@ export const DEFAULT_OPTS: BatchOpts = {
   rules: DISCLOSURE_RULES,
   tablesFormat: "xlsx",
   watermark: "",
-  pageNumbers: true,
+  pageNumbers: false,
   columns: "",
   query: "",
   template: "gian",

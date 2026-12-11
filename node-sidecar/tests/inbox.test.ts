@@ -219,8 +219,12 @@ describe('저장·다시 넣기·상태 유지', () => {
     writeFileSync(lock, '99999');
     const old = (Date.now() - 60_000) / 1000;
     utimesSync(lock, old, old);
+    // 잠금 정리 도중 엔진이 종료된 경우에도 다음 실행이 목록을 갱신할 수 있어야 한다.
+    writeFileSync(lock + '.cleanup', 'previous');
+    utimesSync(lock + '.cleanup', old, old);
     expect((await call('inbox_update', { id: first.id, note: '낡은 잠금' })).note).toBe('낡은 잠금');
     expect(existsSync(lock)).toBe(false);
+    expect(existsSync(lock + '.cleanup')).toBe(false);
     expect(readdirSync(env.data).filter((f) => f.startsWith('inbox.json.') && f.endsWith('.tmp'))).toEqual([]);
     await call('inbox_remove', { id: first.id });
   });

@@ -2,7 +2,7 @@
  *  붙임 공문이 섞인 합본 · 지난 날짜 칸 · 접두어 붙은 기한 칸 · 칸 속 표 · 기관 이름 겹침 · 잠금 · 천원 단위 · 한 줄 공급가액 · 외화 · 카드 · 빈 파일 */
 
 import { describe, it, expect, vi } from 'vitest';
-import { readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { markdownToHwpx, parse } from 'kordoc';
 
@@ -58,21 +58,31 @@ describe('42차: 받은 공문 읽기', () => {
     const env = setupEnv();
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const MOD = '../src/core/inbox/index.js';
+    // Windows에서 잠금 파일 삭제가 잠시 거절돼도 다음 엔진이 10초 동안 기다리면 안 된다.
+    const file = join(env.data, 'inbox.json');
+    const realFs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    let denied = false;
+    const unlink: typeof realFs.unlink = async (p) => {
+      if (!denied && p === file + '.lock' && readFileSync(p, 'utf-8') !== '99999') {
+        denied = true;
+        throw Object.assign(new Error('busy'), { code: 'EPERM' });
+      }
+      return realFs.unlink(p);
+    };
     vi.resetModules();
     vi.doMock('node:fs/promises', async () => {
       const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
-      return { ...real, default: real, writeFile: async (p: never, ...a: never[]) => { if (String(p).endsWith('.tmp')) await sleep(30); return (real.writeFile as (...x: unknown[]) => Promise<void>)(p, ...a); } };
+      return { ...real, default: real, unlink, writeFile: async (p: never, ...a: never[]) => { if (String(p).endsWith('.tmp')) await sleep(30); return (real.writeFile as (...x: unknown[]) => Promise<void>)(p, ...a); } };
     });
     const A = await import(MOD);
     vi.resetModules();
     vi.doMock('node:fs/promises', async () => {
       const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
-      return { ...real, default: real, stat: async (p: never) => { const s = await real.stat(p); await sleep(5); return s; } };
+      return { ...real, default: real, unlink, stat: async (p: never) => { const s = await real.stat(p); await sleep(5); return s; } };
     });
     const B = await import(MOD);
     vi.doUnmock('node:fs/promises');
     vi.resetModules();
-    const file = join(env.data, 'inbox.json');
     const item = (id: string) => ({ id, path: `/x/${id}.hwpx`, name: `${id}.hwpx`, added_at: '2026-12-01T00:00:00.000Z', requests: [], status: 'todo' });
     writeFileSync(file, JSON.stringify({ version: 1, items: [item('a'), item('b')] }));
     writeFileSync(`${file}.lock`, '99999');
@@ -81,6 +91,8 @@ describe('42차: 받은 공문 읽기', () => {
     await Promise.all([A.inboxUpdate({ id: 'a', note: '메모A' }), B.inboxUpdate({ id: 'b', note: '메모B' })]);
     const items = JSON.parse(readFileSync(file, 'utf-8')).items;
     expect([items[0].note, items[1].note]).toEqual(['메모A', '메모B']);
+    expect(denied).toBe(true);
+    expect(existsSync(file + '.lock')).toBe(false);
   });
 });
 

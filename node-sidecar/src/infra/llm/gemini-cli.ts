@@ -277,9 +277,9 @@ export function createGeminiCliProvider(cfg: GeminiCliConfig, timeoutMs: number,
     isCloud: true,
     supportsVision: false,
     async chat(req) {
-      assertProgramEgress(AGY_HOST, 'Antigravity CLI');
       const program = await (deps.find ?? (() => findProgram('gemini-cli', { configured: cfg.cli_path })))();
       if (!program) throw new SubscriptionError('not-installed', 'gemini-cli');
+      assertProgramEgress(AGY_HOST, 'Antigravity CLI');
       // 로그인이 없으면 질문 실행이 브라우저 로그인을 60초 기다리므로 먼저 확인 (agy models, 1분 기억)
       await (deps.login ?? ((p: Program) => requireSubscription('gemini-cli', p, { signal: req.signal, baseEnv: deps.baseEnv, spawn: deps.spawn })))(program);
       return ask(program, cfg, req, timeoutMs, deps);

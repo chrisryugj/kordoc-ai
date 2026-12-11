@@ -121,6 +121,7 @@ export function TaskOptions({ task, opts, set, formats = [], onPdfWork }: {
               <SelectField label="워터마크" value={opts.watermark} onChange={(v) => set({ watermark: v })} options={[{ value: "", label: "없음" }, { value: "대외비", label: "대외비" }, { value: "사본", label: "사본" }, { value: "공개용", label: "공개용" }]} />
             </div>
             <Check label="쪽 번호 넣기" checked={opts.pageNumbers} onChange={(v) => set({ pageNumbers: v })} />
+            {opts.pageNumbers && <span className="kd-small kd-muted">원본 쪽 번호가 있으면 두 번호가 함께 보입니다.</span>}
           </div>
         </>
       )}

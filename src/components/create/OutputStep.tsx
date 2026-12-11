@@ -53,7 +53,7 @@ export function OutputStep({ active }: { active: boolean }) {
   const [ask, setAsk] = useState<{ count: number; resolve: (a: GuideAnswer) => void } | null>(null);
   const [attach, setAttach] = useState<string[]>([]);
   const [watermark, setWatermark] = useState("");
-  const [pageNums, setPageNums] = useState(true);
+  const [pageNums, setPageNums] = useState(false);
   const [thumb, setThumb] = useState<PagePreview | null>(null);
   const save = useTask<string>();
   const pdf = useTask<string>();
@@ -374,7 +374,8 @@ export function OutputStep({ active }: { active: boolean }) {
                 <div style={{ width: 150 }}>
                   <SelectField label="워터마크" value={watermark} onChange={setWatermark} options={[{ value: "", label: "없음" }, { value: "대외비", label: "대외비" }, { value: "사본", label: "사본" }, { value: "공개용", label: "공개용" }]} />
                 </div>
-                <Check label="쪽 번호" checked={pageNums} onChange={setPageNums} />
+                <Check label="쪽 번호 추가" checked={pageNums} onChange={setPageNums} />
+                {pageNums && <span className="kd-small kd-muted">원본 쪽 번호가 있으면 두 번호가 함께 보입니다.</span>}
               </div>
               {bundle.busy ? <Working label="합본을 만드는 중" onCancel={bundle.cancel} /> : (
                 <div><Button variant="secondary" disabled={prepping} onClick={doBundle}><Combine size={14} /> 합본 만들기{attach.length ? ` (본문 + 붙임 ${attach.length}건)` : ""}</Button></div>

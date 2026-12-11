@@ -524,7 +524,7 @@ mod tests {
     fn macos_runs_without_the_shared_tmp_socket() {
         // macOS 는 single-instance 플러그인(2.4.0: 모든 사용자가 쓰는 /tmp 소켓, 작업 스레드를 막는 듣기)을 걸지 않는다.
         // 그래도 되는 까닭: Finder 빠른 동작은 실행 파일을 다시 띄우지 않고 kordoc:// 주소를 연다(운영체제가 켜진 앱에 넘김)
-        let lib = include_str!("lib.rs");
+        let lib = include_str!("lib.rs").replace("\r\n", "\n");
         let before = &lib[..lib.find("tauri_plugin_single_instance::init(").expect("single-instance")];
         let attr = before.rfind("#[cfg(").expect("cfg");
         assert!(before[attr..].starts_with("#[cfg(not(target_os = \"macos\"))]\n    let builder = builder.plugin("), "{}", &before[attr..]);

@@ -210,3 +210,13 @@ describe("typedFileName (46차: 이름 칸의 / 와 ../ 가 그림·나누기 �
     expect(typedFileName("")).toBe("");
   });
 });
+
+it("전체·나누기·고른 쪽·그림 저장 모두 처음 연 PDF의 지문을 보낸다", () => {
+  const b = addFile(EMPTY, { ...file("보고.pdf", 3), sha256: "abc" });
+  const rotated = rotate(b, keys(b, 1), 90);
+  const picked = keys(b, 1, 3);
+  const outputs = [...planAll(rotated), ...planCuts(b), ...planEvery(b, 1), ...planSelected(rotated, picked)];
+  for (const page of [...outputs.flatMap((o) => o.pages), ...imageItems(rotated, picked)]) {
+    expect(page).toMatchObject({ sha256: "abc" });
+  }
+});

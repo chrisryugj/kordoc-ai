@@ -253,7 +253,7 @@ export function BatchScreen({ active }: { active: boolean }) {
     const ext = mode === "native" ? (ordered[0].type === "hwp" ? "hwpx" : ordered[0].type) : "md";
     const out = joinPath(dir, `${stem(ordered[0].name)}${ordered.length > 1 ? `_외${ordered.length - 1}건` : ""}_합본.${ext}`);
     // PDF 끼리 합치기는 합본 PDF 와 같은 길 하나로. 다만 "그대로" 합친다: 이 일의 옵션 칸에는 쪽 번호·워터마크가 없으니
-    // 합본 PDF 에서 골라 둔 값(쪽 번호 기본 켬)이 몰래 찍히면 안 된다
+    // 합본 PDF 에서 골라 둔 값(쪽 번호 추가)이 몰래 찍히면 안 된다
     if (ext === "pdf") { void bundle(ordered.map((f) => f.path), outDir, true); return; }
     void run.run(async ({ signal }) => {
       const r = (await rpc("merge_files", { files: ordered.map((f) => f.path), output_path: out, mode }, { signal })) as { output_path?: string } | null;

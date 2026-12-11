@@ -183,7 +183,7 @@ export function PdfScreen({ active }: { active: boolean }) {
           // 여는 사이 멈추기·책상 비우기를 눌렀다: 열던 파일을 빈 책상에 다시 놓지 않는다
           if (openRound.current !== round) break;
           const base = first && replace ? EMPTY : boardRef.current;
-          const next = addFile(base, { path: f.path, name: f.name, source: s.source, converted: s.converted, secured: s.secured, sizes: s.pages });
+          const next = addFile(base, { path: f.path, name: f.name, source: s.source, sha256: s.sha256, converted: s.converted, secured: s.secured, sizes: s.pages });
           commit(next, { merge: !first && boardRef.current === last });
           last = next;
           first = false;

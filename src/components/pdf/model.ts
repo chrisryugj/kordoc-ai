@@ -13,6 +13,7 @@ export interface PdfFile {
   name: string;
   /** 쪽 그림·조립에 쓸 PDF (PDF 가 아니면 엔진이 바꾼 임시 PDF) */
   source: string;
+  sha256?: string;
   converted: boolean;
   secured: boolean;
   /** 보이는 방향 기준 쪽 크기(pt) */
@@ -252,7 +253,7 @@ function pagesOf(b: Board, items: PageItem[]): PdfComposePage[] {
     // 빈 쪽은 돌린 각을 크기로 넘긴다(엔진은 빈 쪽에 각을 받지 않는다): 돌려 가로로 보이던 빈 쪽이 세로로 저장됐다
     if (it.blank) return { blank: shownSize(b, it) };
     const f = fileOf(b, it)!;
-    return it.rotate ? { path: f.source, page: it.page, rotate: it.rotate } : { path: f.source, page: it.page };
+    return { path: f.source, page: it.page, ...(f.sha256 ? { sha256: f.sha256 } : {}), ...(it.rotate ? { rotate: it.rotate } : {}) };
   });
 }
 

@@ -23,6 +23,7 @@ import { outputDir, outputFile, stemOf } from '../output/index.js';
 import { patchDocument } from '../hwpx-tools/index.js';
 import { withVersionXml } from '../merge/hwpx-merge.js';
 import { exportPdf } from '../export/index.js';
+import { hasLiveOwner, isRedactWorkFile } from '../privacy/wipe.js';
 import { imageToPdf, redactPdf } from './pdf.js';
 import { pictureNotes, scanPictures, type PictureScan } from './pictures.js';
 import { clearAuthors, clearHwpAuthors, leftInHwpx, sealPreview } from './preview.js';
@@ -212,10 +213,14 @@ export async function sweepRedactLeftovers(olderThanMs = 60 * 60_000): Promise<n
       const full = join(dir, name);
       const st = await stat(full).catch(() => null);
       if (!st || Date.now() - st.mtimeMs < olderThanMs) continue;
+      if (name.startsWith(REDACT_WORK)) {
+        const files = await readdir(full, { withFileTypes: true }).catch(() => null);
+        if (!files?.every((f) => f.isFile() && isRedactWorkFile(f.name))) continue;
+      }
       await rm(full, { recursive: true, force: true }).then(() => { n++; }, () => undefined);
     }
   };
-  await sweep(tmpdir(), (name) => name.startsWith(REDACT_WORK));
+  await sweep(tmpdir(), (name) => name.startsWith(REDACT_WORK) && !hasLiveOwner(name));
   const out = getSettings().convert.output_dir?.trim();
   if (out) await sweep(out, (name) => name.startsWith(`.${REDACT_WORK}`));
   return n;
@@ -232,7 +237,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
   const keep = keepMatcher(p.keep);
   // 엔진(CLI)과 뒤 손질(남길 글 되살리기·주소 마저 가리기)은 임시 폴더의 작업 사본에서 하고, 다 끝난 뒤에야 결과 이름을 잡아 옮긴다.
   // 결과 폴더에 이름을 먼저 빈 파일로 잡고 숨은 작업 사본을 두었더니, 도중에 엔진이 꺼지면 0바이트 "_가림" 파일과 덜 가린 사본이 결과 폴더에 남았다
-  const workDir = p.dry_run ? undefined : await mkdtemp(join(tmpdir(), REDACT_WORK));
+  const workDir = p.dry_run ? undefined : await mkdtemp(join(tmpdir(), REDACT_WORK + process.pid + '-'));
   const work = workDir ? join(workDir, `work.${format}`) : undefined;
   const dropWork = () => (workDir ? rm(workDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => undefined) : undefined);
   let outPath: string | undefined;

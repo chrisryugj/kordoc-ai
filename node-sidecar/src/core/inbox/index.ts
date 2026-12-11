@@ -7,7 +7,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { link, mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { IRBlock } from 'kordoc';
 import type { InboxBroken, InboxItem } from '../../types/rpc-contract.js';
@@ -38,6 +38,46 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+// Windows에서는 다른 엔진이 표지를 읽는 짧은 동안 삭제가 거절될 수 있다.
+// 다시 시도할 때마다 소유자가 그대로인지 확인한다.
+async function releaseLock(path: string, token: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      if (await readFile(path, 'utf-8') !== token) return false;
+      await unlink(path);
+      return true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') return false;
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '') || attempt === 3) break;
+      await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+    }
+  }
+  logger.warn('[inbox] 잠금 해제 실패');
+  return false;
+}
+
+const stale = (path: string) => stat(path).then((st) => Date.now() - st.mtimeMs > 10_000, () => false);
+
+// 오래된 잠금 정리는 한 엔진만 맡는다. 다른 엔진이 새로 만든 잠금을 옮기면
+// 해제 시점에 파일이 사라져 새 주인의 잠금이 10초간 남을 수 있다.
+async function clearStaleLock(lock: string, seen: string, token: string): Promise<boolean> {
+  const guard = lock + '.cleanup';
+  try {
+    await writeFile(guard, token, { flag: 'wx' });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    const owner = await readFile(guard, 'utf-8').catch(() => undefined);
+    if (owner !== undefined && await stale(guard)) await releaseLock(guard, owner);
+    return false;
+  }
+  try {
+    return await stale(lock) && await releaseLock(lock, seen);
+  } finally {
+    await releaseLock(guard, token);
+  }
+}
+
 /** 앱 엔진과 MCP 엔진(inbox_add)도 같은 파일을 고친다 — 읽고 고쳐 쓰는 동안 잠금 파일을 쥔다(두 엔진이 겹치면 한쪽이 고친 것이
  *  말없이 사라졌다). 10초 넘은 잠금은 죽은 엔진이 남긴 것으로 본다 */
 async function locked<T>(fn: () => Promise<T>): Promise<T> {
@@ -52,17 +92,8 @@ async function locked<T>(fn: () => Promise<T>): Promise<T> {
       break;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-      const seen = await readFile(lock, 'utf-8').catch(() => '');
-      const since = await stat(lock).then((st) => Date.now() - st.mtimeMs, () => 0);
-      if (since > 10_000) {
-        // 고유 이름으로 옮긴 뒤(옮기기는 한 엔진만 된다) 아까 본 잠금이면 지우고, 그새 새로 쥔 잠금이면 되돌려 놓는다(link 는 덮어쓰지 않는다)
-        const dead = `${lock}.${randomBytes(4).toString('hex')}`;
-        if (await rename(lock, dead).then(() => true, () => false)) {
-          if ((await readFile(dead, 'utf-8').catch(() => '')) !== seen) await link(dead, lock).catch(() => undefined);
-          await unlink(dead).catch(() => undefined);
-        }
-        continue;
-      }
+      const seen = await readFile(lock, 'utf-8').catch(() => undefined);
+      if (seen !== undefined && await stale(lock) && await clearStaleLock(lock, seen, token)) continue;
       // 죽은 엔진의 잠금(10초 뒤 치움)보다 오래 기다린다: 5초에 그만두면 MCP 엔진이 꺼진 뒤 10초 동안 받은 공문을 못 고쳤다
       if (i >= 240) throw new Error('받은 공문 목록을 다른 곳(AI 연결)에서 고치는 중입니다. 잠시 뒤 다시 시도하세요.');
       await new Promise((r) => setTimeout(r, 50));
@@ -72,7 +103,7 @@ async function locked<T>(fn: () => Promise<T>): Promise<T> {
     return await fn();
   } finally {
     // 내 잠금일 때만 푼다 (오래 걸려 남이 죽은 잠금으로 치우고 새로 쥐었으면 그 잠금은 두고)
-    if ((await readFile(lock, 'utf-8').catch(() => '')) === token) await unlink(lock).catch(() => undefined);
+    await releaseLock(lock, token);
   }
 }
 const mutate = <T>(fn: () => Promise<T>) => serial(() => locked(fn));

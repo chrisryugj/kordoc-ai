@@ -56,7 +56,7 @@ function record(host: string, external: boolean, allowed: boolean): void {
   if (external && allowed) externalTotal += 1;
 }
 
-/** 최근 기록과, 이번 실행에서 실제로 인터넷으로 나간 횟수 */
+/** 최근 기록과, 이번 엔진 실행에서 허용한 외부 요청 수. external_sent 필드는 호환용이며 전송 성공 여부를 세지 않는다. */
 export function netLogSnapshot(): { entries: NetLogEntry[]; external_sent: number } {
   return { entries: [...netLog].reverse(), external_sent: externalTotal };
 }

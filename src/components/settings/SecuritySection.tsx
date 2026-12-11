@@ -1,5 +1,5 @@
 /**
- * 라. 보안 — 폐쇄망 모드, AI 처리 위치, 자동 마스킹, 이번 실행에서 인터넷으로 나간 요청 수,
+ * 라. 보안 — 폐쇄망 모드, AI 처리 위치, 자동 마스킹, 이번 엔진 실행에서 허용한 외부 요청 수,
  * 최근 통신 기록, 사용 통계 전송 없음, 데이터 위치. 직접 눌러 확인하는 화면이라 있는 그대로 보여 준다.
  */
 
@@ -45,7 +45,12 @@ export function SecuritySection({ active }: { active: boolean }) {
     try {
       // 저장 안 한 편집기 문서·채운 값이 있으면 끄기 전과 같이 먼저 묻는다 (복구 사본까지 지우고 다시 불러와 그대로 사라졌다)
       if (!(await canQuit())) { setWiping(false); return; }
-      await wipeTraces();
+      const { skipped } = await wipeTraces();
+      if (skipped) {
+        setWipeError(`작업 흔적 ${num(skipped)}건을 지우지 못했습니다. 진행 중인 작업을 마치고 저장소 접근 권한을 확인한 뒤 다시 지우세요.`);
+        setWiping(false);
+        return;
+      }
       // 화면에 떠 있는 대화·최근 목록·열린 문서도 비운다
       window.location.reload();
     } catch (e) {
@@ -63,7 +68,7 @@ export function SecuritySection({ active }: { active: boolean }) {
   const zero = st?.external_sent === 0;
 
   return (
-    <Section id="set-sec" mark={mark} title="보안" sub="이 앱이 문서를 어디로 보내는지 지금 상태 그대로 보여 줍니다."
+    <Section id="set-sec" mark={mark} title="보안" sub="문서 처리 위치와 외부 연결 허용 여부를 확인합니다."
       aside={<Button variant="secondary" size="sm" onClick={() => void refresh()}><RefreshCw size={13} /> 다시 확인</Button>}>
       <ErrorLine message={error} />
       {st && (
@@ -71,8 +76,8 @@ export function SecuritySection({ active }: { active: boolean }) {
           <div className="kd-sec-hero" data-ok={zero}>
             {zero ? <CheckCircle2 size={28} /> : <ShieldAlert size={28} />}
             <div className="min-w-0">
-              <p className="kd-sec-big">이번 실행에서 인터넷으로 나간 요청: <b className="kd-num">{num(st.external_sent)}건</b></p>
-              <p className="kd-small kd-muted">{zero ? "이 PC와 기관 안 주소 밖으로 나간 요청이 하나도 없습니다." : "아래 통신 기록에서 어디로 나갔는지 확인하세요."} 확인한 때: {checkedAt ? new Date(checkedAt).toLocaleTimeString("ko-KR") : ""}</p>
+              <p className="kd-sec-big">이번 엔진 실행에서 허용한 외부 요청 <b className="kd-num">{num(st.external_sent)}건</b></p>
+              <p className="kd-small kd-muted">연결을 허용한 횟수입니다. 실제 전송 여부는 확인할 수 없습니다. 확인 시각 {checkedAt ? new Date(checkedAt).toLocaleTimeString("ko-KR") : ""}</p>
             </div>
           </div>
 
@@ -88,12 +93,12 @@ export function SecuritySection({ active }: { active: boolean }) {
           <Switch {...lockProps("폐쇄망 모드", lk("privacy.offline"))} desc="켜면 외부 AI·법령 확인·모델 받기를 막고 기관 안 주소와 이 PC로만 연결합니다."
             checked={settings?.privacy.offline ?? false} onChange={(v) => void saveSettings({ privacy: { offline: v } })} />
 
-          {/* 쉬운 화면은 위 요약(인터넷으로 나간 요청 N건)만, 주소 표는 접어 둔다 (127.0.0.1 같은 주소는 처음 쓰는 사람에게 뜻이 없다) */}
+          {/* 쉬운 화면은 위 요약(허용한 외부 요청 N건)만, 주소 표는 접어 둔다 (127.0.0.1 같은 주소는 처음 쓰는 사람에게 뜻이 없다) */}
           <details className="kd-advanced" open={uiMode === "full"}>
             <summary className="kd-label mb-2">최근 통신 기록 ({num(st.recent.length)}건)</summary>
-            {st.recent.length === 0 ? <p className="kd-small kd-muted">이번 실행에서 통신한 곳이 없습니다.</p> : (
+            {st.recent.length === 0 ? <p className="kd-small kd-muted">이번 엔진 실행에서 기록한 연결 요청이 없습니다.</p> : (
               <table className="kd-table">
-                <thead><tr><th>시각</th><th>주소</th><th>이 PC 밖</th><th>결과</th></tr></thead>
+                <thead><tr><th>시각</th><th>주소</th><th>외부 주소</th><th>연결 정책</th></tr></thead>
                 <tbody>
                   {st.recent.map((r, i) => (
                     <tr key={i}>
@@ -116,10 +121,10 @@ export function SecuritySection({ active }: { active: boolean }) {
         </div>
         <Button variant="secondary" size="sm" onClick={() => setWipeAsk(true)}><Eraser size={13} /> 모두 지우기</Button>
       </div>
-      <ErrorLine message={wipeError} />
       <Modal isOpen={wipeAsk} onClose={() => { if (!wiping) setWipeAsk(false); }} title="작업 흔적 모두 지우기" size="sm"
         footer={<div className="flex justify-end gap-2"><Button variant="secondary" disabled={wiping} onClick={() => setWipeAsk(false)}>취소</Button><Button variant="danger" disabled={wiping} onClick={() => void wipe()}>{wiping ? "지우는 중" : "지우기"}</Button></div>}>
         <div className="kd-text flex flex-col gap-2">
+          <ErrorLine message={wipeError} />
           <p>이 PC에 남은 AI 대화, 최근 문서 목록, 저장하지 않은 문서의 복구 사본, 새로 쓰기 작업 사본, 임시 파일을 지웁니다. 지우면 되돌리지 못합니다.</p>
           <p>열려 있는 문서와 대화는 닫힙니다. 저장하지 않은 문서는 먼저 저장하세요.</p>
           <p className="kd-small kd-muted">설정(기관 정보·AI 키), 서식·문체, 내 지시문, 받은 공문 목록, 저장한 결과 파일은 남깁니다.</p>

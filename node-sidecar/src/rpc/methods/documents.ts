@@ -157,8 +157,8 @@ export function registerDocuments(router: RpcRouter): void {
   // 쪽 목록: { path, page, rotate? } 또는 { blank: { width, height } }
   const composePages = (v: unknown): PdfComposePage[] => {
     if (!Array.isArray(v)) throw new Error('저장할 쪽 목록이 비었습니다.');
-    return v.map((x: { path?: unknown; page?: unknown; rotate?: unknown; blank?: { width?: unknown; height?: unknown } }): PdfComposePage =>
-      x?.blank ? { blank: { width: num(x.blank.width) ?? 595.28, height: num(x.blank.height) ?? 841.89 } } : { path: reqPath(x?.path), page: num(x?.page) ?? 0, rotate: num(x?.rotate) });
+    return v.map((x: { path?: unknown; page?: unknown; rotate?: unknown; sha256?: unknown; blank?: { width?: unknown; height?: unknown } }): PdfComposePage =>
+      x?.blank ? { blank: { width: num(x.blank.width) ?? 595.28, height: num(x.blank.height) ?? 841.89 } } : { path: reqPath(x?.path), page: num(x?.page) ?? 0, rotate: num(x?.rotate), sha256: str(x?.sha256) });
   };
   reg('pdf_compose', (p, signal) => {
     if (!Array.isArray(p.outputs) || !p.outputs.length) throw new Error('저장할 쪽이 없습니다. 쪽을 하나 이상 남기세요.');

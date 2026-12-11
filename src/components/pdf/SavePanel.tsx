@@ -10,7 +10,7 @@ import { pickFolder } from "../../lib/native";
 import { Button } from "../ui/Button";
 import { ErrorLine, Note, Working } from "../common/Status";
 import type { Progress } from "../../lib/rpc";
-import { planCuts, planEvery, type Board, type Selection } from "./model";
+import type { Board, Selection } from "./model";
 
 export type SplitMode = "cuts" | "each" | "every";
 export interface SaveOpts {
@@ -58,7 +58,9 @@ const SPLITS: Array<[SplitMode, string, string]> = [
 ];
 
 export function splitCount(b: Board, o: Pick<SaveOpts, "split" | "every">) {
-  return o.split === "cuts" ? planCuts(b).length : planEvery(b, o.split === "each" ? 1 : o.every).length;
+  const total = b.items.length;
+  if (o.split === "cuts") return total ? 1 + b.cuts.length : 0;
+  return o.split === "each" ? total : Math.ceil(total / Math.max(1, Math.floor(o.every)));
 }
 
 export function SavePanel({ board, sel, opts, set, names, defaultDir, configuredDir, full, busy, progress, error, result, onSave, onCancel }: Props) {

@@ -430,3 +430,14 @@ export function placeholderFindings(text: string): LintFinding[] {
   });
   return out.slice(0, 20);
 }
+
+/** 기안문의 연속된 표제만 본다. 수신처를 다음 줄에 쓴 경우와 내부결재는 제외한다. */
+export function recipientFindings(text: string): LintFinding[] {
+  const hit = /^수신[ \t]*\r?\n\s*\(경유\)\s*\r?\n\s*제목(?:\s|$)/m.exec(text);
+  if (!hit) return [];
+  return [{
+    rule: 'RECIPIENT_EMPTY', severity: 'warning', category: '수신처',
+    message: '수신란이 비었습니다. 외부로 보낼 공문이면 받는 기관을 입력하세요.',
+    line: text.slice(0, hit.index).split('\n').length, excerpt: '수신',
+  }];
+}

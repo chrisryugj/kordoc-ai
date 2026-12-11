@@ -37,6 +37,19 @@ let root: Root | null = null;
 afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ""; });
 
 describe.skipIf(!hasDom)("비교 화면 바뀐 곳 목록", () => {
+  it("표에서 칸을 옮긴 글은 같은 제목 행을 빼고 원본과 비교본을 구분한다", async () => {
+    const first = changes[0];
+    changes[0] = { ...first, old: "대상 │ 제외\n성인 · 청소년 │ 아동", new: "대상 │ 제외\n성인 │ 청소년 · 아동" };
+    try {
+      root = createRoot(document.body.appendChild(document.createElement("div")));
+      await act(async () => root!.render(<CompareScreen active />));
+      const row = document.querySelector(".kd-cmp-item-text")!;
+      expect(row.querySelector("del")?.textContent).toBe("성인 · 청소년 │ 아동");
+      expect(row.querySelector("ins")?.textContent).toBe("성인 │ 청소년 · 아동");
+      expect(row.textContent).toContain("비교본");
+    } finally { changes[0] = first; }
+  });
+
   it("N 을 눌러 고른 줄을 옮겨도 모든 줄의 낱말 차이를 다시 세지 않는다", async () => {
     root = createRoot(document.body.appendChild(document.createElement("div")));
     await act(async () => root!.render(<CompareScreen active />));

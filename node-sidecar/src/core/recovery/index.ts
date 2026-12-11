@@ -37,7 +37,7 @@ const files = (path: string) => {
   return { data: `${base}.bin`, meta: `${base}.json` };
 };
 
-export async function recoveryWrite(p: { path: string; data_b64: string; title?: string; working?: boolean; base_mtime_ms?: number }): Promise<{ ok: boolean }> {
+export async function recoveryWrite(p: { path: string; data_b64: string; title?: string; working?: boolean; base_mtime_ms?: number; base_sha256?: string }): Promise<{ ok: boolean }> {
   if (p.data_b64.length > 4 * Math.ceil(MAX_BYTES / 3)) return { ok: false };
   const bytes = Buffer.from(p.data_b64, 'base64');
   if (!bytes.length || bytes.length > MAX_BYTES) return { ok: false };
@@ -46,6 +46,11 @@ export async function recoveryWrite(p: { path: string; data_b64: string; title?:
   // 바이트 먼저: 꺼지는 순간이 둘 사이면 이전 메타가 새 바이트를 가리키는 것이 반대보다 낫다
   await atomicWriteFile(f.data, bytes);
   const meta: Meta = { path: p.path, name: basename(p.path), format, saved_at: Date.now(), size: bytes.length, ...(p.title ? { title: p.title } : {}), ...(p.working ? { working: true } : {}), ...(p.base_mtime_ms !== undefined ? { base_mtime_ms: p.base_mtime_ms } : {}) };
+  // 바이트를 쓰고 메타를 쓰기 전에 꺼지면 옛 판의 보정 기준을 물려받지 않도록 사본의 지문도 기록한다.
+  if (p.base_sha256) {
+    meta.base_sha256 = p.base_sha256;
+    meta.copy_sha256 = createHash('sha256').update(bytes).digest('hex');
+  }
   await atomicWriteFile(f.meta, JSON.stringify(meta));
   live.add(idOf(p.path));
   return { ok: true };
@@ -56,6 +61,8 @@ type Meta = Omit<RecoveryEntry, 'exists'> & {
   shown_at?: number;
   /** 앱이 마지막으로 본 원본 수정 시각 */
   base_mtime_ms?: number;
+  base_sha256?: string;
+  copy_sha256?: string;
 };
 
 /** path 를 주면 그 문서의 사본만 (경로 비교는 idOf 와 같은 규칙) */
@@ -80,7 +87,7 @@ export async function recoveryList(path?: string): Promise<{ entries: RecoveryEn
         continue;
       }
       if (!m.shown_at) await atomicWriteFile(full, JSON.stringify({ ...m, shown_at: now })).catch(() => undefined);
-      const { shown_at: _shown, base_mtime_ms: base, ...entry } = m;
+      const { shown_at: _shown, base_mtime_ms: base, base_sha256: _base, copy_sha256: _copy, ...entry } = m;
       const orig = (() => { try { return statSync(m.path); } catch { return null; } })();
       // 앱은 저장할 때 사본을 지운다: 앱이 마지막으로 본 뒤 원본이 바뀌었으면 앱 밖(한글 등)에서 고쳐 저장한 것이다.
       // 사본 쓴 시각과 견주면 마지막 사본 앞에 한 고침을 놓치고, 파일 서버 시계가 빠르면 아무도 안 고쳤는데 표시가 떴다(옛 사본만 그 방식)
@@ -102,6 +109,14 @@ export function hasRecovery(path: string): boolean {
 export function recoveryBytes(path: string): Buffer | null {
   const f = files(path);
   return existsSync(f.data) && existsSync(f.meta) ? readFileSync(f.data) : null;
+}
+
+/** 사본과 함께 기록한 원본 지문. 옛 사본·기록 도중에 꺼진 사본은 보정 없이 연다. */
+export function recoveryBase(path: string, copySha: string): string | undefined {
+  try {
+    const m = JSON.parse(readFileSync(files(path).meta, 'utf8')) as Meta;
+    return m.copy_sha256 === copySha ? m.base_sha256 : undefined;
+  } catch { return undefined; }
 }
 
 export function recoveryDiscard(path: string): boolean {

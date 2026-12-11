@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { markdownToHwpx } from 'kordoc';
+import { markdownToHwpx, parse } from 'kordoc';
 import { call, sample, setupEnv } from './doc-helpers.js';
 import { PDFDocument, StandardFonts, degrees } from 'pdf-lib';
 import { alignSide, alignText, snippets, svgGlyphs, type Glyph } from '../src/core/comparator/visual.js';
@@ -161,12 +161,19 @@ describe('compare_visual', () => {
     expect(added || removed).toBeTruthy();
   });
 
-  it('글자층 없는 PDF(스캔본)는 나란히 보기 대신 까닭을 준다', async () => {
+  it('글자층 없는 PDF는 OCR이 필요하면 중단하고, 읽은 빈 쪽은 안내한다', async () => {
     const pdf = await PDFDocument.create();
     pdf.addPage([595, 842]);
     const blank = join(env.work, '스캔본.pdf');
-    writeFileSync(blank, await pdf.save());
-    const t: CompareVisualResult = await call('compare_visual', { old_path: oldPath, new_path: blank });
+    const bytes = await pdf.save();
+    writeFileSync(blank, bytes);
+    const source = await parse(bytes);
+    const result = call<CompareVisualResult>('compare_visual', { old_path: oldPath, new_path: blank });
+    if (source.warnings?.some((w) => w.code === 'NEEDS_OCR' || w.code === 'OCR_FAILED')) {
+      await expect(result).rejects.toThrow(/새 문서.*비교를 중단.*글자 읽기/);
+      return;
+    }
+    const t = await result;
     expect(t.new).toBeNull();
     expect(t.new_why).toMatch(/글자 정보가 없는/);
   }, 60_000);

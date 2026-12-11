@@ -9,13 +9,15 @@ export function traceKeys(keys: string[]): string[] {
 }
 
 export async function wipeTraces(): Promise<{ removed: number; skipped: number }> {
-  const r = await rpc("wipe_traces", {});
+  const r = { ...await rpc("wipe_traces", {}) };
   try {
     const keys: string[] = [];
     for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i) ?? "");
-    for (const k of traceKeys(keys)) localStorage.removeItem(k);
-  } catch { /* 저장소를 못 쓰면 지울 것도 없다 */ }
+    for (const k of traceKeys(keys)) {
+      try { localStorage.removeItem(k); } catch { r.skipped++; }
+    }
+  } catch { r.skipped++; }
   // 내장 편집기가 남긴 자동 저장(IndexedDB)·캐시 (Windows 웹뷰)
-  if (isTauri) await invokeCmd("wipe_web_storage").catch(() => undefined);
+  if (isTauri) await invokeCmd("wipe_web_storage").catch(() => { r.skipped++; });
   return r;
 }

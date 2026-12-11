@@ -35,7 +35,7 @@ export function runKordocCli(args: string[], opts: { input?: string; signal?: Ab
   opts.signal?.throwIfAborted();
   // 표준 출력은 파이프가 아니라 임시 파일로 받는다: 자식이 큰 JSON 을 쓰고 바로 process.exit 하면 파이프(비동기 쓰기)로는 64KB 에서
   // 잘려(맥) 표기법 위반이 많은 문서의 결재 전 점검이 깨진 JSON 으로 실패했다. 파일 쓰기는 동기라 다 쓴 뒤 끝난다
-  const dir = mkdtempSync(join(tmpdir(), 'kordoc-cli-'));
+  const dir = mkdtempSync(join(tmpdir(), `kordoc-cli-${process.pid}-`));
   const outFile = join(dir, 'stdout');
   const fd = openSync(outFile, 'w');
   const cleanup = () => { try { closeSync(fd); } catch { /* 이미 닫음 */ } rmSync(dir, { recursive: true, force: true }); };
