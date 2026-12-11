@@ -43,6 +43,16 @@ describe('60차 M4: 합본 PDF 넣는 파일 합 상한', () => {
     expect(prog.filter((p) => /넣는 중/.test(p.message))).toEqual([]);
   });
 
+  it('L5: 파일을 넣기 시작할 때 수는 끝낸 수(i), 끝난 파일 알림만 i+1 (마지막 파일을 넣는 내내 100% 가 아니게)', async () => {
+    const paths = [await pdf('p1.pdf', 1), await pdf('p2.pdf', 1), await pdf('p3.pdf', 1)];
+    prog.length = 0;
+    await bundlePdf({ paths, output_path: join(dir, '진행.pdf') }, signal());
+    const starts = prog.filter((p) => /넣는 중/.test(p.message) && !/ · /.test(p.message));
+    expect(starts.map((p) => p.current)).toEqual([0, 1, 2]);
+    expect(prog.filter((p) => /넣음/.test(p.message)).map((p) => p.current)).toEqual([1, 2, 3]);
+    expect(prog.every((p) => p.total === 3)).toBe(true);
+  });
+
   it('상한 안이면 그대로 합친다', async () => {
     const r = await bundlePdf({ paths: [await pdf('a.pdf', 2), await pdf('b.pdf', 3)], output_path: join(dir, '작은 합본.pdf') }, signal());
     expect(r.page_count).toBe(5);

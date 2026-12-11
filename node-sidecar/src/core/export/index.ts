@@ -12,7 +12,7 @@ import { basename } from 'node:path';
 import { blocksToMarkdown, extractClickHereFields, fillHwpx, renderHtml } from 'kordoc';
 import { PDFDocument } from 'pdf-lib';
 import type { BatchItemResult } from '../../types/rpc-contract.js';
-import { sendProgress } from '../../infra/progress.js';
+import { progressScope, sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import { errorText } from '../errors.js';
 import { parseDoc } from '../converter/index.js';
@@ -199,14 +199,19 @@ export async function bundlePdf(
   // 같은 알림을 파일 경로와 함께 (화면은 경로로 줄을 찾는다: 다른 폴더의 같은 이름 파일 둘이면 이름으로는 두 줄에 같이 붙었다)
   const fileNotes: Array<{ path: string; note: string }> = [];
   const secured: string[] = [];
+  const total = p.paths.length;
   for (const [i, path] of p.paths.entries()) {
     signal.throwIfAborted();
-    sendProgress({ current: i + 1, total: p.paths.length, message: `${basename(path)} 넣는 중 (${i + 1}/${p.paths.length})` });
+    // 수는 끝낸 파일 수: 시작할 때 i+1 을 보내면 마지막 파일을 넣는 내내 100%로 보였다(끝난 파일 알림만 i+1)
+    const step = { current: i, total, message: `${basename(path)} 넣는 중 (${i + 1}/${total})` };
+    sendProgress(step);
+    let ok = true;
     try {
       // 알림은 이 문서를 넣은 뒤에만 싣는다 (못 넣은 문서에 "다시 짠 PDF" 알림이 붙지 않게)
       const notes: string[] = [];
       let isSecured = false;
-      const src = await loadPdf(await docToPdf(path, signal, (w) => notes.push(w)), { signal, copy: true, onSecured: () => { isSecured = true; } });
+      // 문서 안 쪽 진행(PDF 만드는 중 n쪽)은 파일 단계 안에서: 파일 수는 그대로 두고 글만 덧붙는다
+      const src = await progressScope.run(step, async () => loadPdf(await docToPdf(path, signal, (w) => notes.push(w)), { signal, copy: true, onSecured: () => { isSecured = true; } }));
       for (const page of await merged.copyPages(src, src.getPageIndices())) merged.addPage(page);
       warnings.push(...notes.map((w) => `${basename(path)}: ${w}`));
       fileNotes.push(...notes.map((note) => ({ path, note })));
@@ -214,7 +219,9 @@ export async function bundlePdf(
     } catch (err) {
       if (signal.aborted) throw err;
       failed.push({ path, ok: false, error: errorText(err) });
+      ok = false;
     }
+    sendProgress({ current: i + 1, total, message: `${basename(path)} ${ok ? '넣음' : '넣지 못함'} (${i + 1}/${total})` });
   }
   if (!merged.getPageCount()) throw new Error(`합칠 수 있는 문서가 없습니다. ${failed[0]?.error ?? ''}`.trim());
   if (p.watermark?.trim() || p.page_numbers) await stampPdf(merged, p);
