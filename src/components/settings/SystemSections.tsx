@@ -215,7 +215,7 @@ export function AboutSection() {
   const mark = useSectionMark("set-about");
   const { theme, setTheme, system, go, toast, uiMode, setUiMode } = useApp();
   const [zoom, setZoom] = useState(() => currentZoom());
-  // 창이 좁으면 더 큰 단계는 못 고른다 (키우면 화면 오른쪽이 잘린다)
+  // 창에 맞는 단계까지만 고른다 (본창은 작아지면 스크롤해 늘 200%까지: lib/zoom)
   const [maxZ, setMaxZ] = useState(maxZoom);
   // 단축키(App.tsx)로 바꾸거나 창 크기를 바꿔도 여기 표시를 맞춘다
   useEffect(() => {

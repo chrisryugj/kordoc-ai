@@ -1,21 +1,19 @@
 /** 화면 크기 — 웹뷰 전체를 키운다 (작은 글씨가 잘 안 보일 때, 고해상도 화면). Ctrl/⌘ + − 0 과 설정에서 바꾸고 다음 실행에도 남긴다
  *
- * 키운 뒤에도 앱의 가장 좁은 폭(app.css .kd-app min-width 960px)이 창 안에 들어가는 단계까지만 건다 (넘으면 오른쪽이 잘리고 가로 스크롤도 없다).
- * 고른 값은 그대로 남기고, 창을 줄이면 맞는 단계로 낮췄다가 다시 넓히면 고른 값으로 돌린다.
+ * 본창은 200%까지 창 크기와 상관없이 건다: 키워서 앱의 가장 작은 크기(app.css .kd-app 960×560)보다 작아지면 앱 전체를 가로·세로로 스크롤한다.
+ * (예전엔 그 크기 안에 드는 단계까지만 걸어 1280×800 창은 125%에서 멈췄고, 200%는 단계에 없었다)
+ * 문서 카드 창은 스크롤하지 않아 카드 폭(420×520)에 맞는 단계까지만 건다: 고른 값은 그대로 남기고, 창을 줄이면 맞는 단계로 낮췄다가 다시 넓히면 고른 값으로 돌린다.
  */
 
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { isTauri } from "./rpc";
 import { readPref, writePref } from "./recent";
 
-export const ZOOM_STEPS = [0.9, 1, 1.1, 1.25, 1.5];
+export const ZOOM_STEPS = [0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 const KEY = "kordoc-zoom";
-const MIN_APP_WIDTH = 960;
-/** 창 최소 높이(tauri.conf.json minHeight). 키워서 이보다 낮아지면 아래 단추·입력창이 잘린다 */
-const MIN_APP_HEIGHT = 560;
-/** 이 창이 키운 뒤에도 지켜야 할 가장 작은 크기 (본창 960×560, 문서 카드 창은 tauri minWidth·minHeight 420×520) */
-let minWidth = MIN_APP_WIDTH;
-let minHeight = MIN_APP_HEIGHT;
+/** 이 창이 키운 뒤에도 지켜야 할 가장 작은 크기. 본창은 없음(작아지면 스크롤), 문서 카드 창은 tauri minWidth·minHeight 420×520 */
+let minWidth = 0;
+let minHeight = 0;
 /** 지금 웹뷰에 걸린 배율 — 창 폭을 배율 1 기준으로 되돌려 재는 데 쓴다 (브라우저 미리보기는 늘 1) */
 let applied = 1;
 /** 지금 웹뷰에 걸린 배율 (맥 끌어 놓기 자리 환산에 쓴다) */

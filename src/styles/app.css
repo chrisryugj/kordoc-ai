@@ -4,6 +4,13 @@
    ============================================ */
 
 .kd-app { display: flex; height: 100vh; min-width: 960px; background: var(--color-bg-secondary); }
+/* 화면을 키워(최대 200%) 창이 앱의 가장 작은 크기(960×560)보다 좁거나 낮아지면 앱 상자를 가로·세로로 스크롤한다.
+   예전엔 오른쪽이 잘리고 스크롤이 없어 닿지 못하는 단추가 생겼다(html·body 는 넘치는 것을 숨긴다). 넓은 창에는 걸리지 않는다 */
+@media (max-width: 959.98px), (max-height: 559.98px) {
+  .kd-app { min-width: 0; overflow: auto; }
+  .kd-app > .kd-nav, .kd-app > .kd-main { min-height: 560px; }
+  .kd-app > .kd-main { min-width: calc(960px - var(--nav-width)); }
+}
 
 /* ── 왼쪽 탐색 ── */
 .kd-nav {
