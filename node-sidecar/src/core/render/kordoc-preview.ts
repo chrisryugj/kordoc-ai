@@ -16,6 +16,10 @@ import { zipXmlBytes } from '../files/zip-read.js';
 const PREVIEW_JOB = 'kordoc-preview';
 /** 작업자가 들고 있는 문서 수 상한 (넘으면 아무도 안 보는 것부터 놓는다) */
 const MAX_DOCS = 4;
+/** 들고 있는 문서 원본 크기 합 상한. 넘으면 아무도 안 보는 문서를 오래된 것부터 놓는다(새 문서를 짜기 전에).
+ *  수만 보면 그림 많은 큰 문서 넷(합 287MB)을 넘겨 볼 때 작업자가 넷의 조판을 함께 들어 2.6GB 였다.
+ *  조판은 그림을 data URI 심볼로 풀어 든다(kordoc layoutDocument): 원본 크기가 들고 있는 메모리를 가장 잘 말한다 */
+const MAX_HELD_BYTES = 64 * 1024 * 1024;
 /** 아무도 안 보게 된 문서를 놓기까지 (문서 탭을 오가며 다시 볼 때 다시 짜지 않게) */
 const LINGER_MS = 60_000;
 /** 한 번에 꺼낼 쪽 수 상한 */
@@ -89,7 +93,7 @@ registerJob(PREVIEW_JOB, async (_data: unknown, port) => {
 });
 
 /** openId: 작업자에 보낸 열기 요청 번호, cancelled: 끊은 열기라 줄에서 빼 달라고 보냄 (다시 열면 새로 연다) */
-interface Held { key: string; meta: Promise<Meta>; refs: number; lingerTimer?: ReturnType<typeof setTimeout>; settled: boolean; openId?: number; cancelled?: boolean; ok?: boolean }
+interface Held { key: string; meta: Promise<Meta>; refs: number; lingerTimer?: ReturnType<typeof setTimeout>; settled: boolean; openId?: number; cancelled?: boolean; ok?: boolean; bytes: number }
 
 let job: JobHandle<unknown> | null = null;
 let seq = 0;
@@ -162,6 +166,18 @@ function trim() {
     if (held.size <= MAX_DOCS) break;
     if (h.settled) drop(key);
   }
+  makeRoom(0);
+}
+
+/** 원본 크기 합(incoming: 곧 짤 문서)이 상한을 넘으면 아무도 안 보는 문서를 오래된 것부터 놓는다.
+ *  보고 있는 문서는 놓지 않는다: 두 화면이 큰 문서를 하나씩 보면 서로를 놓고 다시 열기를 되풀이한다 */
+function makeRoom(incoming: number) {
+  let total = incoming;
+  for (const h of held.values()) total += h.bytes;
+  for (const [key, h] of held) {
+    if (total <= MAX_HELD_BYTES) break;
+    if (h.refs === 0 && h.settled) { total -= h.bytes; drop(key); }
+  }
 }
 
 /** 파일 내용·암호로 정하는 열쇠 — 같은 판을 두 화면이 열면 한 번만 짠다 */
@@ -187,7 +203,9 @@ export async function previewOpen(p: { path?: string; data_b64?: string; passwor
     held.delete(key);
     held.set(key, h);
   } else {
-    const fresh: Held = { key, refs: 0, settled: false, meta: Promise.resolve(null as unknown as Meta) };
+    // 짜기 전에 자리를 낸다: 다 짠 뒤에 놓으면 작업자가 잠시 옛 문서들과 새 문서를 함께 든다
+    makeRoom(bytes.length);
+    const fresh: Held = { key, refs: 0, settled: false, meta: Promise.resolve(null as unknown as Meta), bytes: bytes.length };
     fresh.openId = ++seq;
     fresh.meta = ask<Meta>({ op: 'open', key, bytes, ...(p.password ? { password: p.password } : {}) }, undefined, fresh.openId)
       .then((m) => { fresh.ok = true; return m; })
