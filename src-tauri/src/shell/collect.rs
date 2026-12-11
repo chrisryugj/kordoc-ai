@@ -138,6 +138,12 @@ impl ShellCollector {
         inbox.ready = true;
         std::mem::take(&mut inbox.pending)
     }
+
+    /// 본창 화면을 다시 불러온다(새로 고침): 새 화면이 구독을 마치고 shell_take_pending 을 부를 때까지 다시 쌓는다.
+    /// 그대로 보내면 옛 화면은 사라졌고 새 화면은 아직 구독 전이라 그사이 온 우클릭 동작이 없어졌다
+    pub fn screen_reloading(&self) {
+        self.inbox.lock().unwrap_or_else(|e| e.into_inner()).ready = false;
+    }
 }
 
 /// 여러 개를 골랐다고 드러난 뒤(둘째 파일이 온 뒤)의 기다림: 보안 프로그램이 프로그램 실행을 늦추는 PC 에서
@@ -293,6 +299,23 @@ mod tests {
         // 그 뒤로는 바로 보낸다 (다시 받아 가도 빈 목록)
         assert_eq!(c.hold(link("kordoc://pdf?path=b")), Some(link("kordoc://pdf?path=b")));
         assert!(c.take_pending().is_empty());
+    }
+
+    #[test]
+    fn holds_events_while_the_screen_reloads() {
+        // 화면을 다시 불러오는 사이 온 동작: 옛 화면은 사라졌고 새 화면은 구독 전이다. 새 화면이 받아 갈 때까지 쌓는다
+        let c = ShellCollector::default();
+        let link = |u: &str| Delivery { event: "deep-link", payload: u.into() };
+        assert!(c.take_pending().is_empty());
+        assert_eq!(c.hold(link("kordoc://pdf?path=a")), Some(link("kordoc://pdf?path=a")));
+        c.screen_reloading();
+        assert_eq!(c.hold(link("kordoc://convert?path=b")), None);
+        assert_eq!(c.take_pending(), vec![link("kordoc://convert?path=b")]);
+        assert_eq!(c.hold(link("kordoc://pdf?path=c")), Some(link("kordoc://pdf?path=c")));
+        // 다시 불러오기를 알리는 곳이 본창 화면 불러오기다 (lib.rs on_page_load)
+        let lib = include_str!("../lib.rs");
+        let hook = lib.find(".on_page_load(").expect("on_page_load");
+        assert!(lib[hook..hook + 400].contains("screen_reloading()") && lib[hook..hook + 400].contains("PageLoadEvent::Started"));
     }
 
     #[test]

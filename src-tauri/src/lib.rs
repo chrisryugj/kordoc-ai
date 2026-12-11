@@ -271,6 +271,13 @@ pub fn run() {
         )
         .manage(manager)
         .manage(ShellCollector::default())
+        // 본창 화면을 다시 불러오는 사이(설정의 작업 흔적 지우기 뒤 새로 고침 등) 온 우클릭 동작은 새 화면이 구독한 뒤 넘긴다:
+        // 그대로 보내면 받을 화면이 없어 사라졌다
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
+                webview.app_handle().state::<ShellCollector>().screen_reloading();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::sidecar_cmd::sidecar_status,
             commands::sidecar_cmd::sidecar_call,
