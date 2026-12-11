@@ -106,6 +106,8 @@ export type PdfShrinkLevel = 'light' | 'normal' | 'strong';
 export interface PdfWorkSource {
   /** 쪽 그림·조립에 쓸 PDF (PDF 가 아닌 원본은 바꾼 임시 PDF) */
   source: string;
+  /** 넣을 때 읽은 원본 PDF의 지문. 엔진이 다시 켜져도 쪽을 저장할 때 확인한다. */
+  sha256?: string;
   converted: boolean;
   /** 보안 설정 PDF: 쪽을 그림으로 넣는다 (글자 복사·검색 안 됨) */
   secured: boolean;
@@ -117,7 +119,7 @@ export interface PdfWorkSource {
 }
 
 /** 결과에 넣을 한 쪽: 원본 PDF 의 쪽(rotate 는 더 돌릴 각, 90 단위) 또는 빈 쪽(pt) */
-export type PdfComposePage = { path: string; page: number; rotate?: number } | { blank: { width: number; height: number } };
+export type PdfComposePage = { path: string; page: number; rotate?: number; sha256?: string } | { blank: { width: number; height: number } };
 
 export interface PdfComposeParams {
   /** 결과 파일마다: 이름(확장자 없어도 됨) 또는 경로, 넣을 쪽 차례 */
@@ -654,7 +656,7 @@ export interface SecurityStatus {
   ai_provider: Settings['ai']['provider'];
   ai_is_cloud: boolean;
   redact_before_cloud: boolean;
-  /** 이번 실행에서 실제로 인터넷(사설·루프백 밖)으로 나간 요청 수 */
+  /** 이번 엔진 실행에서 허용한 외부 요청 수. 실제 전송 여부는 알 수 없다. */
   external_sent: number;
   recent: Array<{ at: string; host: string; external: boolean; allowed: boolean }>;
   data_dir: string;

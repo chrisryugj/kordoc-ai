@@ -5,6 +5,7 @@
  * 보안 설정 PDF 는 pdf-lib 이 쪽을 옮기지 못해 합본 PDF 와 같이 쪽 그림으로 넣는다(secured 로 화면에 알린다).
  */
 
+import { markLinkTargets, relink } from './links.js';
 import { saveCopied } from '../export/pdf-safe.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync, type Stats } from 'node:fs';
@@ -13,7 +14,7 @@ import { atomicWriteFile } from '../files/io.js';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
-  PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFPage, PDFRef, PDFStream, PDFString, concatTransformationMatrix, degrees, drawObject, popGraphicsState, pushGraphicsState,
+  PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFPage, PDFRef, PDFStream, concatTransformationMatrix, degrees, drawObject, popGraphicsState, pushGraphicsState,
   type PDFEmbeddedPage, type PDFObject, type PDFOperator,
 } from 'pdf-lib';
 import { validatePath } from '../../infra/pathGuard.js';
@@ -112,41 +113,50 @@ function restoreWorkCopy(path: string, signal?: AbortSignal): Promise<void> {
 
 /** PDF 작업에 넣을 때 본 원본 PDF 의 크기·수정 시각. 저장할 때 그사이 바뀌었으면 멈춘다. 바뀐 판에서 쪽 번호로 뽑으면
  *  다른 쪽이 저장됐다(3쪽 중 2쪽을 지웠는데 그사이 맨 앞에 표지가 든 판으로 바뀌어 "표지, 지운 쪽"이 저장됨, 화면 그림은 옛 판) */
-const seenSources = new Map<string, { size: number; mtimeMs: number }>();
+const seenSources = new Map<string, { size: number; mtimeMs: number; version: string; sha256: string }>();
+const changedSource = (path: string) => new Error(`PDF 작업에 넣은 뒤 원본 "${basename(path)}" 이(가) 바뀌었습니다. 화면의 쪽이 지금 파일과 다를 수 있어 저장하지 않았습니다. 그 칩을 빼고 다시 넣으세요.`);
 
 /** 어느 원본인지 이름을 넣는다: 셋 가운데 하나만 바뀌어도 어느 칩을 빼야 하는지 몰랐고, 지우거나 옮긴 파일도 "바뀌었습니다" 라 했다 */
-async function checkSource(path: string): Promise<void> {
+async function readSource(path: string, expected?: string): Promise<Buffer> {
   const seen = seenSources.get(resolve(path));
-  if (!seen) return;
-  const now = await stat(path).catch(() => null);
-  if (!now) throw new Error(`PDF 작업에 넣은 원본 "${basename(path)}" 을(를) 찾을 수 없습니다. 옮겼거나 지웠으면 그 칩을 빼고 새 자리의 파일을 넣으세요.`);
-  if (now.size !== seen.size || Math.abs(now.mtimeMs - seen.mtimeMs) >= 2) throw new Error(`PDF 작업에 넣은 뒤 원본 "${basename(path)}" 이(가) 바뀌었습니다. 화면의 쪽이 지금 파일과 다를 수 있어 저장하지 않았습니다. 그 칩을 빼고 다시 넣으세요.`);
+  if (seen || expected) {
+    const now = await stat(path).catch(() => null);
+    if (!now) throw new Error(`PDF 작업에 넣은 원본 "${basename(path)}" 을(를) 찾을 수 없습니다. 옮겼거나 지웠으면 그 칩을 빼고 새 자리의 파일을 넣으세요.`);
+    if (now.size > MAX_WORK_BYTES || (seen && (now.size !== seen.size || Math.abs(now.mtimeMs - seen.mtimeMs) >= 2))) throw changedSource(path);
+  }
+  // 크기·시각이 그대로이거나 엔진이 다시 켜져도, 실제 조립에 쓸 바이트의 지문이 맞아야 한다.
+  const buf = await readFile(path);
+  const sha = expected ?? seen?.sha256;
+  if (sha && createHash('sha256').update(buf).digest('hex') !== sha) throw changedSource(path);
+  return buf;
 }
 
 export async function pdfOpen(p: { path: string }, signal?: AbortSignal): Promise<PdfWorkSource> {
   const converted = formatOf(p.path) !== 'pdf';
   let source = converted ? await convertedPdf(p.path, signal) : p.path;
+  const st = statSync(source);
+  if (st.size > MAX_WORK_BYTES) {
+    throw new Error(`${Math.round(st.size / 1048576).toLocaleString('ko-KR')}MB PDF는 PDF 작업에서 열지 않습니다(${MAX_WORK_BYTES / 1048576}MB까지). PDF 프로그램에서 쪽을 나눠 저장하거나 용량 줄이기를 한 뒤 넣으세요.`);
+  }
   // 임시 사본(바꾼 PDF)은 restoreWorkCopy 가 원래 파일과 견준다
   if (!converted) {
-    const st = statSync(source);
     const seen = seenSources.get(resolve(source));
-    if (seen && (seen.size !== st.size || Math.abs(seen.mtimeMs - st.mtimeMs) >= 2)) {
-      // 넣은 뒤 바뀐 파일을 다시 넣었다: 처음 본 판은 그대로 두고(그 판의 쪽은 저장 때 checkSource 가 멈춘다) 이 판은 임시 사본으로 떠서
+    if (seen && seen.version !== workName(resolve(source), st)) {
+      // 넣은 뒤 바뀐 파일을 다시 넣었다: 처음 본 판은 그대로 두고(그 판의 쪽은 저장 때 readSource 가 멈춘다) 이 판은 임시 사본으로 떠서
       // 그 사본을 쓴다. 기억을 새 판으로 덮으면 앞서 넣은 쪽이 새 판의 같은 번호 쪽으로 저장됐다(표지를 넣은 판에서 "A2" 칩이 A1)
       const snap = join(WORK_DIR, workName(resolve(source), st));
       if (!existsSync(snap)) { mkdirSync(WORK_DIR, { recursive: true }); await atomicWriteFile(snap, await readFile(source)); }
       source = snap;
-    } else seenSources.set(resolve(source), { size: st.size, mtimeMs: st.mtimeMs });
+    }
   }
-  // 아주 큰 PDF 는 쪽 그림 작업자가 원본을 통째로 품어(PDFium) 파일의 몇 배를 쓴다: 나눠 넣게 한다
-  const size = statSync(source).size;
-  if (size > MAX_WORK_BYTES) {
-    throw new Error(`${Math.round(size / 1048576).toLocaleString('ko-KR')}MB PDF는 PDF 작업에서 열지 않습니다(${MAX_WORK_BYTES / 1048576}MB까지). PDF 프로그램에서 쪽을 나눠 저장하거나 용량 줄이기를 한 뒤 넣으세요.`);
+  // 변환 사본은 다시 만들면 PDF 생성 시각이 달라진다. 원래 파일 판은 restoreWorkCopy가 확인한다.
+  const { sha256, ...info } = await inspectPdf(source, signal);
+  if (!converted && source === p.path) {
+    const key = resolve(source);
+    seenSources.set(key, { size: st.size, mtimeMs: st.mtimeMs, version: workName(key, st), sha256 });
   }
-  // 쪽 수·크기 읽기와 PDFium 열기는 작업자에서 (work.ts: 쉬면 작업자째 끝나 메모리를 놓는다)
-  const info = await inspectPdf(source, signal);
   const notice = converted ? workNotes.get(basename(source))?.join(' ') : undefined;
-  return { source, converted, ...info, ...(notice ? { notice } : {}) };
+  return { source, converted, ...info, ...(!converted ? { sha256 } : {}), ...(notice ? { notice } : {}) };
 }
 
 // ── 쪽 그림 ──
@@ -159,23 +169,26 @@ export async function pdfThumbs(p: { path: string; pages?: string; width?: numbe
 
 // ── 쪽 조립 ──
 
-/** 쪽 목록에서 원본마다 쓰는 쪽(0부터) */
-function neededPages(pages: PdfComposePage[]): Map<string, Set<number>> {
+/** 원본마다 한 번만 연다. 같은 경로의 서로 다른 판을 섞지 않는다. */
+function sources(signal: AbortSignal | undefined, pages: PdfComposePage[]) {
   const need = new Map<string, Set<number>>();
-  for (const it of pages) if (!('blank' in it)) need.set(it.path, (need.get(it.path) ?? new Set()).add(it.page - 1));
-  return need;
-}
-
-/** 원본마다 한 번만 연다 (보안 PDF 는 쪽 그림으로 다시 만든 것: need 에 든 쪽만 그린다) */
-function sources(signal?: AbortSignal, need?: Map<string, Set<number>>) {
+  const expected = new Map<string, string>();
+  for (const it of pages) {
+    if ('blank' in it) continue;
+    need.set(it.path, (need.get(it.path) ?? new Set()).add(it.page - 1));
+    if (it.sha256) {
+      if (expected.has(it.path) && expected.get(it.path) !== it.sha256) throw changedSource(it.path);
+      expected.set(it.path, it.sha256);
+    }
+  }
   const docs = new Map<string, Promise<PDFDocument>>();
   const secured: string[] = [];
   const open = (path: string) => {
     let d = docs.get(path);
     if (!d) {
-      d = restoreWorkCopy(path, signal).then(() => checkSource(path)).then(() => readFile(path)).then(async (buf) => {
-        const bytes = new Uint8Array(buf);
-        return loadPdf(bytes, { pages: need?.get(path), signal, copy: true, onSecured: () => secured.push(path) });
+      d = restoreWorkCopy(path, signal).then(() => readSource(path, expected.get(path))).then(async (buf) => {
+        const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+        return loadPdf(bytes, { pages: need.get(path), signal, copy: true, onSecured: () => secured.push(path) });
       });
       docs.set(path, d);
     }
@@ -218,7 +231,8 @@ async function buildPdf(pages: PdfComposePage[], src: ReturnType<typeof sources>
     for (const pg of got) baseAngle.set(pg, pg.getRotation().angle);
   }
   const used = new Set<PDFPage>();
-  const placed: Array<{ page: PDFPage; path: string }> = [];
+  const destinations = new Map<string, Map<number, PDFRef>>();
+  for (const [path, pages] of copied) destinations.set(path, new Map([...pages].map(([i, pg]) => [i, pg.ref])));
   pages.forEach((it) => {
     if ('blank' in it) {
       out.addPage([Math.max(72, it.blank.width), Math.max(72, it.blank.height)]);
@@ -230,93 +244,9 @@ async function buildPdf(pages: PdfComposePage[], src: ReturnType<typeof sources>
     // 각은 원래 각에서 회차마다 (복제한 사본이 앞 회차에서 돌린 각을 물려받는다)
     page.setRotation(degrees(norm((baseAngle.get(first) ?? 0) + (it.rotate ?? 0))));
     out.addPage(page);
-    placed.push({ page, path: it.path });
+    relink(out, page, destinations.get(it.path)!, annots);
   });
-  const where = new Map<string, PDFRef>();
-  for (const [path, m] of copied) for (const [i, pg] of m) where.set(`${path}\u0000${i}`, pg.ref);
-  for (const { page, path } of placed) relink(out, page, path, where, annots);
   return out;
-}
-
-// ── 문서 안 링크(목차 링크) ──
-// 쪽을 옮기면 링크 대상 쪽(쪽 참조)이 쪽 나무 밖 사본으로 따라와 저장할 때 버려져, 문서 안 링크가 모두 죽었다(123쪽 표준안 105개 → 0, 알림 없음).
-// 옮기기 전에 원본 쪽 링크의 대상(이름 붙은 대상은 풀어서)을 쪽 번호 표지로 바꿔 두고, 결과에서 그 쪽이 있으면 결과 쪽으로 다시 잇는다.
-// 결과에 없는 쪽을 가리키는 링크는 빼고 그 수를 알린다
-const LINK_MARK = 'kordoc-page:';
-const marked = new WeakSet<PDFDocument>();
-
-/** 이름 붙은 대상 → 대상 배열 (옛 /Dests 사전, /Names /Dests 이름 나무) */
-function namedDest(doc: PDFDocument, name: string): PDFArray | undefined {
-  const asArray = (v: PDFObject | undefined): PDFArray | undefined => {
-    const o = v instanceof PDFRef ? doc.context.lookup(v) : v;
-    if (o instanceof PDFArray) return o;
-    if (o instanceof PDFDict) { const d = o.get(PDFName.of('D')); const r = d instanceof PDFRef ? doc.context.lookup(d) : d; return r instanceof PDFArray ? r : undefined; }
-    return undefined;
-  };
-  const old = doc.catalog.lookupMaybe(PDFName.of('Dests'), PDFDict);
-  const hit = old?.get(PDFName.of(name));
-  if (hit) return asArray(hit);
-  const tree = doc.catalog.lookupMaybe(PDFName.of('Names'), PDFDict)?.lookupMaybe(PDFName.of('Dests'), PDFDict);
-  const walk = (node: PDFDict | undefined, depth: number): PDFArray | undefined => {
-    if (!node || depth > 32) return undefined;
-    const names = node.lookupMaybe(PDFName.of('Names'), PDFArray);
-    if (names) for (let i = 0; i + 1 < names.size(); i += 2) {
-      const k = names.lookup(i);
-      if ((k instanceof PDFString || k instanceof PDFHexString) && k.decodeText() === name) return asArray(names.get(i + 1));
-    }
-    const kids = node.lookupMaybe(PDFName.of('Kids'), PDFArray);
-    for (let i = 0; kids && i < kids.size(); i++) { const r = walk(kids.lookupMaybe(i, PDFDict), depth + 1); if (r) return r; }
-    return undefined;
-  };
-  return walk(tree, 0);
-}
-
-/** 링크 주석의 대상 자리: /Dest 또는 /A(GoTo) 의 /D */
-function destSlot(a: PDFDict): { holder: PDFDict; key: PDFName } | undefined {
-  if (a.get(PDFName.of('Dest'))) return { holder: a, key: PDFName.of('Dest') };
-  const act = a.lookupMaybe(PDFName.of('A'), PDFDict);
-  if (act && act.get(PDFName.of('S'))?.toString() === '/GoTo' && act.get(PDFName.of('D'))) return { holder: act, key: PDFName.of('D') };
-  return undefined;
-}
-
-function markLinkTargets(doc: PDFDocument): void {
-  if (marked.has(doc)) return;
-  marked.add(doc);
-  const index = new Map(doc.getPages().map((p, i) => [p.ref.toString(), i]));
-  for (const page of doc.getPages()) {
-    const annots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
-    for (let k = 0; annots && k < annots.size(); k++) {
-      const a = annots.lookupMaybe(k, PDFDict);
-      const slot = a && destSlot(a);
-      if (!slot) continue;
-      const v = slot.holder.get(slot.key);
-      const o = v instanceof PDFRef ? doc.context.lookup(v) : v;
-      const arr = o instanceof PDFArray ? o : o instanceof PDFString || o instanceof PDFHexString ? namedDest(doc, o.decodeText()) : o instanceof PDFName ? namedDest(doc, o.decodeText()) : undefined;
-      const first = arr?.get(0);
-      const at = first instanceof PDFRef ? index.get(first.toString()) : undefined;
-      if (!arr || at === undefined) continue;
-      // 대상 배열은 여러 링크·이름이 같이 쓸 수 있어 새 배열로
-      slot.holder.set(slot.key, doc.context.obj([PDFString.of(`${LINK_MARK}${at}`), ...arr.asArray().slice(1)]));
-    }
-  }
-}
-
-/** 결과 쪽의 표지 링크를 결과 쪽으로 다시 잇는다. 결과에 없는 쪽을 가리키면 링크를 빼고 센다 */
-function relink(out: PDFDocument, page: PDFPage, path: string, where: Map<string, PDFRef>, count?: AnnotCount): void {
-  const annots = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
-  if (!annots) return;
-  const keep: PDFObject[] = [];
-  for (let k = 0; k < annots.size(); k++) {
-    const a = annots.lookupMaybe(k, PDFDict);
-    const slot = a && destSlot(a);
-    const arr = slot?.holder.lookupMaybe(slot.key, PDFArray);
-    const first = arr?.get(0);
-    const m = first instanceof PDFString ? first.decodeText() : '';
-    if (!arr || !m.startsWith(LINK_MARK)) { keep.push(annots.get(k)); continue; }
-    const target = where.get(`${path}\u0000${Number(m.slice(LINK_MARK.length))}`);
-    if (target) { arr.set(0, target); keep.push(annots.get(k)); } else if (count) count.links++;
-  }
-  if (keep.length !== annots.size()) page.node.set(PDFName.of('Annots'), out.context.obj(keep));
 }
 
 /** 이미 옮긴 쪽의 사본 쪽: 쪽 사전을 복사하고(자원·그림·글꼴은 같이 쓴다) 내용·주석 배열만 새로 만든다 */
@@ -467,7 +397,7 @@ async function bookmarkNote(pages: PdfComposePage[], src: ReturnType<typeof sour
 
 export async function pdfCompose(p: PdfComposeParams, signal: AbortSignal): Promise<PdfComposeResult> {
   if (!p.outputs.length || p.outputs.some((o) => !o.pages.length)) throw new Error('저장할 쪽이 없습니다. 쪽을 하나 이상 남기세요.');
-  const src = sources(signal, neededPages(p.outputs.flatMap((o) => o.pages)));
+  const src = sources(signal, p.outputs.flatMap((o) => o.pages));
   const dir = p.output_dir ? outputDir({ output_dir: p.output_dir }) : undefined;
   // 여러 파일로 나누면 "<이름>_나누기" 새 폴더에 (우클릭 나누기와 같게). 원본 폴더에 바로 쓰면 다시 나눌 때 앞 조각과 "_01 (2)" 가 섞였다
   const group = p.outputs.length > 1 && p.outputs.every((o) => !o.output_path)
@@ -495,9 +425,9 @@ export async function pdfCompose(p: PdfComposeParams, signal: AbortSignal): Prom
         // 앞 결과를 이미 써 두었으니 같은 이름은 outputFile 이 (2) 로 피한다
         // 폴더에 지어 쓰는 이름은 잡아 두고(빈 파일) 쓴다: 다 만든 뒤 쓰기 직전에 고르면 동시에 한 저장이 같은 이름을 골라 한 파일을 덮었다
         const path = o.output_path
-          ? outputFile({ output_path: o.output_path, name, overwrite: p.overwrite })
+          ? outputFile({ output_path: o.output_path, name, overwrite: p.overwrite, claim: !p.overwrite })
           : outputFile({ output_dir: group?.path ?? dir, source: p.source, name, claim: true });
-        const fresh = !o.output_path || !existsSync(path);
+        const fresh = !o.output_path || !p.overwrite || !existsSync(path);
         if (fresh) created.push(path);
         signal.throwIfAborted();
         await atomicWriteFile(path, bytes);
@@ -529,7 +459,7 @@ export async function pdfToImages(
   const original = p.source ?? p.path;
   if (!original) throw new Error('그림으로 바꿀 문서를 고르세요.');
   let bytes: Uint8Array;
-  if (p.items?.length) bytes = await (await buildPdf(p.items, sources(signal, neededPages(p.items)))).save();
+  if (p.items?.length) bytes = await (await buildPdf(p.items, sources(signal, p.items))).save();
   else if (p.path) bytes = new Uint8Array(await readFile(formatOf(p.path) === 'pdf' ? p.path : await convertedPdf(p.path, signal)));
   else throw new Error('그림으로 바꿀 쪽이 없습니다.');
   const doc = await openPdf(bytes).catch((err: unknown) => {

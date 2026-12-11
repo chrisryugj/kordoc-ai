@@ -14,7 +14,7 @@ import { formatOf } from '../files/format.js';
 import { tooBigForRhwp } from '../render/rhwp.js';
 import { kordocPages } from '../render/kordoc-preview.js';
 import { openPdf } from '../render/pdfium.js';
-import { compareRows, diffFiles, imageChanged, wordDiff } from './index.js';
+import { blockText, compareRows, diffFiles, imageChanged, INLINE_LINK, wordDiff } from './index.js';
 
 /** 쪽 위 글자 하나 (쪽 단위 좌표: rhwp 는 px, PDF 는 pt) */
 export interface Glyph { c: string; p: number; x: number; y: number; w: number; h: number }
@@ -237,7 +237,7 @@ export function alignText(b?: IRBlock): string {
 
 /** 블록 글 → 쪽에 찍힌 글: 첨자·밑줄 표지(<sup>·<sub>·<u>, 원문 글자 "\<sub>" 는 남김)와 사설 영역 글머리 글자는 쪽 글에 없어
  *  그 문단은 바뀐 자리 상자와 쪽을 못 찾았다(코퍼스 40문서 중 9문서 12블록) */
-const pageText = (s: string) => unescapeMd(s.replace(/(?<!\\)<\/?(?:su[pb]|u)>/g, '')).replace(/[\u{E000}-\u{F8FF}\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}]/gu, '');
+const pageText = (s: string) => unescapeMd(s.replace(INLINE_LINK, '$1').replace(/(?<!\\)<\/?(?:su[pb]|u)>/g, '')).replace(/[\u{E000}-\u{F8FF}\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}]/gu, '');
 
 /** 블록 글의 마크다운 이스케이프(\$·\~·\* …)는 쪽에 없는 글자라 뺀다 */
 const unescapeMd = (s: string) => s.replace(/\\([\\`*_{}[\]()#+\-.!|~$<>])/g, '$1');
@@ -425,7 +425,8 @@ export async function compareVisual(p: { old_path: string; new_path: string }, s
   for (const d of diff.diffs) {
     const a = alignText(d.before);
     const b = alignText(d.after);
-    if (d.type === 'modified') {
+    // 링크 목적지와 첨자는 쪽 글자에 표시되지 않는다. 표시 글자가 같으면 해당 블록 위치를 표시한다.
+    if (d.type === 'modified' && a !== b) {
       const w = wordDiff(a, b);
       oldUnits.push(unitOf(w.old));
       newUnits.push(unitOf(w.new));
@@ -445,9 +446,9 @@ export async function compareVisual(p: { old_path: string; new_path: string }, s
     if (d.type === 'unchanged') return;
     const o = firstMark(oldSide, k);
     const n = firstMark(newSide, k);
-    const old = rowText(d.before);
+    const old = blockText(d.before);
     // 그림만 바뀐 곳은 대조표와 같은 말로 ("[그림] → [그림]" 으로 나와 무엇이 바뀌었는지 안 보였다)
-    const neu = imageChanged(d) ? '[그림 바뀜]' : rowText(d.after);
+    const neu = imageChanged(d) ? '[그림 바뀜]' : blockText(d.after);
     if (!old && !neu) return;
     const [so, sn] = d.type === 'modified' ? snippets(old, neu) : [snippets(old, '')[0], snippets('', neu)[1]];
     changes.push({ id: k, type: d.type as VisualChange['type'], old: so, new: sn, ...(o ? { old_page: o.page, old_y: o.y } : {}), ...(n ? { new_page: n.page, new_y: n.y } : {}) });
@@ -461,10 +462,4 @@ export async function compareVisual(p: { old_path: string; new_path: string }, s
     ...('why' in oldSide ? { old_why: oldSide.why } : {}),
     ...('why' in newSide ? { new_why: newSide.why } : {}),
   };
-}
-
-/** 목록에 보일 글 — 표는 칸을 · 로 */
-function rowText(b?: IRBlock): string {
-  if (b?.type === 'image') return '[그림]';
-  return alignText(b).replace(/ \u0001 /g, ' · ').replace(/\s*\n\s*/g, ' ').trim();
 }

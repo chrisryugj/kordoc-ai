@@ -44,6 +44,8 @@ export interface DocSession {
   token?: string;
   /** 앱이 마지막으로 본 디스크 파일의 수정 시각 (열 때·저장할 때). 엔진이 다시 켜져 표를 다시 받을 때 견준다 */
   diskMtime?: number;
+  /** 복구 사본과 엔진 재시작에 쓸 원본 판의 지문 */
+  diskSha?: string;
 }
 
 /** 새로 쓰기 초안을 둘 작업 사본 경로 (앱 데이터 폴더, 문서 폴더에 쌓이지 않게) */
@@ -187,6 +189,9 @@ export function CreateProvider({ children }: { children: ReactNode }) {
   const savingNow = useRef(false);
   /** 도는 저장 수 (saveTo): 그동안은 다른 문서를 열지 않는다 */
   const saveFlights = useRef(0);
+  const editedDuringSave = useRef(false);
+  // 다른 이름으로 저장하던 중에도 고쳤다면 앞 경로의 복구 사본은 다음 저장이나 버리기까지 둔다.
+  const previousCopies = useRef(new Set<string>());
   /** 편집기 안 Ctrl/⌘+S 가 부를 최신 저장 함수 (편집기 이벤트 연결은 한 번만 한다) */
   const saveRequest = useRef<() => void>(() => undefined);
   /** 복구 사본: 마지막 변경 알림 시각 · 마지막으로 사본에 쓴 변경 번호와 시각 */
@@ -200,18 +205,20 @@ export function CreateProvider({ children }: { children: ReactNode }) {
   const dropRecovery = useCallback((path: string) => {
     recovery.current.gen++;
     recovery.current.seq = -1;
-    void rpc("recovery_discard", { path }).catch(() => undefined);
+    previousCopies.current.add(path);
+    for (const old of previousCopies.current) void rpc("recovery_discard", { path: old }).catch(() => undefined);
+    previousCopies.current.clear();
   }, []);
   /** 작업 사본에만 쓴 초안(parked)의 복구 사본을 같은 내용으로 새로 쓴다 (seq: 그 내용의 변경 번호).
    *  r·gen 은 그 내용을 내보내기 전에 잡은 것: 그 뒤 버리기·저장·다른 문서 열기가 있었으면 쓰지 않는다.
    *  돌던 주기 쓰기(그보다 옛 내용)가 끝난 뒤에 쓴다: 그 쓰기가 나중에 끝나 새 내용을 덮지 않게 */
-  const keepRecovery = useCallback(async (r: typeof recovery.current, gen: number, path: string, data_b64: string, title: string, seq?: number) => {
+  const keepRecovery = useCallback(async (r: typeof recovery.current, gen: number, path: string, data_b64: string, title: string, seq?: number, baseSha?: string) => {
     const same = () => recovery.current === r && r.gen === gen;
     while (r.busy) await new Promise((res) => setTimeout(res, 50));
     if (!same()) return;
     r.busy = true;
     try {
-      const result = await rpc("recovery_write", { path, data_b64, title, working: true });
+      const result = await rpc("recovery_write", { path, data_b64, title, working: true, base_sha256: baseSha });
       recoveryResult(r, result.ok);
       if (!result.ok) return;
       // 쓰는 사이에 지웠다면 방금 쓴 것도 지운다
@@ -319,7 +326,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
         // 그사이 바깥에서 고쳤으면 엔진이 그 수정 시각을 표에 적어 두어 다음 저장이 덮어쓸지 묻는다 (바깥 고침을 말없이 덮지 않게).
         // 여기서 못 받으면 저장할 때 엔진이 거절하고 saveTo 가 다시 받는다(lib/editor-write)
         // 표만 받는다 (문서 바이트는 편집기에 있다: 96MB 문서면 응답 한 줄이 128MB 였다)
-        const r = await rpc("editor_open", { path: s.path, ...(s.diskMtime !== undefined ? { expect_mtime_ms: s.diskMtime } : {}), with_bytes: false }).catch(() => null);
+        const r = await rpc("editor_open", { path: s.path, ...(s.diskSha ? { expect_sha256: s.diskSha } : {}), ...(s.diskMtime !== undefined ? { expect_mtime_ms: s.diskMtime } : {}), with_bytes: false }).catch(() => null);
         if (r?.token) setSession((x) => (x && x.path === s.path ? { ...x, token: r.token } : x));
       }
       if (!client.current || !hostOrigin.current) return;
@@ -341,7 +348,8 @@ export function CreateProvider({ children }: { children: ReactNode }) {
     if (!session) return false;
     if (session.dirty || editorState !== "ready" || !client.current || opening.current) return session.dirty;
     const st = await client.current.call("state", {}).catch(() => null);
-    if (!st?.dirty) return false;
+    // 상태를 못 받은 경우에도 닫기 전에 묻는다. 아직 변경 알림이 오지 않았을 수 있다.
+    if (st && !st.dirty) return false;
     setSession((s) => (s && !s.dirty ? { ...s, dirty: true } : s));
     return true;
   }, [session, editorState]);
@@ -367,7 +375,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
           // 엔진이 다시 켜져 표가 없다(다시 켜질 때 다시 받기가 실패했거나 다른 문서를 열었다): 지금 디스크 파일로 새 표를 받는다.
           // 앱이 마지막으로 본 수정 시각을 넘겨 그사이 바깥에서 고친 판이면 다음 저장이 묻게 한다
           reopen: async () => {
-            const o = await rpc("editor_open", { path: session.path, ...(session.diskMtime !== undefined ? { expect_mtime_ms: session.diskMtime } : {}), with_bytes: false });
+            const o = await rpc("editor_open", { path: session.path, ...(session.diskSha ? { expect_sha256: session.diskSha } : {}), ...(session.diskMtime !== undefined ? { expect_mtime_ms: session.diskMtime } : {}), with_bytes: false });
             setSession((x) => (x && x.path === session.path ? { ...x, token: o.token } : x));
             return o.token;
           },
@@ -394,14 +402,20 @@ export function CreateProvider({ children }: { children: ReactNode }) {
         await ed.call("saved", { name: baseName(r.path) }).catch(() => undefined);
         // 내보낸 뒤에 고친 게 있으면(저장하는 사이 입력) 그건 아직 저장 안 된 것으로 둔다
         const after = before ? await ed.call("state", {}).catch(() => null) : null;
-        const editedMeanwhile = !!before && !!after && after.changeSeq !== before.changeSeq;
+        const editedMeanwhile = !before || !after || after.changeSeq !== before.changeSeq;
+        editedDuringSave.current = editedMeanwhile;
         // 작업 사본(새로 쓰기 초안)에 쓴 것은 사용자가 저장한 게 아니다: 복구 사본을 지우지 않고 같은 내용으로 새로 쓴다.
         // 지우면 그 뒤 PC 가 꺼졌을 때 홈 "저장하지 않고 꺼진 문서"에 안 보이고, 초안은 숨은 작업 사본 폴더에만 있다가 14일 뒤 지워진다.
-        // 사용자 자리에 저장했으면 디스크에 지금 내용이 있으니 사본은 지운다 (저장하는 사이 고친 것은 다음 차례에 다시 쓴다)
-        if (session.working && r.path === session.path) void keepRecovery(rec, recGen, session.path, data_b64, session.title, before?.changeSeq);
-        else dropRecovery(session.path);
+        if (editedMeanwhile) {
+          if (session.path !== r.path) previousCopies.current.add(session.path);
+          rec.seq = -1;
+          rec.at = 0;
+          toast("저장을 시작한 뒤의 고침이 파일에 남았는지 확인할 수 없습니다. 문서를 닫기 전에 다시 저장하세요.", "error");
+        } else if (session.working && r.path === session.path) {
+          void keepRecovery(rec, recGen, session.path, data_b64, session.title, before.changeSeq, r.sha256);
+        } else dropRecovery(session.path);
         // 작업 사본에 쓴 것은 사용자가 저장한 게 아니다 (작업 사본 표시·저장 창 위치를 그대로 둔다)
-        setSession((s) => (s ? { ...s, path: r.path, name: baseName(r.path), format: fmt, dirty: editedMeanwhile, ...(r.mtime_ms !== undefined ? { diskMtime: r.mtime_ms } : {}), ...(s.working && r.path === s.path ? { parked: true } : { working: false, parked: false, savedAt: Date.now() }) } : s));
+        setSession((s) => (s ? { ...s, path: r.path, name: baseName(r.path), format: fmt, dirty: editedMeanwhile, diskSha: r.sha256, ...(r.mtime_ms !== undefined ? { diskMtime: r.mtime_ms } : {}), ...(s.working && r.path === s.path ? { parked: true } : { working: false, parked: false, savedAt: Date.now() }) } : s));
         return r.path;
       }
       // 편집기가 없거나 못 열렸으면 고칠 수도 없었으니 디스크의 지금 파일이 곧 문서다: 그대로 복사해 쓴다
@@ -461,7 +475,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
     setSaving(true);
     try {
       const path = session.savedAt ? await saveTo(session.path) : await ensureSaved();
-      if (path) toast("저장했습니다", "success");
+      if (path && !editedDuringSave.current) toast("저장했습니다", "success");
     } catch (e) {
       toast(`저장하지 못했습니다: ${errorText(e)}`, "error");
     } finally {
@@ -474,6 +488,10 @@ export function CreateProvider({ children }: { children: ReactNode }) {
   /** 고친 내용이 남은 지금 문서를 다른 문서로 바꾸기 전에 묻는다 — 바꿔도 되면 true */
   const settleCurrent = useCallback(async (before = "새 문서를 열기 전에"): Promise<boolean> => {
     if (!session) return true;
+    if (saveFlights.current || savingNow.current) {
+      toast("문서를 저장하는 중입니다. 저장이 끝난 뒤 다시 시도하세요.", "info");
+      return false;
+    }
     // parked: 출력하느라 작업 사본에만 써 둔 초안 (편집기는 저장된 것으로 알지만 사용자는 저장한 적이 없다)
     if (!(await syncDirty()) && !session.parked) return true;
     const a = await askUser({
@@ -490,6 +508,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
     if (a !== "save") return false;
     try {
       const saved = session.savedAt ? await saveTo(session.path) : await ensureSaved();
+      if (editedDuringSave.current) return false;
       if (saved) toast("저장했습니다", "success");
       return !!saved;
     } catch (e) {
@@ -551,6 +570,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
     const format: "hwp" | "hwpx" = extOf(path) === "hwp" ? "hwp" : "hwpx";
     const fields = opts?.fields && Object.keys(opts.fields).length ? opts.fields : null;
     opening.current = true;
+    editedDuringSave.current = false;
     setOpenSeq((n) => n + 1);
     putAgentTask(null);
     recovery.current = { seq: -1, at: 0, busy: false, gen: recovery.current.gen + 1, fails: 0, warned: false };
@@ -576,7 +596,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       }
       const ed = client.current!;
       const file = await rpc("editor_open", { path, ...(recover ? { recover: true } : {}) }, { signal: stop.signal });
-      setSession((s) => (s && s.path === path ? { ...s, token: file.token, ...(file.mtime_ms !== undefined ? { diskMtime: file.mtime_ms } : {}) } : s));
+      setSession((s) => (s && s.path === path ? { ...s, token: file.token, diskSha: file.sha256, ...(file.mtime_ms !== undefined ? { diskMtime: file.mtime_ms } : {}) } : s));
       if (file.tracked) toast("변경 내용 추적이 든 문서입니다. 고친 흔적이 함께 보일 수 있고, 저장하면 보이는 그대로 본문이 되며 추적 기록은 남지 않습니다. 처음 덮어쓸 때 원본은 .bak 파일로 남습니다.", "info");
       const bytes = new Uint8Array(b64ToBuffer(file.data_b64));
       // PDF 는 가져오기 창이 답을 기다리는 10분, 그 밖은 2분: 안내 문장도 그에 맞춘다
@@ -666,8 +686,9 @@ export function CreateProvider({ children }: { children: ReactNode }) {
         const bytes = await ed.save(format);
         // 그사이 저장·버리기·다른 문서 열기가 있었다
         if (opening.current || r.gen !== gen) return;
-        const base = sessionRef.current?.path === path ? sessionRef.current.diskMtime : undefined;
-        const result = await rpc("recovery_write", { path, data_b64: bytesToB64(bytes.buffer as ArrayBuffer), title, ...(working ? { working: true } : {}), ...(base !== undefined ? { base_mtime_ms: base } : {}) });
+        const current = sessionRef.current;
+        if (!current || current.path !== path) return;
+        const result = await rpc("recovery_write", { path, data_b64: bytesToB64(bytes.buffer as ArrayBuffer), title, ...(working ? { working: true } : {}), base_mtime_ms: current.diskMtime, base_sha256: current.diskSha });
         recoveryResult(r, result.ok);
         if (!result.ok) return;
         // 쓰는 사이에 지웠다면 방금 쓴 것도 지운다

@@ -39,23 +39,29 @@ export function titleOf(request: string): string {
   return one.length > TITLE_MAX ? `${one.slice(0, TITLE_MAX - 1)}…` : one || "새 대화";
 }
 
-export function loadChats(): ChatMeta[] {
+function readIndex(): ChatMeta[] | null {
   try {
     const list = JSON.parse(localStorage.getItem(INDEX) ?? "[]") as ChatMeta[];
-    return Array.isArray(list) ? list.filter((c) => c && typeof c.id === "string").sort((a, b) => b.updatedAt - a.updatedAt) : [];
+    if (!Array.isArray(list) || list.some((c) => !c || typeof c.id !== "string")) return null;
+    return list.sort((a, b) => b.updatedAt - a.updatedAt);
   } catch {
-    return [];
+    return null;
   }
+}
+
+export function loadChats(): ChatMeta[] {
+  return readIndex() ?? [];
 }
 
 function saveIndex(list: ChatMeta[]) {
   const sorted = [...list].sort((a, b) => b.updatedAt - a.updatedAt);
-  for (const old of sorted.slice(MAX_CHATS)) removeBody(old.id);
   try {
     localStorage.setItem(INDEX, JSON.stringify(sorted.slice(0, MAX_CHATS)));
   } catch {
-    /* 이번 실행 동안만 */
+    return false;
   }
+  for (const old of sorted.slice(MAX_CHATS)) removeBody(old.id);
+  return true;
 }
 
 function removeBody(id: string) {
@@ -102,38 +108,35 @@ function fitEvents(events: AgentEvent[]): AgentEvent[] {
 
 /** 오래된 요청부터 덜고, 아주 긴 답 글은 앞부분만 남긴다 */
 export function fitBody(body: ChatBody): ChatBody {
-  let turns = body.turns.slice(-MAX_TURNS).map((t) => (t.text.length > MAX_TEXT ? { ...t, text: `${t.text.slice(0, MAX_TEXT)}…` } : t));
-  let out = { ...body, turns, events: fitEvents(body.events) };
+  const turns = body.turns.slice(-MAX_TURNS).map((t) => (t.text.length > MAX_TEXT ? { ...t, text: `${t.text.slice(0, MAX_TEXT)}…` } : t));
+  const out = { ...body, turns, events: fitEvents(body.events) };
   // 그래도 크면 화면에 보이는 요청보다 모델 기억을 먼저 버린다 (기억은 다음 요청에서 다시 쌓인다)
-  if (JSON.stringify(out).length > MAX_BODY_CHARS) out = { ...out, events: [] };
-  while (JSON.stringify(out).length > MAX_BODY_CHARS && turns.length > 1) {
-    turns = turns.slice(1);
-    out = { ...out, turns };
-  }
-  return out;
+  if (JSON.stringify(out).length <= MAX_BODY_CHARS) return out;
+  out.events = [];
+  // 요청 한 건을 덜 때마다 전체를 다시 직렬화하지 않고 그 요청과 뒤 쉼표의 길이만 뺀다.
+  let chars = JSON.stringify(out).length;
+  let first = 0;
+  while (chars > MAX_BODY_CHARS && first < turns.length - 1) chars -= JSON.stringify(turns[first++]).length + 1;
+  return { ...out, turns: turns.slice(first) };
 }
 
-/** 돌려주는 값: 저장소가 가득 차 자리를 내려고 지운 다른 대화의 수 (부른 쪽이 알린다) */
-export function saveChat(meta: ChatMeta, body0: ChatBody): number {
-  const body = fitBody(body0);
-  const write = () => localStorage.setItem(BODY(meta.id), JSON.stringify(body));
-  let dropped = 0;
+/** 용량 부족으로 쓰지 못해도 다른 대화를 지우지 않는다. 목록 갱신이 실패하면 방금 쓴 본문도 되돌린다. */
+export function saveChat(meta: ChatMeta, body: ChatBody): boolean {
+  const key = BODY(meta.id);
+  const list = readIndex();
+  if (!list || (body.turns.at(-1)?.request.length ?? 0) > MAX_BODY_CHARS) return false;
   try {
-    write();
+    const value = JSON.stringify(fitBody(body));
+    if (value.length > MAX_BODY_CHARS) return false;
+    const previous = localStorage.getItem(key);
+    localStorage.setItem(key, value);
+    if (saveIndex([meta, ...list.filter((c) => c.id !== meta.id)])) return true;
+    if (previous === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, previous);
   } catch {
-    // 가득 찼으면 가장 오래된 대화부터 하나씩 지우며 들어갈 때까지 (한꺼번에 여럿을 지우면 대화가 몇 개 없을 때 전부 사라진다)
-    const list = loadChats().filter((c) => c.id !== meta.id);
-    let ok = false;
-    while (!ok && list.length) {
-      removeBody(list.pop()!.id);
-      dropped++;
-      try { write(); ok = true; } catch { /* 하나 더 */ }
-    }
-    saveIndex(list);
-    if (!ok) try { write(); } catch { /* 이번 실행 동안만 */ }
+    // 저장소에 접근할 수 없으면 화면에서 알리고 대화는 메모리에 남긴다
   }
-  saveIndex([meta, ...loadChats().filter((c) => c.id !== meta.id)]);
-  return dropped;
+  return false;
 }
 
 export function renameChat(id: string, title: string) {

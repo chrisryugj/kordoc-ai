@@ -29,7 +29,7 @@ beforeAll(async () => {
   B = await pdf('나.pdf', ['B1', 'B2'], { rotate: 90, size: [842, 595] });
   PNG = join(env.work, '사진.png');
   writeFileSync(PNG, await makePng(800, 600, 'PHOTO'));
-});
+}, process.env.CI && process.platform === 'win32' ? 30_000 : 10_000); // Windows CI 첫 그림 준비에만 여유를 둔다
 
 /** 쪽마다 글자 하나 (쪽을 구별하려고 문서 제목 칸 대신 쪽 크기·글자로) */
 async function pdf(name: string, labels: string[], o: { rotate?: number; size?: [number, number] } = {}): Promise<string> {

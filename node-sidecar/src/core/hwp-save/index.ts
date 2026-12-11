@@ -4,7 +4,7 @@
  * 구역 끝 묶음·필드 글자 종류·새 탭 폭). 덮기 전 백업(`.bak`·날짜 백업)은 files/backup 이 정한다(편집기가 쓴 판이면 안 만듦).
  * 변경 추적 문서(FileHeader 0x4000)는 보정하지 않고 알리기만 한다: rhwp 는 본문(BodyText) 대신 검토 기록이 섞인 화면용
  * 본문(ViewText)을 읽어, 저장하면 그 모양이 본문이 되고 추적 기록은 남지 않는다. 원본 BodyText 기준 보정을 섞으면 안 된다.
- * 되살리기(recover)는 복구 사본 바이트를 주되 보정 기준은 원래 경로의 파일이다.
+ * 되살리기(recover)는 복구 사본 바이트를 주고 원본 지문이 맞을 때만 그 파일로 보정한다.
  */
 
 import { createHash, randomUUID } from 'node:crypto';
@@ -14,7 +14,7 @@ import { logger } from '../../infra/logger.js';
 import { basename } from 'node:path';
 import { pathKey, writeWithBackup } from '../files/backup.js';
 import { readFileChecked, writeFileB64 } from '../files/io.js';
-import { recoveryBytes } from '../recovery/index.js';
+import { recoveryBase, recoveryBytes } from '../recovery/index.js';
 import { loadRhwp } from '../render/rhwp.js';
 import { registerJob, runJob } from '../../infra/worker.js';
 import { fillTabWidths, hasZeroWidthTabs, restoreFieldKinds, restoreSectionTails, type Caret } from './fixups.js';
@@ -64,11 +64,9 @@ export function nameByBytes(name: string, bytes: Uint8Array): string {
 }
 
 /** withBytes false: 표(token)만 다시 받는다 (엔진이 다시 켜진 뒤·저장 거절 뒤). data_b64 는 빈 글자: 96MB 문서면 응답 한 줄이 128MB 였다 */
-export async function editorOpen(path: string, recover = false, expectMtime?: number, withBytes = true): Promise<{ data_b64: string; name: string; size: number; token: string; tracked: boolean; mtime_ms?: number }> {
+export async function editorOpen(path: string, recover = false, expectMtime?: number, withBytes = true, expectSha?: string): Promise<{ data_b64: string; name: string; size: number; token: string; tracked: boolean; mtime_ms?: number; sha256: string }> {
   // 엔진이 다시 켜져 표를 다시 받는 경우: 그사이 바깥(한/글)에서 고친 판을 새 원본으로 잡으면 바깥 고침을 묻지 않고 덮었다.
   // 거절하면 HWP 는 세션 내내 "잠시 뒤 다시 저장하세요"로 실패했다 → 앱이 알던 수정 시각을 적은 표를 주어 다음 저장이 평소처럼 묻게 한다
-  const now0 = expectMtime !== undefined ? diskOf(path) : undefined;
-  const outside = expectMtime !== undefined && (!now0 || Math.abs(now0.mtimeMs - expectMtime) >= 2);
   const copy = recover ? recoveryBytes(path) : null;
   if (recover && !copy) throw new Error(RECOVERY_GONE);
   let original: Buffer | null = null;
@@ -84,9 +82,15 @@ export async function editorOpen(path: string, recover = false, expectMtime?: nu
   }
   const token = randomUUID();
   const files = new Map<string, Disk>();
-  const at = copy ? undefined : diskOf(path);
-  if (outside) files.set(pathKey(path), { size: -1, mtimeMs: expectMtime! });
-  else if (at) files.set(at.path, { ...at, ...(original ? { sha256: sha(original) } : {}) });
+  const at = diskOf(path);
+  const diskSha = original ? sha(original) : undefined;
+  const copySha = copy ? sha(copy) : undefined;
+  // 원본이 바뀌었거나 옛 사본이면 새 원본의 바탕쪽·메모가 섞이지 않게 한다.
+  // 다시 켤 때도 같은 판을 요구한다. 지문 없는 옛 사본의 기준은 사본 자체다.
+  const sha256 = copySha ? recoveryBase(path, copySha) ?? copySha : expectSha ?? diskSha!;
+  const outside = diskSha !== sha256 || (expectMtime !== undefined && (!at || Math.abs(at.mtimeMs - expectMtime) >= 2));
+  if (outside) files.set(pathKey(path), { size: -1, mtimeMs: expectMtime ?? 0 });
+  else if (at) files.set(at.path, { ...at, sha256: diskSha });
   // 편집기는 한 번에 한 문서: 앞 문서들의 원본 바이트는 놓는다(101MB 문서 8개를 차례로 열면 809MB 를 쥐고 있었다).
   // 바깥 고침 확인 기록(files)은 남긴다. 놓은 표로 HWP 를 저장하면 EDITOR_REOPEN_NEEDED → 화면이 표를 다시 받아 저장한다(PDF 가져오기 취소로 앞 문서에 돌아온 때)
   for (const d of opened.values()) if (d.original) { d.original = null; d.released = true; }
@@ -102,8 +106,9 @@ export async function editorOpen(path: string, recover = false, expectMtime?: nu
     name: copy ? nameByBytes(basename(path), copy) : basename(path),
     size: shown.length,
     token,
-    tracked,
-    ...(diskOf(path) ? { mtime_ms: diskOf(path)!.mtimeMs } : {}),
+    tracked: !outside && tracked,
+    sha256,
+    ...(at ? { mtime_ms: at.mtimeMs } : {}),
   };
 }
 
@@ -150,7 +155,7 @@ async function fixHere(saved: Uint8Array, original: Uint8Array, measure: boolean
   return { bytes: changed.size ? writeHwp5(out, changed) : saved, lost };
 }
 
-export async function editorWrite(p: { path: string; data_b64: string; token?: string; overwrite?: boolean; backup?: boolean; force?: boolean }): Promise<{ path: string; backup_path?: string; tails_lost?: boolean }> {
+export async function editorWrite(p: { path: string; data_b64: string; token?: string; overwrite?: boolean; backup?: boolean; force?: boolean }): Promise<{ path: string; backup_path?: string; tails_lost?: boolean; mtime_ms?: number; sha256: string }> {
   if (typeof p.data_b64 !== 'string' || !p.data_b64) throw new Error('저장할 내용이 없습니다.');
   let bytes: Uint8Array = Buffer.from(p.data_b64, 'base64');
   const hwp = /\.hwp$/i.test(p.path);
@@ -182,6 +187,7 @@ export async function editorWrite(p: { path: string; data_b64: string; token?: s
   const backup = await writeWithBackup(p.path, bytes, () => writeFileB64({ path: p.path, data_b64, overwrite: p.overwrite }), p.backup !== false, outside);
   // 이제 디스크의 판은 앱이 쓴 것: 다음 저장은 이것과 견준다
   const written = diskOf(p.path);
-  if (doc && written) doc.files.set(written.path, { ...written, sha256: sha(bytes) });
-  return { path: p.path, ...(backup ? { backup_path: backup } : {}), ...(lost ? { tails_lost: true } : {}), ...(written ? { mtime_ms: written.mtimeMs } : {}) };
+  const sha256 = sha(bytes);
+  if (doc && written) doc.files.set(written.path, { ...written, sha256 });
+  return { path: p.path, sha256, ...(backup ? { backup_path: backup } : {}), ...(lost ? { tails_lost: true } : {}), ...(written ? { mtime_ms: written.mtimeMs } : {}) };
 }

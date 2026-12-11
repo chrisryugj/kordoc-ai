@@ -15,7 +15,7 @@ import { parseDoc } from '../converter/index.js';
 import { formatOf, TEXT_FORMATS } from '../files/format.js';
 import { ALL_RULES, RULE_LABELS, keepMatcher } from '../redact/index.js';
 import { contextOf, countFindings, lintWithText, replaceWords, sortFindings } from './lint.js';
-import { endMarkFindings, placeholderFindings, sumFindings, weekdayFindings } from './consistency.js';
+import { endMarkFindings, placeholderFindings, recipientFindings, sumFindings, weekdayFindings } from './consistency.js';
 import { findPage, pageTexts } from './pages.js';
 import { pageFitScan } from '../page-fit/index.js';
 
@@ -76,6 +76,10 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
   }
   checked.push('끝. 표시');
   extra.push(...placeholderFindings(markdown));
+  if (hangul) {
+    checked.push('기안문 수신란');
+    extra.push(...recipientFindings(markdown));
+  }
 
   // ── 빈칸 안내 글자 (HWPX 누름틀) ──
   const fieldItems: LintFinding[] = [];

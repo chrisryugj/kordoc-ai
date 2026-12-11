@@ -71,12 +71,20 @@ try {
   }
   await page.setViewport({ width: 1280, height: 900 });
 
-  // 시작
-  await page.evaluate(() => [...document.querySelectorAll('.kd-batch-go button')].find((b) => b.textContent.includes('시작'))?.click());
+  // 확인 전에는 파일을 만들지 않고 취소할 수 있다.
+  const start = async () => {
+    await page.evaluate(() => [...document.querySelectorAll('.kd-batch-go button')].find((b) => /시작|한 번 더 하기/.test(b.textContent))?.click());
+    await page.waitForSelector('[role=dialog] button');
+  };
+  await start();
+  await ui.click('취소', { within: '[role=dialog]', exact: true });
+  check('명부 만들기 취소 시 결과 없음', !(await page.$('.kd-batch-result')) && (!SETTINGS_OUT || !readdirSync(SETTINGS_OUT).some((d) => d.includes(`참가자명부_${stamp}`))));
+  await start();
+  await ui.click('3장 만들기', { within: '[role=dialog]', exact: true });
   await page.waitForFunction(() => document.querySelector('.kd-batch-result')?.innerText.includes('장을 만들었습니다'), { timeout: 60000 });
   const res = await mainText();
   check('결과: 2장, 1줄 실패', res.includes('2장을 만들었습니다. 1줄은 만들지 못했습니다'));
-  check('줄마다 실패 이유', res.includes("명부 4행: 양식에 넣을 값이 비어 있습니다. 명부의 '제목', '시행일' 열에 값을 넣으세요."));
+  check('줄마다 실패 이유', res.includes("3번째(명부 4행): 양식에 넣을 값이 비어 있습니다. 명부의 '제목', '시행일' 열에 값을 넣으세요."));
   if (SETTINGS_OUT) {
     const dir = readdirSync(SETTINGS_OUT).filter((d) => d.includes(`참가자명부_${stamp}`)).map((d) => join(SETTINGS_OUT, d))[0];
     const files = dir ? readdirSync(dir).sort() : [];
@@ -104,7 +112,8 @@ try {
   await ui.click('명부 고르기', { within: '.kd-batch-opts' });
   await page.waitForFunction(() => document.querySelector('.kd-batch-opts')?.innerText.includes('하나도 맞지 않습니다'), { timeout: 30000 });
   check('안 맞는 명부: 돌리기 전에 짝 미리보기에서 알림', true);
-  await page.evaluate(() => [...document.querySelectorAll('.kd-batch-go button')].find((b) => /시작|한 번 더 하기/.test(b.textContent))?.click());
+  await start();
+  await ui.click('만들기', { within: '[role=dialog]' });
   await page.waitForFunction(() => ((t) => t.includes('하나도 맞지 않습니다') && t.includes('고친 뒤 다시 하세요'))(document.querySelector('.kd-batch-main')?.innerText ?? ''), { timeout: 30000 });
   check('안 맞는 명부: 실행하면 고칠 것을 알리는 오류', true);
   if (SETTINGS_OUT) check('안 맞는 명부: 빈 폴더를 만들지 않음', readdirSync(SETTINGS_OUT).length === before);

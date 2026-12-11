@@ -12,7 +12,6 @@ import type { CompareResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
 import { registerJob, runJob } from '../../infra/worker.js';
 import { buildXlsx } from '../excel/xlsx.js';
-import { tableGrid } from '../excel/index.js';
 import { outputFile, stemOf } from '../output/index.js';
 import { parseFailure } from '../errors.js';
 
@@ -22,16 +21,28 @@ interface Seg { text: string; changed: boolean }
 /** 표 칸 속 그림 표지(파일 이름): 이름만 다른 같은 그림이 "바뀜"으로 나왔다 */
 const IMAGE_MARK = /!\[[^\]]*\]\([^)]*\)|!image\s*\([^)]*\)/g;
 
-/** 글 표지 걷기: 첨자·밑줄 표지(<sup>·<u>, 표 칸에도 실린다), 마크다운 이스케이프("1\\. 7."), 링크 표기("[주소](http…)" 는 글만).
- *  걷지 않으면 대조표·신구조문대비표에 "&lt;sup&gt;" 이 글자로 찍히고, HWP(링크 표기)와 HWPX 사이에 가짜 "바뀜"이 나왔다 */
+export const INLINE_LINK = /(?<![!\\])\[([^\]]*)\]\(((?:https?:|mailto:|tel:)[^)]*)\)/gi;
+
+/** 밑줄과 각주 별표의 장식은 무시하되 수식 첨자와 링크 목적지는 대조표에도 남긴다. */
 const plain = (t: string) => t
-  .replace(/(?<!\\)<\/?(?:sup|sub|u)>/g, '')
-  .replace(/(?<!!)\[([^\]]*)\]\((?:https?:|mailto:|tel:)[^)]*\)/g, '$1')
+  .replace(/(?<!\\)<\/?u>/g, '')
+  .replace(/(?<!\\)<sup>\*<\/sup>/g, '*')
+  .replace(/(?<!\\)<sup>/g, '^(').replace(/(?<!\\)<sub>/g, '_(').replace(/(?<!\\)<\/su[pb]>/g, ')')
+  .replace(INLINE_LINK,
+    (_, label, url) => url === 'http://' + label || url === label ? label : label + ' (' + url + ')')
   .replace(/\\([\\`*_{}[\]()#+\-.!|<>~$])/g, '$1');
 
-/** 블록 → 비교용 글 (표는 행마다 한 줄, 칸은 ·). 자소가 갈라진(NFD) 한글은 완성형으로: 같은 글이 다른 글로 보였다.
- *  각주 글도 넣는다: 각주만 바꾼 문서를 "두 문서 내용이 같습니다"로 냈다 */
-function blockText(b?: IRBlock): string {
+/** 칸 속 가운뎃점과 칸 경계를 구분한다. 병합 범위는 첫 칸에 표시한다. */
+function tableText(t: NonNullable<IRBlock['table']>): string {
+  return t.cells.map((row) => row.map((c) => {
+    const merge = c.rowSpan > 1 || c.colSpan > 1 ? '[병합 ' + c.rowSpan + '행 ' + c.colSpan + '열] ' : '';
+    const text = plain(c.text.replace(IMAGE_MARK, '[그림]')).replace(/\s*\n\s*/g, ' ');
+    return merge + (text.includes('│') ? '「' + text + '」' : text);
+  }).join(' │ ')).join('\n');
+}
+
+/** 나란히 보기와 파일 대조표에 같은 글을 쓴다. */
+export function blockText(b?: IRBlock): string {
   if (!b) return '';
   const note = b.footnoteText?.trim() ? ` [각주: ${plain(b.footnoteText.trim())}]` : '';
   if (b.type === 'paragraph' || b.type === 'heading') return (plain(b.text ?? '') + note).normalize('NFC');
@@ -39,7 +50,7 @@ function blockText(b?: IRBlock): string {
   if (b.type === 'list' && b.text !== undefined) return (plain(`${b.listMarker ? `${b.listMarker} ` : ''}${b.text}`) + note).normalize('NFC');
   if (b.type === 'image') return '[그림]';
   if (b.type === 'separator') return '';
-  if (b.type === 'table' && b.table) return tableGrid(b.table).map((r) => r.map((c) => plain(c.replace(IMAGE_MARK, '[그림]')).replace(/\s*\n\s*/g, ' ')).join(' · ')).join('\n').normalize('NFC');
+  if (b.type === 'table' && b.table) return tableText(b.table).normalize('NFC');
   return (plain(blocksToMarkdown([b]).trim()) + note).normalize('NFC');
 }
 
@@ -47,7 +58,18 @@ function blockText(b?: IRBlock): string {
 const imageSig = (b?: IRBlock): string => (b?.type === 'image' && b.imageData?.data ? createHash('sha1').update(b.imageData.data).digest('hex').slice(0, 16) : '');
 
 /** 같은지 견주는 글: 그림은 바이트 지문까지(그림만 바꾼 문서를 "두 문서 내용이 같습니다"로 냈다) */
-const sameText = (b?: IRBlock): string => `${blockText(b).replace(/\s+/g, ' ').trim()}${imageSig(b) ? `\u0000${imageSig(b)}` : ''}`;
+const normalized = (t: string) => t.normalize('NFC').replace(/\s+/g, ' ').trim();
+const sameText = (b?: IRBlock): string => {
+  // 표는 화면용 구분자로 합치면 서로 다른 칸의 같은 글을 가려낼 수 없다
+  if (b?.type === 'table' && b.table) {
+    const { rows, cols, cells } = b.table;
+    return JSON.stringify([rows, cols, cells.map((row) => row.map((c) => [
+      c.rowSpan, c.colSpan, normalized(c.text.replace(IMAGE_MARK, '[그림]')),
+    ]))]);
+  }
+  const sig = imageSig(b);
+  return normalized(blockText(b)) + (sig ? '\u0000' + sig : '');
+};
 
 /** 그림이 바뀐 짝인가 (양쪽 모두 그림이고 바이트가 다르다) */
 export const imageChanged = (d: BlockDiff): boolean => d.before?.type === 'image' && d.after?.type === 'image' && imageSig(d.before) !== imageSig(d.after);
@@ -154,7 +176,7 @@ const SEQUENTIAL_FROM = 250_000;
 /** 빈칸·표지만 다른 "뺌 + 새로 넣음" 짝을 같음으로 접는다. 목록·문단·제목·한 칸 표처럼 갈래가 달라 엔진이 짝짓지 않은 같은 글이
  *  HWPX·PDF 비교에서 쌍마다 수십 개 나왔다. 사이에 같은 블록이 없는 변경 묶음 안에서만 짝짓는다(사이에 같은 블록이 끼면 옮긴 것이라 그대로) */
 function foldEqualPairs(out: DiffResult): DiffResult {
-  const key = (b?: IRBlock) => blockText(b).replace(/[\s·]+/g, '');
+  const key = (b?: IRBlock) => b?.type === 'table' ? sameText(b) : blockText(b).replace(/[\s·]+/g, '');
   const ds = out.diffs;
   const drop = new Set<number>();
   for (let start = 0; start < ds.length; ) {
@@ -192,6 +214,15 @@ registerJob('compare', async ({ a, b }: { a: Uint8Array; b: Uint8Array }): Promi
   // kordoc compare 와 같은 문구 (compareError 가 어느 쪽인지 읽는다)
   if (!ra.success) throw new Error(`문서A 파싱 실패: ${ra.error}`);
   if (!rb.success) throw new Error(`문서B 파싱 실패: ${rb.error}`);
+  for (const [side, result] of [['옛 문서', ra], ['새 문서', rb]] as const) {
+    const unread = result.warnings?.find((w) => w.code === 'NEEDS_OCR' || w.code === 'OCR_FAILED');
+    if (unread) {
+      const page = unread.page ? ' ' + unread.page + '쪽' : '';
+      throw new Error(side + page + '에서 글자를 읽지 못해 비교를 중단했습니다. 글자 읽기(OCR)를 마친 문서로 다시 비교하세요.');
+    }
+    const partial = result.warnings?.find((w) => ['PARTIAL_PARSE', 'TRUNCATED_TABLE', 'UNSUPPORTED_ELEMENT'].includes(w.code));
+    if (partial) throw new Error(side + '의 일부를 읽지 못해 비교를 중단했습니다. ' + partial.message);
+  }
   return diffBlockLists(ra.blocks, rb.blocks);
 });
 
@@ -259,6 +290,21 @@ const sameWord = (x: string, y: string) => x === y || (/^\s+$/.test(x) && /^\s+$
 
 export function wordDiff(a: string, b: string): { old: Seg[]; new: Seg[] } {
   if (a.includes('\n') || b.includes('\n')) return lineDiff(a, b);
+  // 같은 행의 다른 칸으로 옮긴 낱말은 양쪽에서 모두 표시한다. 행 전체를 견주면 구분선만 표시됐다.
+  const divider = a.includes(' \u0001 ') ? ' \u0001 ' : ' │ ';
+  if (a.includes(divider) && b.includes(divider)) {
+    const left = a.split(divider), right = b.split(divider);
+    if (left.length === right.length) {
+      const old: Seg[] = [], neu: Seg[] = [];
+      for (let k = 0; k < left.length; k++) {
+        if (k) { old.push({ text: divider, changed: false }); neu.push({ text: divider, changed: false }); }
+        const cell = wordDiff(left[k], right[k]);
+        for (const s of cell.old) old.push(s);
+        for (const s of cell.new) neu.push(s);
+      }
+      return { old, new: neu };
+    }
+  }
   const A = a.match(/\s+|\S+/g) ?? [];
   const B = b.match(/\s+|\S+/g) ?? [];
   if (A.length * B.length > 4_000_000) return { old: [{ text: a, changed: true }], new: [{ text: b, changed: true }] };

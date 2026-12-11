@@ -22,9 +22,45 @@ const TEMP_NAMES: RegExp[] = [
   /^kordoc-batch-\d+\.json$/,
 ];
 
+// 새 작업은 엔진 PID를 넣어 앱과 MCP가 서로의 작업 사본을 지우지 않는다.
+const JOB_DIR = /^kordoc-(cli|redact)-(?:([1-9]\d*)-)?[A-Za-z0-9]{6}$/;
+
+export function hasLiveOwner(name: string): boolean {
+  const pid = JOB_DIR.exec(name)?.[2];
+  if (!pid) return false;
+  try {
+    process.kill(Number(pid), 0); // 신호를 보내지 않고 프로세스 유무만 확인
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
+/** 가리는 중에 엔진이 꺼지면 사본 손질과 저장용 임시 파일도 남을 수 있다. */
+export function isRedactWorkFile(name: string): boolean {
+  return /^work\.(?:hwpx?(?:\.md)?|md)$/.test(name)
+    || /^\.\d+_가림\.hwpx?$/.test(name.normalize('NFC'))
+    || /^\.kordoc-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\.tmp$/.test(name);
+}
+
+function pickTemp(dir: string, name: string, r: WipeResult): boolean {
+  if (TEMP_NAMES.some((re) => re.test(name))) return true;
+  const job = JOB_DIR.exec(name);
+  if (!job) return false;
+  if (hasLiveOwner(name)) { r.skipped++; return false; }
+  const path = join(dir, name);
+  if (!lstatSync(path).isDirectory()) return false;
+  // PID가 없는 예전 판도 함께 정리한다. 같은 모양의 다른 폴더는 건드리지 않는다.
+  const entries = readdirSync(path, { withFileTypes: true });
+  const known = entries.filter((f) => f.isFile() && (job[1] === 'cli' ? f.name === 'stdout' : isRedactWorkFile(f.name)));
+  if (known.length === entries.length) return true;
+  if (known.length) r.skipped++;
+  return false;
+}
+
 export interface WipeResult {
   removed: number;
-  /** 다른 프로그램이 쓰고 있어 남은 것 */
+  /** 사용 중이거나 접근하지 못해 남은 항목 */
   skipped: number;
 }
 
@@ -32,12 +68,13 @@ function rmEach(dir: string, pick: (name: string) => boolean, r: WipeResult): vo
   let names: string[];
   try {
     names = readdirSync(dir);
-  } catch {
-    return; // 폴더가 없다
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') r.skipped++;
+    return;
   }
   for (const name of names) {
-    if (!pick(name)) continue;
     try {
+      if (!pick(name)) continue;
       const p = join(dir, name);
       // 파일은 unlink: Node 24.13 은 한글 폴더 안 파일에 rmSync 를 부르면 말없이 죽는다
       if (lstatSync(p).isDirectory()) rmSync(p, { recursive: true, force: true });
@@ -57,7 +94,7 @@ export function wipeTraces(dirs: { data?: string; temp?: string } = {}): WipeRes
   rmEach(join(data, 'recovery'), () => true, r);
   rmEach(join(data, '작업 사본'), () => true, r);
   for (const temp of temps) {
-    rmEach(temp, (n) => TEMP_NAMES.some((re) => re.test(n)), r);
+    rmEach(temp, (n) => pickTemp(temp, n, r), r);
     // 붙여 넣은 글·그림 (Rust 가 %TEMP%\kordoc-ai\clipboard_* 로 쓴다)
     rmEach(join(temp, 'kordoc-ai'), (n) => n.startsWith('clipboard_'), r);
   }

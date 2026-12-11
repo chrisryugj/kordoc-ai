@@ -42,18 +42,39 @@ describe("chat-store", () => {
     expect(loadChat("a")).toBeNull();
   });
 
-  it("저장소가 가득 차 오래된 대화를 지웠으면 몇 개를 지웠는지 돌려준다", () => {
+  it("저장소가 가득 차면 오래된 대화와 목록을 보존하고 실패를 알린다", () => {
     const big = (startedAt: number) => ({ ...turn(startedAt), text: "가".repeat(3_000) });
-    expect(saveChat({ id: "a", title: "가", createdAt: 1, updatedAt: 1 }, { paths: [], turns: [big(1)], events: [] })).toBe(0);
-    expect(saveChat({ id: "b", title: "나", createdAt: 2, updatedAt: 2 }, { paths: [], turns: [big(2)], events: [] })).toBe(0);
+    expect(saveChat({ id: "a", title: "가", createdAt: 1, updatedAt: 1 }, { paths: [], turns: [big(1)], events: [] })).toBe(true);
+    expect(saveChat({ id: "b", title: "나", createdAt: 2, updatedAt: 2 }, { paths: [], turns: [big(2)], events: [] })).toBe(true);
     cap = 8_000;
     try {
-      expect(saveChat({ id: "c", title: "다", createdAt: 3, updatedAt: 3 }, { paths: [], turns: [big(3)], events: [] })).toBe(1);
+      expect(saveChat({ id: "c", title: "다", createdAt: 3, updatedAt: 3 }, { paths: [], turns: [big(3)], events: [] })).toBe(false);
     } finally { cap = Infinity; }
-    // 가장 오래된 대화만 밀려난다
-    expect(loadChats().map((c) => c.id)).toEqual(["c", "b"]);
-    expect(loadChat("a")).toBeNull();
-    expect(loadChat("c")).not.toBeNull();
+    expect(loadChats().map((c) => c.id)).toEqual(["b", "a"]);
+    expect(loadChat("a")).not.toBeNull();
+    expect(loadChat("c")).toBeNull();
+  });
+
+  it("목록을 읽지 못하면 본문과 원래 목록을 덮어쓰지 않는다", () => {
+    mem.set("kordoc-chats", "[");
+    mem.set("kordoc-chat:a", "이전 대화");
+    const before = new Map(mem);
+    expect(saveChat({ id: "a", title: "가", createdAt: 1, updatedAt: 2 }, { paths: [], turns: [turn(1)], events: [] })).toBe(false);
+    expect(mem).toEqual(before);
+  });
+
+  it("한 요청만으로 크기를 넘겨도 기존 네 대화와 목록을 지우지 않는다", () => {
+    const save = (id: string, request: string) => saveChat({ id, title: id, createdAt: 1, updatedAt: 1 }, { paths: [], turns: [{ ...turn(1), request }], events: [] });
+    for (const id of ["a", "b", "c", "d"]) save(id, "글");
+    const before = new Map(mem);
+    expect(save("e", "글".repeat(5_000_001))).toBe(false);
+    expect(mem).toEqual(before);
+    // 본문은 들어가나 목록 갱신이 안 되는 경우도 이전 본문을 보존한다
+    cap = [...mem.values()].reduce((n, s) => n + s.length, 0);
+    try {
+      expect(saveChat({ id: "b", title: "긴 이름", createdAt: 1, updatedAt: 2 }, { paths: [], turns: [{ ...turn(1), request: "값" }], events: [] })).toBe(false);
+      expect(mem).toEqual(before);
+    } finally { cap = Infinity; }
   });
 });
 

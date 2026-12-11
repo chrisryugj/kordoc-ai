@@ -308,18 +308,18 @@ export interface RpcMethods {
   /** expect_mtime_ms: 엔진이 다시 켜져 표를 다시 받을 때, 앱이 마지막으로 본 파일 수정 시각. 그사이 바깥에서 고쳤으면 그 시각을 표에 적어 다음 저장이 묻게 한다 */
   /** with_bytes: false 면 문서 바이트를 싣지 않는다(data_b64 는 빈 글자, size 는 그대로). 표만 다시 받을 때(엔진 다시 켜짐·저장 거절 뒤) 쓴다:
    *  96MB 문서면 응답 한 줄이 128MB 였다. 빠지면 true */
-  editor_open: [{ path: string; recover?: boolean; expect_mtime_ms?: number; with_bytes?: boolean }, { data_b64: string; name: string; size: number; token: string; tracked: boolean; mtime_ms?: number }];
+  editor_open: [{ path: string; recover?: boolean; expect_mtime_ms?: number; expect_sha256?: string; with_bytes?: boolean }, { data_b64: string; name: string; size: number; token: string; tracked: boolean; mtime_ms?: number; sha256?: string }];
   /** 편집기 내보내기 저장 — HWP 는 token 의 원본으로 구역 끝 묶음·필드 글자 종류·새 탭 폭을 메우고, 편집기가 쓴 판이 아닌 파일을 덮기 전엔
    *  `.bak`(이미 있으면 날짜 백업)을 남긴다(token 이 없어도, core/files/backup).
    *  tails_lost: 되붙이지 못한 묶음이 있다 (한글에서 열어 확인하라고 알린다). backup: false 면 .bak 을 만들지 않는다 (앱 작업 사본) */
   /** force: 연 뒤 다른 프로그램이 고친 파일이라도 덮는다 (사용자가 덮어쓰기를 고른 뒤).
    *  엔진에 없는 token(엔진이 다시 켜짐, 다른 문서를 열어 원본 바이트를 놓음)으로 HWP 나 있는 파일을 쓰면 "편집기 엔진이 다시 시작돼" 로 거절한다:
    *  화면이 editor_open expect_mtime_ms 로 새 표를 받아 한 번 더 저장한다(src/lib/editor-write) */
-  editor_write: [{ path: string; data_b64: string; token?: string; overwrite?: boolean; backup?: boolean; force?: boolean }, { path: string; backup_path?: string; tails_lost?: boolean; mtime_ms?: number }];
+  editor_write: [{ path: string; data_b64: string; token?: string; overwrite?: boolean; backup?: boolean; force?: boolean }, { path: string; backup_path?: string; tails_lost?: boolean; mtime_ms?: number; sha256?: string }];
   /** 한글 편집기 복구 사본 (앱 데이터 폴더 recovery/, 문서 경로마다 하나) — 저장하지 않은 채 앱이 꺼져도 다음에 되살린다.
    *  되살리기는 editor_open recover. 지우는 건 저장했거나 사용자가 버렸을 때(recovery_discard). 목록으로 처음 보여 준 뒤 14일 지난 사본은 목록에서 지운다 */
   /** base_mtime_ms: 앱이 마지막으로 본 원본 수정 시각(열 때·저장할 때). 목록이 원본이 그 뒤 바뀌었는지(original_newer) 이것과 견준다 */
-  recovery_write: [{ path: string; data_b64: string; title?: string; working?: boolean; base_mtime_ms?: number }, { ok: boolean }];
+  recovery_write: [{ path: string; data_b64: string; title?: string; working?: boolean; base_mtime_ms?: number; base_sha256?: string }, { ok: boolean }];
   /** path: 그 문서의 사본만 (한글 이름 조합 방식·Windows 대소문자는 같은 파일로 본다) */
   recovery_list: [{ path?: string }, { entries: RecoveryEntry[] }];
   recovery_discard: [{ path: string }, boolean];
@@ -347,7 +347,7 @@ export interface RpcMethods {
   usage_reset: [Record<string, never>, boolean];
   /** 깨진 기록 파일 안내 닫기 (되살리지 않고 이대로 씀). 닫은 것이 없으면 false */
   usage_dismiss_broken: [Record<string, never>, boolean];
-  /** 보안 상태: 폐쇄망 모드·AI 공급자·자동 마스킹·이번 실행에서 인터넷으로 나간 횟수·최근 통신 기록 */
+  /** 보안 상태: 폐쇄망 모드·AI 공급자·자동 마스킹·이번 엔진 실행에서 허용한 외부 요청 수·최근 통신 기록 */
   security_status: [Record<string, never>, SecurityStatus];
   /** 예제로 해 보기 — 합성 예제 문서(가상의 가온시)를 앱 데이터 폴더로 복사하고 시연 흐름별 경로를 돌려준다 */
   samples_list: [Record<string, never>, { dir: string; note: string; scenarios: Array<{ id: 'precheck' | 'reply' | 'collect' | 'redact' | 'summary' | 'versions'; title: string; description: string; files: string[] }> }];

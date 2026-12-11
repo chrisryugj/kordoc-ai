@@ -34,9 +34,13 @@ jobs:
       - name: 사이드카 빌드 (설치 → tsc → 번들 → 네이티브 스테이징 → OCR 모델)
         run: node scripts/build-sidecar.mjs
 
+      # 검토 화면과 공유하는 모듈을 시험하려면 화면 의존성도 필요하다.
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+
       - name: 사이드카 테스트
         working-directory: node-sidecar
-        run: node node_modules/vitest/vitest.mjs run
+        run: node node_modules/vitest/vitest.mjs run --maxWorkers=2
 
       - name: 내장 한글 편집기 빌드 (rhwp-studio)
         run: node scripts/build-rhwp-studio.mjs

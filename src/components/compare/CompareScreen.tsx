@@ -62,6 +62,19 @@ function Slot({ id, label, path, onPick }: { id: string; label: string; path: st
 function ChangeText({ c }: { c: VisualChange }) {
   if (c.type === "added") return <ins>{c.new}</ins>;
   if (c.type === "removed") return <del>{c.old}</del>;
+  // 칸 안에서 다른 칸으로 옮긴 글은 구분선만 보여 주면 어느 쪽이 바뀌었는지 알 수 없다
+  if (c.old.includes(" │ ") || c.new.includes(" │ ")) {
+    const before = c.old.split("\n");
+    const after = c.new.split("\n");
+    let i = 0;
+    while (i < before.length && before[i] === after[i]) i++;
+    return (
+      <span title={`원본\n${c.old}\n비교본\n${c.new}`}>
+        <span className="kd-muted">원본 </span><del style={{ textDecoration: "none" }}>{before[i] || "(없음)"}</del><br />
+        <span className="kd-muted">비교본 </span><ins>{after[i] || "(없음)"}</ins>
+      </span>
+    );
+  }
   const d = wordDiff(c.old, c.new);
   if (!d) return <><del>{c.old}</del> <ins>{c.new}</ins></>;
   // 바뀐 어절 덩어리 (덩어리 안 띄어쓰기는 살린다)

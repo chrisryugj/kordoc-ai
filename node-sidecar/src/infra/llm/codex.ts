@@ -225,9 +225,9 @@ export function createCodexProvider(cfg: CodexConfig, timeoutMs: number, deps: S
     isCloud: true,
     supportsVision: true,
     async chat(req) {
-      assertProgramEgress('chatgpt.com', 'Codex');
       const program = await (deps.find ?? (() => findProgram('codex', { configured: cfg.cli_path })))();
       if (!program) throw new SubscriptionError('not-installed', 'codex');
+      assertProgramEgress('chatgpt.com', 'Codex');
       await (deps.login ?? ((p: Program) => requireSubscription('codex', p, { signal: req.signal, baseEnv: deps.baseEnv, spawn: deps.spawn })))(program);
       // 보내다 로그인 안 됨·구독 아님으로 끝나면 "로그인됨" 기억을 버린다 (화면의 "AI 연결됨"이 남고 다음 요청도 확인 없이 다시 띄웠다)
       return ask(program, cfg, req, timeoutMs, deps).catch(rethrowLoginLost('codex'));

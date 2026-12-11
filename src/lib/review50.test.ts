@@ -67,10 +67,10 @@ describe("L3 표가 없어진 세션의 저장", () => {
     await expect(writeWithToken({ token: "옛표", write: e2.write, reopen: e2.reopen, confirm })).resolves.toBeTruthy();
   });
 
-  it("공문 만들기 저장(saveTo)이 이 길로 저장하고, 다시 받을 때 앱이 알던 수정 시각을 넘긴다 (화면 글 검사: DOM 시험 도구가 없다)", () => {
+  it("공문 만들기 저장(saveTo)이 이 길로 저장하고, 다시 받을 때 앱이 알던 해시와 수정 시각을 넘긴다", () => {
     const src = readFileSync(new URL("../components/create/session.tsx", import.meta.url), "utf-8");
     const save = src.slice(src.indexOf("const saveTo = useCallback"), src.indexOf("const suggestedName"));
     expect(save).toContain("writeWithToken(");
-    expect(save).toMatch(/reopen: async \(\) => \{[^}]*rpc\("editor_open", \{ path: session\.path, \.\.\.\(session\.diskMtime !== undefined \? \{ expect_mtime_ms: session\.diskMtime \}/);
+    expect(save).toMatch(/reopen: async \(\) => \{[^}]*rpc\("editor_open", \{ path: session\.path, \.\.\.\(session\.diskSha \? \{ expect_sha256: session\.diskSha \} : \{\}\), \.\.\.\(session\.diskMtime !== undefined \? \{ expect_mtime_ms: session\.diskMtime \}/);
   });
 });

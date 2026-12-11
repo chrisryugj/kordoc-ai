@@ -114,7 +114,7 @@ jobs:
       - name: 시험 (엔진·화면)
         shell: bash
         run: |
-          (cd node-sidecar && node node_modules/vitest/vitest.mjs run)
+          (cd node-sidecar && node node_modules/vitest/vitest.mjs run --maxWorkers=2)
           pnpm exec vitest run
 
       # 코드 서명 — 저장소 시크릿이 있을 때만. 없으면 지금처럼 서명 없이(Windows SmartScreen·macOS Gatekeeper 경고)

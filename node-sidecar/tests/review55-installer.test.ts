@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const WIN = join(__dirname, '..', '..', 'src-tauri', 'windows');
-const nsh = readFileSync(join(WIN, 'hooks.nsh'), 'utf8');
+const nsh = readFileSync(join(WIN, 'hooks.nsh'), 'utf8').replace(/\r\n/g, '\n');
 const wxs = readFileSync(join(WIN, 'fragments', 'kordoc-hooks.wxs'), 'utf8');
 
 /** shell.rs exe_mark 와 같은 꼴: 경로(소문자) UTF-8 바이트의 16진수 */

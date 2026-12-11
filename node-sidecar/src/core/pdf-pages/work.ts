@@ -6,6 +6,7 @@
  * 작업자는 요청을 겹쳐 받는다: 멈춘 요청은 쪽 사이에서 그만둬 다음 요청이 그 뒤에 줄 서지 않는다.
  */
 
+import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { PDFDocument } from 'pdf-lib';
 import { checkPageTree, MAX_WORK_PAGES, tooManyPages } from './tree.js';
@@ -49,7 +50,7 @@ function holder() {
   return {
     async hold(path: string, bytes?: Uint8Array): Promise<Held> {
       const st = await stat(path);
-      const key = `${path}\0${st.size}\0${st.mtimeMs}`;
+      const key = `${path}\0${st.size}\0${st.mtimeMs}\0${st.ctimeMs}\0${st.ino}`;
       let h = held.get(key);
       if (!h) {
         const doc = await openPdf(bytes ?? new Uint8Array(await readFile(path)));
@@ -76,7 +77,7 @@ function holder() {
 }
 type Holder = ReturnType<typeof holder>;
 
-type Inspected = Pick<PdfWorkSource, 'secured' | 'page_count' | 'pages'>;
+type Inspected = Pick<PdfWorkSource, 'secured' | 'page_count' | 'pages'> & { sha256: string };
 
 /** 원본의 쪽 수·보이는 방향 크기(pt). 보안 PDF·그대로 옮길 수 없는 객체를 쓰는 PDF 는 secured */
 async function inspect(cache: Holder, path: string): Promise<Inspected> {
@@ -126,7 +127,7 @@ async function inspect(cache: Holder, path: string): Promise<Inspected> {
     });
     // 쪽 수는 쪽 목록(pages)과 같은 것으로: /Count 가 실제 쪽 수와 다른 PDF 면 PDFium 은 /Count 를, pdf-lib 은 쪽 나무를 세어
     // 일괄 나누기·쪽 그림에서 쪽이 말없이 빠졌다(3쪽인데 /Count 2)
-    return { secured, page_count: pages.length, pages };
+    return { secured, page_count: pages.length, pages, sha256: createHash('sha256').update(bytes).digest('hex') };
   } finally {
     cache.release(h);
   }

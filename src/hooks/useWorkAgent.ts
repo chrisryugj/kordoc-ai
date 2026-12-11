@@ -29,7 +29,7 @@ export interface AgentTurn {
 }
 
 /** gone: 지운 대화 (늦게 끝난 요청이 다시 저장하지 않게) */
-interface Live { meta: ChatMeta | null; body: ChatBody; skill: AgentSkill | null; gone?: boolean }
+interface Live { meta: ChatMeta | null; body: ChatBody; skill: AgentSkill | null; gone?: boolean; saveFailed?: boolean }
 
 export interface WorkAgent {
   chatId: string;
@@ -55,7 +55,7 @@ export interface WorkAgent {
   remove: (id: string) => void;
 }
 
-/** notify: 사용자에게 알릴 일이 생겼을 때 (저장소가 가득 차 대화를 지움 · 잠긴 대화에 문서를 붙이려 함). 부른 쪽이 알림으로 띄운다 */
+/** notify: 사용자에게 알릴 일이 생겼을 때 (대화 저장 실패 · 잠긴 대화에 문서를 붙이려 함). 부른 쪽이 알림으로 띄운다 */
 export function useWorkAgent({ from, notify }: { from?: "card"; notify?: (message: string, type?: "info" | "error") => void } = {}): WorkAgent {
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
@@ -85,9 +85,9 @@ export function useWorkAgent({ from, notify }: { from?: "card"; notify?: (messag
     // 다른 창에서 바꾼 이름은 덮지 않는다
     const title = loadChats().find((c) => c.id === l.meta!.id)?.title ?? l.meta.title;
     l.meta = { ...l.meta, title, updatedAt: Date.now() };
-    const dropped = saveChat(l.meta, l.body);
-    // 말없이 지우면 다음에 그 대화를 열었을 때 빈 대화만 보인다
-    if (dropped) notifyRef.current?.(`저장 공간이 가득 차 가장 오래된 대화 ${dropped}개를 지웠습니다. AI 대화 화면에서 필요 없는 대화를 지우면 자리가 납니다.`, "error");
+    const saved = saveChat(l.meta, l.body);
+    if (!saved && !l.saveFailed) notifyRef.current?.("대화를 저장하지 못했습니다. 창을 닫기 전에 필요한 내용을 복사하고, 요청을 줄이거나 저장 공간을 확보하세요.", "error");
+    l.saveFailed = !saved;
     setChats(loadChats());
   }, []);
 

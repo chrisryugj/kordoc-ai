@@ -115,8 +115,9 @@ describe('recovery', () => {
   it('되살리기는 사본 바이트를 열고, 저장은 원본의 보정 정보로 한다', async () => {
     const path = join(work, '원본.hwp');
     writeFileSync(path, hwp('원래 글'));
-    await (await mod()).recoveryWrite({ path, data_b64: Buffer.from(hwp('고친 글')).toString('base64') });
     const { editorOpen, editorWrite, RECOVERY_GONE } = await import('../src/core/hwp-save/index.js');
+    const { sha256 } = await editorOpen(path);
+    await (await mod()).recoveryWrite({ path, data_b64: Buffer.from(hwp('고친 글')).toString('base64'), base_sha256: sha256 });
     const opened = await editorOpen(path, true);
     const doc = new HwpDocument(new Uint8Array(Buffer.from(opened.data_b64, 'base64')));
     expect(doc.getTextRange(0, 0, 0, 100)).toContain('고친 글');

@@ -15,27 +15,39 @@ export async function blankPng(): Promise<Buffer> {
 
 const isPng = (b: Uint8Array) => b.length > 4 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
 
-/** [원문, 가린 글] 짝을 한 번 훑어 바꾸는 함수: 첫 두 글자로 후보를 묶어 그 자리에서 긴 원문부터 견준다.
- *  짝마다 글 전체를 쪼개고 잇던 판은 주소 1만 곳에 9초 동안 엔진을 멈췄다(44차). enc: 견줄 꼴로 바꾸기(XML 글자 꼴) */
+/** 같은 시작 글자를 공유하는 트라이에서 가장 길게 맞은 원문을 고른다.
+ *  주소 앞부분이 같아도 전체 후보를 매번 견주지 않는다. enc는 XML 등에서 쓰는 글자 꼴이다. */
 export function swapper(pairs: ReadonlyArray<readonly [string, string]>, enc: (s: string) => string = (s) => s): (s: string) => string {
-  const map = new Map<string, string>();
-  for (const [orig, masked] of pairs) if (orig.length >= 2) map.set(enc(orig), enc(masked));
-  if (!map.size) return (s) => s;
-  const buckets = new Map<string, string[]>();
-  for (const k of map.keys()) {
-    const head = k.slice(0, 2);
-    const list = buckets.get(head);
-    if (list) list.push(k);
-    else buckets.set(head, [k]);
+  interface Node { next?: Map<string, Node>; masked?: string }
+  const root: Node = {};
+  for (const [orig, masked] of pairs) {
+    if (orig.length < 2) continue;
+    const key = enc(orig);
+    let node = root;
+    for (let i = 0; i < key.length; i++) {
+      const next: Map<string, Node> = node.next ??= new Map();
+      let child = next.get(key[i]);
+      if (!child) next.set(key[i], child = {});
+      node = child;
+    }
+    node.masked = enc(masked);
   }
-  for (const list of buckets.values()) list.sort((a, b) => b.length - a.length);
+  if (!root.next) return (s) => s;
   return (s) => {
     let out = '';
     let last = 0;
-    for (let i = 0; i < s.length - 1; ) {
-      const k = buckets.get(s.slice(i, i + 2))?.find((c) => s.startsWith(c, i));
-      if (k) { out += s.slice(last, i) + map.get(k); i += k.length; last = i; }
-      else i++;
+    for (let i = 0; i < s.length; ) {
+      let node: Node | undefined = root;
+      let end = i;
+      let masked: string | undefined;
+      for (let j = i; j < s.length; j++) {
+        node = node.next?.get(s[j]);
+        if (!node) break;
+        if (node.masked !== undefined) { masked = node.masked; end = j + 1; }
+      }
+      if (masked === undefined) { i++; continue; }
+      out += s.slice(last, i) + masked;
+      i = last = end;
     }
     return last ? out + s.slice(last) : s;
   };

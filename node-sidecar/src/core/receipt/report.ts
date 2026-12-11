@@ -230,6 +230,20 @@ export async function receiptReport(p: { rows: ReceiptRow[]; save?: boolean; tem
   const warnings: string[] = [];
   // 공급가액 + 부가세가 금액과 맞지 않으면(금액만 고침) 그 둘은 옛 값이다: 그대로 넣으면 서식의 합이 어긋났다 → 비우고 알린다
   const num = (v?: string) => Number(String(v ?? '').replace(/[^\d-]/g, '')) || 0;
+  const seen = new Map<string, number>();
+  const duplicates = new Set<number>();
+  const missing: number[] = [];
+  p.rows.forEach((r, i) => {
+    if (!r.purpose?.trim()) missing.push(i + 1);
+    const vendor = r.brn?.trim() || r.vendor?.trim();
+    if (!vendor || !r.date?.trim() || !toNumber(r.amount)) return;
+    const key = JSON.stringify([r.date.trim(), vendor, toNumber(r.amount), r.payment?.trim(), r.approval?.trim()]);
+    const first = seen.get(key);
+    if (first === undefined) seen.set(key, i + 1);
+    else duplicates.add(first).add(i + 1);
+  });
+  if (duplicates.size) warnings.push(`${[...duplicates].join('·')}번은 날짜·거래처·금액이 같은 전표입니다. 중복 제출인지 확인하세요. 합계에는 모두 포함했습니다.`);
+  if (missing.length) warnings.push(`${missing.join('·')}번 영수증의 적요가 비었습니다. 지출 목적을 확인하세요.`);
   const mismatched: number[] = [];
   p = { ...p, rows: p.rows.map((r, i) => {
     if (!String(r.supply ?? '').trim() || !String(r.vat ?? '').trim() || num(r.supply) + num(r.vat) === num(r.amount)) return r;
