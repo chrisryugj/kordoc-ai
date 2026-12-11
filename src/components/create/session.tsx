@@ -319,7 +319,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
         // 그사이 바깥에서 고쳤으면 엔진이 그 수정 시각을 표에 적어 두어 다음 저장이 덮어쓸지 묻는다 (바깥 고침을 말없이 덮지 않게).
         // 여기서 못 받으면 저장할 때 엔진이 거절하고 saveTo 가 다시 받는다(lib/editor-write)
         // 표만 받는다 (문서 바이트는 편집기에 있다: 96MB 문서면 응답 한 줄이 128MB 였다)
-        const r = await rpc("editor_open", { path: s.path, with_bytes: false, ...(s.diskMtime !== undefined ? { expect_mtime_ms: s.diskMtime } : {}) }).catch(() => null);
+        const r = await rpc("editor_open", { path: s.path, ...(s.diskMtime !== undefined ? { expect_mtime_ms: s.diskMtime } : {}), with_bytes: false }).catch(() => null);
         if (r?.token) setSession((x) => (x && x.path === s.path ? { ...x, token: r.token } : x));
       }
       if (!client.current || !hostOrigin.current) return;
@@ -367,7 +367,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
           // 엔진이 다시 켜져 표가 없다(다시 켜질 때 다시 받기가 실패했거나 다른 문서를 열었다): 지금 디스크 파일로 새 표를 받는다.
           // 앱이 마지막으로 본 수정 시각을 넘겨 그사이 바깥에서 고친 판이면 다음 저장이 묻게 한다
           reopen: async () => {
-            const o = await rpc("editor_open", { path: session.path, with_bytes: false, ...(session.diskMtime !== undefined ? { expect_mtime_ms: session.diskMtime } : {}) });
+            const o = await rpc("editor_open", { path: session.path, ...(session.diskMtime !== undefined ? { expect_mtime_ms: session.diskMtime } : {}), with_bytes: false });
             setSession((x) => (x && x.path === session.path ? { ...x, token: o.token } : x));
             return o.token;
           },

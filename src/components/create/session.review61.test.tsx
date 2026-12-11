@@ -49,6 +49,10 @@ describe.skipIf(!hasDom)("엔진이 다시 켜진 뒤 저장 표 다시 받기",
     await flush();
     const opens = rpc.mock.calls.filter(([m]) => m === "editor_open").map(([, p]) => p);
     expect(opens).toEqual([{ path: "/가온/보고.hwpx", with_bytes: false, expect_mtime_ms: 1 }]);
+    // 저장이 거절돼 표를 다시 받는 길(saveTo reopen)도 표만
+    const src = (await import("node:fs")).readFileSync(new URL("./session.tsx", import.meta.url), "utf-8");
+    const reopen = src.slice(src.indexOf("reopen: async () => {"), src.indexOf("confirm: async () => {"));
+    expect(reopen).toContain("with_bytes: false");
   });
 
   it("편집기 열기 전 쪽 수 묻기는 어림이 아니라 조판으로 센 쪽 수로 (doc_info exact_pages)", async () => {
