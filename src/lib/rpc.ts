@@ -25,6 +25,8 @@ export interface Progress {
 export interface RpcOptions {
   onProgress?: (p: Progress) => void;
   onToken?: (text: string) => void;
+  /** 지금까지 받은 토큰 글을 통째로 바꿀 글 (`ai_replace`: AI 초안이 고쳐 쓰기 전에 다듬은 첫 초안을 보낸다) */
+  onReplace?: (text: string) => void;
   signal?: AbortSignal;
   /** 끊은 뒤에 엔진이 끝내 보낸 결과 (엔진에 잡힌 것을 돌려줄 때: 끊긴 미리보기 열기가 끝나면 그 문서를 닫는다) */
   onLate?: (result: unknown) => void;
@@ -125,12 +127,12 @@ function abortError(): Error {
 let seq = 0;
 
 export async function rpc<M extends RpcMethod>(method: M, params: RpcParams<M>, opts: RpcOptions = {}): Promise<RpcResult<M>> {
-  const { onProgress, onToken, signal } = opts;
+  const { onProgress, onToken, onReplace, signal } = opts;
   if (signal?.aborted) throw abortError();
   const payload: Record<string, unknown> = { ...(params as Record<string, unknown>) };
   let stream: string | undefined;
 
-  if (onProgress || onToken || signal) {
+  if (onProgress || onToken || onReplace || signal) {
     await ensureNotifyListener();
     // 알림 구독을 기다리는 사이 취소됐으면 보내지 않는다 (보내고 나면 이미 취소된 신호라 cancel 이 엔진에 안 간다)
     if (signal?.aborted) throw abortError();
@@ -141,6 +143,8 @@ export async function rpc<M extends RpcMethod>(method: M, params: RpcParams<M>, 
         onProgress({ current: Number(n.params.current ?? 0), total: Number(n.params.total ?? 0), message: String(n.params.message ?? ""), ...(n.params.item ? { item: n.params.item } : {}) });
       } else if (n.method === "ai_token" && onToken) {
         onToken(String(n.params.text ?? ""));
+      } else if (n.method === "ai_replace" && onReplace) {
+        onReplace(String(n.params.text ?? ""));
       }
     });
   }

@@ -7,7 +7,7 @@
  * 공통 규칙
  * - 경로는 전부 절대 경로 문자열. 사이드카가 validatePath 로 검사한다.
  * - 오래 걸리는 호출은 params 에 `__stream: string`(프론트가 만든 고유 표지)을 붙이면
- *   진행률(`progress`)·AI 토큰(`ai_token`) 알림에 같은 `stream` 이 실려 온다.
+ *   진행률(`progress`)·AI 토큰(`ai_token`)·받은 토큰 글 바꾸기(`ai_replace`) 알림에 같은 `stream` 이 실려 온다.
  *   Rust 는 모든 알림을 Tauri 이벤트 `sidecar:notify` { method, params } 로 넘긴다.
  *   취소: `cancel` { stream }.
  * - 저장하는 호출은 `output_path`(파일) 또는 `output_dir`(폴더)를 받는다. 없으면

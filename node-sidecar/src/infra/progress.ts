@@ -56,3 +56,11 @@ export function sendToken(text: string): void {
   const stream = requestContext.getStore()?.stream;
   sendNotification('ai_token', { text, ...(id != null && { request_id: id }), ...(stream && { stream }) });
 }
+
+/** 지금까지 받은 토큰 글을 통째로 이 글로 바꿔 두게 한다 — AI 초안이 다듬은 첫 초안을 2단계(고쳐 쓰기) 전에 보낸다.
+ *  2단계에서 멈추면 결과가 오지 않아 화면에 다듬기 전 글(가림 ● 그대로·인사말·깨지는 날짜 줄)이 남았다 */
+export function sendReplace(text: string): void {
+  const id = currentId();
+  const stream = requestContext.getStore()?.stream;
+  sendNotification('ai_replace', { text, ...(id != null && { request_id: id }), ...(stream && { stream }) });
+}

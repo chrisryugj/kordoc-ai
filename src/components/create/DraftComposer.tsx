@@ -135,6 +135,8 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
   /** 마지막 초안이 따른 우리 기관 문서 */
   const [draftOrg, setDraftOrg] = useState<{ label: string; count: number } | null>(null);
   const [draftNote, setDraftNote] = useState("");
+  /** 엔진이 다듬은 첫 초안을 보냈다 (그 뒤 표기법 고쳐 쓰기에서 멈추면 받은 글은 중간까지가 아니라 다 쓴 첫 초안이다) */
+  const [firstDone, setFirstDone] = useState(false);
 
   const k = KINDS.find((x) => x.value === kind)!;
   /** 서식 옵션만 (우리 기관 견본 없이) */
@@ -178,11 +180,16 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
     const ps = kd !== kind && kd !== "general" ? kindPreset(kd) : preset;
     setDraftOrg(null);
     setDraftNote("");
+    setFirstDone(false);
     void draft.run(async ({ signal }) => {
       const r = await rpc("ai_draft", {
         instruction: instr.trim() || (kd === "reply" ? "받은 공문에 협조하겠다는 회신 공문을 써 줘" : kd === "memo" ? "" : "공문서 초안을 써 줘"),
         preset: ps, length, references: rf, ...(kd !== "general" ? { kind: kd } : {}), org: orgOn,
-      }, { signal, onToken: (t) => setMarkdown((m) => m + t) });
+      }, {
+        signal, onToken: (t) => setMarkdown((m) => m + t),
+        // 표기법 고쳐 쓰기 전에 엔진이 다듬은 첫 초안(가림 되돌림·인사 걷기·날짜 줄)으로 바꿔 둔다: 그때 멈추면 다듬기 전 토큰 글이 남아 한글 문서가 됐다
+        onReplace: (t) => { setMarkdown(t); setFirstDone(true); },
+      });
       setMarkdown(r.markdown);
       setDraftOrg(r.org ? { label: r.org.label, count: r.org.count } : null);
       setDraftNote(r.note ?? "");
@@ -335,7 +342,9 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
               {draftNote && !draft.busy && markdown.trim() && <StatusLine tone="warn">{draftNote}</StatusLine>}
               <ErrorLine message={draft.error} />
               {/* 멈췄거나 실패했으면 받은 데까지의 글이다 (멈추고 바로 고쳐 쓰는 것은 되므로 막지 않고 밝힌다) */}
-              {draft.error && markdown.trim() && <StatusLine tone="warn">아래 초안은 중간까지 받은 글입니다. 끝부분이 빠졌을 수 있으니 읽고 고친 뒤 한글 문서로 만드세요.</StatusLine>}
+              {draft.error && markdown.trim() && <StatusLine tone="warn">{firstDone
+                ? "아래 초안은 다 받았지만 표기법 고쳐 쓰기는 하지 못했습니다. 미리보기 아래 표기법 검사를 보고 고친 뒤 한글 문서로 만드세요."
+                : "아래 초안은 중간까지 받은 글입니다. 끝부분이 빠졌을 수 있으니 읽고 고친 뒤 한글 문서로 만드세요."}</StatusLine>}
             </>
           )}
         </section>

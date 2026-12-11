@@ -6,7 +6,7 @@
 
 import { lintGongmunText, lintMuncheText, normalizeGongmunPreset, usesGaejosikMunche, type GongmunPreset } from 'kordoc';
 import { ask, contextCharBudget, parseJsonLoose, type JsonSchema, UNRESOLVED_NOTE } from '../../infra/llm/index.js';
-import { sendProgress } from '../../infra/progress.js';
+import { sendProgress, sendReplace } from '../../infra/progress.js';
 import { orgCorpusReference } from '../org-corpus/index.js';
 import { condense, hasLeftMasks } from './condense.js';
 import { asksToMaskText } from './agent-step.js';
@@ -196,6 +196,8 @@ export async function draftDocument(params: DraftParams, signal: AbortSignal): P
   /** 2단계(표기법 고쳐 쓰기)가 실패했다: 첫 초안 그대로 돌려주고 알린다 */
   let fixFailed = false;
   if (errors.length) {
+    // 화면이 받은 토큰 글을 다듬은 첫 초안으로 바꿔 두게 한다: 고쳐 쓰는 동안 멈추면 결과가 오지 않는다
+    sendReplace(escapeLineDates(markdown));
     sendProgress({ current: 2, total: 3, message: `표기법 오류 ${errors.length}건 고쳐 쓰는 중` });
     try {
       const fix = await fixLines(markdown, errors, system, signal, keepMasks);
