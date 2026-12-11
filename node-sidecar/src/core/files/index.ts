@@ -7,6 +7,7 @@ import { DAMAGED, parseFailure } from '../errors.js';
 import { parseBytes, parseWarnings } from '../converter/index.js';
 import { openPdf } from '../render/pdfium.js';
 import { estimatePages } from '../render/rhwp.js';
+import { kordocPageCount } from '../render/kordoc-preview.js';
 import { formatOf, isJunkName, LAYOUT_FORMATS, PARSEABLE, tiffPages } from './format.js';
 
 const MAX_FILES = 2000;
@@ -89,7 +90,10 @@ function samplePages(count: number): string {
   return [...picks].filter((n) => n >= 1 && n <= count).sort((a, b) => a - b).join(',');
 }
 
-export async function docInfo(path: string, password?: string): Promise<DocInfo> {
+/** exact_pages 가 조판으로 다시 세는 어림 쪽 수 상한 (쪽 찾기도 3,000쪽 넘는 어림은 하지 않는다) */
+const MAX_EXACT_PAGES = 3000;
+
+export async function docInfo(path: string, password?: string, exactPages = false, signal?: AbortSignal): Promise<DocInfo> {
   const st = await stat(path);
   if (!st.isFile()) throw new Error('파일이 아닙니다. 파일을 고르세요.');
   const format = formatOf(path);
@@ -139,10 +143,22 @@ export async function docInfo(path: string, password?: string): Promise<DocInfo>
   const m = r.metadata;
   const quality = r.pageQuality ?? [];
   const counted = m?.pageCount ?? r.pageCount;
-  const est = format === 'hwpx' ? estimatePages(counted ?? 0, r.markdown ?? '') : null;
+  // 한글 문서의 쪽 수는 한글이 저장해 둔 줄 배치로 센다(pageMode layout). 줄 배치가 없으면(앱이 만든 문서·다른 프로그램 저장본)
+  // kordoc 은 구역 수를 준다: HWP 도 HWPX 처럼 어림이다(예전엔 HWP 는 어림 없이 구역 수 1을 쪽 수로 냈다)
+  let estimated = (format === 'hwp' || format === 'hwpx') && m?.pageMode !== 'layout';
+  const est = estimated ? estimatePages(counted ?? 0, r.markdown ?? '') : null;
+  let pageCount = est ?? counted;
+  let laid = 0;
+  // 어림이면 부른 쪽이 원할 때(exact_pages: 편집기 열기 전 1,000쪽 묻기) kordoc 조판으로 센다. 3,000쪽 넘는 어림은 조판하지 않는다
+  if (estimated && exactPages && (pageCount ?? 0) <= MAX_EXACT_PAGES) {
+    // 조판이 실패하면 어림 그대로 (멈춤만 그대로 던진다)
+    try { laid = await kordocPageCount(new Uint8Array(buf), password, signal); } catch { signal?.throwIfAborted(); }
+    if (laid) { pageCount = laid; estimated = false; }
+  }
   return {
     ...info,
-    page_count: est ?? counted,
+    page_count: pageCount,
+    ...(estimated ? { page_estimated: true } : {}),
     title: m?.title || undefined,
     author: m?.author || undefined,
     created: m?.createdAt,
@@ -150,6 +166,7 @@ export async function docInfo(path: string, password?: string): Promise<DocInfo>
     encrypted: !!password,
     editable: info.editable && !password,
     needs_ocr: format === 'pdf' && quality.length > 0 && quality.filter((q) => q.needsOcr).length * 2 >= quality.length,
-    warnings: [...(est ? ['쪽 수는 글 양으로 어림잡은 값입니다(한글에서 저장하지 않은 문서).'] : []), ...parseWarnings(r)].slice(0, 10),
+    // 안내 글은 글 양으로 쪽 수를 바꿨을 때만 (앱이 만든 짧은 문서마다 붙이지 않는다)
+    warnings: [...(est && !laid ? ['쪽 수는 글 양으로 어림잡은 값입니다(한글에서 저장하지 않은 문서).'] : []), ...parseWarnings(r)].slice(0, 10),
   };
 }

@@ -69,8 +69,8 @@ export async function tooBigForRhwp(bytes: Uint8Array, password?: string): Promi
   const r = await parse(Buffer.from(bytes), { images: false, ocr: false, ...(password ? { password } : {}) }).catch(() => null);
   if (!r?.success) return null;
   const n = r.metadata?.pageCount ?? r.pageCount ?? 0;
-  const zip = bytes[0] === 0x50 && bytes[1] === 0x4b; // HWPX
-  const pages = (zip && estimatePages(n, r.markdown ?? '')) || n;
+  // 줄 배치 정보가 없으면(HWPX·HWP 모두) 구역 수라 글 양으로 어림잡는다 (HWP 는 구역 수 1로 보아 큰 문서도 rhwp 로 열었다)
+  const pages = (r.metadata?.pageMode !== 'layout' && estimatePages(n, r.markdown ?? '')) || n;
   return pages > RHWP_MAX_PAGES ? pages : null;
 }
 

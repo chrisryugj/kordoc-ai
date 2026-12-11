@@ -61,7 +61,9 @@ export interface RpcMethods {
   models_handwriting_download: [Record<string, never>, { path: string }];
 
   // ── 문서 (methods/documents.ts, 전부 로컬) ──
-  doc_info: [{ path: string; password?: string }, DocInfo];
+  /** exact_pages: 한글 문서 쪽 수가 어림(page_estimated)이면 kordoc 조판으로 다시 센다(3,000쪽 넘는 어림은 그대로).
+   *  편집기 열기 전 1,000쪽 묻기처럼 쪽 수로 판단할 때 쓴다. 문서 크기에 따라 수백 ms 이상 걸린다 */
+  doc_info: [{ path: string; password?: string; exact_pages?: boolean }, DocInfo];
   /** page_texts: 쪽마다 글도 함께 (작업 도구 read_document 가 긴 문서를 쪽 단위로 잘라 이어 읽을 범위를 알리려고. md 만) */
   convert: [ConvertParams & { path: string; save?: boolean; page_texts?: boolean }, ConvertResult];
   convert_batch: [ConvertParams & { paths: string[] }, { results: BatchItemResult[]; output_dir: string }];

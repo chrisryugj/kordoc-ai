@@ -292,6 +292,13 @@ registerJob('kordoc-pages', async ({ bytes, password }: { bytes: Uint8Array; pas
   }
 });
 
+registerJob('kordoc-page-count', async ({ bytes, password }: { bytes: Uint8Array; password?: string }) => (await layout(bytes, password)).scene.pages.length);
+
+/** kordoc 조판으로 센 쪽 수 (작업자에서: 조판 메모리를 작업자와 함께 놓는다). 문서 정보의 쪽 수가 어림일 때 (doc_info exact_pages) */
+export function kordocPageCount(bytes: Uint8Array, password?: string, signal?: AbortSignal): Promise<number> {
+  return runJob<number>('kordoc-page-count', { bytes, password }, { signal }).result;
+}
+
 /** 한글 문서 쪽 SVG 를 차례로 (PDF 만들기·나란히 비교). 쪽 크기는 px(96dpi). 큰 문서는 작업자에서, 취소하면 바로 멈춘다 */
 export async function* kordocPages(bytes: Uint8Array, password?: string, signal?: AbortSignal): AsyncGenerator<Page> {
   // 압축된 크기만 보면 190KB HWPX(구역 XML 4.1MB)가 주 스레드에서 1초 짜였다 → 풀린 XML 크기도 본다
