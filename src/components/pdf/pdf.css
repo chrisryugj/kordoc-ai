@@ -71,6 +71,10 @@
 .kd-pg:hover .kd-pg-sheet { box-shadow: 0 0 0 1px var(--color-border-hover), var(--shadow-page); }
 .kd-pg[data-sel="true"] .kd-pg-sheet { box-shadow: 0 0 0 2px var(--color-accent), 0 0 0 5px var(--color-accent-glow), var(--shadow-page); }
 .kd-pg:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -1px; }
+/* 고대비(강제 색)는 그림자를 지워 고른 쪽이 구석 체크 표시로만 보였다: 종이에 시스템 강조색 윤곽선 (돌린 종이도 따라 돈다) */
+@media (forced-colors: active) {
+  .kd-pg[data-sel="true"] .kd-pg-sheet { outline: 3px solid Highlight; outline-offset: 2px; }
+}
 .kd-pg-check {
   position: absolute; width: 20px; height: 20px; display: grid; place-items: center;
   background: var(--color-accent); color: var(--color-accent-ink); border-radius: var(--radius-sm); box-shadow: var(--shadow-sm);
