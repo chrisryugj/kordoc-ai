@@ -129,6 +129,12 @@ function lawItems(c: LawCitation, i: number): Item[] {
   return out;
 }
 
+/** 법제처와 대조하지 못한 인용 수: 엔진이 센 unchecked(묻지 못함·조문을 받지 못함·자치법규·상한), 없으면(옛 엔진) 확인 못 함 인용 수 */
+export function lawUncheckedCount(r: RpcResult<"law_check"> | null | undefined): number {
+  if (!r) return 0;
+  return typeof r.unchecked === "number" ? r.unchecked : r.citations.filter((c) => c.status === "unchecked").length;
+}
+
 /** 미리보기에서 밝게 칠할 글: 고칠 글 → 쪽을 찾은 글 → 걸린 곳 발췌 */
 const markOf = (x: Item) => x.fix?.from ?? x.find ?? x.context ?? x.excerpt;
 
@@ -260,6 +266,10 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
   const done = !!pre.result && !pre.busy;
   /** K팀장·법령 확인이 아직 돈다 — 이때 "고칠 것 0" 을 녹색으로 내면 다 본 것처럼 읽힌다 */
   const more = review.busy || law.busy;
+  /** 법제처와 대조하지 못한 인용 수 (엔진이 세어 준 수, 옛 엔진이면 확인 못 함 인용 수). 0 보다 크면 "고칠 것 0" 이어도 다 본 것이 아니다 */
+  const lawUnchecked = lawUncheckedCount(law.result);
+  /** 법령 확인을 끝내지 못했다 (실패·멈춤): 인용을 하나도 대조하지 못했다 */
+  const lawMissed = !!law.error && !law.result;
   // K팀장·법령 확인이 끝난 뒤에 (도는 중에 누르면 목록과 곳 수가 그 뒤에 바뀐다)
   const canAgent = hangul && !!ai?.configured && toAgent.length > 0 && !more;
   return (
@@ -310,6 +320,15 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
         <div className="flex flex-col gap-3" aria-live="polite">
           {counts.error === 0 && more ? (
             <p className="kd-text font-semibold kd-num" role="status">빠른 검사: 고칠 것 0 · 살필 것 {counts.warning}. {ai?.configured ? "AI·법령" : "법령"} 확인이 끝나면 결과를 더합니다</p>
+          ) : counts.error === 0 && (lawUnchecked > 0 || lawMissed) ? (
+            // 확인하지 못한 대조가 있으면 초록 "다 됐다"로 보이지 않는다
+            <Note tone="warn">
+              <span className="block font-semibold kd-num">점검 결과: 고칠 것 0 · 법령 인용 {lawMissed ? "확인 못 함" : `${lawUnchecked}건 확인 못 함`}</span>
+              <span className="block mt-0.5 kd-num">
+                {lawMissed ? "법령 근거 확인을 끝내지 못해 인용한 법령을 현행 법령과 대조하지 못했습니다." : `인용한 법령 ${lawUnchecked}건은 법제처에서 확인하지 못했습니다. 아래 인용한 법령 자세히에서 확인 못 함 표시를 직접 보세요.`}
+                {(counts.warning > 0 || counts.info > 0) && ` 살필 것 ${counts.warning} · 참고 ${counts.info}.`}
+              </span>
+            </Note>
           ) : counts.error === 0 ? (
             <Note tone="ok">
               <span className="block font-semibold">점검 결과: 고칠 것 0</span>
@@ -358,8 +377,9 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
             <ErrorLine message={review.error} />
             {law.busy ? <Working label="법령 인용을 찾는 중" progress={law.progress} onCancel={law.cancel} />
               : law.result ? (
-                <StatusLine tone={law.result.checked ? "ok" : "muted"}>
-                  법령 근거: {law.result.note ?? `인용 ${law.result.citations.length}건을 현행 법령과 대조했습니다`}
+                <StatusLine tone={law.result.checked && lawUnchecked === 0 ? "ok" : lawUnchecked > 0 ? "warn" : "muted"}>
+                  법령 근거: {law.result.note ?? (lawUnchecked === 0 ? `인용 ${law.result.citations.length}건을 현행 법령과 대조했습니다` : "")}
+                  {lawUnchecked > 0 && <span className="kd-num">{law.result.note ? " " : ""}{lawUnchecked >= law.result.citations.length ? `인용 ${law.result.citations.length}건 모두 확인 못 함` : `인용 ${law.result.citations.length}건 가운데 ${lawUnchecked}건 확인 못 함`}</span>}
                   {!law.result.checked && law.result.citations.length > 0 && !settings?.privacy.offline && !settings?.law?.oc && <> <button type="button" className="kd-link" onClick={() => openSettings("set-law")}>설정 열기</button></>}
                 </StatusLine>
               ) : null}
@@ -401,10 +421,11 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
           <div className="kd-review-checked">
             <span className="kd-small kd-muted">본 것</span>
             <ul aria-label="본 것">
-              {[...pre.result!.checked, ...(review.result ? ["AI 검토"] : []), ...(law.result?.checked ? ["법령 근거"] : [])].map((x) => <li key={x}>{x}</li>)}
+              {[...pre.result!.checked, ...(review.result ? ["AI 검토"] : []), ...(law.result?.checked && lawUnchecked === 0 ? ["법령 근거"] : [])].map((x) => <li key={x}>{x}</li>)}
             </ul>
           </div>
           {pre.result!.skipped.map((s) => <p key={s} className="kd-small kd-muted text-pretty">못 본 것: {s}</p>)}
+          {lawUnchecked > 0 && <p className="kd-small kd-muted text-pretty kd-num">못 본 것: 법령 인용 {lawUnchecked}건 (법제처에서 확인하지 못함)</p>}
         </div>
       )}
     </div>
