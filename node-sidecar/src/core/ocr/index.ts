@@ -4,7 +4,8 @@
  * 선택: engine="ai" 면 쪽 이미지를 설정된 비전 AI 에 보낸다 (kordoc OcrProvider 훅 — 쪽 단위).
  */
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
+import { atomicWriteFile } from '../files/io.js';
 import { basename } from 'node:path';
 import { parse, type OcrProvider } from 'kordoc';
 import { ask, getProvider } from '../../infra/llm/index.js';
@@ -78,7 +79,8 @@ export async function ocr(params: OcrParams, signal: AbortSignal): Promise<OcrRe
   }
   // 화면에서 읽어 보기만 할 때(save: false)는 파일을 만들지 않는다 (누를 때마다 원본 옆에 .md 가 말없이 생기지 않게)
   const outputPath = params.save === false ? '' : outputFile({ output_path: params.output_path, source: input_path, name: `${stemOf(input_path)}.md` });
-  if (outputPath) await writeFile(outputPath, result.markdown, 'utf-8');
+  // 옆에 다 쓴 뒤 바꿔 넣는다: 제자리로 쓰다 엔진이 꺼지면 결과 이름에 반쪽 글이 남았다
+  if (outputPath) await atomicWriteFile(outputPath, result.markdown);
   logger.info(`[ocr] done → ${outputPath ? basename(outputPath) : '(저장 안 함)'} (${result.markdown.length}자)`);
   return {
     success: true,

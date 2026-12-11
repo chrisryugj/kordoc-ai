@@ -409,7 +409,8 @@ async function redactPdfLike(p: RedactParams, rules: readonly RedactRule[], stem
   // 다시 읽어 마저 칠한 곳만 있어도(처음 읽기에서는 0곳) 가린 사본을 만든다: 안 만들면 칠했다고 알리고 파일은 없다
   if (!p.dry_run && r.pdf && (r.hits.length || r.repainted)) {
     outPath = outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: p.path, name: `${stem}_${p.suffix || '가림'}.pdf` });
-    await writeFile(outPath, r.pdf);
+    // 옆에 다 쓴 뒤 바꿔 넣는다: 제자리로 쓰다 엔진이 꺼지면 결과 이름에 반쪽 PDF 가 남았다
+    await atomicWriteFile(outPath, r.pdf);
   }
   return {
     ...(outPath ? { output_path: outPath } : {}),
@@ -446,7 +447,7 @@ export async function redact(p: RedactParams, signal?: AbortSignal): Promise<Red
   let outPath: string | undefined;
   if (!p.dry_run && hits.length) {
     outPath = outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: p.path, name: `${stem}_${p.suffix || '가림'}.md` });
-    await writeFile(outPath, text, 'utf-8');
+    await atomicWriteFile(outPath, text);
   }
   // 사본 이름의 사람 이름도 가린다 (한글·PDF 와 같게)
   // 남길 것으로 뺀 수도 알린다 (한글 문서처럼: 안 알리면 남긴 곳을 놓친 것으로 보였다)

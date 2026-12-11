@@ -5,7 +5,8 @@
  * HWP 는 rhwp 로 옮겨서 preset 을 쓰지 않는다.
  */
 
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
+import { atomicWriteFile } from '../files/io.js';
 import { basename } from 'node:path';
 import { blocksToMarkdown, markdownToHwpx, type IRBlock } from 'kordoc';
 import { rhwpConvert, tooBigForRhwp } from '../render/rhwp.js';
@@ -35,7 +36,8 @@ export async function toHwpx(
     signal?.throwIfAborted();
     const outPath = outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: p.path, name: `${stemOf(p.path)}.hwpx`, claim: true });
     try {
-      await writeFile(outPath, bytes, { signal });
+      // 잡아 둔 빈 이름 옆에 다 쓴 뒤 바꿔 넣는다: 제자리로 쓰다 엔진이 꺼지면 결과 이름에 반쪽 HWPX 가 남았다
+      await atomicWriteFile(outPath, bytes);
       return outPath;
     } catch (err) {
       await rm(outPath, { force: true });
