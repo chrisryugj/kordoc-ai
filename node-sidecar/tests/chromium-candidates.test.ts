@@ -88,10 +88,12 @@ describe.runIf(process.platform === 'win32')('PDF 만들기 브라우저 후보'
     expect(fake.launches).toEqual([{ exe: 'msedge.exe', sandbox: false }]);
   });
 
-  it('모든 후보를 못 띄우면 마지막 실패를 그대로 알린다', async () => {
-    const { pagesToPdf } = await import('../src/core/export/chromium.js');
+  it('모든 후보를 못 띄우면 띄우지 못했다고 알린다 (마지막 실패 원문은 cause, 설치 안내가 아니다)', async () => {
+    const { BROWSER_BLOCKED, pagesToPdf } = await import('../src/core/export/chromium.js');
     fake.behave = () => 'fail';
-    await expect(pagesToPdf(onePage())).rejects.toThrow(/Failed to launch/);
+    const err = await pagesToPdf(onePage()).catch((e: Error) => e);
+    expect((err as Error).message).toBe(BROWSER_BLOCKED);
+    expect(String((err as Error).cause)).toMatch(/Failed to launch/);
     expect(fake.launches.map((l) => l.exe)).toEqual(['msedge.exe', 'msedge.exe', 'chrome.exe', 'chrome.exe']);
   });
 });

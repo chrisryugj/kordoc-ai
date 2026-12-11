@@ -7,7 +7,7 @@
 
 import { closeSync, openSync, statSync } from 'node:fs';
 import { basename, win32 } from 'node:path';
-import { NO_BROWSER } from './export/chromium.js';
+import { BROWSER_BLOCKED, NO_BROWSER } from './export/chromium.js';
 
 const FS_HINTS: Record<string, string> = {
   ENOENT: '파일이나 폴더를 찾을 수 없습니다. 경로가 맞는지 확인하세요.',
@@ -72,7 +72,9 @@ export const DAMAGED = '파일이 손상됐거나 저장이 끝나지 않은 파
 export const MISSING_PART = '문서를 읽는 데 필요한 부품이 없습니다. 설정 › 엔진 점검을 눌러 보고, 계속되면 앱을 다시 설치하세요.';
 const MISSING_DEP = /MISSING_DEPENDENCY|\bnpm (install|i)\b|Cannot find (module|package)|ERR_MODULE_NOT_FOUND/i;
 
-const CHROMIUM_MISSING = /Chromium 실행 파일을 찾을 수 없습니다|Could not find (Chrome|browser)|Failed to launch the browser/i;
+const CHROMIUM_MISSING = /Chromium 실행 파일을 찾을 수 없습니다|Could not find (Chrome|browser)/i;
+/** 있는 브라우저를 띄우지 못함: 설치 안내가 아니다(기관 정책이 화면 없는 실행을 막은 PC) */
+const CHROMIUM_LAUNCH = /Failed to launch the browser/i;
 
 export function toUserError(err: unknown): unknown {
   if (err instanceof DOMException && err.name === 'AbortError') return err;
@@ -99,6 +101,7 @@ export function toUserError(err: unknown): unknown {
   if (CHROMIUM_MISSING.test(msg)) {
     return new Error(NO_BROWSER);
   }
+  if (CHROMIUM_LAUNCH.test(msg)) return new Error(BROWSER_BLOCKED);
   if (MISSING_DEP.test(msg) || (err as { code?: unknown })?.code === 'MISSING_DEPENDENCY') {
     return new Error(MISSING_PART);
   }

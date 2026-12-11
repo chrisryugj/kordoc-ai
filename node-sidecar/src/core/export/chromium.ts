@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } fro
 import { rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { logger } from '../../infra/logger.js';
 
 export function findBrowser(): string | null {
   return findBrowsers()[0] ?? null;
@@ -31,6 +32,24 @@ export function findBrowsers(): string[] {
 }
 
 export const NO_BROWSER = 'PDF로 내보내려면 Microsoft Edge나 Chrome이 필요합니다. 둘 중 하나를 설치한 뒤 다시 시도하세요.';
+/** 브라우저는 깔려 있는데 하나도 띄우지 못했다 (기관 정책이 화면 없는 실행을 막은 PC 에 "설치하세요"라고 했다) */
+export const BROWSER_BLOCKED = 'PDF를 만드는 데 쓰는 Edge·Chrome을 띄우지 못했습니다. 기관 보안 정책이 화면 없는 실행을 막았을 수 있습니다. 기관 정보통신 담당자에게 문의하거나, 한글·워드에서 PDF로 저장하세요.';
+/** 띄운 브라우저가 쪽을 찍다 멈췄다 */
+export const BROWSER_FAILED = 'PDF를 만드는 브라우저(Edge·Chrome)가 쪽을 찍다 멈췄습니다. 다시 시도하고, 같은 일이 되풀이되면 앱을 다시 켜세요.';
+
+/** 브라우저 탓의 실패: 조판(글·쪽) 탓이 아니라 다른 조판(rhwp)으로 다시 그려도 같은 브라우저로 찍으니 대체 길로 넘기지 않는다 */
+export class BrowserError extends Error {}
+
+/** 브라우저에 시키는 일 하나. 실패는 BrowserError 로 (원문은 로그에만) */
+async function inBrowser<T>(step: () => Promise<T>): Promise<T> {
+  try {
+    return await step();
+  } catch (err) {
+    if (err instanceof BrowserError) throw err;
+    logger.warn(`[pdf] 브라우저 오류: ${err instanceof Error ? err.message : err}`);
+    throw new BrowserError(BROWSER_FAILED, { cause: err });
+  }
+}
 
 /** 쪽 묶음 하나의 크기 상한 — 전 쪽을 한 번에 setContent 하면 큰 문서(사진·수백 쪽)는 CDP 메시지 한도를 넘어
  *  "Target closed" 로 실패하고 메모리를 4~5GB 쓴다. 묶음마다 PDF 로 찍어 pdf-lib 으로 잇는다 */
@@ -94,14 +113,14 @@ export async function pagesToPdf(pages: AsyncIterable<{ svg: string; width: numb
 /** 다시 짠 HTML(글·워드·엑셀 문서) → A4 PDF. 쪽 그림과 같은 브라우저 고르기·잠금(스크립트 끔, data: 외 요청 차단).
  *  kordoc 의 PDF 만들기는 첫 후보 하나만 띄우고 샌드박스를 늘 켜서, 한글 PDF 는 되는데 워드·글 PDF 만 "Edge·Chrome 필요"로 끝났다 */
 export async function htmlToPdf(html: string, signal?: AbortSignal): Promise<Uint8Array> {
-  return withBrowser(signal, async (browser) => {
+  return withBrowser(signal, (browser) => inBrowser(async () => {
     const page = await browser.newPage();
     await page.setJavaScriptEnabled(false);
     await page.setRequestInterception(true);
     page.on('request', (req) => void (/^(?:data|about):/i.test(req.url()) ? req.continue() : req.abort()));
     await page.setContent(html, { waitUntil: 'load', timeout: 300_000 });
     return new Uint8Array(await page.pdf({ format: 'A4', printBackground: true, timeout: 600_000 }));
-  });
+  }));
 }
 
 /** 쓸 차례의 첫 브라우저 (앞서 못 띄운 것은 뒤로). 대체 렌더(kordoc renderDocument)에 넘긴다 */
@@ -113,7 +132,7 @@ export function preferredBrowser(): string | undefined {
 /** 브라우저를 띄워 run 에 넘기고 끝나면 닫는다: 후보마다 시도, 샌드박스가 막힌 PC 기억, 멈추면 브라우저를 닫음 */
 async function withBrowser<T>(signal: AbortSignal | undefined, run: (browser: import('puppeteer-core').Browser) => Promise<T>): Promise<T> {
   const found = findBrowsers();
-  if (!found.length) throw new Error(NO_BROWSER);
+  if (!found.length) throw new BrowserError(NO_BROWSER);
   const order = [...found.filter((p) => !unusable.has(p)), ...found.filter((p) => unusable.has(p))];
   const puppeteer = (await import('puppeteer-core')).default;
   sweepProfiles();
@@ -159,7 +178,11 @@ async function withBrowser<T>(signal: AbortSignal | undefined, run: (browser: im
         unusable.add(exe);
       }
     }
-    if (!browser) throw lastErr;
+    // 깔린 브라우저를 하나도 띄우지 못했다: "설치하세요"가 아니라 띄우지 못했다고 (원문은 로그에)
+    if (!browser) {
+      logger.warn(`[pdf] 브라우저를 띄우지 못함 (${order.length}개 후보): ${lastErr instanceof Error ? lastErr.message : lastErr}`);
+      throw new BrowserError(BROWSER_BLOCKED, { cause: lastErr });
+    }
     const open = browser;
     // 멈추면 브라우저를 닫는다: setContent·page.pdf 는 취소를 보지 않아(제한 시간 5·10분) 큰 묶음은 멈춘 뒤에도 PDF 를 끝까지 만들었다
     const onAbort = () => { void open.close().catch(() => undefined); };
@@ -182,18 +205,25 @@ async function withBrowser<T>(signal: AbortSignal | undefined, run: (browser: im
 
 async function printPages(browser: import('puppeteer-core').Browser, pages: AsyncIterable<{ svg: string; width: number; height: number }>, onPage?: (n: number) => void): Promise<Uint8Array> {
   const { PDFDocument } = await import('pdf-lib');
-  const page = await browser.newPage();
-  await page.setJavaScriptEnabled(false);
-  await page.setRequestInterception(true);
-  page.on('request', (req) => void (/^(?:data|about):/i.test(req.url()) ? req.continue() : req.abort()));
+  // 브라우저 일만 BrowserError 로 감싼다: 쪽(조판)을 받다 난 오류는 그대로 올려 대체 조판(rhwp)으로 넘어가게
+  const page = await inBrowser(async () => {
+    const pg = await browser.newPage();
+    await pg.setJavaScriptEnabled(false);
+    await pg.setRequestInterception(true);
+    pg.on('request', (req) => void (/^(?:data|about):/i.test(req.url()) ? req.continue() : req.abort()));
+    return pg;
+  });
   const parts: Uint8Array[] = [];
   let chunk: Array<{ svg: string; width: number; height: number }> = [];
   let size = 0;
   let done = 0;
   const flush = async () => {
     if (!chunk.length) return;
-    await page.setContent(pagesHtml(chunk), { waitUntil: 'load', timeout: 300_000 });
-    parts.push(new Uint8Array(await page.pdf({ printBackground: true, preferCSSPageSize: true, timeout: 600_000 })));
+    const html = pagesHtml(chunk);
+    parts.push(await inBrowser(async () => {
+      await page.setContent(html, { waitUntil: 'load', timeout: 300_000 });
+      return new Uint8Array(await page.pdf({ printBackground: true, preferCSSPageSize: true, timeout: 600_000 }));
+    }));
     chunk = [];
     size = 0;
   };

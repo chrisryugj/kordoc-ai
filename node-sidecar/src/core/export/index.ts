@@ -21,7 +21,7 @@ import { outputFile, sameFile, stemOf } from '../output/index.js';
 import { openPdf, rasterPdfPage } from '../render/pdfium.js';
 import { rhwpPages, tooBigForRhwp } from '../render/rhwp.js';
 import { kordocPages } from '../render/kordoc-preview.js';
-import { htmlToPdf, NO_BROWSER, pagesToPdf } from './chromium.js';
+import { BrowserError, htmlToPdf, pagesToPdf } from './chromium.js';
 import { stampPdf } from './stamp.js';
 import { MAX_WORK_BYTES } from '../pdf-pages/tree.js';
 
@@ -108,7 +108,8 @@ export async function docToPdf(path: string, signal?: AbortSignal, note?: (warni
     try {
       return await pagesToPdf(kordocPages(raw, undefined, signal), onPage, signal);
     } catch (err) {
-      if (signal?.aborted || (err instanceof Error && err.message === NO_BROWSER)) throw err;
+      // 브라우저 탓(없음·띄우지 못함·찍다 멈춤)은 rhwp 로 다시 그려도 같은 브라우저로 찍는다: 넘기면 한 번 더 기다린 뒤 같은 오류였다
+      if (signal?.aborted || err instanceof BrowserError) throw err;
       logger.warn(`[pdf] kordoc 조판 실패 → rhwp: ${err instanceof Error ? err.message : err}`);
     }
     signal?.throwIfAborted();
