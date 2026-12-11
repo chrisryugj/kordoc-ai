@@ -154,8 +154,9 @@ export interface RpcMethods {
   // 기존 양식·편집 세션 (FillWizard·DocEditor 그대로) — form_schema·form_fill·patch_blocks·render_preview·edit_* 는 v1 모양 유지
 
   // ── 받은 공문 (methods/inbox.ts) ──
-  /** 받은 공문을 읽어 보낸 곳·문서번호·제목·요청 사항·기한을 뽑아 목록에 넣는다 (AI 없이, 같은 파일은 다시 읽어 갱신) */
-  inbox_add: [{ paths: string[] }, { items: InboxItem[]; failed: Array<{ path: string; error: string }> }];
+  /** 받은 공문을 읽어 보낸 곳·문서번호·제목·요청 사항·기한을 뽑아 목록에 넣는다 (AI 없이, 같은 파일은 다시 읽어 갱신).
+   *  added: 새로 생긴 줄 수 (다시 넣어 갱신했거나 같은 공문이라 있는 줄을 그대로 둔 것은 빼고, 효과 집계가 센다) */
+  inbox_add: [{ paths: string[] }, { items: InboxItem[]; failed: Array<{ path: string; error: string }>; added: number }];
   /** broken: 목록 파일이 깨져 옆으로 옮기고 새로 시작했다 (화면이 되살리기를 안내한다) */
   inbox_list: [Record<string, never>, { items: InboxItem[]; broken?: InboxBroken }];
   /** 깨진 목록 안내 닫기 (되살리지 않고 이대로 씀). 닫은 것이 없으면 false */

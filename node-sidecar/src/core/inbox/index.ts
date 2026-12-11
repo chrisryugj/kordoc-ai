@@ -267,9 +267,11 @@ async function readOne(path: string, signal?: AbortSignal) {
 }
 
 /** 공문을 읽어 목록에 넣는다 — 같은 경로는 뽑은 값만 갱신 */
-export async function inboxAdd(paths: string[], signal?: AbortSignal): Promise<{ items: InboxItem[]; failed: Array<{ path: string; error: string }> }> {
+export async function inboxAdd(paths: string[], signal?: AbortSignal): Promise<{ items: InboxItem[]; failed: Array<{ path: string; error: string }>; added: number }> {
   const items: InboxItem[] = [];
   const failed: Array<{ path: string; error: string }> = [];
+  /** 새로 생긴 줄 수 (같은 공문을 다시 넣어 있는 줄을 갱신하거나 그대로 둔 것은 빼고): 효과 집계가 이것만 센다 */
+  let added = 0;
   for (const [i, path] of paths.entries()) {
     signal?.throwIfAborted();
     sendProgress({ current: i + 1, total: paths.length, message: `${basename(path)} 읽는 중 (${i + 1}/${paths.length})` });
@@ -297,6 +299,7 @@ export async function inboxAdd(paths: string[], signal?: AbortSignal): Promise<{
           ...(prev?.manual_due !== undefined ? { manual_due: prev.manual_due } : {}),
         });
         await save(prev ? list.map((x) => (x.id === id ? next : x)) : [...list, next], broken);
+        if (!prev) added++;
         return view(next);
       }));
     } catch (err) {
@@ -304,7 +307,7 @@ export async function inboxAdd(paths: string[], signal?: AbortSignal): Promise<{
       failed.push({ path, error: errorText(err) });
     }
   }
-  return { items, failed };
+  return { items, failed, added };
 }
 
 /** broken: 목록 파일이 깨져 옆으로 옮기고 새로 시작했다 (화면이 되살리기를 안내하고, 안내 닫기는 inboxDismissBroken) */

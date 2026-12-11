@@ -2,10 +2,14 @@
  *  M5 표가 없어 아무 파일도 만들지 않은 표 뽑기(allow_empty 의 { tables: [] })도 "표를 엑셀로" 10분으로 셈
  *  M6 화면이 부르는 비교(compare_visual)·결재 전 점검(precheck)이 셈 표에 없어 "문서 비교"·"표기법 검사"가 늘 0건
  *  L12 OCR 은 실패를 던지지 않고 success:false 로 돌려주는데 page_count 가 없어 1쪽으로 셈
- *  L13 합본 PDF 가 넣은 파일 수(paths)를 세어 합치지 못한 파일(failed)도 "파일"로 듦 */
+ *  L13 합본 PDF 가 넣은 파일 수(paths)를 세어 합치지 못한 파일(failed)도 "파일"로 듦
+ *  L14 같은 받은 공문을 다시 넣으면(같은 경로 갱신·다른 파일의 같은 공문) inbox_add 가 그 줄을 또 돌려줘 넣을 때마다 셈 */
 
 import { describe, it, expect, vi } from 'vitest';
+import { join } from 'node:path';
 import { tempDir } from './tmp-dirs.js';
+
+vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<object>()), sendProgress: () => {}, sendNotification: () => {} }));
 
 const fresh = async () => {
   process.env.KORDOC_AI_DATA_DIR = tempDir('kordoc-r60-usage-');
@@ -55,4 +59,17 @@ describe('60차: 효과 집계 셈', () => {
     expect(count(u, 'bundle')).toBe(4);
     u.flushUsage();
   });
+
+  it('L14 같은 공문을 다시 넣거나 같은 공문의 다른 파일(PDF)을 넣어도 받은 공문 정리는 1문서', async () => {
+    const u = await fresh();
+    const inbox = await import('../src/core/inbox/index.js');
+    const dir = join(__dirname, '..', 'samples');
+    const hwpx = join(dir, '1-받은공문_도민체육대회 참가 협조 요청.hwpx');
+    const pdf = join(dir, '1-받은공문_도민체육대회 참가 협조 요청.pdf');
+    for (let i = 0; i < 3; i++) u.recordUsage('inbox_add', { paths: [hwpx] }, await inbox.inboxAdd([hwpx]));
+    u.recordUsage('inbox_add', { paths: [pdf] }, await inbox.inboxAdd([pdf]));
+    expect((await inbox.inboxList()).items).toHaveLength(1);
+    expect(count(u, 'inbox')).toBe(1);
+    u.flushUsage();
+  }, 60_000);
 });

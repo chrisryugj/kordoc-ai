@@ -213,7 +213,7 @@ const handlers: Handlers = {
       due: "2026-10-23", status: "todo" as const,
     }));
     mockInbox.push(...added);
-    return { items: added, failed: [] };
+    return { items: added, failed: [], added: added.length };
   },
   inbox_update: (p) => {
     const it = mockInbox.find((x) => x.id === p.id);
