@@ -3,7 +3,9 @@
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { useEffect, useRef } from "react";
 import { ChevronDown, ChevronUp, ChevronsDown, ChevronsUp, GripVertical, X } from "lucide-react";
+import { focusAfterRemove } from "../../lib/focus-after-remove";
 import { FormatBadge } from "./FormatBadge";
 import { useFileMenu } from "./file-menu";
 import { baseName, formatOf } from "../../lib/format";
@@ -51,14 +53,23 @@ export function OrderList({ items, onChange, notes, disabled = false }: { items:
     if (!e.over || e.active.id === e.over.id) return;
     onChange(arrayMove(items, items.indexOf(String(e.active.id)), items.indexOf(String(e.over.id))));
   };
+  // 뺀 줄 자리: 다시 그린 뒤 그 자리에 온 줄(마지막 줄이었으면 앞 줄)의 빼기로 (누른 단추가 줄과 함께 사라져 초점이 본문으로 빠졌다).
+  // 줄이 다 빠진 뒤의 초점은 쓰는 곳이 정한다
+  const list = useRef<HTMLOListElement>(null);
+  const refocus = useRef<number | null>(null);
+  useEffect(() => {
+    const at = refocus.current;
+    refocus.current = null;
+    if (at !== null) focusAfterRemove(list.current?.children, at);
+  }, [items]);
   return (
     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
       <SortableContext items={items} strategy={verticalListSortingStrategy}>
-        <ol className="kd-order">
+        <ol className="kd-order" ref={list}>
           {items.map((p, i) => (
             <Row key={p} path={p} index={i} total={items.length} note={notes?.[p]} disabled={disabled}
               onMove={(to) => onChange(arrayMove(items, i, to))}
-              onRemove={() => onChange(items.filter((x) => x !== p))} />
+              onRemove={() => { refocus.current = i; onChange(items.filter((x) => x !== p)); }} />
           ))}
         </ol>
       </SortableContext>

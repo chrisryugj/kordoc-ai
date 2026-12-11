@@ -10,6 +10,7 @@ import { rpc, errorText } from "../../lib/rpc";
 import { notifySystem, pickFiles, pickFolder } from "../../lib/native";
 import { baseName, dirName, fileSize, joinPath, num, stem } from "../../lib/format";
 import { useTask } from "../../hooks/useTask";
+import { focusAfterRemove } from "../../lib/focus-after-remove";
 import { detectFileType } from "../../utils/fileType";
 import { ScreenHeader } from "../shell/ScreenHeader";
 import { Button } from "../ui/Button";
@@ -86,7 +87,10 @@ export function BatchScreen({ active }: { active: boolean }) {
   rowLive.current = { menu, toast, busy: runBusy, lone: files.length < 2 };
   const rowAct = useMemo<RowAct>(() => {
     const fail = (err: unknown) => rowLive.current.toast(errorText(err), "error");
-    const remove = (path: string) => setFiles((prev) => prev.filter((x) => x.path !== path));
+    const remove = (path: string) => {
+      refocus.current = filesRef.current.findIndex((x) => x.path === path);
+      setFiles((prev) => prev.filter((x) => x.path !== path));
+    };
     const reveal = (path: string) => void rpc("reveal_file", { path }).catch(fail);
     return {
       remove,
@@ -108,6 +112,16 @@ export function BatchScreen({ active }: { active: boolean }) {
   }, []);
   const filesRef = useRef(files);
   filesRef.current = files;
+  // 뺀 줄 자리: 다시 그린 뒤 그 자리에 온 줄(마지막 줄이었으면 앞 줄)의 빼기로, 다 빠졌으면 파일 고르기(·추가)로 초점을 옮긴다
+  // (누른 빼기·모두 빼기 단추가 사라져 초점이 본문으로 빠졌다)
+  const refocus = useRef<number | null>(null);
+  const fileBox = useRef<HTMLElement>(null);
+  const pickBtn = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const at = refocus.current;
+    refocus.current = null;
+    if (at !== null) focusAfterRemove(fileBox.current?.querySelector(".kd-filetable, .kd-order")?.children, at, pickBtn.current);
+  }, [files]);
   const busyRef = useRef(false);
   busyRef.current = run.busy;
   const handled = useRef(0);
@@ -280,7 +294,7 @@ export function BatchScreen({ active }: { active: boolean }) {
 
   const pickIn = () => void pickFiles().then((p) => add(p));
   const pickDir = () => void pickFolder().then((d) => { if (d) void add([d]); });
-  const clearAll = () => void dropEdits().then((ok) => { if (ok) { setFiles([]); setRows({}); run.reset(); setGatherPrev(""); setLate(0); } });
+  const clearAll = () => void dropEdits().then((ok) => { if (ok) { refocus.current = 0; setFiles([]); setRows({}); run.reset(); setGatherPrev(""); setLate(0); } });
   const showFiles = def.min > 0;
   const ordered = task === "bundle" || task === "join" || task === "imghwpx";
   const plan = resultLine(task, usable.map((f) => f.format), opts);
@@ -334,14 +348,14 @@ export function BatchScreen({ active }: { active: boolean }) {
                 )}
 
                 {showFiles && (
-                  <section className="kd-batch-files" data-drop="batch" aria-labelledby="batch-files-t">
+                  <section ref={fileBox} className="kd-batch-files" data-drop="batch" aria-labelledby="batch-files-t">
                     <div className="kd-block-head">
                       <h2 id="batch-files-t" className="kd-h3 kd-batch-step"><span className="kd-batch-step-n" aria-hidden="true">1</span>파일</h2>
                       {files.length > 0 && (
                         <div className="kd-batch-files-act">
                           <span className="kd-small kd-muted kd-num">파일 {num(files.length)}개{usable.length !== files.length ? ` (이 일에 쓰는 것 ${num(usable.length)}개)` : ""}</span>
                           <button type="button" className="kd-link kd-small kd-hit32" disabled={run.busy} data-tip="목록에서만 뺍니다. 파일은 지우지 않습니다" onClick={clearAll}>모두 빼기</button>
-                          <Button size="sm" variant="secondary" disabled={run.busy} onClick={pickIn}><FilePlus2 size={14} /> 파일 추가</Button>
+                          <Button ref={pickBtn} size="sm" variant="secondary" disabled={run.busy} onClick={pickIn}><FilePlus2 size={14} /> 파일 추가</Button>
                           <Button size="sm" variant="secondary" disabled={run.busy} data-tip="폴더 안 문서를 모두 넣습니다" onClick={pickDir}><FolderPlus size={14} /> 폴더 추가</Button>
                         </div>
                       )}
@@ -352,12 +366,16 @@ export function BatchScreen({ active }: { active: boolean }) {
                         <Layers size={28} className="kd-muted" aria-hidden="true" />
                         <p className="kd-h3">파일·폴더를 끌어다 놓기</p>
                         <div className="kd-batch-drop-btns">
-                          <Button onClick={pickIn}><FilePlus2 size={15} /> 파일 고르기</Button>
+                          <Button ref={pickBtn} onClick={pickIn}><FilePlus2 size={15} /> 파일 고르기</Button>
                           <Button variant="secondary" data-tip="폴더 안 문서를 모두 넣습니다" onClick={pickDir}><FolderPlus size={15} /> 폴더 고르기</Button>
                         </div>
                       </div>
                     ) : ordered ? (
-                      <div className="mt-2"><OrderList disabled={run.busy} items={usable.map((f) => f.path)} notes={Object.fromEntries(usable.filter((f) => rows[f.path]?.status === "fail").map((f) => [f.path, `넣지 못함: ${rows[f.path]?.error ?? "읽지 못했습니다"}`]))} onChange={(order) => setFiles((prev) => [...order.map((p) => prev.find((f) => f.path === p)!), ...prev.filter((f) => !order.includes(f.path) && !accepts(def, f.format))])} /></div>
+                      <div className="mt-2"><OrderList disabled={run.busy} items={usable.map((f) => f.path)} notes={Object.fromEntries(usable.filter((f) => rows[f.path]?.status === "fail").map((f) => [f.path, `넣지 못함: ${rows[f.path]?.error ?? "읽지 못했습니다"}`]))} onChange={(order) => {
+                        // 줄 사이 초점은 목록이 옮긴다. 마지막 줄까지 뺐으면 파일 고르기(·추가)로
+                        if (!order.length) refocus.current = 0;
+                        setFiles((prev) => [...order.map((p) => prev.find((f) => f.path === p)!), ...prev.filter((f) => !order.includes(f.path) && !accepts(def, f.format))]);
+                      }} /></div>
                     ) : (
                       <ul className="kd-filetable">
                         {files.map((f) => <FileRow key={f.path} f={f} s={rows[f.path]} off={!accepts(def, f.format)} busy={run.busy} act={rowAct} />)}

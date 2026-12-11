@@ -17,6 +17,7 @@ import { DOC_EXTENSIONS, notifySystem, pickFiles } from "../../lib/native";
 import { dirName, joinPath, num, toRanges } from "../../lib/format";
 import { readPref, writePref } from "../../lib/recent";
 import { useTask } from "../../hooks/useTask";
+import { focusAfterRemove } from "../../lib/focus-after-remove";
 import { ScreenHeader } from "../shell/ScreenHeader";
 import { Button } from "../ui/Button";
 import { ContextMenu, type ContextMenuEntry } from "../ui/ContextMenu";
@@ -138,6 +139,14 @@ export function PdfScreen({ active }: { active: boolean }) {
     // 크게 보던 쪽이 밖에서 없어지면(다른 화면이 새 파일을 넘김 등) 닫는다: 남아 있으면 키가 막힌다
     setPreview((k) => (k && !board.items.some((it) => it.key === k) ? null : k));
   }, [board]);
+  // 뺀 파일 자리: 다시 그린 뒤 그 자리에 온 파일(마지막이었으면 앞 파일)의 빼기로, 다 뺐으면 파일 고르기로
+  // (누른 빼기 단추가 사라져 초점이 본문으로 빠졌다)
+  const chipRefocus = useRef<number | null>(null);
+  useEffect(() => {
+    const at = chipRefocus.current;
+    chipRefocus.current = null;
+    if (at !== null) focusAfterRemove(rootRef.current?.querySelectorAll(".kd-pdf-chip"), at, rootRef.current?.querySelector<HTMLElement>(".kd-pdf-empty .kd-btn"));
+  }, [board.files]);
 
   // ── 파일 넣기 (차례대로 하나씩 열고, 여러 개면 이름 차례로) ──
   const add = useCallback((paths: string[], replace = false) => {
@@ -510,7 +519,7 @@ export function PdfScreen({ active }: { active: boolean }) {
           {board.files.length > 0 && (
             <div className="kd-pdf-top">
             <div className="kd-pdf-files" role="list" aria-label="넣은 파일">
-              {board.files.map((f) => {
+              {board.files.map((f, fi) => {
                 const n = items.filter((it) => it.file === f.id).length;
                 return (
                   <div key={f.id} role="listitem" className="kd-pdf-chip" onContextMenu={(e) => chipMenu(e, f)}>
@@ -523,7 +532,7 @@ export function PdfScreen({ active }: { active: boolean }) {
                       {f.converted && <span className="kd-pdf-chip-tag">PDF로 바꿈</span>}
                       {f.secured && <span className="kd-pdf-chip-tag" data-tone="warn" data-tip="보안 설정이 걸렸거나 그대로 옮길 수 없는 내용이 든 PDF라 쪽을 그림으로 넣습니다">쪽 그림으로</span>}
                     </button>
-                    <button type="button" className="kd-icon-btn" aria-label={`${f.name} 빼기`} onClick={(e) => { e.stopPropagation(); commit(removeFile(boardRef.current, f.id)); }}><X size={13} /></button>
+                    <button type="button" className="kd-icon-btn" aria-label={`${f.name} 빼기`} onClick={(e) => { e.stopPropagation(); chipRefocus.current = fi; commit(removeFile(boardRef.current, f.id)); }}><X size={13} /></button>
                   </div>
                 );
               })}
