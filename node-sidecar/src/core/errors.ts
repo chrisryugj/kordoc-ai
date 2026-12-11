@@ -5,6 +5,7 @@
  * - 취소(AbortError)는 그대로 둔다 — 라우터가 취소로 처리
  */
 
+import { closeSync, openSync, statSync } from 'node:fs';
 import { basename, win32 } from 'node:path';
 import { NO_BROWSER } from './export/chromium.js';
 
@@ -40,6 +41,26 @@ const SOCKET_TOO = new Set(['ETIMEDOUT', 'ECONNRESET', 'UNKNOWN']);
 
 const OPEN_ELSEWHERE = '파일이 다른 프로그램(한글·엑셀 등)에서 열려 있거나 읽기 전용이라 저장하지 못했습니다. 그 프로그램에서 파일을 닫고 다시 저장하세요. 읽기 전용 파일이면 다른 이름으로 저장하세요.';
 
+/** 읽을 원본·폴더의 권한 오류: "저장 위치를 바꾸세요"는 할 일이 아니다 */
+const READ_DENIED = '이 파일을 읽을 권한이 없습니다. 파일 속성(맥은 정보 가져오기)의 공유 및 권한에서 읽기를 허용하거나, 읽을 수 있는 사본을 만들어 다시 하세요.';
+const LIST_DENIED = '이 폴더를 열어 볼 권한이 없습니다. 폴더 속성(맥은 정보 가져오기)의 공유 및 권한에서 읽기를 허용하거나 다른 폴더를 고르세요.';
+
+/** 권한 오류가 읽기에서 났는가. 폴더 훑기(scandir·opendir)는 늘 읽기, 파일 열기(open)는 쓰기와 같은 호출이라
+ *  그 파일이 있고 지금 읽기로 열리지 않을 때만 읽기로 본다(읽기 전용 파일에 쓰다 난 것은 읽기로 열린다) */
+function readDenied(e: NodeJS.ErrnoException): 'file' | 'dir' | null {
+  if (e.code !== 'EACCES' && e.code !== 'EPERM') return null;
+  if (e.syscall === 'scandir' || e.syscall === 'opendir') return 'dir';
+  if (e.syscall !== 'open' || !e.path) return null;
+  try {
+    if (!statSync(e.path).isFile()) return null;
+    closeSync(openSync(e.path, 'r'));
+    return null;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'EACCES' || code === 'EPERM' ? 'file' : null;
+  }
+}
+
 /** 줄표 → 쌍점, 앞뒤 공백 정리 */
 export function cleanMessage(msg: string): string {
   return msg.replace(/\s*[—–]\s*/g, ': ').replace(/\s+\n/g, '\n').trim();
@@ -64,8 +85,10 @@ export function toUserError(err: unknown): unknown {
     const locked = (e.code === 'EPERM' || e.code === 'EACCES' || e.code === 'EBUSY') && (e.syscall === 'rename' || e.syscall === 'unlink');
     // 맥: 서류·데스크탑·다운로드 폴더는 시스템 설정에서 허락해야 한다(서명하지 않은 판은 업데이트마다 허락이 풀린다). "다른 폴더를 고르세요"만으로는 고칠 길을 몰랐다
     const macPrivate = process.platform === 'darwin' && (e.code === 'EPERM' || e.code === 'EACCES') && /\/(Documents|Desktop|Downloads)(\/|$)/.test(e.path ?? '');
+    const denied = locked || macPrivate ? null : readDenied(e);
     const hint = locked ? OPEN_ELSEWHERE : macPrivate
       ? '이 폴더에 접근할 권한이 없습니다. 시스템 설정 › 개인정보 보호 및 보안 › 파일 및 폴더에서 KorDoc AI 를 켜거나, 다른 폴더를 고르세요.'
+      : denied === 'file' ? READ_DENIED : denied === 'dir' ? LIST_DENIED
       : known ? FS_HINTS[e.code!] : FS_UNKNOWN;
     const shown = (e.syscall === 'rename' ? e.dest : undefined) ?? e.path;
     // Windows 꼴 경로(드라이브 문자·네트워크 경로)는 어느 OS 에서 읽든 Windows 규칙으로 이름을 뗀다 — 맥 엔진 시험이 "D:\\a\\문서.hwpx" 를 통째로 보였다
