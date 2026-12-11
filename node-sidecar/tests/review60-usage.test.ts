@@ -1,5 +1,6 @@
 /** 60차 리뷰: 효과 집계가 하지 않은 일을 세거나 한 일을 빠뜨렸다
- *  M5 표가 없어 아무 파일도 만들지 않은 표 뽑기(allow_empty 의 { tables: [] })도 "표를 엑셀로" 10분으로 셈 */
+ *  M5 표가 없어 아무 파일도 만들지 않은 표 뽑기(allow_empty 의 { tables: [] })도 "표를 엑셀로" 10분으로 셈
+ *  M6 화면이 부르는 비교(compare_visual)·결재 전 점검(precheck)이 셈 표에 없어 "문서 비교"·"표기법 검사"가 늘 0건 */
 
 import { describe, it, expect, vi } from 'vitest';
 import { tempDir } from './tmp-dirs.js';
@@ -19,6 +20,18 @@ describe('60차: 효과 집계 셈', () => {
     expect(count(u, 'tables')).toBe(0);
     u.recordUsage('tables_extract', { path: '/x/a.hwpx', format: 'xlsx' }, { tables: [{ index: 0, kind: 'data', rows: 2, cols: 2, preview: [] }], output_path: '/x/a_표.xlsx' });
     expect(count(u, 'tables')).toBe(1);
+    u.flushUsage();
+  });
+
+  it('M6 비교 화면(compare_visual)은 "문서 비교", 결재 전 점검(precheck)은 "표기법 검사"로 센다 (단위·기준 시간은 같은 줄 것)', async () => {
+    const u = await fresh();
+    u.recordUsage('compare_visual', { old_path: '/a.hwpx', new_path: '/b.hwpx' }, { pages: [] });
+    u.recordUsage('precheck', { path: '/a.hwpx' }, { items: [], counts: {}, fixable: 0, page_fit: 0, checked: [], skipped: [] });
+    const r = u.usageReport('month');
+    expect(r.items.find((i) => i.key === 'compare')).toMatchObject({ label: '문서 비교', unit: '건', count: 1, baseline_min: u.TASKS.compare.baseline });
+    expect(r.items.find((i) => i.key === 'lint')).toMatchObject({ label: '표기법 검사', unit: '건', count: 1, baseline_min: u.TASKS.lint.baseline });
+    expect(u.savedMinutes('compare_visual', {}, {})).toBe(u.TASKS.compare.baseline);
+    expect(u.savedMinutes('precheck', { path: '/a.hwpx' }, {})).toBe(u.TASKS.lint.baseline);
     u.flushUsage();
   });
 });

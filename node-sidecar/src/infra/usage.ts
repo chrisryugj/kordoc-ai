@@ -44,11 +44,15 @@ export const TASKS: Record<string, { key: string; label: string; unit: string; b
   tables_extract: { key: 'tables', label: '표를 엑셀로', unit: '문서', baseline: 10, count: (_p, r) => ((r as { output_path?: string })?.output_path || len((r as { tables?: unknown[] })?.tables) ? 1 : 0) },
   // 화면에 띄운 비교만 센다 (같은 비교를 HTML·엑셀로 저장할 때 또 세지 않게)
   compare: { key: 'compare', label: '문서 비교', unit: '건', baseline: 20, count: (p) => (p.export ? 0 : 1) },
+  // 비교 화면이 띄우는 비교 (compare 와 같은 줄: 이것이 빠져 화면으로 비교해도 "문서 비교"가 늘 0건이었다)
+  compare_visual: { key: 'compare', label: '문서 비교', unit: '건', baseline: 20, count: () => 1 },
   compare_hwpx: { key: 'compare_hwpx', label: '신구대조표 만들기', unit: '건', baseline: 60, count: () => 1 },
   bundle_pdf: { key: 'bundle', label: '결재·공개용 합본 PDF', unit: '파일', baseline: 2, count: (p) => len(p.paths) },
   ai_summarize: { key: 'summary', label: 'AI 요약', unit: '건', baseline: 15, count: () => 1 },
   ai_review: { key: 'review', label: 'AI 검토', unit: '건', baseline: 15, count: () => 1 },
   lint: { key: 'lint', label: '표기법 검사', unit: '건', baseline: 10, count: (p) => (p.path ? 1 : 0) },
+  // 결재 전 점검(작업대 검토 탭): 표기법 검사를 안에서 돌린다(lint 를 따로 부르지 않음). 이것이 빠져 "표기법 검사"가 늘 0건이었다
+  precheck: { key: 'lint', label: '표기법 검사', unit: '건', baseline: 10, count: (p) => (p.path ? 1 : 0) },
   ai_extract: { key: 'ai_extract', label: '여러 문서에서 항목 뽑기', unit: '문서', baseline: 5, count: (_p, r) => len((r as { rows?: unknown[] })?.rows) },
   seal: { key: 'seal', label: '도장 찍기', unit: '건', baseline: 3, count: (_p, r) => ((r as { placed?: number })?.placed ? 1 : 0) },
   export_pdf: { key: 'pdf', label: 'PDF로 저장', unit: '문서', baseline: 2, count: () => 1 },
