@@ -325,11 +325,14 @@ mod tests {
             assert_eq!(routed_batch(&url(&m)), Some((want.to_string(), files.clone())), "{action}");
             let _ = std::fs::remove_file(&m);
         }
-        // 임시 폴더 밖·다른 이름의 목록은 열어 보지도 않는다 (네트워크 경로면 여는 것만으로 접속이 나간다)
-        let outside = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("kordoc-batch-1.json");
+        // 임시 폴더 밖·다른 이름의 목록은 열어 보지도 않는다 (네트워크 경로면 여는 것만으로 접속이 나간다).
+        // 밖 자리는 시험이 만든다: 빌드 산출물 폴더(src-tauri/target)는 CARGO_TARGET_DIR 을 다른 곳에 두면 없다
+        let outside_dir = std::env::temp_dir().join(format!("kordoc-batch-outside-{}", std::process::id()));
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        let outside = outside_dir.join("kordoc-batch-1.json");
         std::fs::write(&outside, r#"{"action":"open","files":["a"]}"#).unwrap();
         assert_eq!(routed_batch(&url(&outside)), None);
-        let _ = std::fs::remove_file(&outside);
+        let _ = std::fs::remove_dir_all(&outside_dir);
         let renamed = std::env::temp_dir().join("kordoc-batch-x1.json");
         std::fs::write(&renamed, r#"{"action":"open","files":["a"]}"#).unwrap();
         assert_eq!(routed_batch(&url(&renamed)), None);
