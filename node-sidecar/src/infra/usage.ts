@@ -48,7 +48,8 @@ export const TASKS: Record<string, { key: string; label: string; unit: string; b
   // 비교 화면이 띄우는 비교 (compare 와 같은 줄: 이것이 빠져 화면으로 비교해도 "문서 비교"가 늘 0건이었다)
   compare_visual: { key: 'compare', label: '문서 비교', unit: '건', baseline: 20, count: () => 1 },
   compare_hwpx: { key: 'compare_hwpx', label: '신구대조표 만들기', unit: '건', baseline: 60, count: () => 1 },
-  bundle_pdf: { key: 'bundle', label: '결재·공개용 합본 PDF', unit: '파일', baseline: 2, count: (p) => len(p.paths) },
+  // 합친 파일만 (넣지 못한 파일은 failed 로 돌아온다: 그것까지 셌다)
+  bundle_pdf: { key: 'bundle', label: '결재·공개용 합본 PDF', unit: '파일', baseline: 2, count: (p, r) => Math.max(0, len(p.paths) - len((r as { failed?: unknown[] })?.failed)) },
   ai_summarize: { key: 'summary', label: 'AI 요약', unit: '건', baseline: 15, count: () => 1 },
   ai_review: { key: 'review', label: 'AI 검토', unit: '건', baseline: 15, count: () => 1 },
   lint: { key: 'lint', label: '표기법 검사', unit: '건', baseline: 10, count: (p) => (p.path ? 1 : 0) },
