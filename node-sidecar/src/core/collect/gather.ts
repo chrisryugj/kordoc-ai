@@ -37,6 +37,11 @@ const SYNONYM: Array<[RegExp, string]> = [
   [/^(담당|담당자|담당자명|작성자)$/, '담당자'],
   [/^(연락처|전화|전화번호|내선|내선번호)$/, '연락처'],
 ];
+/** 사람 칸 이름: 담당자·작성자·성명·이름, 그리고 신청자·신청인·참석자·교육생처럼 그 서식을 낸 사람을 적는 칸.
+ *  "신청자"를 몰라 같은 부서 세 사람의 신청서를 한 문서의 판으로 보아 합계 10이 7이었다. "신청 인원"·"신청자 수"는 사람 칸이 아니다 */
+const PERSON_LABEL = /담당|작성자|성명|이름|(?:신청|제출|대상|참석|참가|수강|교육|응시|요청|보고|민원|청구|추천|지원|수혜|수상|훈련|면접)(?:자|인|생)(?:명|성명|이름)?$/;
+const isPersonLabel = (label: string) => PERSON_LABEL.test(label.replace(/\s|\(.*?\)|（.*?）/g, ''));
+
 /** 표 머리 줄을 칸으로 잘못 읽은 것 (항목 | 내용) */
 const HEADER_VALUE = /^(내용|내역|값|기재란|작성란|기재내용)$/;
 // "총무과 소계"·"누계" 처럼 이름이 붙은 소계 줄도 (합계 칸과 정확히 같을 때만 빼서 합계가 세 배가 됐다)
@@ -434,7 +439,7 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   const byDept = new Map<string, Array<{ rows: GatherRow[]; file: string; at: number; mark: number; excel: boolean }>>();
   // 담당자·작성자 칸 값도 열쇠에 넣는다: 같은 부서 세 사람이 낸 "조사서.hwpx·조사서 (1).hwpx·조사서 (2).hwpx"(내려받기 번호)를
   // 한 문서의 판으로 보아 마지막 것만 셌다(6+3+2 중 2). 사람이 다르면 판이 아니다
-  const personKeys = columns.filter((c) => /담당자|작성자|성\s*명|이\s*름|담\s*당/.test(c.label)).map((c) => c.key);
+  const personKeys = columns.filter((c) => isPersonLabel(c.label)).map((c) => c.key);
   const personOf = (list: GatherRow[]) => personKeys.map((k) => norm(list[0]?.cells.get(k) ?? '')).join('/');
   // 엑셀·명단 파일은 한 파일에 여러 사람이 정상이라 사람 열쇠를 쓰지 않는다: 첫 줄 성명이 바뀐 고친 판(첫 줄에 새 사람)을 다른 사람의
   // 문서로 보아 옛 판과 함께 합계에 넣었다(2명 + 3명 = 7, 맞는 값 5)
