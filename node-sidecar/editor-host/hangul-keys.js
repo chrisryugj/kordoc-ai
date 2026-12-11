@@ -185,13 +185,28 @@ export function resolveKey(e, state, mac = false, where = {}) {
     state.chord = name;
     return { chord: name };
   }
-  // 스타일 적용: Ctrl+1~0 · Ctrl+Alt+1~0
-  if (ctrl && !e.shiftKey && /^[0-9]$/.test(name)) {
+  // 스타일 적용: Ctrl+1~0 · Ctrl+Alt+1~0. 맥 ⌘0 은 앱 화면 크기 되돌리기 몫이라 받지 않는다(appZoomKey). 맥의 스타일 10 은 Control+0
+  if (ctrl && !e.shiftKey && /^[0-9]$/.test(name) && !(mac && e.metaKey && name === '0')) {
     return { commands: ['ext:kordoc-style'], params: { n: name === '0' ? 10 : Number(name) } };
   }
   for (const [c, s, a, key, command] of SINGLES) {
     if (key === name && !!c === !!ctrl && !!s === e.shiftKey && !!a === e.altKey) return { commands: [command] };
   }
+  return null;
+}
+
+/**
+ * 앱 화면 크기 키인가 (편집기 안에서 눌러도 앱 화면을 키우고 줄인다): 1 키우기 · -1 줄이기 · 0 원래 크기 · null 아님.
+ * 한컴 단축키 표에 없는 Ctrl/⌘ + = · + · − 는 앱 몫(스튜디오 문서 확대 대신. 문서 배율은 Ctrl+G,P·W·Q 와 아래 막대).
+ * Ctrl+0 은 표의 스타일 10 이라 한컴 뜻대로 두고, 맥 ⌘0 만 앱의 원래 크기로 (맥에서 스타일 10 은 Control+0).
+ * 겹글쇠 둘째 글쇠는 resolveKey 가 먼저 가져간다(중계 페이지가 한컴 키를 먼저 건다)
+ */
+export function appZoomKey(e, mac = false) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return null;
+  const k = String(e.key || '');
+  if (k === '=' || k === '+' || e.code === 'Equal' || e.code === 'NumpadAdd') return 1;
+  if (k === '-' || e.code === 'Minus' || e.code === 'NumpadSubtract') return -1;
+  if (mac && e.metaKey && !e.ctrlKey && !e.shiftKey && (e.code === 'Digit0' || e.code === 'Numpad0')) return 0;
   return null;
 }
 

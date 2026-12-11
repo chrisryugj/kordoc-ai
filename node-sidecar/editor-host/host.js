@@ -12,7 +12,7 @@
  *   편집기 안 Ctrl/⌘+S 는 save_request 로 앱에 넘긴다(스튜디오는 같은 출처 iframe 이라 키를 먼저 본다).
  */
 import { createStudio } from './sdk/index.js';
-import { installHangulKeys } from './hangul-keys.js';
+import { appZoomKey, installHangulKeys } from './hangul-keys.js';
 import { DEV_PARENTS } from './parents.js';
 
 const params = new URLSearchParams(location.search);
@@ -347,6 +347,18 @@ function forwardSaveKey(win) {
   }, true);
 }
 
+// 편집기 안 Ctrl/⌘ + = · − (맥은 ⌘0 도) → 앱 화면 크기 (편집기 창의 키는 앱 창에 닿지 않아 편집기 안에서는 안 들었다).
+// 스튜디오의 같은 키(문서 확대)는 막는다. 한컴 표의 키(Ctrl+0 스타일 10)와 겹글쇠 둘째 글쇠는 먼저 건 한컴 키가 가져간다
+function forwardZoomKey(win) {
+  win.addEventListener('keydown', (e) => {
+    const dir = appZoomKey(e, onMac);
+    if (dir === null) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    send({ kd: 'event', type: 'zoom_key', dir });
+  }, true);
+}
+
 // 웹뷰의 새로 고침 키(F5·Ctrl+R)와 기본 우클릭 메뉴(새로 고침·뒤로)를 막는다. 편집기 창은 앱 화면과 출처가 달라 앱 쪽 가드가 닿지 않는다.
 // 새로 고침이 되면 고치던 문서가 사라진다. 키는 기본 동작만 막고 넘겨서 스튜디오·한컴 단축키는 그대로 듣는다.
 // 우클릭은 스튜디오가 제 메뉴를 띄운 곳(기본 동작을 이미 막음)과 글 쓰는 칸은 두고, 나머지만 막는다
@@ -414,10 +426,13 @@ async function clearStudioStorage() {
     await clearStudioStorage();
     // 요청 제한 시간은 모든 동작에 같이 걸린다 — PDF 가져오기 설정 창이 사용자 답을 기다리는 동안 끊기지 않게 앱 쪽(10분)에 맞춘다
     studio = await createStudio('#app', { studioUrl: new URL('./studio/?chrome=embed', location.href).href, plugins: ['hwpctrl'], requestTimeoutMs: 600_000 });
+    // 한컴 한글 단축키를 앱 키(저장·화면 크기)보다 먼저 건다 (스튜디오 자동화로 명령을 부른다. 못 걸어도 편집은 된다).
+    // 같은 창의 키 듣기는 건 차례로 돈다: 저장 키를 먼저 걸면 Ctrl+N 뒤 Ctrl 을 쥔 채 누른 S 에 저장 요청과 감추기(Ctrl+N,S)가 함께 나갔다.
+    // 한컴 키가 받은 키(겹글쇠 둘째 글쇠 포함)는 거기서 멈춘다
+    try { installHangulKeys(studio.element.contentWindow); } catch (e) { console.warn('[host] 한컴 단축키를 걸지 못했습니다', e); }
+    forwardZoomKey(studio.element.contentWindow);
     forwardSaveKey(studio.element.contentWindow);
     try { guardBrowserDefaults(studio.element.contentWindow); } catch { /* 못 걸어도 편집은 된다 */ }
-    // 한컴 한글 단축키 (스튜디오 자동화로 명령을 부른다). 못 걸어도 편집은 된다
-    try { installHangulKeys(studio.element.contentWindow); } catch (e) { console.warn('[host] 한컴 단축키를 걸지 못했습니다', e); }
     try { hideTimings(studio.element.contentWindow); } catch { /* 상태 줄 다듬기는 덤 */ }
     document.getElementById('boot').remove();
     send({ kd: 'event', type: 'ready', studioVersion: version.studio });

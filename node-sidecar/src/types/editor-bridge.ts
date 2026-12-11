@@ -76,4 +76,6 @@ export type EditorEvent =
   | { kd: 'event'; type: 'changed'; state: EditorDocState }
   /** 편집기 안에서 Ctrl/⌘+S — 앱이 저장한다 */
   | { kd: 'event'; type: 'save_request' }
+  /** 편집기 안에서 앱 화면 크기 키 (Ctrl/⌘ + = · −, 맥 ⌘0): 1 키우기 · -1 줄이기 · 0 원래 크기 (editor-host hangul-keys appZoomKey) */
+  | { kd: 'event'; type: 'zoom_key'; dir: 1 | -1 | 0 }
   | { kd: 'event'; type: 'error'; message: string };

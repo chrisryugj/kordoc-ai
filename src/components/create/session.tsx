@@ -283,6 +283,8 @@ export function CreateProvider({ children }: { children: ReactNode }) {
             if (ev.state.dirty && !opening.current) setSession((s) => (s && !s.dirty ? { ...s, dirty: true } : s));
           }
           if (ev.type === "save_request") saveRequest.current();
+          // 편집기 안에서 누른 화면 크기 키 (편집기 창의 키는 앱 창에 닿지 않는다): 앱 키와 같은 곳(App.tsx)이 받는다
+          if (ev.type === "zoom_key") window.dispatchEvent(new CustomEvent("kordoc:zoom-key", { detail: ev.dir }));
         });
         setFrameSrc(ed.attach(frameRef.current, host_url));
         // 중계 페이지가 끝내 준비 신호를 안 주면(주소 오류 등) 기다리기를 멈춘다

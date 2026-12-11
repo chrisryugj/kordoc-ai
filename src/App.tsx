@@ -237,6 +237,22 @@ function Shell() {
     if (savedZoom() !== 1) void applyZoom(savedZoom()).catch(() => {});
   }, []);
   useEffect(() => {
+    const zoomBy = (dir: 1 | -1 | 0) => {
+      const z = nextZoom(savedZoom(), dir);
+      // 끝 단계거나 창이 좁아 그대로면 같은 알림을 되풀이하지 않고 이유를 알린다
+      if (dir !== 0 && z === currentZoom()) {
+        toast(dir < 0 ? `가장 작은 화면 크기입니다 (${zoomLabel(z)})`
+          : z === ZOOM_STEPS[ZOOM_STEPS.length - 1] ? `가장 큰 화면 크기입니다 (${zoomLabel(z)})`
+          : `창이 좁아 더 키우지 않았습니다 (지금 ${zoomLabel(z)}). 창을 넓히면 더 키울 수 있습니다.`, "info");
+        return;
+      }
+      void applyZoom(z).then(() => toast(`화면 크기 ${zoomLabel(z)}${z === 1 ? "" : " (원래대로: Ctrl+0, 맥은 ⌘0)"}`, "info"), () => {});
+    };
+    // 한글 편집기 안에서 누른 화면 크기 키 (중계 페이지가 넘긴다: session.tsx)
+    const onEditorZoom = (e: Event) => {
+      const dir = (e as CustomEvent<unknown>).detail;
+      if (dir === 1 || dir === -1 || dir === 0) zoomBy(dir);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = e.key.toLowerCase();
@@ -252,18 +268,11 @@ function Shell() {
       const dir = k === "=" || k === "+" ? 1 : k === "-" ? -1 : k === "0" ? 0 : null;
       if (dir === null) return;
       e.preventDefault();
-      const z = nextZoom(savedZoom(), dir);
-      // 끝 단계거나 창이 좁아 그대로면 같은 알림을 되풀이하지 않고 이유를 알린다
-      if (dir !== 0 && z === currentZoom()) {
-        toast(dir < 0 ? `가장 작은 화면 크기입니다 (${zoomLabel(z)})`
-          : z === ZOOM_STEPS[ZOOM_STEPS.length - 1] ? `가장 큰 화면 크기입니다 (${zoomLabel(z)})`
-          : `창이 좁아 더 키우지 않았습니다 (지금 ${zoomLabel(z)}). 창을 넓히면 더 키울 수 있습니다.`, "info");
-        return;
-      }
-      void applyZoom(z).then(() => toast(`화면 크기 ${zoomLabel(z)}${z === 1 ? "" : " (원래대로: Ctrl+0, 맥은 ⌘0)"}`, "info"), () => {});
+      zoomBy(dir);
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("kordoc:zoom-key", onEditorZoom);
+    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("kordoc:zoom-key", onEditorZoom); };
   }, [openDocs, toast, dropHandler]);
 
   return (
