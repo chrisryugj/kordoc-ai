@@ -6,7 +6,7 @@
  */
 
 import { saveCopied, unreadablePages } from './pdf-safe.js';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { atomicWriteFile } from '../files/io.js';
 import { basename } from 'node:path';
 import { blocksToMarkdown, extractClickHereFields, fillHwpx, renderHtml } from 'kordoc';
@@ -23,6 +23,7 @@ import { rhwpPages, tooBigForRhwp } from '../render/rhwp.js';
 import { kordocPages } from '../render/kordoc-preview.js';
 import { htmlToPdf, NO_BROWSER, pagesToPdf } from './chromium.js';
 import { stampPdf } from './stamp.js';
+import { MAX_WORK_BYTES } from '../pdf-pages/tree.js';
 
 const A4: [number, number] = [595.28, 841.89];
 
@@ -184,6 +185,13 @@ export async function bundlePdf(
   p: { paths: string[]; output_path?: string; watermark?: string; page_numbers?: boolean; overwrite?: boolean },
   signal: AbortSignal,
 ): Promise<{ output_path: string; page_count: number; failed: BatchItemResult[]; warnings?: string[]; file_notes?: Array<{ path: string; note: string }> }> {
+  // 넣는 파일 합을 넣기 전에 본다: 합본은 넣은 쪽을 모두 한 문서에 들고 있어 큰 PDF 수십·수백 개면 엔진 메모리가 합의 몇 배로 늘었다.
+  // 상한은 PDF 작업과 같다 (못 읽는 파일은 0 으로 셈해 아래에서 실패로 알린다)
+  const sizes = await Promise.all(p.paths.map((x) => stat(x).then((s) => s.size, () => 0)));
+  const sum = sizes.reduce((a, b) => a + b, 0);
+  if (sum > MAX_WORK_BYTES) {
+    throw new Error(`합칠 파일이 모두 ${Math.round(sum / 1048576).toLocaleString('ko-KR')}MB라 한 번에 합치지 않습니다(${MAX_WORK_BYTES / 1048576}MB까지). 파일을 나눠 두세 번에 합본을 만들거나, 큰 PDF는 용량 줄이기를 한 뒤 넣으세요.`);
+  }
   const merged = await PDFDocument.create();
   const failed: BatchItemResult[] = [];
   // 다른 방식으로 그린 문서·다시 짠 문서·쪽 그림으로 넣은 보안 PDF: 성공에 묻히지 않게 결과에 싣는다

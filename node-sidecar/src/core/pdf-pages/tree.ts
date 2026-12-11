@@ -6,6 +6,10 @@ import { PDFArray, PDFDict, PDFName, PDFRef, type PDFDocument, type PDFObject } 
  *  같은 가지를 겹겹이 가리킨 12KB 파일이 100만 쪽으로 열려 쪽 목록만 수십 MB 였다. 근거 실측은 CLAUDE.md "PDF 작업 화면" */
 export const MAX_WORK_PAGES = 5000;
 
+/** PDF 작업에 넣는 파일 크기 상한. 쪽 그림 작업자의 메모리는 파일 크기의 약 몇 배(실측은 CLAUDE.md "PDF 작업 화면").
+ *  합본 PDF(bundle_pdf)도 넣는 파일 합을 이것까지로 본다 (합본은 넣은 쪽을 모두 한 문서에 들고 있다) */
+export const MAX_WORK_BYTES = 500 * 1024 * 1024;
+
 export const tooManyPages = (n: number) =>
   `${n.toLocaleString('ko-KR')}쪽 PDF는 PDF 작업에서 열지 않습니다(${MAX_WORK_PAGES.toLocaleString('ko-KR')}쪽까지). PDF 프로그램에서 쪽을 나눠 저장한 뒤 나눈 파일을 넣으세요.`;
 

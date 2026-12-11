@@ -27,9 +27,10 @@ import { dropPartial, outputDir, outputFile, resultDir, safeFileName, stemOf, un
 import { openPdf, rasterPdfPage } from '../render/pdfium.js';
 import { parsePageSpec } from '../render/index.js';
 import { inspectPdf, thumbsOf } from './work.js';
+import { MAX_WORK_BYTES } from './tree.js';
 
-/** PDF 작업에 넣는 파일 크기 상한. 쪽 그림 작업자의 메모리는 파일 크기의 약 몇 배(실측은 CLAUDE.md "PDF 작업 화면") */
-export const MAX_WORK_BYTES = 500 * 1024 * 1024;
+/** PDF 작업에 넣는 파일 크기 상한 (합본 PDF 도 같이 쓰도록 tree.ts 에 둔다) */
+export { MAX_WORK_BYTES };
 
 const WORK_DIR = join(tmpdir(), 'kordoc-pdf-work');
 const DAY = 24 * 60 * 60 * 1000;
