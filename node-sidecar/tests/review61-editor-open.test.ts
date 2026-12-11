@@ -57,6 +57,23 @@ describe('61차 editor_open', () => {
     expect(r.size).toBe(bytes.length);
   });
 
+  it('변경 추적 표시를 읽으려고 문서 전체를 한 벌 더 복사하지 않는다', async () => {
+    const { work } = setupEnv();
+    const path = join(work, '머리.hwp');
+    const bytes = blankHwp('머리 읽기 '.repeat(2000));
+    writeFileSync(path, bytes);
+    let copies = 0;
+    const from = Buffer.from;
+    vi.spyOn(Buffer, 'from').mockImplementation(((...args: unknown[]) => {
+      if (args[0] instanceof Uint8Array && args[0].length >= bytes.length) copies++;
+      return (from as (...a: unknown[]) => Buffer)(...args);
+    }) as typeof Buffer.from);
+    const r = await call('editor_open', { path, with_bytes: false });
+    vi.restoreAllMocks();
+    expect(r.tracked).toBe(false);
+    expect(copies).toBe(0);
+  });
+
   it('with_bytes: false 면 바이트 없이 표만 주고, 그 표로 HWP 를 저장하면 원본 기준 보정이 그대로 돈다', async () => {
     const { work } = setupEnv();
     const path = join(work, '표만.hwp');

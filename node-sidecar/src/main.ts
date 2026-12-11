@@ -31,7 +31,9 @@ const wellFormed = (_k: string, v: unknown): unknown => (typeof v === 'string' ?
 
 /** stdout에 JSON-RPC 응답 쓰기 */
 function writeResponse(response: JsonRpcResponse): void {
-  process.stdout.write(JSON.stringify(response, wellFormed) + '\n');
+  // 줄바꿈은 따로 쓴다: 이어 붙이면 큰 응답(편집기 열기 96MB 문서의 128MB 줄)을 쓰기 전에 한 벌 더 만든다
+  process.stdout.write(JSON.stringify(response, wellFormed));
+  process.stdout.write('\n');
 }
 
 function sendError(id: number | string | null, code: number, message: string): void {

@@ -144,7 +144,8 @@ export function freeUnusedSectors(buf: Buffer): Uint8Array {
 export const isHwp5 = (b: Uint8Array) => b.length > 8 && b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0;
 /** FileHeader 속성 비트 (1: 압축, 4: 배포용, 0x4000: 변경 추적) */
 export function headerFlags(bytes: Uint8Array): number {
-  const cfb = CFB.read(Buffer.from(bytes), { type: 'buffer' });
+  // 받은 것이 Buffer 면 그대로 (Buffer.from 은 문서 전체를 한 벌 더 복사한다: 편집기 열기의 96MB 문서)
+  const cfb = CFB.read(Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes), { type: 'buffer' });
   const header = CFB.find(cfb, '/FileHeader');
   return header ? Buffer.from(header.content as Uint8Array).readUInt32LE(36) : 0;
 }
