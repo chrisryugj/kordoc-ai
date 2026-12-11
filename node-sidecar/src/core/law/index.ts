@@ -28,6 +28,8 @@ const NOTE_NONE = '법령 인용이 없어 확인할 것이 없습니다.';
 const NOTE_AUTH = '법제처가 아이디(OC)를 확인하지 못해 대조하지 않았습니다. 설정 › 법령 확인에서 아이디를 고치고 연결 확인을 눌러 보세요.';
 const NOTE_NET = '법제처에 연결하지 못한 인용은 확인하지 못했습니다. 인터넷 연결을 확인하고 다시 확인하세요.';
 const NOTE_MAINT = '법제처 누리집이 점검 중이라(점검 안내로 넘겨짐) 대조하지 못한 인용이 있습니다. 점검이 끝난 뒤 다시 확인하세요.';
+/** 법령 검색은 됐는데 조문만 받지 못했다(시간 초과·연결 끊김): 인터넷은 된다 */
+const NOTE_ARTICLE_NET = '법제처에서 조문을 받지 못해(시간 초과·연결 끊김) 법령 이름만 확인한 인용이 있습니다. 잠시 뒤 다시 확인하세요.';
 /** 법제처가 연결은 됐는데 오류 안내(요청 한도 등)를 줬다: 인터넷 탓이 아니니 법제처가 준 까닭을 그대로 */
 const noteNotice = (reason: string) => `법제처가 "${reason}"라고 답해 대조하지 못한 인용이 있습니다. 법제처 안내대로 한 뒤 다시 확인하세요.`;
 const NOTE_LOCAL = '조례 같은 자치법규는 법제처 현행 법령 목록에 없어 대조하지 않았습니다.';
@@ -183,7 +185,9 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
   const o: DrfOptions = { ...opts, base: opts.base ?? testBase(), oc, signal };
 
   let asked = 0;
-  let netFails = 0;
+  // 받지 못함이 잇달아 두 번이면 그 갈래(검색·조문·연혁)는 더 묻지 않는다: 시간 초과마다 10초씩 기다린다.
+  // 갈래마다 센다: 하나로 세면 검색이 될 때마다 0 으로 돌아가 조문만 막힌 때 법령마다 시간 초과를 기다렸다(6개면 6번)
+  const fails = { search: 0, article: 0, history: 0 };
   /** 법제처 점검 안내를 받았다 */
   let maint = false;
   /** 법제처가 준 오류 안내(연결은 됨) */
@@ -195,17 +199,21 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
   let histAsked = 0;
   const thenOf = async (name: string, row: LawRow): Promise<Then | undefined> => {
     if (!asOf || (row.ef && ymd(asOf.date) >= row.ef)) return undefined; // 그날 시행 중이던 판이 현행
+    if (fails.history >= 2) return { fail: 'net' };
     if (histAsked >= MAX_HISTORY) return { fail: 'limit' };
     histAsked++;
     try {
       const until = ymd(asOf.date);
       const pickFrom = (rows: LawRow[]) => rows.filter((r) => r.id === row.id && r.ef && r.ef <= until).sort((x, y) => y.ef.localeCompare(x.ef))[0];
       const pick = pickFrom(await searchLaws('eflaw', '', o, { until, lid: row.id })) ?? pickFrom(await searchLaws('eflaw', name, o, { until }));
-      if (!pick) return { fail: 'none' };
-      return { arts: pick.mst === row.mst ? await lawArticles(row.mst, o) : await lawArticles(pick.mst, o, { efYd: pick.ef }) };
+      const then: Then = !pick ? { fail: 'none' } : { arts: pick.mst === row.mst ? await lawArticles(row.mst, o) : await lawArticles(pick.mst, o, { efYd: pick.ef }) };
+      // 연혁 검색이 되고 조문은 막힌 때도 두 번에서 멈추게, 다 받았을 때만 0 으로
+      fails.history = 0;
+      return then;
     } catch (err) {
       if (!(err instanceof LawNetError)) throw err;
       sawNetError(err);
+      fails.history++;
       return { fail: 'net' };
     }
   };
@@ -214,7 +222,7 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
     const first = names[0];
     if (isOrdinance(first)) return { kind: 'unchecked', name: first, reason: 'local' };
     if (asked >= MAX_LAWS) return { kind: 'unchecked', name: first, reason: 'limit' };
-    if (netFails >= 2) return { kind: 'unchecked', name: first, reason: 'net' };
+    if (fails.search >= 2) return { kind: 'unchecked', name: first, reason: 'net' };
     asked++;
     try {
       const seen: LawRow[] = [];
@@ -239,16 +247,19 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
         if (row) hit = { name: row.name, row };
         seen.push(...rows);
       }
-      netFails = 0;
+      fails.search = 0;
       if (hit) {
         if (!needArticles) return { kind: 'found', ...hit };
+        // 조문을 잇달아 못 받았으면 이름만 확인한 채로 둔다 (arts: null)
+        if (fails.article >= 2) return { kind: 'found', ...hit, arts: null };
         let arts: Record<string, ArticleInfo> | null;
         try {
           arts = await lawArticles(hit.row.mst, o);
+          fails.article = 0;
         } catch (err) {
           if (!(err instanceof LawNetError)) throw err;
           sawNetError(err);
-          netFails++;
+          fails.article++;
           return { kind: 'found', ...hit, arts: null };
         }
         return { kind: 'found', ...hit, arts, then: await thenOf(hit.name, hit.row) };
@@ -267,7 +278,7 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
     } catch (err) {
       if (!(err instanceof LawNetError)) throw err;
       sawNetError(err);
-      netFails++;
+      fails.search++;
       return { kind: 'unchecked', name: first, reason: 'net' };
     }
   };
@@ -295,6 +306,9 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
   const histFails = new Set<'none' | 'net' | 'limit'>();
   let thinSentences = 0;
   let checked = false;
+  /** 조문까지 대조한 인용 · 이름만 확인하고 조문을 받지 못한 인용 */
+  let artChecked = 0;
+  let artFailed = 0;
   const rows = found.map((f): { law: string; c: LawCitation } => {
     const r = done.get(keyOf(f))!;
     const at = Math.max(0, f.names.indexOf(r.name));
@@ -313,9 +327,11 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
     const law = r.row.name;
     if (!f.jo) return { law, c: { ...base, status: 'ok', url: lawUrl(law) } };
     if (r.arts === null) {
-      reasons.add('net');
-      return { law, c: { ...base, status: 'unchecked', url: lawUrl(law, f.jo, f.branch) } };
+      // 이름은 확인했고 조문만 받지 못했다 (이름부터 못 받은 'net' 과 안내가 다르다)
+      artFailed++;
+      return { law, c: { ...base, status: 'unchecked', url: lawUrl(law, f.jo, f.branch), reason: `법령 이름은 현행 법령에 있습니다. 법제처에서 조문을 받지 못해 ${josa(artName(f.jo, f.branch), '은', '는')} 확인하지 못했습니다.` } };
     }
+    artChecked++;
     const art = artName(f.jo, f.branch);
     const a = r.arts?.[articleKey(f.jo, f.branch)];
     let c: LawCitation;
@@ -386,15 +402,20 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
     return true;
   }).map((x) => x.c);
 
+  // 이름부터 못 받았으면 연결 안내, 이름은 확인하고 조문만 못 받았으면 그 안내
+  const netNote = maint ? NOTE_MAINT : notice ? noteNotice(notice) : reasons.has('net') ? NOTE_NET : NOTE_ARTICLE_NET;
   const notes = [
-    ...(reasons.has('net') ? [maint ? NOTE_MAINT : notice ? noteNotice(notice) : NOTE_NET] : []),
+    ...(reasons.has('net') || artFailed ? [netNote] : []),
     ...(reasons.has('local') ? [NOTE_LOCAL] : []),
     ...(reasons.has('limit') ? [NOTE_LIMIT] : []),
   ];
 
   const checks = { done: [] as string[], skipped: [] as string[] };
   if (checked) {
-    checks.done.push('법령 이름', '조·항·호·목이 현행 법령에 있는지');
+    checks.done.push('법령 이름');
+    // 조문을 하나도 받지 못했으면 조·항·호·목은 확인한 것이 아니다
+    if (artChecked || !artFailed) checks.done.push('조·항·호·목이 현행 법령에 있는지');
+    if (artFailed) checks.skipped.push(`조·항·호·목: 법제처에서 조문을 받지 못한 인용 ${artFailed}건은 법령 이름만 확인했습니다`);
     const compared = citations.some((c) => c.match);
     if (compared) checks.done.push(aiDone ? `인용 문장과 조문 내용(AI 판단 ${aiDone}건, 나머지는 낱말 비교)` : '인용 문장과 조문 내용(낱말 비교)');
     if (thinSentences) checks.skipped.push(`인용 문장과 조문 내용: ${thinSentences}건은 인용한 문장에 내용이 거의 없어 비교하지 않았습니다`);
@@ -409,7 +430,7 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
       if (histFails.has('limit')) checks.skipped.push(`${asOfLabel} 당시 조문: 법령이 많아 앞의 ${MAX_HISTORY}개 법령만 비교했습니다`);
     }
   }
-  if (reasons.has('net')) checks.skipped.push(notice && !maint ? '법제처가 오류 안내로 답한 인용은 법령 이름부터 확인하지 못했습니다' : '법제처에 연결하지 못한 인용은 법령 이름부터 확인하지 못했습니다');
+  if (reasons.has('net')) checks.skipped.push(notice && !maint ? '법제처가 오류 안내로 답한 인용은 법령 이름부터 확인하지 못했습니다' : '법제처에서 답을 받지 못한 인용은 법령 이름부터 확인하지 못했습니다');
   if (reasons.has('local')) checks.skipped.push('조례 같은 자치법규는 법제처 현행 법령 목록에 없어 대조하지 않았습니다');
 
   return {
