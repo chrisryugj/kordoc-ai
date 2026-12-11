@@ -10,6 +10,7 @@ import { Combine, EyeOff, FilePlus2, FileText, FolderOpen, Printer, Save, Stamp 
 import { useApp } from "../../state/app";
 import { useCreate, visibleField } from "./session";
 import { rpc, errorText, isAbort } from "../../lib/rpc";
+import { printErrorText } from "../../lib/print-errors";
 import { pickFiles, pickSavePath } from "../../lib/native";
 import { baseName, formatOf, joinPath, stem } from "../../lib/format";
 import { firstPage } from "../../lib/rhwp-preview";
@@ -218,9 +219,10 @@ export function OutputStep({ active }: { active: boolean }) {
   const doPrint = () => guard("인쇄하지 못했습니다", async () => {
     const p = await askGuides();
     if (!p) return;
-    await print.run(async () => {
+    // 큰 문서는 인쇄용 PDF 를 만드는 데 오래 걸린다: 진행과 멈추기를 보인다
+    await print.run(async ({ signal, onProgress }) => {
       const path = await latest(p);
-      const r = await rpc("print_files", { files: [path], ...(printer ? { printer } : {}) });
+      const r = await rpc("print_files", { files: [path], ...(printer ? { printer } : {}) }, { signal, onProgress });
       if (r.failed.length) throw new Error(r.failed[0].reason);
       // 다른 방식으로 그린 문서: 인쇄물이 원본과 다를 수 있다
       if (r.warnings?.length) toast(r.warnings.join(" "), "info");
@@ -322,7 +324,7 @@ export function OutputStep({ active }: { active: boolean }) {
                   {printersErr ? "프린터 목록을 읽지 못했습니다." : "이 PC에 연결된 프린터가 없습니다."}{" "}
                   <button type="button" className="kd-link" onClick={() => { setPrintersErr(false); setPrinters(null); }}>다시 찾기</button>
                 </Note>
-              ) : print.busy ? <Working label="인쇄를 준비하는 중" /> : (
+              ) : print.busy ? <Working label="인쇄를 준비하는 중" progress={print.progress} onCancel={print.cancel} /> : (
                 <div className="flex flex-wrap items-end gap-2">
                   {printers && printers.length > 1 && (
                     <div style={{ width: 240 }}>
@@ -332,7 +334,7 @@ export function OutputStep({ active }: { active: boolean }) {
                   <Button variant="secondary" disabled={!printers || prepping} onClick={doPrint} data-tip="한 부를 바로 보냅니다. 여러 부·양면은 PDF로 저장해 열어서 인쇄하세요"><Printer size={14} /> 인쇄</Button>
                 </div>
               )}
-              <ErrorLine message={print.error} />
+              <ErrorLine message={printErrorText(print.error)} />
               {print.result && <Note tone="ok">인쇄를 보냈습니다: {print.result}</Note>}
             </Row>
 

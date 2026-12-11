@@ -1,9 +1,10 @@
 /** 인쇄 — 고른 프린터로 이 문서 한 부를 바로 보낸다 (print_files: HWP·HWPX 는 rhwp 조판 PDF 로, PDF 는 그대로) */
 
 import { useEffect, useState } from "react";
-import { Printer } from "lucide-react";
+import { ExternalLink, Printer } from "lucide-react";
 import type { ToolProps } from "../ToolPanel";
 import { rpc } from "../../../lib/rpc";
+import { isBrowserBlocked, printErrorText } from "../../../lib/print-errors";
 import { useApp } from "../../../state/app";
 import { useTask } from "../../../hooks/useTask";
 import { Button } from "../../ui/Button";
@@ -30,8 +31,9 @@ export function PrintTool({ doc, info }: ToolProps) {
   // 프린터 목록은 내보내기 탭을 처음 열 때 한 번
   useEffect(load, []);
 
-  const doPrint = () => void print.run(async () => {
-    const r = await rpc("print_files", { files: [doc.path], ...(printer ? { printer } : {}) });
+  // 큰 문서는 인쇄용 PDF 를 만드는 데 오래 걸린다: 진행과 멈추기를 보인다
+  const doPrint = () => void print.run(async ({ signal, onProgress }) => {
+    const r = await rpc("print_files", { files: [doc.path], ...(printer ? { printer } : {}) }, { signal, onProgress });
     if (r.failed.length) throw new Error(r.failed[0].reason);
     // 다른 방식으로 그린·다시 짠 문서는 인쇄물이 원본과 다를 수 있다
     return `${printer || "기본 프린터"}${r.warnings?.length ? `. ${r.warnings.map((w) => w.replace(/^[^:]+: /, "")).join(" ")}` : ""}`;
@@ -42,7 +44,7 @@ export function PrintTool({ doc, info }: ToolProps) {
 
   return (
     <div className="flex flex-col gap-3">
-      {printers && !printers.length && !failed ? <Note tone="info">이 PC에 연결된 프린터가 없습니다. 프린터를 연결한 뒤 <button type="button" className="kd-link" onClick={load}>다시 찾기</button>를 누르거나, PDF로 저장해 다른 PC에서 인쇄하세요.</Note> : print.busy ? <Working label="인쇄를 준비하는 중" /> : (
+      {printers && !printers.length && !failed ? <Note tone="info">이 PC에 연결된 프린터가 없습니다. 프린터를 연결한 뒤 <button type="button" className="kd-link" onClick={load}>다시 찾기</button>를 누르거나, PDF로 저장해 다른 PC에서 인쇄하세요.</Note> : print.busy ? <Working label="인쇄를 준비하는 중" progress={print.progress} onCancel={print.cancel} /> : (
         <>
           {failed && (
             <Note tone="warn">
@@ -55,7 +57,10 @@ export function PrintTool({ doc, info }: ToolProps) {
           <div><Button variant="secondary" disabled={!printers} onClick={doPrint} data-tip={`${easy || failed ? "기본" : "고른"} 프린터로 한 부를 바로 보냅니다. 여러 부나 양면은 PDF로 저장해 열어서 인쇄하세요.`}><Printer size={14} /> 인쇄</Button></div>
         </>
       )}
-      <ErrorLine message={print.error} />
+      <ErrorLine message={printErrorText(print.error)} />
+      {isBrowserBlocked(print.error) && (
+        <div><Button variant="secondary" size="sm" onClick={() => void rpc("open_file", { path: doc.path }).catch(() => undefined)} data-tip="이 PC의 기본 프로그램(한글 등)으로 엽니다"><ExternalLink size={13} /> 한글에서 열기</Button></div>
+      )}
       {print.result && <Note tone="ok">인쇄를 보냈습니다: {print.result}</Note>}
     </div>
   );
