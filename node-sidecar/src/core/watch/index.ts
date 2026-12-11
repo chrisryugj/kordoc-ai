@@ -69,7 +69,8 @@ const verOf = (st: { mtimeMs: number; size: number }) => `${st.mtimeMs}:${st.siz
 /** 바꾸는 중인 문서 기록: 앱 데이터 watch-converting.json, 원본 경로 → { 판, 바꾸기 시작한 횟수 }.
  *  바꾸다 엔진이 죽으면(메모리 부족·네이티브 모듈) 결과가 없어, 다시 켜질 때 화면이 다시 건 지켜보기(since)가 그 문서를 또 열어
  *  엔진을 또 죽였다(엔진 다시 켜기 고리). 바꾸기 전에 적고 끝나면(성공·실패·그만 보기) 지운다: 다시 걸 때 남아 있으면 엔진이 그 문서를
- *  바꾸다 죽은 것이다. 한 번은 다시 해 보고, 그 판으로 두 번 죽었으면 건너뛰고 알린다(고쳐 저장해 판이 바뀌면 다시 센다) */
+ *  바꾸다 죽은 것이다. 한 번은 다시 해 보고, 그 판으로 두 번 죽었으면 건너뛰고 알린다(고쳐 저장해 판이 바뀌면 다시 센다).
+ *  건너뛴 판의 기록은 지우지 않는다: 다음 다시 걸기에도 건너뛰고, 다시 저장해 판이 바뀔 때만 새 판으로 바뀐다 */
 const CONVERTING_FILE = 'watch-converting.json';
 type Converting = Record<string, { ver: string; tries: number }>;
 /** 이 엔진이 지금 바꾸는 문서 (제대로 끝날 때 기록에서 지운다: 앱 끄기로 멈춘 문서를 죽게 만든 문서로 세지 않게) */
@@ -351,7 +352,9 @@ async function startWatcher(p: { dir: string; out_dir?: string; format?: WatchFo
       const ver = seen.get(path);
       if (ver === undefined) continue; // 다른 폴더의 문서이거나 그새 지워짐
       if (rec.ver !== ver) { delete c[path]; dirty = true; } // 그새 다시 저장한 판: 처음부터 센다
-      else if (rec.tries >= 2) { skipped.push(path); delete c[path]; dirty = true; }
+      // 건너뛴 판은 기록에 남긴다: 지우면 그 뒤 다른 까닭으로 엔진이 또 다시 켜질 때 결과 없는 이 문서를 처음 보는 문서로 다시 열었다.
+      // 다시 저장해 판이 바뀌면 위에서(꺼진 사이) 또는 바꾸기 시작할 때(markConverting) 새 판으로 센다
+      else if (rec.tries >= 2) skipped.push(path);
     }
     if (dirty) writeConverting(c);
     for (const path of [...seen.keys()]) {

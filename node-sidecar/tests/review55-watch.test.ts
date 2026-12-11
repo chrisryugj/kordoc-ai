@@ -74,7 +74,8 @@ describe('55차: 바꾸다 엔진을 죽인 문서', () => {
     const third = await call<{ id: string; skipped?: string[] }>('watch_start', { dir, out_dir: out, format: 'md', since });
     expect(third.skipped).toEqual([crash]);
     expect(notes).toContainEqual({ method: 'watch_event', params: { id: third.id, path: crash, ok: false, error: SKIPPED_CRASH } });
-    expect(record()[crash]).toBeUndefined();
+    // 건너뛴 판의 기록은 남긴다 (60차 M3: 지우면 다음 다시 켜기가 그 문서를 또 열었다)
+    expect(record()[crash]?.tries).toBe(2);
     await until(() => existsSync(join(out, 'good_hwpx.md')), 15_000);
     expect(existsSync(join(out, 'good_hwpx.md'))).toBe(true);
     await sleep(500);
