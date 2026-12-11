@@ -403,9 +403,11 @@ export function usageReport(range: 'month' | 'all' = 'month'): UsageReport {
   for (const t of Object.values(TASKS)) if (!units.has(unitOf(t.unit))) units.set(unitOf(t.unit), 0);
   for (const i of items) units.set(unitOf(i.unit), (units.get(unitOf(i.unit)) ?? 0) + i.count);
   items.sort((a, b) => b.saved_min - a.saved_min);
+  // 이번 달은 그달 1일, 기록이 이달 중간에 시작했으면(처음 씀·기록 지우기) 그날 (늘 1일이라 지운 뒤에도 "1일부터"로 보고됐다)
+  const start = localDay(new Date(d.since));
   return {
     range,
-    since: range === 'month' ? `${month}-01` : localDay(new Date(d.since)),
+    since: range === 'month' ? (start > `${month}-01` ? start : `${month}-01`) : start,
     items,
     unit_counts: [...units].filter(([, count]) => count > 0).map(([unit, count]) => ({ unit, count })),
     total_count: units.get('건') ?? 0,

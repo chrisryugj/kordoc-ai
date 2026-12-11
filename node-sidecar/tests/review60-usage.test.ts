@@ -3,19 +3,26 @@
  *  M6 화면이 부르는 비교(compare_visual)·결재 전 점검(precheck)이 셈 표에 없어 "문서 비교"·"표기법 검사"가 늘 0건
  *  L12 OCR 은 실패를 던지지 않고 success:false 로 돌려주는데 page_count 가 없어 1쪽으로 셈
  *  L13 합본 PDF 가 넣은 파일 수(paths)를 세어 합치지 못한 파일(failed)도 "파일"로 듦
- *  L14 같은 받은 공문을 다시 넣으면(같은 경로 갱신·다른 파일의 같은 공문) inbox_add 가 그 줄을 또 돌려줘 넣을 때마다 셈 */
+ *  L14 같은 받은 공문을 다시 넣으면(같은 경로 갱신·다른 파일의 같은 공문) inbox_add 가 그 줄을 또 돌려줘 넣을 때마다 셈
+ *  L15 "이번 달" 시작일이 늘 그달 1일: 이달 중간에 처음 기록했거나 기록을 지웠어도 "1일부터"로 보이고 보고서에도 그렇게 나감 */
 
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir } from './tmp-dirs.js';
 
 vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<object>()), sendProgress: () => {}, sendNotification: () => {} }));
 
-const fresh = async () => {
-  process.env.KORDOC_AI_DATA_DIR = tempDir('kordoc-r60-usage-');
+const fresh = async (seed?: unknown) => {
+  const dir = tempDir('kordoc-r60-usage-');
+  process.env.KORDOC_AI_DATA_DIR = dir;
+  if (seed) writeFileSync(join(dir, 'usage.json'), JSON.stringify(seed));
   vi.resetModules();
   return import('../src/infra/usage.js');
 };
+/** 이 PC 시각 (시간대와 상관없이 그 날짜) */
+const at = (y: number, m: number, d: number, h = 0, mi = 0) => new Date(y, m - 1, d, h, mi);
+afterEach(() => { vi.useRealTimers(); });
 type Usage = Awaited<ReturnType<typeof fresh>>;
 const count = (u: Usage, key: string, range: 'month' | 'all' = 'month') => u.usageReport(range).items.find((i) => i.key === key)?.count ?? 0;
 
@@ -72,4 +79,35 @@ describe('60차: 효과 집계 셈', () => {
     expect(count(u, 'inbox')).toBe(1);
     u.flushUsage();
   }, 60_000);
+});
+
+describe('60차: 효과 집계 시작일', () => {
+  it('L15 이달 15일에 기록을 지우면 이번 달 시작일은 15일, 다음 달에는 그달 1일', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(at(2026, 12, 3, 9, 0));
+    const u = await fresh();
+    u.recordUsage('ai_draft', {}, {});
+    vi.setSystemTime(at(2026, 12, 15, 9, 0));
+    await u.usageReset();
+    u.recordUsage('ai_draft', {}, {});
+    const month = u.usageReport('month');
+    expect(count(u, 'ai_draft')).toBe(1);
+    expect(month.since).toBe('2026-12-15');
+    expect(u.usageReport('all').since).toBe('2026-12-15');
+    vi.setSystemTime(at(2027, 1, 1, 0, 30));
+    expect(u.usageReport('month').since).toBe('2027-01-01');
+    u.flushUsage();
+  });
+
+  it('L15 이달 중간에 처음 쓰기 시작했으면 그날부터, 지난달부터 쓰던 기록은 그달 1일부터', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(at(2026, 12, 20, 14, 0));
+    const u = await fresh();
+    u.recordUsage('ai_draft', {}, {});
+    expect(u.usageReport('month').since).toBe('2026-12-20');
+    u.flushUsage();
+    const old = await fresh({ version: 1, since: at(2026, 11, 7).toISOString(), months: { '2026-11': { draft: 3 } } });
+    expect(old.usageReport('month').since).toBe('2026-12-01');
+    expect(old.usageReport('all').since).toBe('2026-11-07');
+  });
 });
