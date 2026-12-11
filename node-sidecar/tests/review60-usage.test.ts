@@ -1,6 +1,7 @@
 /** 60차 리뷰: 효과 집계가 하지 않은 일을 세거나 한 일을 빠뜨렸다
  *  M5 표가 없어 아무 파일도 만들지 않은 표 뽑기(allow_empty 의 { tables: [] })도 "표를 엑셀로" 10분으로 셈
- *  M6 화면이 부르는 비교(compare_visual)·결재 전 점검(precheck)이 셈 표에 없어 "문서 비교"·"표기법 검사"가 늘 0건 */
+ *  M6 화면이 부르는 비교(compare_visual)·결재 전 점검(precheck)이 셈 표에 없어 "문서 비교"·"표기법 검사"가 늘 0건
+ *  L12 OCR 은 실패를 던지지 않고 success:false 로 돌려주는데 page_count 가 없어 1쪽으로 셈 */
 
 import { describe, it, expect, vi } from 'vitest';
 import { tempDir } from './tmp-dirs.js';
@@ -32,6 +33,16 @@ describe('60차: 효과 집계 셈', () => {
     expect(r.items.find((i) => i.key === 'lint')).toMatchObject({ label: '표기법 검사', unit: '건', count: 1, baseline_min: u.TASKS.lint.baseline });
     expect(u.savedMinutes('compare_visual', {}, {})).toBe(u.TASKS.compare.baseline);
     expect(u.savedMinutes('precheck', { path: '/a.hwpx' }, {})).toBe(u.TASKS.lint.baseline);
+    u.flushUsage();
+  });
+
+  it('L12 실패한 OCR(success:false)은 세지 않고, 읽은 OCR 은 쪽 수대로', async () => {
+    const u = await fresh();
+    u.recordUsage('ocr', { input_path: '/x/a.pdf', save: false }, { success: false, output_path: '', markdown: '', engine: 'local', error: '읽지 못함' });
+    expect(count(u, 'ocr')).toBe(0);
+    expect(u.savedMinutes('ocr', {}, { success: false })).toBe(0);
+    u.recordUsage('ocr', { input_path: '/x/b.pdf' }, { success: true, output_path: '/x/b.md', markdown: '글', engine: 'local', page_count: 3 });
+    expect(count(u, 'ocr')).toBe(3);
     u.flushUsage();
   });
 });
