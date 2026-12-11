@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import JSZip from 'jszip';
 import { markdownToHwpx } from 'kordoc';
 import { call, setupEnv } from './doc-helpers.js';
+import { buildXlsx as buildTestXlsx } from './fixtures/xlsx-build.js';
 
 vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof import('../src/infra/progress.js')>()), sendProgress: vi.fn(), sendNotification: vi.fn() }));
 
@@ -97,6 +98,23 @@ describe('61차: 부서를 모르는 제출물도 같은 사람이 고쳐 낸 �
     ];
     const r = await call('collect_gather', { paths, output_dir: join(d, 'out') });
     expect(totalOf(r, '신청 인원')).toBe(5);
+  }, 60_000);
+});
+
+describe('61차: 엑셀 제출물의 백분율 칸은 엑셀 화면 그대로', () => {
+  it('집행률 85% 를 0.85 로 옮기지 않는다 (숫자 칸·합계는 그대로)', async () => {
+    const d = fresh();
+    const pct = { v: 0.85, s: 2 };
+    const head = ['부서', '담당자', '집행률', '금액'];
+    const paths = [join(d, '실적_총무과.xlsx'), join(d, '실적_기획예산과.xlsx')];
+    writeFileSync(paths[0], await buildTestXlsx([{ name: '제출', rows: [head, ['총무과', '홍길동', pct, { v: 1234567, s: 3 }]] }]));
+    writeFileSync(paths[1], await buildTestXlsx([{ name: '제출', rows: [head, ['기획예산과', '김가온', { v: 0.9, s: 2 }, 2000]] }]));
+    const r = await call('collect_gather', { paths, roster: ['총무과', '기획예산과'], output_dir: join(d, 'out') });
+    const rows = await sheetRows(r.output_path);
+    const at = rows[0].indexOf('집행률');
+    expect(rows.slice(1, 3).map((x) => x[at])).toEqual(['85%', '90%']);
+    expect(totalOf(r, '집행률')).toBeUndefined();
+    expect(totalOf(r, '금액')).toBe(1236567);
   }, 60_000);
 });
 

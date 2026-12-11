@@ -140,7 +140,8 @@ function sheetRows(grid: string[][], merges: NonNullable<ReturnType<typeof table
 
 async function readExcel(path: string, signal: AbortSignal): Promise<{ header: string[]; rows: string[][]; dropped?: string[] }> {
   if (formatOf(path) === 'csv') return sheetRows(parseCsv(await readTextFile(path)), []);
-  const r = await parseDoc(path, { images: false, ocr: 'off', signal });
+  // 백분율 서식 칸은 엑셀 화면 그대로 ("85.5%"): 원래 값으로 옮기면 집행률 85.5% 가 0.855 로 들어갔다
+  const r = await parseDoc(path, { images: false, ocr: 'off', signal, xlsxPercent: true });
   // 시트마다(쪽 번호) 이름과 첫 표 — 첫 시트만 읽으면 팀별로 나눠 낸 둘째 시트가 말없이 빠졌다
   const sheets: Array<{ name: string; t: NonNullable<(typeof r.blocks)[number]['table']> }> = [];
   let name = '';

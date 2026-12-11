@@ -39,6 +39,8 @@ export interface ParseDocOptions {
   drawableImages?: boolean;
   /** PDF 그림 블록을 쪽 끝이 아니라 읽는 차례 제자리에 ("flow") */
   imagePlacement?: ParseOptions['imagePlacement'];
+  /** XLSX 백분율 서식 칸을 엑셀 화면처럼 "85.5%" 로 (끄면 0.855) */
+  xlsxPercent?: boolean;
   /** 주면 쪽 진행률을 알림으로 보낸다 */
   progressLabel?: string;
   signal?: AbortSignal;
@@ -127,6 +129,7 @@ export async function parseDoc(path: string, opts: ParseDocOptions = {}): Promis
     // 서식 경로(keepLayout)는 표 오른쪽 끝의 빈 입력 칸도 지킨다: 잘리면 "성명 | (빈칸)" 양식의 칸이 칸 목록에서 빠졌다(결재문서 206건 중 54건 94칸)
     ...(opts.keepLayout ? { keepTrailingEmptyCols: true } : {}),
     imagePlacement: opts.imagePlacement,
+    ...(opts.xlsxPercent ? { xlsxPercent: true } : {}),
   };
   const r = await parseBytes(buf, base, (current, total) => {
     if (label) sendProgress({ current, total, message: `${label} ${current}/${total}쪽` });
