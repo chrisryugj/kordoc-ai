@@ -11,6 +11,7 @@ use tokio::time::timeout;
 use tauri::{Emitter, Manager};
 
 use super::diagnostics::{summarize_response, summarize_value};
+use super::hung::{fingerprint, HangBook, ENGINE_HUNG, ENGINE_KILLER};
 use super::protocol::{JsonRpcRequest, JsonRpcResponse};
 use crate::error::{AppError, AppResult};
 
@@ -43,6 +44,8 @@ pub struct SidecarManager {
     ready_generation: AtomicU64,
     /// 마지막으로 엔진을 켠 때 (겹쳐 온 다시 켜기를 하나로)
     last_start: std::sync::Mutex<Option<Instant>>,
+    /// 엔진을 멈추게 했을 호출 장부 (멈춤 감시가 다시 켤 때 그 호출은 다시 보내지 않게 알리고, 잇달아 멈추게 하면 막는다)
+    hang: HangBook,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -169,6 +172,7 @@ impl SidecarManager {
             generation: Arc::new(AtomicU64::new(0)),
             ready_generation: AtomicU64::new(0),
             last_start: std::sync::Mutex::new(None),
+            hang: HangBook::default(),
         })
     }
 
@@ -344,10 +348,13 @@ impl SidecarManager {
         *self.stdin.lock().unwrap_or_else(|e| e.into_inner()) = Some((generation, spawn_writer(stdin)?));
         *self.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
 
+        let pinged = Instant::now();
         match self.call("ping", None).await {
             Ok(resp) if resp.result.as_ref().and_then(|v| v.as_str()) == Some("pong") => {
                 *self.status.write().await = SidecarStatus::Ready;
                 self.ready_generation.store(generation, Ordering::SeqCst);
+                // 막 켠 엔진은 답하고 있다 (멈춤 감시가 탓을 고를 때 이 뒤에 보낸 호출을 먼저 본다)
+                self.hang.answered(pinged);
                 *self.last_start.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
                 tracing::info!("Sidecar ready");
                 // 다시 켠 것이면 화면에 알린다. 폴더 지켜보기는 엔진 메모리에만 있어 화면이 기억한 목록으로 다시 거는데, 화면의 3초 주기
@@ -382,6 +389,13 @@ impl SidecarManager {
 
     pub async fn call(&self, method: &str, params: Option<serde_json::Value>) -> AppResult<JsonRpcResponse> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        // 엔진을 멈추게 했을 호출 장부에 적는다 (ping·cancel 은 엔진을 멈추게 하지 않는다)
+        let tracked = method != "ping" && method != "cancel";
+        let fp = if tracked { fingerprint(method, params.as_ref()) } else { 0 };
+        if tracked && self.hang.blocked(fp) {
+            tracing::warn!("[sidecar] {} id={} 엔진을 잇달아 멈추게 한 요청이라 보내지 않음", method, id);
+            return Err(AppError::Sidecar(ENGINE_KILLER.into()));
+        }
         let request = JsonRpcRequest::new(id, method, params);
 
         // cancel 은 응답을 기다리지 않는다 (취소 대상이 끝나길 기다리면 의미가 없다)
@@ -397,15 +411,30 @@ impl SidecarManager {
 
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(id, tx);
+        if tracked {
+            self.hang.sent(id, fp);
+        }
         if let Err(e) = self.write_line(&request) {
             self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            if tracked {
+                self.hang.finished(id, fp, false);
+            }
             return Err(e);
         }
 
         let result = match timeout(Duration::from_secs(secs), rx).await {
-            Ok(Ok(resp)) => Ok(resp),
-            Ok(Err(_)) => Err(AppError::Sidecar(ENGINE_STOPPED.into())),
+            Ok(Ok(resp)) => {
+                if tracked {
+                    self.hang.finished(id, fp, true);
+                }
+                Ok(resp)
+            }
+            // 멈춤 감시가 이 호출을 멈춤의 탓으로 표시했으면 화면이 다시 보내지 않는 문장으로 (spawn_watchdog)
+            Ok(Err(_)) => Err(AppError::Sidecar(if tracked && self.hang.finished(id, fp, false) { ENGINE_HUNG } else { ENGINE_STOPPED }.into())),
             Err(_) => {
+                if tracked {
+                    self.hang.finished(id, fp, false);
+                }
                 self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
                 // 엔진 쪽 작업도 멈춘다 (받을 곳이 없는데 계속 돌며 차선을 막지 않게). 못 보내도 그만
                 let _ = self.write_line(&cancel_request(self.next_id.fetch_add(1, Ordering::SeqCst), id));
@@ -423,8 +452,8 @@ impl SidecarManager {
 
     /// 엔진 주 스레드가 막혔으면(큰 문서 정규식·그림 풀기처럼 끝나지 않는 동기 일) 죽이고 다시 켠다. 예전에는 시간 초과 때 cancel 만 보내고
     /// 다시 켜기는 프로세스가 죽었을 때만이라, 앱을 다시 켤 때까지 모든 호출이 30분씩 기다렸다.
-    /// 호출이 걸려 있을 때만 ping 을 보내고, HUNG_AFTER 동안 답이 없을 때만 다시 켠다 (기다리던 호출은 "엔진이 멈췄습니다"로 끝나고
-    /// 화면은 읽기만 하는 호출을 한 번 더 보낸다). ping 은 쓰기 스레드로 가서, 멈춘 엔진에 큰 요청을 쓰다 막혀 있어도 이것까지 막히지 않는다
+    /// 호출이 걸려 있을 때만 ping 을 보내고, HUNG_AFTER 동안 답이 없을 때만 다시 켠다. ping 은 쓰기 스레드로 가서, 멈춘 엔진에 큰 요청을 쓰다
+    /// 막혀 있어도 이것까지 막히지 않는다
     pub fn spawn_watchdog(self: &Arc<Self>) {
         let me = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
@@ -433,17 +462,32 @@ impl SidecarManager {
                 if !me.busy() || *me.status.read().await != SidecarStatus::Ready {
                     continue;
                 }
-                let generation = me.generation.load(Ordering::SeqCst);
-                if me.answers_ping(HUNG_AFTER).await || me.generation.load(Ordering::SeqCst) != generation || !me.child_alive() {
-                    continue;
-                }
-                tracing::warn!("[sidecar] {}초 동안 ping 에 답하지 않아 엔진을 다시 켭니다", HUNG_AFTER.as_secs());
-                me.emit_runtime_log(format!("[sidecar] 엔진이 {}초 동안 답하지 않아 다시 켭니다", HUNG_AFTER.as_secs())).await;
-                if let Err(e) = me.start().await {
-                    tracing::error!("엔진 다시 켜기 실패: {}", e);
-                }
+                me.restart_if_hung(HUNG_AFTER).await;
             }
         });
+    }
+
+    /// 주 스레드가 wait 안에 ping 에 답하지 않으면 엔진을 다시 켠다(true). 다시 켜기 전에 멈춤을 불렀을 호출을 장부에 표시해,
+    /// 그 호출은 "엔진이 멈췄습니다(프로세스 종료)" 대신 ENGINE_HUNG 으로 끝난다: 화면이 그 읽기 호출을 새 엔진에 그대로 다시 보내
+    /// 새 엔진도 같은 자리에서 멈췄다. 멈춘 뒤에 보낸 호출은 예전대로 끝나 화면이 읽기 호출이면 한 번 더 보낸다
+    async fn restart_if_hung(&self, wait: Duration) -> bool {
+        let generation = self.generation.load(Ordering::SeqCst);
+        let asked = Instant::now();
+        let answered = self.answers_ping(wait).await;
+        if self.generation.load(Ordering::SeqCst) != generation || !self.child_alive() {
+            return false;
+        }
+        if answered {
+            self.hang.answered(asked);
+            return false;
+        }
+        let blamed = self.hang.blame(asked);
+        tracing::warn!("[sidecar] {}초 동안 ping 에 답하지 않아 엔진을 다시 켭니다 (멈춤을 불렀을 호출 {}개)", wait.as_secs(), blamed);
+        self.emit_runtime_log(format!("[sidecar] 엔진이 {}초 동안 답하지 않아 다시 켭니다", wait.as_secs())).await;
+        if let Err(e) = self.start().await {
+            tracing::error!("엔진 다시 켜기 실패: {}", e);
+        }
+        true
     }
 
     /// 주 스레드가 wait 안에 ping 에 답하는가. 답 없이 시간만 지났을 때만 false (엔진이 죽었거나 그새 다시 켜졌으면 true: 그건 다른 길이 맡는다).
@@ -582,6 +626,15 @@ impl SidecarManager {
     }
 }
 
+/// 가짜 엔진 시험은 KORDOC_SIDECAR_DIR·KORDOC_NODE_PATH(프로세스 전체 값)를 바꾼다: 함께 돌면 서로의 가짜 엔진을 띄운다
+#[cfg(test)]
+static FAKE_ENGINE_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// 멈춤 감시가 엔진을 멈추게 한 호출을 다시 보내지 않게 하는 시험 (가짜 엔진)
+#[cfg(test)]
+#[path = "manager_hang_tests.rs"]
+mod hang_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -710,6 +763,7 @@ mod tests {
     #[test]
     fn restart_keeps_new_engine_state_from_old_reader() {
         use std::sync::atomic::AtomicBool;
+        let _env = FAKE_ENGINE_ENV.lock().unwrap_or_else(|e| e.into_inner());
         // 절대 경로로 준다: 개발 실행의 상대 경로(resources/node/node)는 엔진 작업 폴더 기준으로 풀려 못 띄운다
         let node = std::process::Command::new("which").arg("node").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
         if node.is_empty() {

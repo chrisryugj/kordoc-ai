@@ -1,0 +1,95 @@
+//! 61차 M: 멈춤 감시가 엔진을 다시 켜면 기다리던 호출이 모두 "엔진이 멈췄습니다(프로세스 종료)"로 끝나, 화면(src/lib/rpc.ts)이
+//! 엔진을 멈추게 한 그 읽기 호출을 새 엔진에 다시 보냈고 새 엔진도 같은 자리에서 멈췄다(실제 감시 간격이면 2분 넘게 한 번 더 기다린 뒤 또 죽인다).
+//! ping 에는 답하고 doc_info 를 받으면 주 스레드가 멈추는 가짜 엔진으로 본다. 판정은 시간이 아니라 결과 글자.
+
+use super::*;
+
+const STUCK: &str = "/x/멈추는 문서.hwpx";
+
+fn doc_info(stream: &str) -> Option<serde_json::Value> {
+    Some(serde_json::json!({ "path": STUCK, "__stream": stream }))
+}
+
+#[cfg(unix)]
+#[test]
+fn watchdog_does_not_resend_the_call_that_hung_the_engine() {
+    let _env = FAKE_ENGINE_ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let node = std::process::Command::new("which").arg("node").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    if node.is_empty() {
+        println!("node 가 없어 건너뜀");
+        return;
+    }
+    std::env::set_var("KORDOC_NODE_PATH", &node);
+    let dir = std::env::temp_dir().join(format!("kordoc-hang-engine-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("dist")).unwrap();
+    std::fs::create_dir_all(dir.join("node_modules")).unwrap();
+    // ping·list_files 에는 답하고, doc_info 를 받으면 주 스레드가 멈춘다 (CPU 를 쓰지 않게 Atomics.wait)
+    std::fs::write(
+        dir.join("dist").join("main.js"),
+        r#"let buf = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (d) => {
+  buf += d;
+  for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+    const line = buf.slice(0, i);
+    buf = buf.slice(i + 1);
+    let req;
+    try { req = JSON.parse(line); } catch { continue; }
+    if (req.method === 'ping') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: 'pong' }) + '\n');
+    if (req.method === 'list_files') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: [] }) + '\n');
+    if (req.method === 'doc_info') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+  }
+});
+process.stdin.on('end', () => process.exit(0));
+"#,
+    )
+    .unwrap();
+    std::env::set_var("KORDOC_SIDECAR_DIR", &dir);
+    let wait = Duration::from_millis(600);
+
+    tauri::async_runtime::block_on(async {
+        let mgr = SidecarManager::new();
+        mgr.start().await.expect("가짜 엔진 켜기");
+        let first_gen = mgr.ready_generation();
+
+        // 1) 읽기 호출이 엔진을 멈춘다. 감시가 다시 켜면 그 호출은 화면이 다시 보내지 않는 오류로, 멈춘 뒤에 보낸 호출은 다시 보내도 되는 오류로
+        let m = Arc::clone(&mgr);
+        let first = tokio::spawn(async move { m.call("doc_info", doc_info("kd-a")).await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        // 2초 안에 켠 엔진은 그대로 쓰는 묶기를 건너뛴다 (실제 감시는 2분 넘게 기다린 뒤에 켠다)
+        *mgr.last_start.lock().unwrap() = None;
+        let m = Arc::clone(&mgr);
+        let watch = tokio::spawn(async move { m.restart_if_hung(wait).await });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let m = Arc::clone(&mgr);
+        let later = tokio::spawn(async move { m.call("list_files", Some(serde_json::json!({ "dir": "/x" }))).await });
+        assert!(watch.await.unwrap(), "멈춘 엔진을 다시 켜지 않았다");
+        let err = first.await.unwrap().err().map(|e| e.to_string()).unwrap_or_default();
+        assert_eq!(err, ENGINE_HUNG, "엔진을 멈추게 한 호출이 화면이 다시 보내는 오류로 끝났다");
+        let err = later.await.unwrap().err().map(|e| e.to_string()).unwrap_or_default();
+        assert_eq!(err, ENGINE_STOPPED, "멈춘 뒤에 보낸 호출은 화면이 다시 보내도 된다");
+        assert!(mgr.ready_generation() > first_gen);
+
+        // 2) 사용자가 같은 문서로 한 번 더 한다: 또 멈추면 같은 오류
+        let m = Arc::clone(&mgr);
+        let second = tokio::spawn(async move { m.call("doc_info", doc_info("kd-b")).await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        *mgr.last_start.lock().unwrap() = None;
+        assert!(mgr.restart_if_hung(wait).await);
+        let err = second.await.unwrap().err().map(|e| e.to_string()).unwrap_or_default();
+        assert_eq!(err, ENGINE_HUNG);
+
+        // 3) 잇달아 두 번 엔진을 멈추게 한 요청은 엔진에 보내지 않고 바로 막는다 (엔진은 그대로 답한다)
+        let t = Instant::now();
+        let err = mgr.call("doc_info", doc_info("kd-c")).await.err().map(|e| e.to_string()).unwrap_or_default();
+        assert_eq!(err, ENGINE_KILLER);
+        assert!(t.elapsed() < Duration::from_secs(1));
+        assert!(!mgr.busy());
+        assert!(mgr.answers_ping(Duration::from_secs(2)).await, "막은 요청이 엔진에 갔다");
+        // 다른 요청은 그대로 간다
+        let ok = mgr.call("list_files", Some(serde_json::json!({ "dir": "/x" }))).await.expect("목록 읽기");
+        assert!(ok.result.is_some());
+        mgr.stop().await;
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
