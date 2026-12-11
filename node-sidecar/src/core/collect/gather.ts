@@ -12,7 +12,7 @@ import JSZip from 'jszip';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import type { BatchItemResult, CollectGatherParams, CollectGatherResult } from '../../types/rpc-contract.js';
-import { sendProgress } from '../../infra/progress.js';
+import { progressScope, sendProgress } from '../../infra/progress.js';
 import { aiStatus } from '../ai/status.js';
 import { extractTable } from '../ai/extract.js';
 import { parseDoc, readTextFile } from '../converter/index.js';
@@ -400,10 +400,12 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   let aiCount = 0;
   const required = columns.filter((c) => c.required);
   if (diff.length && p.use_ai && required.length && aiStatus().configured) {
-    sendProgress({ current: p.paths.length, total, message: `서식이 다른 문서 ${diff.length}개를 AI로 뽑는 중` });
+    const step = { current: p.paths.length, total, message: `서식이 다른 문서 ${diff.length}개를 AI로 뽑는 중` };
+    sendProgress(step);
     const dir = await mkdtemp(join(tmpdir(), 'kordoc-gather-'));
     try {
-      const r = await extractTable({ paths: diff.map((d) => d.path), columns: required.map((c) => c.label), output_path: join(dir, 'ai.csv') }, signal);
+      // AI 뽑기의 문서별 진행(0/n → n/n)은 수합 단계 안에서 글로만 덧붙인다: 그대로 내면 진행 막대가 99 → 0 → 100 → 99 로 오갔다
+      const r = await progressScope.run(step, () => extractTable({ paths: diff.map((d) => d.path), columns: required.map((c) => c.label), output_path: join(dir, 'ai.csv') }, signal));
       const bad = new Map(r.failed.map((f) => [f.path, f.error ?? '']));
       let j = 0;
       for (const d of diff) {
