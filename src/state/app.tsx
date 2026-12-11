@@ -343,7 +343,7 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
   }, [rearm]);
   // 멈춘 엔진을 Rust 가 스스로 다시 켠 경우(manager.rs watchdog): 걸려 있던 호출이 다시 보내지 않는 것뿐이면 위 두 길 모두 모르고 지나간다.
   // 실어 오는 값은 그 엔진의 세대
-  useEffect(() => listenEvent<number>("sidecar:restarted", (gen) => void rearm(gen)), [rearm]);
+  useEffect(() => listenEvent("sidecar:restarted", (gen: number) => void rearm(gen)), [rearm]);
 
   // 아무 곳도 받지 않은 실패(단추에서 시작한 일의 오류를 받는 곳이 없음)는 말없이 사라졌다: 한국어로 알리고 개발자 도구에 남긴다
   useEffect(() => {
