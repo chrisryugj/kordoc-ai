@@ -113,10 +113,14 @@ export async function writeFromTemplate(p: TemplateWriteParams, signal: AbortSig
   let gate = gongmunGate(markdown, { parsed: true });
   const fixable = gate.blocking.filter(lineFixable);
   if (fixable.length) {
-    const fix = await fixLines(markdown, fixable.map((f) => ({ line: f.line, text: `"${f.match}": ${f.message}${f.suggest ? ` (${f.suggest})` : ''}` })), SYSTEM, signal, keepMasks);
-    redacted += fix.redacted;
-    const next = gongmunGate(fix.markdown, { parsed: true });
-    if (next.blocking.length < gate.blocking.length) { markdown = fix.markdown; gate = next; }
+    // 고쳐 쓰기가 실패해도(공급자·연결 오류) 다 쓴 글로 만들고 남은 지적을 보인다. 멈춤은 그대로 멈춤
+    const fix = await fixLines(markdown, fixable.map((f) => ({ line: f.line, text: `"${f.match}": ${f.message}${f.suggest ? ` (${f.suggest})` : ''}` })), SYSTEM, signal, keepMasks)
+      .catch((err: unknown) => { if (signal.aborted) throw err; return null; });
+    if (fix) {
+      redacted += fix.redacted;
+      const next = gongmunGate(fix.markdown, { parsed: true });
+      if (next.blocking.length < gate.blocking.length) { markdown = fix.markdown; gate = next; }
+    }
   }
 
   sendProgress({ current: 4, total: 4, message: '견본 서식에 넣는 중' });

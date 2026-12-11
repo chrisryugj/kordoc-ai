@@ -89,12 +89,14 @@ export async function fixLines(md: string, errors: Array<{ line: number; text: s
     signal,
     stream: false,
   });
-  let parsed: { lines?: Array<{ line?: unknown; text?: unknown }> };
+  let parsed: { lines?: unknown } | null;
   try { parsed = parseJsonLoose(r.text); } catch { return { markdown: md, redacted: r.redacted }; }
+  // 꼴이 다른 답(null·lines 가 객체나 숫자)은 고치지 않은 줄 그대로: 영어 TypeError 로 다 쓴 초안까지 실패했다
+  const fixes = Array.isArray(parsed?.lines) ? (parsed.lines as Array<{ line?: unknown; text?: unknown } | null>) : [];
   const out = [...lines];
-  for (const it of parsed.lines ?? []) {
+  for (const it of fixes) {
     const n = Number(it?.line);
-    if (!nums.includes(n) || typeof it.text !== 'string' || !it.text.trim() || it.text.includes('\n')) continue;
+    if (!it || !nums.includes(n) || typeof it.text !== 'string' || !it.text.trim() || it.text.includes('\n')) continue;
     out[n - 1] = (keepMasks ? it.text : r.restore(it.text)).trimEnd();
   }
   return { markdown: out.join('\n'), redacted: r.redacted };
@@ -191,18 +193,27 @@ export async function draftDocument(params: DraftParams, signal: AbortSignal): P
   if (!markdown.replace(/^#.*$/m, '').trim()) throw new Error('AI가 초안을 쓰지 못했습니다. 지시를 조금 더 구체적으로 적어 다시 시도하세요.');
 
   const errors = lintErrors(markdown, preset);
+  /** 2단계(표기법 고쳐 쓰기)가 실패했다: 첫 초안 그대로 돌려주고 알린다 */
+  let fixFailed = false;
   if (errors.length) {
     sendProgress({ current: 2, total: 3, message: `표기법 오류 ${errors.length}건 고쳐 쓰는 중` });
-    const fix = await fixLines(markdown, errors, system, signal, keepMasks);
-    redacted += fix.redacted;
-    const fixed = finish(fix.markdown);
-    // 오류가 줄지 않으면 첫 초안 유지
-    if (lintErrors(fixed, preset).length < errors.length) markdown = fixed;
+    try {
+      const fix = await fixLines(markdown, errors, system, signal, keepMasks);
+      redacted += fix.redacted;
+      const fixed = finish(fix.markdown);
+      // 오류가 줄지 않으면 첫 초안 유지
+      if (lintErrors(fixed, preset).length < errors.length) markdown = fixed;
+    } catch (err) {
+      // 멈춤은 그대로 멈춤. 그 밖의 오류(공급자·연결)는 다 쓴 첫 초안을 버리지 않는다
+      if (signal.aborted) throw err;
+      fixFailed = true;
+    }
   }
   sendProgress({ current: 3, total: 3, message: '초안 완료' });
   const notes = [
     // 답이 길이 한도에서 끊겼으면 알린다 (끝이 빠진 초안이 완성본처럼 보이지 않게)
     first.truncated ? 'AI 답이 길이 한도에서 끊겨 초안의 끝부분이 빠졌습니다. 분량을 줄이거나 다시 만들어 보세요.' : '',
+    fixFailed ? '표기법 오류를 AI로 고쳐 쓰지 못해 첫 초안 그대로 두었습니다. 표기법 검사 결과를 보고 직접 고치세요.' : '',
     // 참고 문서가 길어 일부만 읽었으면 알린다 (전체를 읽고 쓴 초안처럼 보이면 빠진 내용을 모른 채 쓴다)
     // 줄여 읽은 요점에 남은 가림 꼴은 이번 질문에선 사용자 글로 보여 first.unresolved 가 못 본다 → 줄여 읽기가 돌려준 덩이로도 본다
     !keepMasks && (first.unresolved?.(markdown) || hasLeftMasks(markdown, refs.unresolved)) ? UNRESOLVED_NOTE : '',
