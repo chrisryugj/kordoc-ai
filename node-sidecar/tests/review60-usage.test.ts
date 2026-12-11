@@ -4,7 +4,8 @@
  *  L12 OCR 은 실패를 던지지 않고 success:false 로 돌려주는데 page_count 가 없어 1쪽으로 셈
  *  L13 합본 PDF 가 넣은 파일 수(paths)를 세어 합치지 못한 파일(failed)도 "파일"로 듦
  *  L14 같은 받은 공문을 다시 넣으면(같은 경로 갱신·다른 파일의 같은 공문) inbox_add 가 그 줄을 또 돌려줘 넣을 때마다 셈
- *  L15 "이번 달" 시작일이 늘 그달 1일: 이달 중간에 처음 기록했거나 기록을 지웠어도 "1일부터"로 보이고 보고서에도 그렇게 나감 */
+ *  L15 "이번 달" 시작일이 늘 그달 1일: 이달 중간에 처음 기록했거나 기록을 지웠어도 "1일부터"로 보이고 보고서에도 그렇게 나감
+ *  L16 since 가 빠진(날짜가 아닌) 기록 파일은 시작일을 "지금"으로 채워, 2024년 기록이 든 채 "오늘부터"로 보임 */
 
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { writeFileSync } from 'node:fs';
@@ -109,5 +110,20 @@ describe('60차: 효과 집계 시작일', () => {
     const old = await fresh({ version: 1, since: at(2026, 11, 7).toISOString(), months: { '2026-11': { draft: 3 } } });
     expect(old.usageReport('month').since).toBe('2026-12-01');
     expect(old.usageReport('all').since).toBe('2026-11-07');
+  });
+
+  it('L16 since 가 빠졌거나 날짜가 아닌 기록은 가장 이른 달 1일부터 (꼴이 틀린 달 이름은 보지 않음)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(at(2026, 12, 11, 10, 0));
+    for (const since of [undefined, '날짜 아님']) {
+      const u = await fresh({ version: 1, ...(since ? { since } : {}), months: { '2025-03': { draft: 2 }, '2024-01': { ai_draft: 5 }, 이상한달: { draft: 1 } } });
+      const all = u.usageReport('all');
+      expect(count(u, 'ai_draft', 'all')).toBe(5);
+      expect(all.since).toBe('2024-01-01');
+      expect(u.usageReport('month').since).toBe('2026-12-01');
+    }
+    // 달 기록도 없으면 지금부터
+    const empty = await fresh({ version: 1, months: {} });
+    expect(empty.usageReport('all').since).toBe('2026-12-11');
   });
 });

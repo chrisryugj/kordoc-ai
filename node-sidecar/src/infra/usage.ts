@@ -102,7 +102,10 @@ function shape(raw: unknown): UsageFile | null {
   }
   const cleared_at = at(o.cleared_at);
   const broken = keptMark(o.broken);
-  return { version: 1, since: at(o.since) ?? new Date().toISOString(), ...(cleared_at ? { cleared_at } : {}), months, ...(broken ? { broken } : {}) };
+  // 시작일이 빠졌거나 날짜가 아니면 기록이 든 가장 이른 달의 1일(이 PC 시각). "지금"으로 채우면 2024년 기록이 든 채 "오늘부터"로 보였다
+  const first = Object.keys(months).filter((m) => /^\d{4}-\d{2}$/.test(m)).sort()[0];
+  const fromMonths = first ? new Date(Number(first.slice(0, 4)), Number(first.slice(5)) - 1, 1).toISOString() : undefined;
+  return { version: 1, since: at(o.since) ?? fromMonths ?? new Date().toISOString(), ...(cleared_at ? { cleared_at } : {}), months, ...(broken ? { broken } : {}) };
 }
 
 const file = () => join(dataDir(), 'usage.json');
