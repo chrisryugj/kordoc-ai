@@ -31,7 +31,13 @@ const GATHER_MAX: Duration = Duration::from_secs(4);
 struct Inbox {
     ready: bool,
     pending: Vec<Delivery>,
+    /// 쌓기 시작한 때 (화면이 가져가면 None)
+    since: Option<Instant>,
 }
+
+/// 화면이 쌓인 동작을 이만큼 가져가지 않으면 창을 띄운다: 빠른 동작으로 켜진 앱은 창 없이 돌아, 화면이 못 떴거나 멈추면
+/// 동작도 창도 없이 알림 영역에만 남았다. 느린 PC 의 첫 화면 띄우기(WebView2 처음 켜기)보다 넉넉히
+const SCREEN_TAKE_LIMIT: Duration = Duration::from_secs(20);
 
 /// 화면으로 보낼 이벤트 하나 (이름·내용은 실시간 이벤트와 같다: deep-link 는 주소, open-files 는 경로 목록)
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -129,6 +135,7 @@ impl ShellCollector {
             return Some(d);
         }
         inbox.pending.push(d);
+        inbox.since.get_or_insert_with(Instant::now);
         None
     }
 
@@ -136,7 +143,14 @@ impl ShellCollector {
     fn take_pending(&self) -> Vec<Delivery> {
         let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
         inbox.ready = true;
+        inbox.since = None;
         std::mem::take(&mut inbox.pending)
+    }
+
+    /// 화면이 쌓인 동작을 limit 넘게 가져가지 않았나
+    fn stale(&self, limit: Duration) -> bool {
+        let inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
+        !inbox.ready && !inbox.pending.is_empty() && inbox.since.is_some_and(|t| t.elapsed() >= limit)
     }
 
     /// 본창 화면을 다시 불러온다(새로 고침): 새 화면이 구독을 마치고 shell_take_pending 을 부를 때까지 다시 쌓는다.
@@ -171,8 +185,21 @@ fn gather_wait(first: Instant, last: Instant, now: Instant, many: bool) -> Optio
 /// 화면으로 이벤트 보내기. 화면이 아직 구독 전이면 쌓아 두고 shell_take_pending 으로 넘긴다
 pub fn deliver(app: &AppHandle, event: &'static str, payload: serde_json::Value) {
     use tauri::Manager;
-    if let Some(d) = app.state::<ShellCollector>().hold(Delivery { event, payload }) {
-        let _ = app.emit(d.event, d.payload);
+    match app.state::<ShellCollector>().hold(Delivery { event, payload }) {
+        Some(d) => {
+            let _ = app.emit(d.event, d.payload);
+        }
+        // 화면이 끝내 가져가지 않으면(화면이 못 떴거나 멈춤) 창 없는 앱으로 남는다: 시간 상한 뒤에도 쌓여 있으면 창을 띄운다
+        None => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(SCREEN_TAKE_LIMIT).await;
+                if app.state::<ShellCollector>().stale(SCREEN_TAKE_LIMIT) {
+                    tracing::warn!("화면이 {}초 동안 우클릭 동작을 가져가지 않아 창을 띄웁니다", SCREEN_TAKE_LIMIT.as_secs());
+                    show_main(&app);
+                }
+            });
+        }
     }
 }
 
@@ -299,6 +326,25 @@ mod tests {
         // 그 뒤로는 바로 보낸다 (다시 받아 가도 빈 목록)
         assert_eq!(c.hold(link("kordoc://pdf?path=b")), Some(link("kordoc://pdf?path=b")));
         assert!(c.take_pending().is_empty());
+    }
+
+    #[test]
+    fn untaken_events_count_as_stale_until_the_screen_takes_them() {
+        // 빠른 동작으로 켜진 앱은 창이 없다: 화면이 쌓인 동작을 끝내 가져가지 않으면(화면이 못 떴거나 멈춤) 시간 상한 뒤 창을 띄운다
+        let c = ShellCollector::default();
+        let link = |u: &str| Delivery { event: "deep-link", payload: u.into() };
+        assert!(!c.stale(Duration::ZERO), "쌓인 것이 없으면 창을 띄우지 않는다");
+        assert_eq!(c.hold(link("kordoc://pdf?path=a")), None);
+        assert!(c.stale(Duration::ZERO));
+        assert!(!c.stale(Duration::from_secs(3600)), "상한 전에는 기다린다");
+        // 화면이 받아 가면 끝
+        assert_eq!(c.take_pending().len(), 1);
+        assert!(!c.stale(Duration::ZERO));
+        // 다시 불러오는 동안 쌓인 것은 새로 센다
+        c.screen_reloading();
+        assert_eq!(c.hold(link("kordoc://pdf?path=b")), None);
+        assert!(c.stale(Duration::ZERO));
+        assert!(SCREEN_TAKE_LIMIT >= Duration::from_secs(10));
     }
 
     #[test]
