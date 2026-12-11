@@ -251,20 +251,14 @@ describe('정책 제거', () => {
   });
 
   it('v1 이관은 옮긴 값만 사용자 값으로 둔다 (기관 기본값을 가리지 않음)', () => {
-    const before = process.env.APPDATA;
-    const appdata = join(root, `appdata-${n}`);
-    mkdirSync(join(appdata, 'com.kordoc-ai.app', 'config'), { recursive: true });
-    writeFileSync(join(appdata, 'com.kordoc-ai.app', 'config', 'settings.yaml'), 'convert:\n  output_dir: D:/out\n');
-    process.env.APPDATA = appdata;
-    try {
-      writePolicy({ version: 1, defaults: { ai: { provider: 'openai', openai: { base_url: 'http://10.0.0.5:8000/v1' } } } });
-      const s = reload();
-      expect(s.convert.output_dir).toBe('D:/out');
-      expect(s.ai.provider).toBe('openai');
-      expect(s.ai.openai.base_url).toBe('http://10.0.0.5:8000/v1');
-    } finally {
-      if (before === undefined) delete process.env.APPDATA; else process.env.APPDATA = before;
-    }
+    // 데이터 폴더를 따로 준 실행의 v1 자리는 그 폴더의 config/settings.yaml (실제 홈의 v1 은 보지 않는다)
+    mkdirSync(join(data, 'config'), { recursive: true });
+    writeFileSync(join(data, 'config', 'settings.yaml'), 'convert:\n  output_dir: D:/out\n');
+    writePolicy({ version: 1, defaults: { ai: { provider: 'openai', openai: { base_url: 'http://10.0.0.5:8000/v1' } } } });
+    const s = reload();
+    expect(s.convert.output_dir).toBe('D:/out');
+    expect(s.ai.provider).toBe('openai');
+    expect(s.ai.openai.base_url).toBe('http://10.0.0.5:8000/v1');
   });
 });
 
@@ -487,21 +481,17 @@ describe('기계 전체 자리의 정책 파일은 소유자가 관리자일 때
 
 describe('v1 이관과 깨진 설정 파일', () => {
   it('깨진 settings.json 을 치운 적이 있으면 v1 설정을 다시 옮기지 않는다 (옛 Gemini 키로 외부 AI 가 켜지지 않게)', () => {
-    const before = process.env.APPDATA;
-    const appdata = mkdtempSync(join(tmpdir(), 'kordoc-v1-broken-'));
-    mkdirSync(join(appdata, 'com.kordoc-ai.app', 'config'), { recursive: true });
-    writeFileSync(join(appdata, 'com.kordoc-ai.app', 'config', 'settings.yaml'), 'gemini:\n  api_key: OLDKEY\n');
-    process.env.APPDATA = appdata;
     const dir = process.env.KORDOC_AI_DATA_DIR!;
+    // 데이터 폴더를 따로 준 실행의 v1 자리 (그 폴더의 config/settings.yaml)
+    mkdirSync(join(dir, 'config'), { recursive: true });
+    writeFileSync(join(dir, 'config', 'settings.yaml'), 'gemini:\n  api_key: OLDKEY\n');
     const user = join(dir, 'settings.json');
-    mkdirSync(dir, { recursive: true });
     try {
       writeFileSync(user, '{ "ai": { "provider": "embedded" ');
       reload(); // 깨진 파일은 옆으로 치우고 기본값으로
       const s = reload(); // 다음 실행: settings.json 없음
       expect(s.ai.provider).not.toBe('gemini');
     } finally {
-      if (before === undefined) delete process.env.APPDATA; else process.env.APPDATA = before;
       for (const n of readdirSync(dir)) if (n.startsWith('settings.json.broken-')) unlinkSync(join(dir, n));
     }
   });

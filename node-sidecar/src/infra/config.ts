@@ -8,7 +8,7 @@
 
 import { readFileSync, existsSync, mkdirSync, chmodSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { open, rm } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { homedir, totalmem } from 'node:os';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import type { Settings } from '../types/index.js';
@@ -51,6 +51,11 @@ export const DEFAULT_SETTINGS: Settings = {
 export function dataDir(): string {
   const env = process.env.KORDOC_AI_DATA_DIR;
   if (env && env.trim()) return env;
+  return defaultDataDir();
+}
+
+/** OS 기본 앱 데이터 폴더 (앱은 Tauri 가 이 자리를 KORDOC_AI_DATA_DIR 로 넘기고, MCP 엔진은 넘기지 않아 이 자리를 쓴다) */
+function defaultDataDir(): string {
   if (process.platform === 'win32') {
     return join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'com.kordoc-ai.app');
   }
@@ -184,8 +189,15 @@ function dropBadShapes(o: Obj, shape: Obj, at = ''): Obj {
   return out;
 }
 
-/** v1 설정 파일 자리 */
-const v1Path = () => join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'com.kordoc-ai.app', 'config', 'settings.yaml');
+/** v1 설정 파일 자리. 앱과 MCP 엔진(데이터 폴더가 OS 기본 자리)은 v1 이 쓰던 자리(%APPDATA%, 없으면 홈 아래 AppData/Roaming: v1 은 맥에서도 이렇게 찾았다).
+ *  다른 데이터 폴더를 준 실행(시험·개발 중계·게이트)은 그 폴더의 config/settings.yaml (Windows 실사용과 같은 짜임): 실제 홈의 v1 설정을 읽어
+ *  "v1 설정 이관"을 기록하고 그 출력 폴더·키로 돌았고, 옮긴 뒤 키 지우기가 그 파일을 고쳐 썼다 */
+const v1Path = () => {
+  const dir = process.env.KORDOC_AI_DATA_DIR?.trim();
+  const norm = (p: string) => resolve(p).normalize('NFC').toLowerCase();
+  if (dir && norm(dir) !== norm(defaultDataDir())) return join(dir, 'config', 'settings.yaml');
+  return join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'com.kordoc-ai.app', 'config', 'settings.yaml');
+};
 
 /** 이번 읽기에서 v1 YAML 의 Gemini 키를 옮겼다. 새 설정 파일에 (암호화해) 쓴 뒤 YAML 의 평문 키를 지운다 */
 let v1KeyMigrated = false;

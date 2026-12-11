@@ -50,23 +50,17 @@ describe('secret-box', () => {
   });
 
   it('v1 설정에서 옮긴 Gemini 키는 새 설정에 암호화해 쓴 뒤 옛 YAML 에서 지운다 (평문 사본이 남던 것)', async () => {
-    const before = process.env.APPDATA;
-    const appdata = tempDir('kordoc-v1-scrub-');
-    const yaml = join(appdata, 'com.kordoc-ai.app', 'config', 'settings.yaml');
-    mkdirSync(join(appdata, 'com.kordoc-ai.app', 'config'), { recursive: true });
+    // 데이터 폴더를 따로 준 실행의 v1 자리 (그 폴더의 config/settings.yaml)
+    const yaml = join(dir, 'config', 'settings.yaml');
+    mkdirSync(join(dir, 'config'), { recursive: true });
     writeFileSync(yaml, 'gemini:\n  api_key: OLD-V1-KEY\nconvert:\n  output_dir: /tmp/out\n');
-    process.env.APPDATA = appdata;
-    try {
-      useKey(KEY);
-      reload();
-      await until(() => existsSync(join(dir, 'settings.json')) && !has(yaml, 'OLD-V1-KEY'));
-      expect(getSettings().ai.gemini.api_key).toBe('OLD-V1-KEY');
-      expect(file()).not.toContain('OLD-V1-KEY');
-      expect(readFileSync(yaml, 'utf8')).not.toContain('OLD-V1-KEY');
-      expect(readFileSync(yaml, 'utf8')).toContain('output_dir');
-    } finally {
-      if (before === undefined) delete process.env.APPDATA; else process.env.APPDATA = before;
-    }
+    useKey(KEY);
+    reload();
+    await until(() => existsSync(join(dir, 'settings.json')) && !has(yaml, 'OLD-V1-KEY'));
+    expect(getSettings().ai.gemini.api_key).toBe('OLD-V1-KEY');
+    expect(file()).not.toContain('OLD-V1-KEY');
+    expect(readFileSync(yaml, 'utf8')).not.toContain('OLD-V1-KEY');
+    expect(readFileSync(yaml, 'utf8')).toContain('output_dir');
   });
 
   it('예전 평문 키는 읽을 때 한 번 다시 써서 암호화', async () => {

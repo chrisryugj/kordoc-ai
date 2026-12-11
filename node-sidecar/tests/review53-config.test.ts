@@ -48,8 +48,9 @@ const writePolicy = (p: unknown) => {
   writeFileSync(f, JSON.stringify(p));
   process.env.KORDOC_AI_POLICY = f;
 };
+/** 데이터 폴더를 따로 준 실행의 v1 자리는 그 폴더의 config/settings.yaml (실제 홈의 v1 은 보지 않는다) */
 const writeV1 = (yaml: string) => {
-  const dir = join(base, 'roaming', 'com.kordoc-ai.app', 'config');
+  const dir = join(data, 'config');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'settings.yaml'), yaml);
 };
@@ -66,7 +67,7 @@ beforeEach(() => {
   data = join(base, 'appdata');
   mkdirSync(data, { recursive: true });
   process.env.KORDOC_AI_DATA_DIR = data;
-  process.env.APPDATA = join(base, 'roaming'); // v1 설정 자리
+  process.env.APPDATA = join(base, 'roaming'); // 실제 %APPDATA% 를 보지 않게
   delete process.env.KORDOC_AI_POLICY;
   useKey();
 });
