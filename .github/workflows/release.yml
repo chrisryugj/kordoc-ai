@@ -160,6 +160,13 @@ jobs:
           [ -n "$APPLE_CERTIFICATE" ] || unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY
           pnpm tauri build --config "$config"
 
+      - name: Verify macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          for dmg in src-tauri/target/release/bundle/dmg/*.dmg; do
+            bash scripts/verify-dmg.sh "$dmg"
+          done
+
       - uses: actions/upload-artifact@v4
         with:
           name: kordoc-ai-${{ matrix.os }}
