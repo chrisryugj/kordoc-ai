@@ -10,7 +10,7 @@
  * OC 는 주소에만 싣고 로그·오류 문장에는 남기지 않는다.
  */
 
-import { assertAllowed } from '../../infra/net-guard.js';
+import { assertAllowed, OfflineBlockedError } from '../../infra/net-guard.js';
 import { logger } from '../../infra/logger.js';
 import { cacheGet, cacheSet } from './cache.js';
 import { INTERPUNCT, normName } from './cite.js';
@@ -66,7 +66,6 @@ async function drfGet(path: 'lawSearch.do' | 'lawService.do', params: Record<str
   url.searchParams.set('OC', o.oc);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
   url.searchParams.set('type', 'JSON');
-  await assertAllowed(url.href);
 
   const wait = lastAt + GAP_MS - Date.now();
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
@@ -74,16 +73,20 @@ async function drfGet(path: 'lawSearch.do' | 'lawService.do', params: Record<str
   lastAt = Date.now();
 
   const timeout = AbortSignal.timeout(o.timeoutMs ?? TIMEOUT_MS);
+  const signal = o.signal ? AbortSignal.any([o.signal, timeout]) : timeout;
   let body: string;
   try {
+    // 관문의 이름 풀기(DNS)도 시간 초과·멈추기 안에서: 밖에 두면 0.5초 시간 초과에 7초를 기다렸다
+    await assertAllowed(url.href, signal);
     // 넘겨주기는 따르지 않는다 — 따라가면 관문(assertAllowed)·통신 기록을 거치지 않은 곳으로 간다(법제처 점검 때는 모든 주소가 안내 쪽으로 넘어간다)
-    const res = await fetch(url, { signal: o.signal ? AbortSignal.any([o.signal, timeout]) : timeout, redirect: 'manual' });
+    const res = await fetch(url, { signal, redirect: 'manual' });
     body = await res.text();
     // 점검 때는 모든 주소가 안내 쪽으로 넘어간다(3xx): "인터넷 연결을 확인"이 아니라 점검으로 알린다
     if (res.status >= 300 && res.status < 400) throw new LawNetError(`HTTP ${res.status}`, true);
     if (!res.ok) throw new LawNetError(`HTTP ${res.status}`);
   } catch (err) {
     o.signal?.throwIfAborted();
+    if (err instanceof OfflineBlockedError) throw err;
     const e = err instanceof LawNetError ? err : new LawNetError(timeout.aborted ? '시간 초과' : '연결 실패');
     logger.warn(`[law] ${path} ${params.target}: ${e.message}`);
     throw e;

@@ -64,11 +64,22 @@ export function netLogSnapshot(): { entries: NetLogEntry[]; external_sent: numbe
 /** 이름을 풀었더니 127.0.0.1 이 아닌 루프백(127.x.y.z)이 나왔다 — 가짜 주소를 돌려주는 프록시(DNS)를 거친 것이라 그 통신은 밖으로 나간다 */
 export const isFakeLoopback = (addr: string): boolean => /^127\./.test(addr) && addr !== '127.0.0.1';
 
-async function isExternalHost(host: string): Promise<boolean> {
+/** 신호가 오면 기다리기를 그만둔다 (이름 풀기는 멈출 수 없어 뒤에서 끝까지 돈다. 결과는 버린다) */
+function untilAborted<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return p;
+  signal.throwIfAborted();
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    p.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
+async function isExternalHost(host: string, signal?: AbortSignal): Promise<boolean> {
   if (host === 'localhost') return false;
   const bare = host.replace(/^\[|\]$/g, '');
   if (isIP(bare)) return !isPrivateAddress(bare);
-  const addrs = await lookup(host, { all: true }).catch(() => []);
+  const addrs = await untilAborted(lookup(host, { all: true }).catch(() => []), signal);
   return addrs.length === 0 || addrs.some((x) => !isPrivateAddress(x.address) || isFakeLoopback(x.address));
 }
 
@@ -86,10 +97,11 @@ export function assertStillOnline(host: string): void {
   if (getSettings().privacy.offline) throw new OfflineBlockedError(host);
 }
 
-/** 요청 전에 호출 — 기록을 남기고, 폐쇄망 모드에서 외부 주소면 throw */
-export async function assertAllowed(url: string): Promise<void> {
+/** 요청 전에 호출 — 기록을 남기고, 폐쇄망 모드에서 외부 주소면 throw.
+ *  signal: 요청의 시간 초과·멈추기. 주면 이름 풀기(DNS)를 그 안에서 기다린다(느린 기관 DNS 에 시간 초과가 듣지 않았다) */
+export async function assertAllowed(url: string, signal?: AbortSignal): Promise<void> {
   const host = new URL(url).hostname;
-  const external = await isExternalHost(host);
+  const external = await isExternalHost(host, signal);
   const allowed = !(external && getSettings().privacy.offline);
   record(host, external, allowed);
   if (!allowed) throw new OfflineBlockedError(host);
