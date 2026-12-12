@@ -69,6 +69,8 @@ export function cleanMessage(msg: string): string {
 /** kordoc 이 선택 부품(pdfjs-dist·sharp·puppeteer-core 등)을 못 찾았을 때 — 개발자용 "npm install …" 안내 대신 */
 /** 확장자는 읽을 수 있는 형식인데 내용이 깨졌거나 저장이 덜 된 파일 (다른 형식이라고 하면 틀린 원인이 된다) */
 export const DAMAGED = '파일이 손상됐거나 저장이 끝나지 않은 파일일 수 있습니다. 원본을 다시 받거나, 만든 프로그램에서 다시 저장한 뒤 여세요.';
+/** 그림 이름인데 그림으로 못 읽은 파일 */
+export const IMAGE_DAMAGED = '그림 파일이 손상됐거나 그림이 아닌 파일입니다. 원본 그림을 다시 받거나 다시 찍거나 스캔해 넣으세요.';
 export const MISSING_PART = '문서를 읽는 데 필요한 부품이 없습니다. 설정 › 엔진 점검을 눌러 보고, 계속되면 앱을 다시 설치하세요.';
 const MISSING_DEP = /MISSING_DEPENDENCY|\bnpm (install|i)\b|Cannot find (module|package)|ERR_MODULE_NOT_FOUND/i;
 

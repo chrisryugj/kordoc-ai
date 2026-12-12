@@ -268,6 +268,9 @@ async function textHead(path: string): Promise<string> {
   }
 }
 
+/** 이진 내용인가 (그림·압축 파일의 이름만 .txt): 글 파일에 없는 제어 글자·못 읽은 글자가 1% 넘게. 그대로 받으면 깨진 글이 공문 제목이 됐다 */
+const binaryText = (t: string) => (t.match(/[\u0000-\u0008\u000b\u000e-\u001f\u007f�]/g)?.length ?? 0) > Math.max(2, t.length * 0.01);
+
 async function readOne(path: string, signal?: AbortSignal) {
   const format = formatOf(path);
   if (!READABLE.has(format)) throw new Error('받은 공문으로 읽을 수 없는 형식입니다. HWP·HWPX·PDF(스캔본 포함) 파일을 넣으세요.');
@@ -275,6 +278,9 @@ async function readOne(path: string, signal?: AbortSignal) {
   const r = format === 'txt' || format === 'md'
     ? { markdown: await textHead(path), blocks: [] as IRBlock[] }
     : await parseDoc(path, { images: false, plain: true, pages: format === 'pdf' ? '1-10' : undefined, signal });
+  if ((format === 'txt' || format === 'md') && binaryText(r.markdown)) {
+    throw new Error('글 파일이 아닙니다(이름만 .txt·.md 인 그림·압축 파일 등). 받은 공문 원본(HWP·HWPX·PDF)을 넣으세요.');
+  }
   const hangulPictures = (format === 'hwp' || format === 'hwpx') && hasImage(beforeEnd(r.blocks ?? [])) && ocrModelsReady();
   if (r.markdown.replace(/\s/g, '').length < 20 && !hangulPictures) {
     throw new Error('글자를 읽지 못했습니다. 스캔한 공문이면 설정 › 저장과 연결에서 스캔한 쪽 글자 읽기를 켜고 다시 넣으세요.');

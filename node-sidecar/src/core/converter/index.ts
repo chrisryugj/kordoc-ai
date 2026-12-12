@@ -13,7 +13,7 @@ import type { BatchItemResult, ConvertParams, ConvertResult } from '../../types/
 import { getSettings } from '../../infra/config.js';
 import { progressScope, sendProgress } from '../../infra/progress.js';
 import { registerJob, runJob } from '../../infra/worker.js';
-import { cleanMessage, errorText, parseFailure } from '../errors.js';
+import { cleanMessage, DAMAGED, errorText, IMAGE_DAMAGED, parseFailure } from '../errors.js';
 import { parseCsv } from '../excel/csv.js';
 import { formatOf, TEXT_FORMATS } from '../files/format.js';
 import { atomicWriteFile } from '../files/io.js';
@@ -135,6 +135,11 @@ export async function parseDoc(path: string, opts: ParseDocOptions = {}): Promis
     if (label) sendProgress({ current, total, message: `${label} ${current}/${total}쪽` });
   }, signal);
   signal?.throwIfAborted();
+  // 이름은 읽는 형식(그림·한글·PDF…)인데 내용을 못 알아보면 손상된 파일이다: "지원하지 않는 형식… 그림 파일을 넣으세요" 는
+  // 그림 파일(깨진 .png)을 넣은 사람에게 맞지 않는 안내였다
+  if (!r.success && r.code === 'UNSUPPORTED_FORMAT' && formatOf(path) !== 'unknown') {
+    throw new Error(formatOf(path) === 'image' ? IMAGE_DAMAGED : DAMAGED);
+  }
   if (!r.success) throw parseFailure(r, !!opts.password);
   return opts.drawableImages && opts.images ? withDrawableImages(r, buf, base, signal) : r;
 }
