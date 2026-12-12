@@ -125,7 +125,7 @@ function applyBatch(env: RunEnv, results: BatchItemResult[]) {
 const batchWarn = (results: BatchItemResult[]) => results.some((r) => !r.ok || !!r.warnings?.length);
 
 /** 파일마다 차례로 — 하나가 실패해도 다음으로. 저장한 폴더(고른 곳, 없으면 첫 결과가 놓인 곳)도 돌려준다 */
-async function eachFile(env: RunEnv, work: (f: FileEntry) => Promise<{ output?: string; note?: string; empty?: boolean; warn?: boolean }>) {
+async function eachFile(env: RunEnv, work: (f: FileEntry, step: { signal: AbortSignal; onProgress: (p: Progress) => void }) => Promise<{ output?: string; note?: string; empty?: boolean; warn?: boolean }>) {
   let ok = 0;
   let empty = 0;
   let check = 0;
@@ -135,8 +135,17 @@ async function eachFile(env: RunEnv, work: (f: FileEntry) => Promise<{ output?: 
     // 파일마다 몇 번째인지 알린다 (없으면 200개를 돌려도 끝없는 막대만 보였다)
     env.onProgress({ current: i, total: env.files.length, message: f.name });
     env.setRow(f.path, { status: "run" });
+    // 파일 안 진행(OCR 쪽 등)은 그 파일 몫 안에서만 막대를 채우고 글을 덧붙인다: 넘기지 않아 큰 스캔 PDF 하나를 읽는 내내 0%였다
+    const step = {
+      signal: env.signal,
+      onProgress: (p: Progress) => {
+        if (env.signal.aborted) return;
+        const part = p.total > 0 ? Math.min(1, Math.max(0, p.current / p.total)) : 0;
+        env.onProgress({ current: i + part, total: env.files.length, message: p.message ? `${f.name}: ${p.message}` : f.name });
+      },
+    };
     try {
-      const r = await work(f);
+      const r = await work(f, step);
       if (r.empty) { env.setRow(f.path, { status: "wait", note: r.note }); empty++; continue; }
       env.setRow(f.path, { status: "ok", output: r.output, note: r.note, ...(r.warn ? { warn: true } : {}) });
       if (r.warn) check++;
@@ -212,14 +221,14 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
       return { kind: "files", message: `${ok}개 완료${r.results.length - ok ? `, ${r.results.length - ok}개 실패` : ""}${check ? `. ${check}개는 남은 의심 곳이 있으니 사본을 열어 확인하세요` : ""}`, dir: r.output_dir, warn: ok < r.results.length || check > 0 };
     }
     case "pdf":
-      return { kind: "files", ...(await eachFile(env, async (f) => {
-        const r = await rpc("export_pdf", { path: f.path, ...(opts.outDir ? { output_path: joinPath(opts.outDir, `${stem(f.name)}.pdf`) } : {}) }, { signal });
+      return { kind: "files", ...(await eachFile(env, async (f, step) => {
+        const r = await rpc("export_pdf", { path: f.path, ...(opts.outDir ? { output_path: joinPath(opts.outDir, `${stem(f.name)}.pdf`) } : {}) }, step);
         // 원본대로 그리지 못해 다른 방식으로 만든 PDF 는 "완료"에 묻히지 않게
         return { output: r.output_path, ...(r.warnings?.length ? { note: r.warnings.join(" "), warn: true } : {}) };
       })) };
     case "shrink":
-      return { kind: "files", ...(await eachFile(env, async (f) => {
-        const r = await rpc("pdf_shrink", { path: f.path, ...shrinkParams(opts.shrink), ...outDirOf(opts) }, { signal });
+      return { kind: "files", ...(await eachFile(env, async (f, step) => {
+        const r = await rpc("pdf_shrink", { path: f.path, ...shrinkParams(opts.shrink), ...outDirOf(opts) }, step);
         if (!r.output_path) return { note: r.note };
         const signed = /전자서명/.test(r.note ?? "");
         // 확인할 것(한도를 못 맞춤·서명이 풀림)은 앞에 적는다: 줄의 상태 칸은 좁아 뒤쪽 글이 잘린다
@@ -247,20 +256,20 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
       return { kind: "single", message: `${r.page_count}쪽짜리 PDF 한 권으로 합쳤습니다${r.failed.length ? ` (${r.failed.length}개는 넣지 못함)` : ""}`, path: r.output_path, notes: r.warnings ?? [] };
     }
     case "split":
-      return { kind: "files", ...(await eachFile(env, async (f) => {
+      return { kind: "files", ...(await eachFile(env, async (f, step) => {
         if (f.format === "pdf") return splitPdf(env, f);
-        const r = await rpc("split_hangul", { path: f.path, mode: opts.splitMode, ...(opts.outDir ? { output_dir: opts.outDir } : {}) }, { signal });
+        const r = await rpc("split_hangul", { path: f.path, mode: opts.splitMode, ...(opts.outDir ? { output_dir: opts.outDir } : {}) }, step);
         return { output: r.output_dir, note: `${r.output_files.length}개로 나눔` };
       })) };
     case "ocr":
-      return { kind: "files", ...(await eachFile(env, async (f) => {
-        const r = await rpc("ocr", { input_path: f.path, ...(opts.outDir ? { output_path: joinPath(opts.outDir, `${stem(f.name)}.md`) } : {}) }, { signal });
+      return { kind: "files", ...(await eachFile(env, async (f, step) => {
+        const r = await rpc("ocr", { input_path: f.path, ...(opts.outDir ? { output_path: joinPath(opts.outDir, `${stem(f.name)}.md`) } : {}) }, step);
         if (!r.success) throw new Error(r.error || "글자를 읽지 못했습니다");
         return { output: r.output_path, note: r.page_count ? `${r.page_count}쪽 읽음` : undefined };
       })) };
     case "tables":
-      return { kind: "files", ...(await eachFile(env, async (f) => {
-        const r = await rpc("tables_extract", { path: f.path, format: opts.tablesFormat, only_data: true, allow_empty: true, ...(opts.outDir ? { output_path: joinPath(opts.outDir, `${stem(f.name)}_표.${opts.tablesFormat}`) } : {}) }, { signal });
+      return { kind: "files", ...(await eachFile(env, async (f, step) => {
+        const r = await rpc("tables_extract", { path: f.path, format: opts.tablesFormat, only_data: true, allow_empty: true, ...(opts.outDir ? { output_path: joinPath(opts.outDir, `${stem(f.name)}_표.${opts.tablesFormat}`) } : {}) }, step);
         return r.tables.length ? { output: r.output_path, note: `표 ${r.tables.length}개` } : { empty: true, note: "표 없음" };
       })) };
     case "imgshrink":
@@ -277,8 +286,8 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
       return { kind: "single", message: `그림 ${r.count}장을 한글 문서 하나로 합쳤습니다${r.failed.length ? ` (${r.failed.length}개는 넣지 못함)` : ""}`, path: r.output_path };
     }
     case "images":
-      return { kind: "files", ...(await eachFile(env, async (f) => {
-        const r = await rpc("extract_images", { path: f.path, allow_empty: true, ...(opts.outDir ? { output_dir: joinPath(opts.outDir, `${stem(f.name)}_그림`) } : {}) }, { signal });
+      return { kind: "files", ...(await eachFile(env, async (f, step) => {
+        const r = await rpc("extract_images", { path: f.path, allow_empty: true, ...(opts.outDir ? { output_dir: joinPath(opts.outDir, `${stem(f.name)}_그림`) } : {}) }, step);
         return r.count ? { output: r.output_dir, note: `그림 ${r.count}개` } : { empty: true, note: "그림 없음" };
       })) };
     case "bundle": {

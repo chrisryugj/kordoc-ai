@@ -255,8 +255,9 @@ export function BatchScreen({ active }: { active: boolean }) {
     // PDF 끼리 합치기는 합본 PDF 와 같은 길 하나로. 다만 "그대로" 합친다: 이 일의 옵션 칸에는 쪽 번호·워터마크가 없으니
     // 합본 PDF 에서 골라 둔 값(쪽 번호 추가)이 몰래 찍히면 안 된다
     if (ext === "pdf") { void bundle(ordered.map((f) => f.path), outDir, true); return; }
-    void run.run(async ({ signal }) => {
-      const r = (await rpc("merge_files", { files: ordered.map((f) => f.path), output_path: out, mode }, { signal })) as { output_path?: string } | null;
+    void run.run(async ({ signal, onProgress }) => {
+      // 파일마다 읽는 진행은 엔진 알림으로 (넘기지 않아 끝없는 막대만 보였다)
+      const r = (await rpc("merge_files", { files: ordered.map((f) => f.path), output_path: out, mode }, { signal, onProgress })) as { output_path?: string } | null;
       const bad = mergeFailed(r);
       setRows(Object.fromEntries(ordered.map((f) => { const x = bad.find((b) => b.path === f.path); return [f.path, x ? { status: "fail", error: x.error } : { status: "ok" }]; })));
       return { kind: "single", message: `문서 ${ordered.length - bad.length}개를 합쳤습니다${bad.length ? ` (${bad.length}개는 넣지 못함)` : ""}`, path: r?.output_path || out, notes: mergeNotes(r) };

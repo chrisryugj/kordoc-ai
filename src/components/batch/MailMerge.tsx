@@ -179,10 +179,10 @@ export function MailMergeResult({ message, result }: { message: string; result: 
         <section className="flex flex-col gap-2" aria-label="이어서 할 일">
           <h3 className="kd-label">만든 {outputs.length}장으로 이어서</h3>
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" size="sm" disabled={merge.busy} onClick={() => void merge.run(async ({ signal }) => {
+            <Button variant="secondary" size="sm" disabled={merge.busy} onClick={() => void merge.run(async ({ signal, onProgress }) => {
               const out = joinPath(dir, `${folder}_합친 문서.hwpx`);
-              // 같은 이름이 있으면 엔진이 (2) 를 붙인 경로를 돌려준다
-              const r = (await rpc("merge_files", { files: outputs, output_path: out, mode: "native" }, { signal })) as { output_path?: string } | null;
+              // 같은 이름이 있으면 엔진이 (2) 를 붙인 경로를 돌려준다. 수백 장을 합치는 진행은 엔진 알림으로 (넘기지 않아 끝없는 막대만 보였다)
+              const r = (await rpc("merge_files", { files: outputs, output_path: out, mode: "native" }, { signal, onProgress })) as { output_path?: string } | null;
               // 빠진 장이 있으면 알린다 (몇 장이 빠진 합본을 그대로 보내지 않게)
               return { path: r?.output_path || out, missed: mergeFailed(r).length };
             })}><Combine size={13} /> 한 파일로 합치기</Button>
@@ -207,7 +207,7 @@ export function MailMergeResult({ message, result }: { message: string; result: 
               </div>
             )
           )}
-          {merge.busy && <Working label="한 파일로 합치는 중" onCancel={merge.cancel} />}
+          {merge.busy && <Working label="한 파일로 합치는 중" progress={merge.progress} onCancel={merge.cancel} />}
           <ErrorLine message={merge.error} />
           {merge.result && <SavedFile path={merge.result.path} label={`한 파일로 합쳤습니다${merge.result.missed ? ` (${merge.result.missed}장은 넣지 못했습니다. 만든 폴더의 문서를 확인하세요)` : ""}`} />}
           {pdf.busy && <Working label="합본 PDF를 만드는 중" progress={pdf.progress} onCancel={pdf.cancel} />}
