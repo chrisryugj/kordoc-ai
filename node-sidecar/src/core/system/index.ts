@@ -152,7 +152,8 @@ export async function selftest(opts: { ocr?: boolean; llama?: boolean } = {}): P
     hwpx = new Uint8Array(await markdownToHwpx('# 셀프테스트\n\n| 항목 | 값 |\n| --- | --- |\n| 엔진 | 정상 |'));
     const r = await parse(Buffer.from(hwpx));
     if (!r.success || !r.markdown.includes('정상')) throw new Error(r.success ? '왕복 결과에 글자가 없음' : r.error);
-    return `${hwpx.byteLength}B`;
+    // 화면에 그대로 보인다: "5197B" 대신 한국어 단위
+    return `만든 문서 ${hwpx.byteLength.toLocaleString('ko-KR')}바이트`;
   });
 
   await step(steps, 'pdf_parse', async () => {

@@ -17,12 +17,14 @@ import { MCPSetupDialog } from "../mcp/MCPSetupDialog";
 import { Advanced } from "./dirty";
 import { lockProps, useLocked } from "./PolicyLock";
 
-/** 엔진 점검 단계 이름 (엔진은 기록·CI 용 영어 식별자를 준다) */
-const STEP_LABEL: Record<string, string> = {
+/** 엔진 점검 단계 이름 (엔진은 기록·CI 용 영어 식별자를 준다). 엔진에 단계를 더하면 여기에도 (시험이 맞춰 본다) */
+export const STEP_LABEL: Record<string, string> = {
   hwpx_generate_parse: "한글(HWPX) 만들고 다시 읽기",
   pdf_parse: "PDF 읽기",
   worker_parse: "큰 문서 따로 처리",
+  worker_compare: "문서 비교 따로 처리",
   render_png: "쪽 그림 그리기",
+  preview_session: "쪽 미리보기",
   kordoc_cli: "서식 보존 도구 실행",
   ocr_image: "글자 읽기(OCR)",
   llama_binding: "내장 AI 엔진",
