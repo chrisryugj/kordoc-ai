@@ -1,6 +1,6 @@
 /** 파일 수합 — 마크다운 병합 또는 서식 유지 수합 */
 
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { dirname, basename, extname, join } from 'node:path';
 import { sendProgress } from '../../infra/progress.js';
@@ -62,8 +62,18 @@ async function hwpToHwpx(bytes: Uint8Array, signal: AbortSignal): Promise<Uint8A
   }
 }
 
+/** 한글 합치기에 넣는 파일 크기 합 상한. 합치기는 넣은 문서를 모두 메모리에 들고 합본을 만든다: 다른 그림이 든 문서 142MB 에
+ *  엔진 RSS 가 514MB 더 늘었다(약 3.6배). 앱이 여는 문서 상한(200MB, files/io)보다 큰 합본은 만들어도 열지 못한다 */
+export const MAX_MERGE_BYTES = 200 * 1024 * 1024;
+
 /** HWPX·HWP 서식 유지 수합 — 한컴오피스 없이 XML 수준으로 이어 붙인다 (HWP 는 rhwp 로 HWPX 로 바꿔서) */
 async function mergeHangul(params: MergeFilesParams, signal: AbortSignal): Promise<MergeFilesResult> {
+  // 읽기 전에 크기 합을 본다 (못 읽는 파일은 0 으로 셈해 아래에서 실패로 알린다)
+  const sizes = await Promise.all(params.files.map((x) => stat(x).then((s) => s.size, () => 0)));
+  const sum = sizes.reduce((a, b) => a + b, 0);
+  if (sum > MAX_MERGE_BYTES) {
+    throw new Error(`합칠 문서가 모두 ${Math.round(sum / 1048576).toLocaleString('ko-KR')}MB라 한 번에 합치지 않습니다(${MAX_MERGE_BYTES / 1048576}MB까지). 문서를 나눠 두세 번에 합치거나, 그림이 큰 문서는 한글에서 그림 용량을 줄여 저장한 뒤 넣으세요.`);
+  }
   const inputs: Uint8Array[] = [];
   const failed: MergeFailure[] = [];
   for (const [i, f] of params.files.entries()) {

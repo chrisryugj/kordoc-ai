@@ -9,6 +9,7 @@
  * HWP(5.x) 는 rhwp 로 HWPX 로 바꿔서 섞어 합칠 수 있다.
  */
 
+import { createHash } from 'node:crypto';
 import JSZip from 'jszip';
 import { DOMParser, XMLSerializer, type Document, type Element } from '@xmldom/xmldom';
 import { VERSION } from 'kordoc';
@@ -336,6 +337,15 @@ export async function mergeHwpx(inputs: Uint8Array[], signal?: AbortSignal): Pro
   const seen = new Set<string>();
   // 첫 문서의 구역도 크기 상한을 세며 푼다 (풀린 크기를 속인 파일이 메모리를 1GB 넘게 먹었다)
   for (const href of sectionHrefs(manifest)) for (const key of pageCtrls((await entryText(zip, href)) ?? '')) seen.add(key);
+  // 그림 내용(sha1) → 합본에 실은 그림 id. 같은 그림(기관 로고·직인)은 한 번만 싣는다: 로고가 든 1.42MB 문서 200개를 합치면
+  // 같은 그림 200장으로 합본 284MB·엔진 RSS 1.6GB 였다
+  const binByHash = new Map<string, string>();
+  const sha1 = (b: Uint8Array) => createHash('sha1').update(b).digest('hex');
+  for (const it of manifest.items.filter((i) => /^BinData\//i.test(i.href))) {
+    const file = zip.file(it.href);
+    const b = file && (await entryBytes(zip, file));
+    if (b && !binByHash.has(sha1(b))) binByHash.set(sha1(b), it.id);
+  }
 
   for (let k = 1; k < inputs.length; k++) {
     signal?.throwIfAborted();
@@ -359,9 +369,17 @@ export async function mergeHwpx(inputs: Uint8Array[], signal?: AbortSignal): Pro
     for (const it of addManifest.items.filter((i) => /^BinData\//i.test(i.href))) {
       const file = add.file(it.href);
       if (!file) continue;
+      const data = (await entryBytes(add, file))!;
+      const hash = sha1(data);
+      const same = binByHash.get(hash);
+      if (same !== undefined) {
+        bin.set(it.id, same);
+        continue;
+      }
       const newId = `m${tagNo}_${it.id}`;
       const newHref = it.href.replace(/^BinData\//i, `BinData/m${tagNo}_`);
-      zip.file(newHref, (await entryBytes(add, file))!);
+      zip.file(newHref, data);
+      binByHash.set(hash, newId);
       bin.set(it.id, newId);
       newItems.push(`<opf:item ${it.attrs.replace(/\bid="[^"]*"/, `id="${newId}"`).replace(/\bhref="[^"]*"/, `href="${newHref}"`)}/>`);
     }
