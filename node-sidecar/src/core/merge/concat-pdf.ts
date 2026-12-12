@@ -1,6 +1,6 @@
 /** PDF 유틸 — 병합 + 분리 */
 
-import { readFile, writeFile, mkdir, access } from 'node:fs/promises';
+import { readFile, mkdir, access } from 'node:fs/promises';
 import { dirname, basename, extname, join } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import { assertPageSpec, parsePageSpec } from '../render/index.js';
@@ -54,7 +54,7 @@ export async function concatPdf(
 
   await mkdir(dirname(output_path), { recursive: true });
   const outputBytes = await saveCopied(merged);
-  await writeFile(output_path, outputBytes);
+  await atomicWriteFile(output_path, outputBytes);
 
   logger.info(`[concat-pdf] done → ${basename(output_path)} (${outputBytes.length} bytes, ${merged.getPageCount()} pages, ${failedFiles.length}개 실패)`);
 
@@ -172,7 +172,7 @@ export async function extractPdfPages(
   }
 
   const outputBytes = await saveCopied(doc);
-  await writeFile(finalPath, outputBytes);
+  await atomicWriteFile(finalPath, outputBytes);
 
   logger.info(`[extract-pdf] ${basename(file)} → ${basename(finalPath)} (${targetIndices.length}/${totalPages}p, ${mode})`);
 

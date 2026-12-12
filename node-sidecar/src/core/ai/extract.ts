@@ -3,7 +3,7 @@
  * 행에는 열 값과 함께 "파일"(문서 이름) 칸이 맨 앞에 붙는다.
  */
 
-import { writeFile } from 'node:fs/promises';
+import { atomicWriteFile } from '../files/io.js';
 import { basename, extname } from 'node:path';
 import type { BatchItemResult } from '../../types/rpc-contract.js';
 import { ask, contextCharBudget, parseJsonLoose, type JsonSchema } from '../../infra/llm/index.js';
@@ -90,7 +90,7 @@ export async function extractTable(
   const outPath = await resolveOutputPath(params.output_path, name, params.paths[0]);
   const table = rows.map((r) => header.map((h) => r[h] ?? ''));
   const data = extname(outPath).toLowerCase() === '.csv' ? writeCsv(header, table) : await writeXlsx(header, table);
-  await writeFile(outPath, data);
+  await atomicWriteFile(outPath, data);
   sendProgress({ current: params.paths.length, total: params.paths.length, message: `${rows.length}건 저장 완료` });
   const read = partial.filter((p) => !failed.some((f) => f.path === p));
   return { rows, output_path: outPath, failed, ...(read.length ? { partial: read } : {}), ...(masked.length ? { masked } : {}) };

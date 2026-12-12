@@ -1,6 +1,6 @@
 /** 파일 수합 — 마크다운 병합 또는 서식 유지 수합 */
 
-import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
+import { readFile, mkdir, stat } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { dirname, basename, extname, join } from 'node:path';
 import { sendProgress } from '../../infra/progress.js';
@@ -106,7 +106,7 @@ async function mergeHangul(params: MergeFilesParams, signal: AbortSignal): Promi
   let out = merged.bytes;
   if (extname(params.output_path).toLowerCase() === '.hwp') out = await rhwpConvert(out, 'hwp', signal);
   await mkdir(dirname(params.output_path), { recursive: true });
-  await writeFile(params.output_path, out);
+  await atomicWriteFile(params.output_path, out);
   return {
     success: true,
     output_path: params.output_path,
@@ -221,7 +221,7 @@ export async function mergeFiles(
   const merged = sections.join('');
 
   await mkdir(dirname(output_path), { recursive: true });
-  await writeFile(output_path, merged, 'utf-8');
+  await atomicWriteFile(output_path, merged);
 
   logger.info(`[merge] done → ${basename(output_path)} (${merged.length}자, ${failed.length}개 실패)`);
 

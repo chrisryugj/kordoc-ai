@@ -3,7 +3,8 @@
  * 취합은 누름틀(HWPX)과 라벨-값 표 칸(extractFormFields)을 칸 이름으로 쓴다. 칸 이름 비교는 띄어쓰기를 가리지 않는다.
  */
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
+import { atomicWriteFile } from '../files/io.js';
 import { basename, join } from 'node:path';
 import { extractClickHereFields, extractFormFields, type IRBlock } from 'kordoc';
 import type { BatchItemResult } from '../../types/rpc-contract.js';
@@ -33,7 +34,7 @@ export async function extractImages(p: { path: string; output_dir?: string; allo
       signal?.throwIfAborted();
       const file = uniquePath(join(dir, safeFileName(img.filename, 'image')));
       written.push(file);
-      await writeFile(file, img.data);
+      await atomicWriteFile(file, img.data);
     }
   } catch (err) {
     // 멈추거나 쓰다 실패하면 이번에 쓴 그림을 지우고, 엔진이 만든 폴더는 비었으면 지운다
@@ -111,6 +112,6 @@ export async function collectRun(
   if (!rows.length) throw new Error(`모을 수 있는 문서가 없습니다. ${failed[0]?.error ?? ''}`.trim());
   const data = await buildXlsx([{ name: '취합', header: true, rows: [['파일', ...p.fields], ...rows] }]);
   const outPath = outputFile({ output_path: p.output_path, source: p.paths[0], name: `취합_${p.fields.length}칸_${rows.length}건.xlsx` });
-  await writeFile(outPath, data);
+  await atomicWriteFile(outPath, data);
   return { output_path: outPath, rows: rows.length, failed };
 }

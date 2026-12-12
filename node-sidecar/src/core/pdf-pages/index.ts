@@ -490,7 +490,7 @@ async function pagesToImages(
       const r = await renderPdfPage({ path: pdf, n, dpi, format: jpg ? 'jpeg' : 'png', quality: 90 }, signal);
       const file = join(dir, `${safeFileName(stem)}_${String(n).padStart(digits, '0')}.${jpg ? 'jpg' : 'png'}`);
       files.push(file);
-      await writeFile(file, r.page!.data);
+      await atomicWriteFile(file, r.page!.data);
     }
   } catch (err) {
     // 멈추거나 쓰다 실패하면 반쯤 만든 그림을 남기지 않는다

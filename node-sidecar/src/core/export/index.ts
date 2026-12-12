@@ -6,7 +6,7 @@
  */
 
 import { saveCopied, unreadablePages } from './pdf-safe.js';
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { atomicWriteFile } from '../files/io.js';
 import { basename, join } from 'node:path';
 import { blocksToMarkdown, extractClickHereFields, fillHwpx, renderHtml } from 'kordoc';
@@ -84,7 +84,7 @@ async function textToPdf(path: string, signal?: AbortSignal): Promise<Uint8Array
     for (const [i, img] of images.entries()) {
       signal?.throwIfAborted();
       const name = `img${i + 1}${imageExt(img.mimeType)}`;
-      await writeFile(join(dir, name), img.data);
+      await atomicWriteFile(join(dir, name), img.data);
       byName.set(img.filename, name);
     }
     const md = r.markdown.replace(/(!\[[^\]]*\]\()([^)\s]+)(\))/g, (m, a: string, src: string, b: string) => (byName.has(src) ? a + byName.get(src) + b : m));

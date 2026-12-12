@@ -1,6 +1,7 @@
 /** DOCX 서식 유지 수합 — ZIP+XML body 이어붙이기 + 스타일/넘버링 병합 */
 
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, mkdir } from 'node:fs/promises';
+import { atomicWriteFile } from '../files/io.js';
 import { dirname, basename, posix } from 'node:path';
 import JSZip from 'jszip';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- xmldom types need DOM lib
@@ -794,7 +795,7 @@ export async function concatDocx(
     compression: 'DEFLATE',
     compressionOptions: { level: 6 },
   });
-  await writeFile(output_path, outputBuffer);
+  await atomicWriteFile(output_path, outputBuffer);
 
   logger.info(`[concat-docx] done → ${basename(output_path)} (${outputBuffer.length} bytes, ${failedFiles.length}�� 실패)`);
 

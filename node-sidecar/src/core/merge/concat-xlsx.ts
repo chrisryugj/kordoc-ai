@@ -1,6 +1,7 @@
 /** XLSX 서식 유지 수합 — 시트 레벨 병합 + 스타일 병합 */
 
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, mkdir } from 'node:fs/promises';
+import { atomicWriteFile } from '../files/io.js';
 import { dirname, basename } from 'node:path';
 import JSZip from 'jszip';
 import { DOMParser } from '@xmldom/xmldom';
@@ -835,7 +836,7 @@ export async function concatXlsx(
     compression: 'DEFLATE',
     compressionOptions: { level: 6 },
   });
-  await writeFile(output_path, outputBuffer);
+  await atomicWriteFile(output_path, outputBuffer);
 
   logger.info(`[concat-xlsx] done → ${basename(output_path)} (${outputBuffer.length} bytes, ${collectedSheets.length} sheets, ${failedFiles.length}개 실패)`);
 

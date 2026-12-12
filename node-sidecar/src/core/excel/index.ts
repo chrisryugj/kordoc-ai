@@ -3,7 +3,8 @@
  * 레이아웃 표(조직도·비상연락망처럼 표를 그림판으로 쓴 것)는 only_data 로 거를 수 있다.
  */
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
+import { atomicWriteFile } from '../files/io.js';
 import { blocksToMarkdown, collectTableBlocks, extractTables, type IRTable } from 'kordoc';
 import { parseBytes } from '../converter/index.js';
 import type { TablesResult } from '../../types/rpc-contract.js';
@@ -127,7 +128,7 @@ export async function tablesExtract(
     data = picked.map((t, n) => `## ${title(t, n)}\n\n${blocksToMarkdown([{ type: 'table', table: t.table }]).trim()}\n`).join('\n');
   }
   const outPath = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_표.${p.format}` });
-  await writeFile(outPath, data);
+  await atomicWriteFile(outPath, data);
   sendProgress({ current: 2, total: 2, message: `표 ${picked.length}개 저장함` });
 
   return {

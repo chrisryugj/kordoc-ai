@@ -5,7 +5,7 @@
  * 그림은 CLI 와 같은 자리(`images/<문서 이름>/`)에 저장하고 본문 참조를 그 경로로 고친다.
  */
 
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { blocksToChunks, parse, renderHtml, type IRBlock, type ParseOptions, type ParseResult, type ParseSuccess } from 'kordoc';
 import iconv from 'iconv-lite';
@@ -260,7 +260,7 @@ export async function convert(p: ConvertParams & { path: string; save?: boolean;
     if (imgDir) {
       await mkdir(imgDir, { recursive: true });
       // 이름은 끝 이름만: 그림 이름에 경로가 섞여 와도 그림 폴더 밖에 쓰지 않게
-      for (const img of images) await writeFile(join(imgDir, basename(img.filename.replace(/\\/g, '/'))), img.data);
+      for (const img of images) await atomicWriteFile(join(imgDir, basename(img.filename.replace(/\\/g, '/'))), img.data);
     }
   }
   return {

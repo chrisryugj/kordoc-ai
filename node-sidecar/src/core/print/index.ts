@@ -18,7 +18,8 @@
 
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { writeFile, mkdir, readdir, stat, unlink } from 'node:fs/promises';
+import { mkdir, readdir, stat, unlink } from 'node:fs/promises';
+import { atomicWriteFile } from '../files/io.js';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -153,7 +154,7 @@ async function printEach(params: PrintFilesParams, signal: AbortSignal): Promise
       // 함께 도는 두 인쇄(doc 차선은 둘씩)가 같은 이름을 골라 한쪽이 남의 문서를 인쇄하고 지웠다
       const pdfName = `print-${randomUUID()}.pdf`;
       pdfPath = join(PRINT_TEMP_DIR, pdfName);
-      await writeFile(pdfPath, pdfBuf);
+      await atomicWriteFile(pdfPath, pdfBuf);
 
       if (process.platform === 'win32') {
         await shellPrint(pdfPath, params.printer, signal);
