@@ -333,8 +333,22 @@ button.kd-row:hover { background: var(--color-bg-primary); }
   .kd-tab[aria-selected="true"],
   [role="radio"][aria-checked="true"],
   .kd-chip[aria-pressed="true"],
-  .kd-todo-check[aria-pressed="true"] {
+  .kd-todo-check[aria-pressed="true"],
+  /* 켠 아이콘 단추·쪽 확대 단추 등 눌린 단추(배경으로만 켬을 보였다) */
+  button[aria-pressed="true"] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
+  /* 꺼진(누를 수 없는) 단추: 흐린 글자색이 강제 색에서 보통 단추 글자색으로 바뀌어 켜진 단추와 같아 보였다 */
+  .kd-btn:disabled,
+  .kd-icon-btn:disabled,
+  .kd-seg button:disabled,
+  .kd-ctx-item[aria-disabled="true"],
+  .kd-ctx-item[aria-disabled="true"] .kd-ctx-icon {
+    color: GrayText !important;
+    border-color: GrayText !important;
+  }
+  /* 진행 막대: 채움이 배경색뿐이라 강제 색이 지워 막대가 보이지 않았다. 틀은 글자색, 채움은 강조색 그대로 */
+  .kd-progress, .kd-aion-bar { border: 1px solid CanvasText; }
+  .kd-progress > div, .kd-aion-bar > i { forced-color-adjust: none; background: Highlight !important; }
 }
