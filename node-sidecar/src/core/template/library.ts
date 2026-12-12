@@ -5,7 +5,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rm, stat, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import {
@@ -197,7 +197,7 @@ export async function templateAdd(p: { path: string; name?: string; category?: s
     const id = randomUUID().slice(0, 8);
     await mkdir(libDir(), { recursive: true });
     const dest = join(libDir(), `${id}.${hwpx ? 'hwpx' : kind}`);
-    if (hwpx) await writeFile(dest, hwpx);
+    if (hwpx) await atomicWriteFile(dest, hwpx);
     else await copyFile(p.path, dest);
     const analysis = first ?? await templateAnalyze(dest, signal).catch(async (err) => { await unlink(dest).catch(() => undefined); throw err; });
     const entry = entryOf(id, dest, p.name?.trim() || stemOf(p.path), p.category, analysis, new Date().toISOString());

@@ -9,7 +9,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import { basename } from 'node:path';
 import {
   parse, extractFormSchema, fillHwpx, fillWithUniqueGuard, patchHwpxBlocks, compare, diffBlocks, isLabelCell,
@@ -526,7 +526,7 @@ export async function patchBlocks(params: PatchBlocksParams, signal?: AbortSigna
   if (output_path) {
     // 계약대로 있는 파일은 덮지 않는다(같은 이름이면 (2)) — 원본 경로를 주면 원본을 제자리에서 덮어썼다
     outPath = outputFile({ output_path, name: basename(output_path) });
-    await writeFile(outPath, patched);
+    await atomicWriteFile(outPath, patched);
   }
 
   return {

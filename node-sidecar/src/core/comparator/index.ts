@@ -5,7 +5,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { blocksToMarkdown, diffBlocks, markdownToHwpx, parse, type BlockDiff, type DiffResult, type IRBlock, type IRCell } from 'kordoc';
 import type { CompareResult } from '../../types/rpc-contract.js';
@@ -15,6 +15,7 @@ import { buildXlsx } from '../excel/xlsx.js';
 import { outputFile, stemOf } from '../output/index.js';
 import { parseFailure } from '../errors.js';
 import { zipXmlBytes } from '../files/zip-read.js';
+import { atomicWriteFile } from '../files/io.js';
 
 type Row = CompareResult['rows'][number];
 interface Seg { text: string; changed: boolean }
@@ -552,7 +553,8 @@ export async function compareDocs(
   }
   signal?.throwIfAborted();
   const outPath = outputFile({ output_path: p.output_path, source: p.new_path, name: `${stemOf(p.new_path)}_신구대조표.${p.export}` });
-  await writeFile(outPath, data);
+  // 결과 파일은 옆에 다 쓴 뒤 바꿔 넣는다(쓰다 꺼지면 반쪽 대조표가 남았다)
+  await atomicWriteFile(outPath, data);
   return { stats: diff.stats, rows, output_path: outPath };
 }
 
@@ -581,6 +583,6 @@ export async function compareHwpx(
   // 멈췄으면 쓰지 않는다 (화면은 저장을 지웠는데 엔진이 파일을 썼다)
   signal?.throwIfAborted();
   const outPath = outputFile({ output_path: p.output_path, source: p.new_path, name: `${stemOf(p.new_path)}_신구조문대비표.hwpx` });
-  await writeFile(outPath, Buffer.from(buf));
+  await atomicWriteFile(outPath, Buffer.from(buf));
   return { output_path: outPath, stats: diff.stats };
 }
