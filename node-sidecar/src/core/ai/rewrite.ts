@@ -35,6 +35,10 @@ const OUT_FACTOR: Partial<Record<RewriteMode, number>> = { expand: 1.8, english:
 const MAX_OUT_TOKENS = 8000;
 /** 지시를 사용자가 쓰는 고쳐 쓰기("3배로 늘려 써")의 답 몫: 조각 크기는 그대로 두고 답 한도만 이만큼 넉넉히 */
 const CUSTOM_ANSWER_FACTOR = 3;
+/** 조각 답이 원문의 이 몫보다 짧으면 빠뜨린 것으로 본다 (줄이기 70%·개조식보다 훨씬 짧다). 사용자 지시("한 줄로 줄여")는 보지 않는다 */
+const SHORT_RATIO = 0.2;
+/** 이보다 짧은 조각은 짧아진 몫을 보지 않는다 (몇 낱말 글은 고쳐 쓰면 크게 달라진다) */
+const SHORT_MIN_CHARS = 200;
 
 /** 답 한도(토큰). 한국어를 토큰 하나에 0.5자로 촘촘히 세는 모델도 끝까지 쓰게 넉넉히 잡되, 답 상한과 문맥에 남은 자리 안에서.
  *  끊겼는지는 공급자가 알려 준 것(truncated)으로만 가린다 */
@@ -93,6 +97,8 @@ export async function rewriteText(
   let unsure = false;
   const keepMasks = asksToMaskText(params.instruction ?? '');
   const outs: string[] = [];
+  /** 답이 비었거나 원문보다 크게 짧아 원문을 그대로 둔 조각 (몇 번째) */
+  const kept: number[] = [];
   for (let i = 0; i < pieces.length; i++) {
     signal.throwIfAborted();
     if (pieces.length > 1) sendProgress({ current: i, total: pieces.length, message: `고쳐 쓰는 중 (${i + 1}/${pieces.length})` });
@@ -111,9 +117,18 @@ export async function rewriteText(
     // 가려서 써 달라는 지시면 모델이 쓴 ● 는 일부러 가린 것이라 둔다 (되돌리면 가려 달라던 번호가 그대로 문서에 들어갔다)
     // 되돌리기 표는 보낸 글 전체(지시문 포함)로: 지시문에 적은 번호("02-450-7777로 바꿔")도 가린 채 갔다가 그대로 남았다
     const back = r.redacted && !keepMasks ? r.restore(r.text) : r.text;
+    const out = cleanOutput(back, pieces[i]).replace(/[ \t]+$/gm, '');
+    // 답이 비었거나 원문보다 크게 짧으면 그 조각은 원문을 둔다: 가운데 조각 답이 비어 4,645자 글이 3,097자로 말없이 줄었다
+    const short = mode !== 'custom' && pieces[i].length >= SHORT_MIN_CHARS && out.trim().length < pieces[i].length * SHORT_RATIO;
+    if (!out.trim() || short) {
+      kept.push(i + 1);
+      outs.push(pieces[i]);
+      continue;
+    }
     if (r.redacted && !keepMasks && r.unresolved?.(back)) unsure = true;
-    outs.push(cleanOutput(back, pieces[i]).replace(/[ \t]+$/gm, ''));
+    outs.push(out);
   }
+  if (kept.length === pieces.length) throw new Error('AI가 결과를 내지 못했습니다(답이 비었거나 원문보다 크게 짧습니다). 다시 시도하세요.');
   // 원문에서 조각 사이에 있던 구분자(빈 줄·줄바꿈·빈칸) 그대로 잇는다
   let result = outs.map((o, i) => o + (i < outs.length - 1 ? chunks[i].sep : '')).join('').trim();
   if (!result) throw new Error('AI가 결과를 내지 못했습니다. 다시 시도하세요.');
@@ -140,5 +155,9 @@ export async function rewriteText(
   // 고른 글 앞뒤의 빈칸·줄바꿈은 그대로 (편집기에 바꿔 넣을 때 문단이 붙지 않게)
   const lead = text.match(/^\s*/)?.[0] ?? '';
   const trail = text.match(/\s*$/)?.[0] ?? '';
-  return { text: `${lead}${result}${trail}`, redacted, ...(unsure ? { note: UNRESOLVED_NOTE } : {}) };
+  const notes = [
+    ...(kept.length ? [`글을 ${pieces.length}조각으로 나눠 고쳤는데 ${kept.join('·')}번째 조각은 AI 답이 비었거나 원문보다 크게 짧아 원문 그대로 두었습니다. 그 부분만 골라 다시 고쳐 쓰세요.`] : []),
+    ...(unsure ? [UNRESOLVED_NOTE] : []),
+  ];
+  return { text: `${lead}${result}${trail}`, redacted, ...(notes.length ? { note: notes.join(' ') } : {}) };
 }

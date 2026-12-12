@@ -313,8 +313,9 @@ describe('ai_rewrite', () => {
   });
 
   it('답 한도는 넉넉히: 한국어 토큰이 촘촘한 모델(0.5자/토큰)·늘려 쓰라는 지시도 끝까지 쓸 자리를 준다', async () => {
-    reply = () => '고친 글입니다.';
-    const long = '가온시는 주민 참여 예산 제도를 운영하여 주민이 직접 사업을 제안하고 심사하도록 하고 있습니다. '.repeat(20).trim();
+    // 받은 글을 그대로 돌려준다 (원문보다 크게 짧은 답은 빠뜨린 것으로 보아 넣지 않는다: 63차)
+    reply = (b) => lastUser(b).split('[원문]\n').pop() ?? '';
+    const long ='가온시는 주민 참여 예산 제도를 운영하여 주민이 직접 사업을 제안하고 심사하도록 하고 있습니다. '.repeat(20).trim();
     await rewriteText({ text: long, mode: 'polish' }, signal());
     expect(fake.chats().at(-1)!.max_tokens).toBeGreaterThanOrEqual(long.length * 1.2 * 2);
     // 지시를 직접 쓴 고쳐 쓰기는 몇 배로 늘려 달라고 할 수 있다
