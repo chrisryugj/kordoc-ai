@@ -14,6 +14,7 @@ import type { BatchItemResult, RedactResult, RedactRule } from '../../types/rpc-
 import { getSettings } from '../../infra/config.js';
 import { progressScope, sendProgress } from '../../infra/progress.js';
 import { renameRetry } from '../../infra/rename.js';
+import { registerJob, runJob } from '../../infra/worker.js';
 import { errorText } from '../errors.js';
 import { atomicWriteFile } from '../files/io.js';
 import { parseDoc } from '../converter/index.js';
@@ -232,42 +233,41 @@ async function sniffHangul(path: string, fallback: 'hwp' | 'hwpx'): Promise<'hwp
   return head === 'PK' ? 'hwpx' : head ? 'hwp' : fallback;
 }
 
-async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskChar: string, stem: string, signal?: AbortSignal): Promise<RedactResult> {
-  const format = formatOf(p.path) as 'hwp' | 'hwpx';
-  const keep = keepMatcher(p.keep);
-  // 엔진(CLI)과 뒤 손질(남길 글 되살리기·주소 마저 가리기)은 임시 폴더의 작업 사본에서 하고, 다 끝난 뒤에야 결과 이름을 잡아 옮긴다.
-  // 결과 폴더에 이름을 먼저 빈 파일로 잡고 숨은 작업 사본을 두었더니, 도중에 엔진이 꺼지면 0바이트 "_가림" 파일과 덜 가린 사본이 결과 폴더에 남았다
-  const workDir = p.dry_run ? undefined : await mkdtemp(join(tmpdir(), REDACT_WORK + process.pid + '-'));
-  const work = workDir ? join(workDir, `work.${format}`) : undefined;
-  const dropWork = () => (workDir ? rm(workDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => undefined) : undefined);
-  let outPath: string | undefined;
-  const args = ['redact', p.path, '--json', '--silent', `--rules=${rules.join(',')}`, `--mask-char=${maskChar}`, ...(work ? [`--output=${work}`] : ['--dry-run'])];
-  let report: CliReport;
-  try {
-    report = parseCliJson<CliReport>(await runKordocCli(args, { signal }), '개인정보를 가리지 못했습니다.');
-  } catch (err) {
-    await dropWork();
-    throw err;
-  }
+/** 사본 손질 작업에 넘기는 것 (구조화 복제되는 값만) */
+interface FinishIn {
+  path: string; format: 'hwp' | 'hwpx'; rules: readonly RedactRule[]; maskChar: string; keep?: string[]; dryRun: boolean;
+  /** 사본 이름을 가리려고 원본 글(기본 읽기)이 필요한가 */
+  names: boolean; work?: string; report: CliReport;
+}
+interface FinishOut { listed: CliHit[]; keptCount: number; more: string[]; leftover: number; output: string | null; plain?: string | null }
+
+/** 엔진(CLI) 뒤의 사본 손질: 남길 글 되살리기·놓친 주소 마저 가리기·남은 곳 세기. 작업자 스레드에서 돈다(registerJob 'redact-finish'):
+ *  엔진 주 스레드에서 kordoc parse 를 여러 번 돌려 1만 5천 줄 명부에서 13.9초·1,660MB, 주 스레드가 1.9초씩 멈췄다.
+ *  원본은 갈래(서식 그대로·기본)마다 한 번만 읽고, 사본 이름 가리기(maskOutputNames)에 쓸 원본 글도 여기서 돌려준다 */
+async function finishHangul(d: FinishIn, stage: (message: string) => void): Promise<FinishOut> {
+  const { format, rules, maskChar, report } = d;
+  const keep = keepMatcher(d.keep);
+  const parsed = new Map<string, Promise<string | null>>();
+  const original = (keepLayout: boolean): Promise<string | null> => {
+    const key = String(keepLayout);
+    if (!parsed.has(key)) parsed.set(key, readFile(d.path).then((b) => parse(b, keepLayout ? { layoutTables: 'keep' } : {})).then((r) => (r.success ? r.markdown : null)));
+    return parsed.get(key)!;
+  };
+  const readKeep = (path: string) => readFile(path).then((b) => parse(b, { layoutTables: 'keep' })).then((r) => (r.success ? r.markdown : ''), () => '');
   let listed = report.fileHits.length ? report.fileHits : report.hits;
   let keptCount = 0;
-  // 단계마다 알리고 멈춤을 본다: 큰 문서는 단계 하나가 수십 초라 멈추기가 늦게 먹혀 사본이 그대로 저장됐다(44차)
-  const stage = (message: string) => { signal?.throwIfAborted(); sendProgress({ current: 0, total: 0, message }); };
   const more: string[] = [];
   let leftover = 0;
-  let pdfPath: string | undefined;
-  const blind = blindSpots(report.warnings);
-  let pics: PictureScan | null = null;
-  try {
-  if (p.keep?.length) {
+  /** 지금 사본(report.output)의 서식 그대로 읽은 글: 손대지 않았으면 다음 단계가 다시 읽지 않는다 */
+  let outText: string | undefined;
+  if (d.keep?.length) {
     stage('남길 글 되살리는 중');
     // 되살리기 패치는 keep 출력으로 (틀 표 문서에서 기본 출력은 엔진이 거부). 원본·사본을 같은 출력으로 맞춘다.
     // 같은 가린 모양을 남의 글도 가졌는지는 엔진이 가릴 곳을 찾은 기본 출력에서도 본다
-    const buf = await readFile(p.path);
-    const orig = await parse(buf, { layoutTables: 'keep' });
-    const seen = orig.success ? await parse(buf) : null;
-    const forms = orig.success ? keptForms([orig.markdown, ...(seen?.success ? [seen.markdown] : [])], rules, maskChar, keep) : new Map<string, KeptForm>();
-    if (orig.success && forms.size) {
+    const orig = await original(true);
+    const seen = orig !== null ? await original(false) : null;
+    const forms = orig !== null ? keptForms([orig, ...(seen !== null ? [seen] : [])], rules, maskChar, keep) : new Map<string, KeptForm>();
+    if (orig !== null && forms.size) {
       // 남의 글과 같은 모양으로 가려진 것은 찾은 곳에서 빼지 않는다 (빼면 그 사람 것까지 "찾지 못했습니다"로 나온다)
       const own = new Map([...forms].filter(([, f]) => !f.shared));
       listed = dropKept(listed, own);
@@ -276,7 +276,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
       if (report.output && !report.output.toLowerCase().endsWith('.md')) {
         const masked = await parse(await readFile(report.output), { layoutTables: 'keep' });
         if (masked.success) {
-          const before = orig.markdown;
+          const before = orig;
           let md = masked.markdown;
           // 사본은 같은 길이로 가려 원본과 글자 자리가 맞는다 → 원본 그 자리가 남길 원문인 곳만 되살린다 (남의 "김●●" 자리에 남길 이름을 넣지 않게).
           // 자리가 안 맞으면(가림 글자가 마크다운 기호라 \ 가 붙는 등) 남길 원문에서만 나오는 모양만 되살리고 나머지는 가린 채로 둔다
@@ -297,6 +297,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
           keptCount = restored;
           if (left) more.push(`남길 것 ${left}곳은 다른 글과 같은 모양으로 가려져 가린 채로 두었습니다. 가린 사본에서 직접 고치세요.`);
           if (md !== masked.markdown) await patchInPlace(report.output, md, format);
+          else outText = md;
         }
       }
     }
@@ -304,15 +305,15 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
   // kordoc 주소 규칙이 놓친 도로명·지번 주소(rules.ts): 가린 사본에서 마저 가리고(미리 찾아보기면 원본에서 세기만) 목록에 더한다
   if (rules.includes('address')) {
     stage('놓친 주소 찾는 중');
-    const target = report.output ?? p.path;
+    const target = report.output ?? d.path;
     const isMd = target.toLowerCase().endsWith('.md');
-    const md = isMd ? await readFile(target, 'utf-8') : await parse(await readFile(target), { layoutTables: 'keep' }).then((r) => (r.success ? r.markdown : ''), () => '');
+    const md = isMd ? await readFile(target, 'utf-8') : outText ?? (report.output ? await readKeep(target) : (await original(true).catch(() => null)) ?? '');
     const extra = missedAddressHits(md, maskChar).filter((h) => !keep(md.slice(h.index, h.index + h.length), md, h.index));
     if (extra.length) {
       listed = [...listed, ...extra.map((h) => ({ rule: h.rule, masked: h.masked }))];
       // 엔진 규칙에 걸린 것이 없으면 엔진은 사본을 만들지 않는다 → 원본을 복사해 거기서 가린다 (안 그러면 찾았다고만 하고 파일이 없다)
-      const fresh = !report.output && Boolean(work);
-      if (fresh) { await copyFile(p.path, work!); report.output = work!; }
+      const fresh = !report.output && Boolean(d.work);
+      if (fresh) { await copyFile(d.path, d.work!); report.output = d.work!; }
       if (report.output) {
         let out = md;
         for (const h of extra) out = out.slice(0, h.index) + h.masked + out.slice(h.index + h.length);
@@ -325,7 +326,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
           const { imageLeft } = await sealPreview(report.output, format, pairs, fresh);
           if (imageLeft) { leftover++; more.push('첫 쪽 미리보기 그림에 주소가 남아 있을 수 있습니다. 한글에서 다시 저장하면 새로 만들어집니다.'); }
           // 본문·표가 아닌 곳(머리말·글상자 등)에 있어 패치가 닿지 않은 주소
-          const back = await parse(await readFile(report.output), { layoutTables: 'keep' }).then((r) => (r.success ? r.markdown : ''), () => '');
+          const back = await readKeep(report.output);
           const still = missedAddressHits(back, maskChar).filter((h) => !keep(back.slice(h.index, h.index + h.length), back, h.index)).length;
           if (still) { leftover += still; more.push(`주소 ${still}곳은 가리지 못했습니다. 눈으로 확인하세요.`); }
         }
@@ -336,9 +337,9 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
   // 엔진·주소 규칙이 이미 남았다고 센 것보다 많으면 그만큼 더한다: 남은 곳이 있는데 "남은 곳이 없습니다"로 나가지 않게
   // HWP 요약 정보의 지은이·마지막 저장한 사람도 이름만 홀로 적힌 칸이다 (HWPX 는 아래 clearAuthors)
   // 형식은 확장자가 아니라 사본 첫 바이트로 (HWPX 를 .hwp 이름으로 저장한 파일은 작성자 지우기·남은 곳 검사를 건너뛰어 lastsaveby 가 남았다)
-  const outFormat = report.output && !p.dry_run && /\.hwpx?$/i.test(report.output) ? await sniffHangul(report.output, format) : format;
-  if (report.output && !p.dry_run && outFormat === 'hwp' && rules.includes('name')) await clearHwpAuthors(report.output);
-  if (report.output && !p.dry_run && (outFormat === 'hwpx' || outFormat === 'hwp')) {
+  const outFormat = report.output && !d.dryRun && /\.hwpx?$/i.test(report.output) ? await sniffHangul(report.output, format) : format;
+  if (report.output && !d.dryRun && outFormat === 'hwp' && rules.includes('name')) await clearHwpAuthors(report.output);
+  if (report.output && !d.dryRun && (outFormat === 'hwpx' || outFormat === 'hwp')) {
     if (outFormat === 'hwpx' && rules.includes('name')) await clearAuthors(report.output);
     const find = (text: string) => redactText(text, { rules, maskChar }).hits.filter((h) => !keep(text.slice(h.index, h.index + h.length), text, h.index)).map((h) => text.slice(h.index, h.index + h.length));
     // HWP 는 사본을 다시 읽은 글과 줄이 바뀌어 끊긴 번호를 이은 글로 센다: 엔진이 강제 줄바꿈·칸 안 두 문단으로 끊긴 주민번호를
@@ -352,11 +353,45 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
     }
   }
   // 예전 판으로 만든 문서에는 version.xml 이 없다 → 가린 사본에는 넣어 둔다 (엄격한 판독기가 거부하지 않게)
-  if (report.output && !p.dry_run && outFormat === 'hwpx') {
+  if (report.output && !d.dryRun && outFormat === 'hwpx') {
     const bytes = new Uint8Array(await readFile(report.output));
     const fixed = await withVersionXml(bytes);
     if (fixed !== bytes) await writeFile(report.output, fixed);
   }
+  const plain = d.names && report.output && !d.dryRun ? await original(false).catch(() => null) : undefined;
+  return { listed, keptCount, more, leftover, output: report.output, ...(plain !== undefined ? { plain } : {}) };
+}
+
+registerJob('redact-finish', (d: FinishIn, port) => finishHangul(d, (message) => port.send(message)));
+
+async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskChar: string, stem: string, signal?: AbortSignal): Promise<RedactResult & { plain?: string | null }> {
+  const format = formatOf(p.path) as 'hwp' | 'hwpx';
+  const keep = keepMatcher(p.keep);
+  // 엔진(CLI)과 뒤 손질(남길 글 되살리기·주소 마저 가리기)은 임시 폴더의 작업 사본에서 하고, 다 끝난 뒤에야 결과 이름을 잡아 옮긴다.
+  // 결과 폴더에 이름을 먼저 빈 파일로 잡고 숨은 작업 사본을 두었더니, 도중에 엔진이 꺼지면 0바이트 "_가림" 파일과 덜 가린 사본이 결과 폴더에 남았다
+  const workDir = p.dry_run ? undefined : await mkdtemp(join(tmpdir(), REDACT_WORK + process.pid + '-'));
+  const work = workDir ? join(workDir, `work.${format}`) : undefined;
+  const dropWork = () => (workDir ? rm(workDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => undefined) : undefined);
+  let outPath: string | undefined;
+  const args = ['redact', p.path, '--json', '--silent', `--rules=${rules.join(',')}`, `--mask-char=${maskChar}`, ...(work ? [`--output=${work}`] : ['--dry-run'])];
+  let report: CliReport;
+  try {
+    report = parseCliJson<CliReport>(await runKordocCli(args, { signal }), '개인정보를 가리지 못했습니다.');
+  } catch (err) {
+    await dropWork();
+    throw err;
+  }
+  // 단계마다 알리고 멈춤을 본다: 큰 문서는 단계 하나가 수십 초라 멈추기가 늦게 먹혀 사본이 그대로 저장됐다(44차)
+  const stage = (message: string) => { signal?.throwIfAborted(); sendProgress({ current: 0, total: 0, message }); };
+  let pdfPath: string | undefined;
+  const blind = blindSpots(report.warnings);
+  let pics: PictureScan | null = null;
+  let fin: FinishOut;
+  try {
+  // 사본 손질은 작업자에서 (멈추면 작업자째 끝낸다. 작업 사본은 임시 폴더라 아래 dropWork 가 치운다)
+  const job: FinishIn = { path: p.path, format, rules, maskChar, keep: p.keep, dryRun: !!p.dry_run, names: !p.output_path, work, report };
+  fin = await runJob<FinishOut>('redact-finish', job, { signal, onMessage: (m: string) => stage(m) }).result;
+  report.output = fin.output;
   // 손질이 다 끝났다: 이제 결과 이름을 빈 파일로 잡고(claim: 같은 원본을 둘이 가리면 둘이 같은 이름을 골라 뒤 작업이 앞 사본을 덮었다)
   // 작업 사본을 그 자리로 옮긴다
   signal?.throwIfAborted();
@@ -371,7 +406,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
       pdfPath = (await exportPdf({ path: report.output, output_path: report.output.replace(/\.(hwpx|hwp)$/i, '.pdf') }, signal)).output_path;
     } catch (err) {
       if (signal?.aborted) throw err;
-      more.push(`PDF로는 저장하지 못했습니다: ${errorText(err)}`);
+      fin.more.push(`PDF로는 저장하지 못했습니다: ${errorText(err)}`);
     }
   }
   // 엔진이 삽입 그림이 있다고 알리면 그림 속 글자를 읽어 본다 (엔진은 화소를 보지 않는다). 걸리는 글이 없으면 조용히
@@ -389,6 +424,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
     throw err;
   }
   await dropWork();
+  const { listed, keptCount, more, leftover } = fin;
   const picNotes = pics ? pictureNotes(pics) : [];
   const notes = [...picNotes, ...blind.notes, ...more];
   const unseen = report.unscanned.length + blind.count + (pics?.unread ?? 0);
@@ -403,6 +439,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
     preserved: !report.output || !report.output.toLowerCase().endsWith('.md'),
     unchecked_rules: unchecked(rules),
     ...(keptCount ? { kept: keptCount } : {}),
+    ...(fin.plain !== undefined ? { plain: fin.plain } : {}),
   };
 }
 
@@ -437,7 +474,11 @@ export async function redact(p: RedactParams, signal?: AbortSignal): Promise<Red
   const format = formatOf(p.path);
   const stem = maskName(stemOf(p.path), rules, maskChar);
 
-  if (format === 'hwp' || format === 'hwpx') return maskOutputNames(p, await redactHangul(p, rules, maskChar, stem, signal), rules, maskChar, signal);
+  if (format === 'hwp' || format === 'hwpx') {
+    // 사본 이름 가리기는 손질 작업자가 읽어 둔 원본 글을 쓴다 (원본을 엔진 주 스레드에서 또 읽지 않게)
+    const { plain, ...r } = await redactHangul(p, rules, maskChar, stem, signal);
+    return maskOutputNames(p, r, rules, maskChar, signal, plain);
+  }
   if (format === 'pdf' || format === 'image') return maskOutputNames(p, await redactPdfLike(p, rules, stem, signal), rules, maskChar, signal);
 
   const r = await parseDoc(p.path, { images: false, signal });
@@ -462,12 +503,14 @@ export async function redact(p: RedactParams, signal?: AbortSignal): Promise<Red
 
 /** 가린 사본 이름에 남은, 문서에서 가린 글(이름 등)을 가린다. 파일 이름만으로는 이름 규칙이 못 잡는다("홍길동_민원처리" 는 앞에
  *  "신청인" 같은 말이 없다) → 원문에서 가린 글을 모아 같은 글이 이름에 있으면 가리고 사본(·PDF) 이름을 바꾼다 */
-async function maskOutputNames(p: RedactParams, r: RedactResult, rules: readonly RedactRule[], maskChar: string, signal?: AbortSignal): Promise<RedactResult> {
+async function maskOutputNames(p: RedactParams, r: RedactResult, rules: readonly RedactRule[], maskChar: string, signal?: AbortSignal, plain?: string | null): Promise<RedactResult> {
   if (p.dry_run || !r.output_path || p.output_path) return r;
-  const doc = await parseDoc(p.path, { images: false, ocr: 'off', signal }).catch(async (err) => {
-    // 멈춤은 삼키지 않는다: 삼키면 그 파일을 다 된 것으로 알리고, 이름의 개인정보("홍길동_민원_가림.hwpx")도 가리지 못한 사본이 남았다
+  // 멈춤은 삼키지 않는다: 삼키면 그 파일을 다 된 것으로 알리고, 이름의 개인정보("홍길동_민원_가림.hwpx")도 가리지 못한 사본이 남았다
+  const drop = () => Promise.all([r.output_path, r.pdf_path].filter((x): x is string => !!x).map((x) => rm(x, { force: true })));
+  if (signal?.aborted) { await drop(); signal.throwIfAborted(); }
+  const doc = plain !== undefined ? { markdown: plain } : await parseDoc(p.path, { images: false, ocr: 'off', signal }).catch(async (err) => {
     if (!signal?.aborted) return null;
-    await Promise.all([r.output_path, r.pdf_path].filter((x): x is string => !!x).map((x) => rm(x, { force: true })));
+    await drop();
     throw err;
   });
   if (!doc?.markdown) return r;

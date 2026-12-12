@@ -19,6 +19,15 @@ vi.mock('../src/core/converter/index.js', async (orig) => {
     return m.parseDoc(path, opts);
   }) };
 });
+// 한글 문서는 사본 손질 작업(redact-finish)이 원본 글을 함께 돌려줘 사본 이름 고치기가 다시 읽지 않는다(63차): 그 작업이 끝나 사본을 옮긴 뒤 멈춘다
+vi.mock('../src/infra/worker.js', async (orig) => {
+  const m = await orig<typeof import('../src/infra/worker.js')>();
+  return { ...m, runJob: (kind: string, data: unknown, opts: Parameters<typeof m.runJob>[2]) => {
+    const h = m.runJob(kind, data, opts);
+    if (kind !== 'redact-finish') return h;
+    return { ...h, result: h.result.then((v) => { ctl.current?.abort(new DOMException('멈췄습니다', 'AbortError')); return v; }) };
+  } };
+});
 
 const env = setupEnv();
 
