@@ -8,6 +8,7 @@
  * Phase B 제약: 채우기/패치는 HWPX 전용 (HWP5 빈 셀 채우기는 Phase E R&D).
  */
 
+import { createHash } from 'node:crypto';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import {
@@ -84,17 +85,39 @@ export const fillGuarded = (buf: ArrayBuffer, values: Parameters<typeof fillHwpx
 export const normLabel = (l: string) => l.trim().replace(/<\/?su[bp]>/g, '').replace(/[:：\s()（）·]/g, '');
 const squashed = (t: string) => t.replace(/\s+/g, '');
 
+type ReadBack = { ok: boolean; tables: string[][][]; spans: number[][][]; markdown: string; text: string; fields: SchemaField[]; blocks: IRBlock[] };
+/** 같은 바이트(같은 ArrayBuffer)를 다시 읽지 않게: 미리보기 한 번이 원본·채운 사본을 단계마다 다시 읽어 파싱 5~10번 몫이었다(64차) */
+const readCache = new WeakMap<ArrayBuffer, Promise<ReadBack>>();
+
 /** 다시 읽은 표 칸 글(채우기 결과 target 의 표 번호 차례), 빈칸을 뺀 본문 글, 칸 찾기와 같은 칸 목록(표 번호 포함) */
-async function readBack(buf: ArrayBuffer): Promise<{ tables: string[][][]; spans: number[][][]; text: string; fields: SchemaField[]; blocks: IRBlock[] }> {
+function readBack(buf: ArrayBuffer): Promise<ReadBack> {
+  let p = readCache.get(buf);
+  if (!p) {
+    p = readOnce(buf);
+    readCache.set(buf, p);
+  }
+  return p;
+}
+/** 마지막으로 채운 원본(내용 sha1)의 읽기: 미리보기는 값을 고칠 때마다 같은 원본으로 다시 불려 그때마다 원본을 다시 읽었다 */
+let lastOriginal: { hash: string; read: Promise<ReadBack> } | null = null;
+function rememberOriginal(src: ArrayBuffer, bytes: Buffer) {
+  const hash = createHash('sha1').update(bytes).digest('hex');
+  if (lastOriginal?.hash === hash) { readCache.set(src, lastOriginal.read); return; }
+  const read = readBack(src);
+  // 기다리는 쪽(채우기·확인)이 오류를 받는다. 여기서는 처리 안 된 거절로 남지 않게만
+  read.catch(() => undefined);
+  lastOriginal = { hash, read };
+}
+async function readOnce(buf: ArrayBuffer): Promise<ReadBack> {
   const r = await parse(buf, { layoutTables: 'keep', keepTrailingEmptyCols: true });
   const tables: string[][][] = [];
   const spans: number[][][] = [];
-  if (!r.success) return { tables, spans, text: '', fields: [], blocks: [] };
+  if (!r.success) return { ok: false, tables, spans, markdown: '', text: '', fields: [], blocks: [] };
   eachTable(r.blocks, (b) => {
     tables.push(b.table!.cells.map((row) => row.map((c) => c?.text ?? '')));
     spans.push(b.table!.cells.map((row) => row.map((c) => c?.colSpan ?? 1)));
   });
-  return { tables, spans, text: squashed(r.markdown), fields: withTables(r.blocks, extractFormSchema(r.blocks).fields), blocks: r.blocks };
+  return { ok: true, tables, spans, markdown: r.markdown, text: squashed(r.markdown), fields: withTables(r.blocks, extractFormSchema(r.blocks).fields), blocks: r.blocks };
 }
 
 type Filled = Awaited<ReturnType<typeof fillGuarded>>['filled'][number];
@@ -123,16 +146,18 @@ function erased(f: Filled, before: string[][][], after: string[][][]): boolean {
  *  같은 값이 제 이름 칸에도 들어간 것은 그 칸을 막고 다시 채운다(막은 칸 대신 또 다른 칸이 잡힐 수 있어 몇 번까지). 남은 것은 elsewhere 로 알린다.
  *  체크 칸("□신고")·빈 괄호("지하(  )층")는 제자리이고, 보낸 다른 이름과 같은 칸은 막지 않는다(막으면 그 이름의 누름틀까지 막힌다).
  *  blocked: 막은 칸 이름(정규화). 명부로 여러 장 만들기는 미리보기에서 한 번 정해 줄마다 fillGuarded 에 넘긴다(줄마다 다시 읽지 않게) */
-export async function fillChecked(src: ArrayBuffer, values: Record<string, string>) {
+export async function fillChecked(src: ArrayBuffer, values: Record<string, string>, signal?: AbortSignal) {
   const blocked = new Set<string>();
   let fill = await fillGuarded(src, values, blocked);
   const named = () => fill.filled.filter((f) => f.key && f.source !== 'clickhere' && normLabel(f.label) !== f.key
     && !(f.label.startsWith('□') && normLabel(f.label.slice(1)) === f.key));
   if (!named().length) return { fill, elsewhere: [], blocked };
+  signal?.throwIfAborted();
   const before = await readBack(src);
   const stray = () => named().filter((f) => !inParens(f, before));
   const sent = new Set(Object.keys(values).map(normLabel));
   for (let round = 0; round < 5 && stray().length; round++) {
+    signal?.throwIfAborted();
     const after = (await readBack(fill.buffer)).tables;
     const own = new Set(fill.filled.filter((g) => g.key && normLabel(g.label) === g.key).map((g) => g.key));
     const fresh = new Set(stray().filter((f) => !sent.has(normLabel(f.label)) && (own.has(f.key) || erased(f, before.tables, after)))
@@ -140,6 +165,7 @@ export async function fillChecked(src: ArrayBuffer, values: Record<string, strin
     // 막아도 그대로인 길(체크 칸 등 막을 칸 이름을 보지 않는 길)이면 같은 채우기를 되풀이하지 않는다
     if (!fresh.size) break;
     for (const l of fresh) blocked.add(l);
+    signal?.throwIfAborted();
     fill = await fillGuarded(src, values, blocked);
   }
   const name = (k: string) => Object.keys(values).find((l) => normLabel(l) === k) ?? k;
@@ -168,11 +194,12 @@ const onPlace = (t: FillTarget, at: FillPlace[]) => at.some((p) => p.row === t.r
 
 /** 선택지 칸 값(칸 목록 기존 값에서 □·[ ] 상자만 바꾼 칸 글)은 그 칸의 상자 글자만 바꾼다(cells.ts). filled 는 kordoc 채우기 결과 꼴.
  *  elsewhere: places 자리 칸만 바꾸고 같은 이름의 다른 칸은 그대로 둔 이름 */
-async function fillChoices(src: ArrayBuffer, values: Record<string, string>, places?: FillPlaces): Promise<{ buffer: ArrayBuffer; filled: Filled[]; elsewhere: string[] }> {
+async function fillChoices(src: ArrayBuffer, values: Record<string, string>, places?: FillPlaces, signal?: AbortSignal): Promise<{ buffer: ArrayBuffer; filled: Filled[]; elsewhere: string[] }> {
   if (!Object.values(values).some(hasBox)) return { buffer: src, filled: [], elsewhere: [] };
   const before = await readBack(src);
+  signal?.throwIfAborted();
   const { cells, elsewhere } = choiceCells(values, before.fields, before.tables, places);
-  const { buffer, written } = await writeChoiceCells(src, cells, before.blocks);
+  const { buffer, written } = await writeChoiceCells(src, cells, before.blocks, async (b) => { const r = await readBack(b); return r.ok ? r.tables : null; });
   // 넣지 못한 선택지는 kordoc 채우기로 넘어가 그 길의 알림(같은 이름 칸이 여러 곳 등)을 받는다
   return {
     buffer,
@@ -189,7 +216,7 @@ const DATE_SLOT = /^\d*년\d*월\d*일$/;
  *    신고인 줄의 "성 명" 값이 사망자 줄 "성명" 칸에, 경력 줄 "구 분" 값이 교육 줄 "구분" 칸에 들어갔는데 다시 읽어 확인함으로 나왔다
  *  - 넣을 칸에 원래 있던 글이 다른 칸 이름이고 채우면 그 이름이 지워지면 labelCells: 칸 찾기가 옆 칸 이름을 기존 값으로 잡아
  *    ("연락처" 기존 값 "국적") 값이 그 이름 칸을 지웠다(법령 서식 249개에서 134칸) */
-async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, places?: FillPlaces) {
+async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, places?: FillPlaces, signal?: AbortSignal) {
   const byKey = new Map(Object.keys(values).map((l) => [normLabel(l), l]));
   const sent = { ...values };
   const misplaced: string[] = [];
@@ -197,8 +224,9 @@ async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, plac
   let before: Awaited<ReturnType<typeof readBack>> | null = null;
   let labels = new Set<string>();
   let valueLabels = new Set<string>();
-  let checked = await fillChecked(src, sent);
+  let checked = await fillChecked(src, sent, signal);
   for (let round = 0; round < 5; round++) {
+    signal?.throwIfAborted();
     let dropped = false;
     let after: string[][][] | null = null;
     for (const f of checked.fill.filled) {
@@ -237,7 +265,8 @@ async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, plac
       }
     }
     if (!dropped) break;
-    checked = await fillChecked(src, sent);
+    signal?.throwIfAborted();
+    checked = await fillChecked(src, sent, signal);
   }
   return { ...checked, misplaced, labelCells };
 }
@@ -357,14 +386,20 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   sendProgress({ current: 1, total: 3, message: '원본 서식 그대로 값을 채우는 중' });
   // 같은 이름이 여러 곳에 있는 칸은 넣지 않고 알린다 (대표자 칸에 다른 사람 값이 들어가는 일을 막는다)
   const src = toArrayBuffer(buffer);
+  rememberOriginal(src, buffer);
   // 선택지 칸(□·[ ] 상자만 바꾼 칸 글)은 칸 목록 자리 칸의 상자 글자만 바꾸고, 못 바꾼 것과 나머지는 kordoc 채우기로
-  const choices = await fillChoices(src, values, places);
+  const choices = await fillChoices(src, values, places, signal);
+  signal?.throwIfAborted();
   const rest = Object.fromEntries(Object.entries(values).filter(([k]) => !choices.filled.some((f) => f.label === k)));
-  const placed = await fillPlaced(choices.buffer, rest, places);
+  const placed = await fillPlaced(choices.buffer, rest, places, signal);
   const { elsewhere, misplaced, labelCells } = placed;
   const fill = { ...placed.fill, filled: [...choices.filled, ...placed.fill.filled] };
   // 예전 판으로 만든 양식에는 version.xml 이 없다 → 채운 문서에는 넣어 둔다
-  const filledBuf = Buffer.from(await withVersionXml(new Uint8Array(fill.buffer)));
+  const filledU8 = new Uint8Array(fill.buffer);
+  const versioned = await withVersionXml(filledU8);
+  const filledBuf = Buffer.from(versioned);
+  // version.xml 이 이미 있으면 바이트가 같다: 채우기 중에 읽은 것을 다시 쓴다
+  const filledAb = versioned === filledU8 ? fill.buffer : toArrayBuffer(filledBuf);
   // 새 값으로 다시 부른 미리보기가 앞 것을 멈춘다: 다시 읽기(두 번 파싱) 전에 본다
   signal?.throwIfAborted();
 
@@ -374,10 +409,10 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   /** 채운 문서·원본을 다시 읽은 글 (덮였는지 볼 때 쓴다) */
   let texts: { before: string; after: string } | null = null;
   try {
-    // 칸 찾기와 같은 기준(원본 표 구조)으로 견준다
-    const [a, b] = await Promise.all([parse(toArrayBuffer(buffer), { layoutTables: 'keep' }), parse(toArrayBuffer(filledBuf), { layoutTables: 'keep' })]);
-    if (a.success && b.success) texts = { before: a.markdown, after: b.markdown };
-    const diff: DiffResult = a.success && b.success ? diffBlocks(a.blocks, b.blocks) : await compare(toArrayBuffer(buffer), toArrayBuffer(filledBuf));
+    // 칸 찾기와 같은 기준(원본 표 구조)으로 견준다. 원본은 채우기에서 읽은 것을 다시 쓴다
+    const [a, b] = await Promise.all([readBack(src), readBack(filledAb)]);
+    if (a.ok && b.ok) texts = { before: a.markdown, after: b.markdown };
+    const diff: DiffResult = a.ok && b.ok ? diffBlocks(a.blocks, b.blocks) : await compare(toArrayBuffer(buffer), toArrayBuffer(filledBuf));
     // 긴 값(800자 넘게)을 넣은 표는 비슷함이 문턱 아래라 "지웠다·새로 넣었다"로 셈된다: 같은 크기 표 짝은 바뀐 것으로 본다
     // (그대로 두면 정상 채움에 "다시 읽어 확인하지 못했습니다"가 떴다)
     const shape = (blk?: IRBlock) => (blk?.type === 'table' && blk.table ? `${blk.table.rows}x${blk.table.cols}` : '');

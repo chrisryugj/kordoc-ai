@@ -169,8 +169,10 @@ function boxSplices(xml: string, cell: ScanCell, marks: boolean[]): SpliceEdit[]
 
 /** 선택지 칸의 상자 글자만 바꾼다. 칸 안 표에 든 선택지도: 읽은 문서와 구역 XML 의 맨 안쪽 칸을 문서 차례로 놓고, 같은 선택지 글의 칸 가운데
  *  몇 번째인지로 맞춘다. blocks 는 buf 를 칸 찾기와 같이(layoutTables keep) 읽은 것.
- *  돌려줌: 바꾼 문서와 쓴 칸(text: 바꾼 뒤 칸 글). 바꾼 뒤 다시 읽어 한 칸이라도 그 글이 아니면 아무것도 바꾸지 않는다(kordoc 채우기로 넘긴다) */
-export async function writeChoiceCells(buf: ArrayBuffer, cells: ChoiceCell[], blocks: IRBlock[]): Promise<{ buffer: ArrayBuffer; written: Array<ChoiceCell & { text: string }> }> {
+ *  돌려줌: 바꾼 문서와 쓴 칸(text: 바꾼 뒤 칸 글). 바꾼 뒤 다시 읽어 한 칸이라도 그 글이 아니면 아무것도 바꾸지 않는다(kordoc 채우기로 넘긴다).
+ *  reread: 바꾼 문서의 표 칸 글을 읽는 길(채우기가 같은 바이트를 다시 읽지 않게 제 읽기를 넘긴다), 못 읽으면 null */
+export async function writeChoiceCells(buf: ArrayBuffer, cells: ChoiceCell[], blocks: IRBlock[],
+  reread: (b: ArrayBuffer) => Promise<string[][][] | null> = rereadTables): Promise<{ buffer: ArrayBuffer; written: Array<ChoiceCell & { text: string }> }> {
   const none = { buffer: buf, written: [] };
   if (!cells.length) return none;
   let zip: JSZip;
@@ -212,11 +214,18 @@ export async function writeChoiceCells(buf: ArrayBuffer, cells: ChoiceCell[], bl
   if (mimetype) zip.file('mimetype', mimetype, { compression: 'STORE' });
   const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } });
   const out = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-  const r = await parse(out, { layoutTables: 'keep', keepTrailingEmptyCols: true });
-  if (!r.success) return none;
-  const after: string[][][] = [];
-  eachTable(r.blocks, (b) => after.push(b.table!.cells.map((row) => row.map((x) => x?.text ?? ''))));
+  const after = await reread(out);
+  if (!after) return none;
   const sq = (t: string) => t.replace(/\s+/g, '');
   const ok = planned.every((c) => sq(after[c.table]?.[c.row]?.[c.col] ?? '') === sq(c.text));
   return ok ? { buffer: out, written: planned } : none;
+}
+
+/** 칸 찾기와 같이 읽은 표 칸 글(eachTable 차례) */
+async function rereadTables(b: ArrayBuffer): Promise<string[][][] | null> {
+  const r = await parse(b, { layoutTables: 'keep', keepTrailingEmptyCols: true });
+  if (!r.success) return null;
+  const after: string[][][] = [];
+  eachTable(r.blocks, (x) => after.push(x.table!.cells.map((row) => row.map((c) => c?.text ?? ''))));
+  return after;
 }
