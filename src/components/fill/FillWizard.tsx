@@ -286,6 +286,8 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       const hit = el.getAttribute("data-kd-label") === focusedLabel;
       el.style.fill = hit ? "var(--color-accent)" : "";
       el.style.fontWeight = hit ? "700" : "";
+      // 고대비(강제 색)는 글자색을 지워 굵기만 남는다: 표지를 달아 강제 색 규칙이 윤곽선으로 짚는다 (app.css)
+      el.toggleAttribute("data-kd-on", hit);
       if (hit && !scrolled && !valueEls.length) {
         el.scrollIntoView({ block: "center", behavior: "smooth" });
         scrolled = true;
