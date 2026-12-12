@@ -3,16 +3,18 @@
  * 레이아웃 표(조직도·비상연락망처럼 표를 그림판으로 쓴 것)는 only_data 로 거를 수 있다.
  */
 
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { atomicWriteFile } from '../files/io.js';
+import { formatOf } from '../files/format.js';
 import { blocksToMarkdown, collectTableBlocks, extractTables, type IRTable } from 'kordoc';
-import { parseBytes } from '../converter/index.js';
+import { decodeText, parseBytes } from '../converter/index.js';
 import type { TablesResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
 import { registerJob, runJob } from '../../infra/worker.js';
 import { outputFile, stemOf } from '../output/index.js';
 import { assertPageSpec, kordocPages, parsePageSpec } from '../render/index.js';
-import { toCsv } from './csv.js';
+import { csvDelimiter, parseCsv, toCsv } from './csv.js';
 import { buildXlsx, type Sheet } from './xlsx.js';
 
 type Kind = TablesResult['tables'][number]['kind'];
@@ -68,16 +70,51 @@ registerJob('tables', async ({ buf }: { buf: Uint8Array }) =>
   (await extractTables(Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength), { policy: 'none' }))
     .map((t) => ({ page: t.page, table: t.table, kind: t.classification.kind })));
 
+/** CSV 표 뽑기 상한: 파일 크기는 읽기 전에, 칸 수는 표를 만들기 전에 본다. 표·칸 글 격자·엑셀 시트 XML 을 엔진 메모리에 한꺼번에
+ *  들어 칸 하나에 약 0.8KB 다(실측: 칸 230만 개 엑셀이 RSS 2GB·10.7초, 400만 개는 3GB 를 넘음) */
+export const MAX_CSV_BYTES = 32 * 1024 * 1024;
+export const MAX_CSV_CELLS = 1_000_000;
+/** 엑셀 한 시트 한도 */
+const XLSX_ROWS = 1_048_576;
+const XLSX_COLS = 16_384;
+const num = (n: number) => n.toLocaleString('ko-KR');
+
+/** CSV → 표 하나 (쉼표·탭·세미콜론, UTF-8·CP949·UTF-16, 따옴표 안 줄바꿈). 빈 줄은 뺀다(글 보기의 CSV 표와 같다) */
+function csvTable(buf: Buffer, name: string, format: string): IRTable | null {
+  const text = decodeText(buf);
+  const grid = parseCsv(text, csvDelimiter(text)).filter((r) => r.some((c) => c.trim()));
+  if (!grid.length) return null;
+  // 펼쳐 넘기면(Math.max(...)) 약 12.5만 줄 넘는 CSV 에서 RangeError
+  const cols = grid.reduce((m, r) => Math.max(m, r.length), 0);
+  if (format === 'xlsx' && (grid.length > XLSX_ROWS || cols > XLSX_COLS)) {
+    throw new Error(`${name}: ${num(grid.length)}행 ${num(cols)}열이라 엑셀 한 시트에 넣을 수 있는 ${num(XLSX_ROWS)}행·${num(XLSX_COLS)}열을 넘습니다. 저장 형식을 CSV 나 글(마크다운)로 고르거나 파일을 나눠 넣으세요.`);
+  }
+  if (grid.length * cols > MAX_CSV_CELLS) {
+    throw new Error(`${name}: 칸이 ${num(grid.length * cols)}개라 표로 뽑을 수 있는 ${num(MAX_CSV_CELLS)}칸을 넘습니다. 파일을 나눠 넣으세요.`);
+  }
+  const cells = grid.map((r) => Array.from({ length: cols }, (_, i) => ({ text: r[i] ?? '', colSpan: 1, rowSpan: 1 })));
+  return { rows: grid.length, cols, cells, hasHeader: grid.length > 1 };
+}
+
 export async function tablesExtract(
   p: { path: string; format: 'xlsx' | 'csv' | 'md'; pages?: string; only_data?: boolean; output_path?: string; allow_empty?: boolean },
   signal?: AbortSignal,
 ): Promise<TablesResult> {
   assertPageSpec(p.pages);
   sendProgress({ current: 0, total: 2, message: '표 찾는 중' });
+  const csv = formatOf(p.path) === 'csv';
+  if (csv) {
+    const size = (await stat(p.path)).size;
+    if (size > MAX_CSV_BYTES) throw new Error(`CSV 파일이 너무 큽니다(${(size / 1048576).toFixed(0)}MB, ${MAX_CSV_BYTES / 1048576}MB까지). 파일을 나눠 넣으세요.`);
+  }
   const buf = await readFile(p.path);
   const pdf = buf.subarray(0, 5).toString('latin1') === '%PDF-';
   let found: Array<{ page: number; table: IRTable; kind?: string }>;
-  if (pdf) {
+  if (csv) {
+    // CSV 는 쪽이 없는 자료표 하나 (kordoc 은 CSV 를 읽지 않는다: "지원하지 않는 파일 형식")
+    const table = csvTable(buf, basename(p.path), p.format);
+    found = table ? [{ page: 0, table, kind: 'semantic-table' }] : [];
+  } else if (pdf) {
     // PDF 는 다른 변환과 같은 읽기 경로: 큰 문서는 작업자 스레드에서(엔진이 멈추지 않고 멈추기가 먹는다), 적은 쪽만 읽는다.
     // kordoc extractTables 는 문서 전체를 주 스레드에서 읽어 156쪽 PDF 의 3쪽 표 하나에 118초·1.9GB 를 썼다(쪽 범위 무시)
     const parsed = await parseBytes(buf, { filePath: p.path, classifyTables: true, layoutTables: 'keep', ...(p.pages?.trim() ? { pages: kordocPages(p.pages) } : {}) },
@@ -97,7 +134,7 @@ export async function tablesExtract(
   const picked = found
     .map((t, i) => ({ ...t, index: i, kind: (t.kind && KIND[t.kind]) || 'uncertain' }))
     // 쪽을 적었으면 그 쪽만: 적은 쪽이 표가 나온 쪽보다 뒤라 목록이 비어도 "제한 없음"으로 읽지 않는다
-    .filter((t) => (!p.pages?.trim() || pages.has(t.page)) && (!p.only_data || t.kind === 'data'));
+    .filter((t) => (csv || !p.pages?.trim() || pages.has(t.page)) && (!p.only_data || t.kind === 'data'));
   if (!picked.length) {
     if (p.allow_empty) return { tables: [] };
     throw new Error(p.only_data && found.length ? '자료표가 없습니다. "자료가 든 표만"을 끄고 다시 시도하세요.' : '문서에서 표를 찾지 못했습니다.');
@@ -138,7 +175,8 @@ export async function tablesExtract(
       kind: t.kind,
       rows: t.table.rows,
       cols: t.table.cols,
-      preview: tableGrid(t.table).slice(0, 5).map((r) => r.slice(0, 12).map((c) => (c.length > 40 ? `${c.slice(0, 40)}…` : c))),
+      // 미리보기는 앞 다섯 줄만 격자로 (13만 줄 CSV 표를 미리보기 하나에 통째로 한 번 더 펼쳤다)
+      preview: tableGrid({ ...t.table, rows: Math.min(5, t.table.rows) }).map((r) => r.slice(0, 12).map((c) => (c.length > 40 ? `${c.slice(0, 40)}…` : c))),
     })),
     output_path: outPath,
   };

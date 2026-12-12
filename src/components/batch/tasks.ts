@@ -40,7 +40,7 @@ export const TASKS: TaskDef[] = [
   { id: "print", group: "줄이기·인쇄하기", title: "한꺼번에 인쇄", desc: "고른 프린터로 바로", min: 1, adv: true },
   { id: "compare", group: "비교하기", title: "신구대조표 만들기", desc: "고치기 전과 후를 나란히 놓고 바뀐 곳 표시", min: 0 },
   { id: "search", group: "찾기·뽑기", title: "여러 문서에서 찾기", desc: "낱말이 나오는 문서와 쪽", min: 1, adv: true },
-  { id: "tables", group: "찾기·뽑기", title: "표 뽑기", desc: "문서 속 표를 엑셀로", min: 1, skips: ["md", "txt", "csv", "image"], adv: true },
+  { id: "tables", group: "찾기·뽑기", title: "표 뽑기", desc: "문서 속 표를 엑셀로", min: 1, skips: ["md", "txt", "image"], adv: true },
   { id: "images", group: "찾기·뽑기", title: "그림만 뽑기", desc: "문서에 든 그림을 폴더로", min: 1, adv: true },
   { id: "pdf", group: "바꾸기", title: "PDF로", desc: "인쇄 모양 그대로 PDF로", min: 1, skips: ["pdf"] },
   { id: "hwpx", group: "바꾸기", title: "한글로", desc: "PDF·워드·엑셀을 고칠 수 있는 한글 문서로", min: 1, skips: ["hwpx"] },
