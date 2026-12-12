@@ -85,16 +85,16 @@ export const normLabel = (l: string) => l.trim().replace(/<\/?su[bp]>/g, '').rep
 const squashed = (t: string) => t.replace(/\s+/g, '');
 
 /** 다시 읽은 표 칸 글(채우기 결과 target 의 표 번호 차례), 빈칸을 뺀 본문 글, 칸 찾기와 같은 칸 목록(표 번호 포함) */
-async function readBack(buf: ArrayBuffer): Promise<{ tables: string[][][]; spans: number[][][]; text: string; fields: SchemaField[] }> {
+async function readBack(buf: ArrayBuffer): Promise<{ tables: string[][][]; spans: number[][][]; text: string; fields: SchemaField[]; blocks: IRBlock[] }> {
   const r = await parse(buf, { layoutTables: 'keep', keepTrailingEmptyCols: true });
   const tables: string[][][] = [];
   const spans: number[][][] = [];
-  if (!r.success) return { tables, spans, text: '', fields: [] };
+  if (!r.success) return { tables, spans, text: '', fields: [], blocks: [] };
   eachTable(r.blocks, (b) => {
     tables.push(b.table!.cells.map((row) => row.map((c) => c?.text ?? '')));
     spans.push(b.table!.cells.map((row) => row.map((c) => c?.colSpan ?? 1)));
   });
-  return { tables, spans, text: squashed(r.markdown), fields: withTables(r.blocks, extractFormSchema(r.blocks).fields) };
+  return { tables, spans, text: squashed(r.markdown), fields: withTables(r.blocks, extractFormSchema(r.blocks).fields), blocks: r.blocks };
 }
 
 type Filled = Awaited<ReturnType<typeof fillGuarded>>['filled'][number];
@@ -170,7 +170,7 @@ const onPlace = (t: FillTarget, at: FillPlace[]) => at.some((p) => p.row === t.r
 async function fillChoices(src: ArrayBuffer, values: Record<string, string>): Promise<{ buffer: ArrayBuffer; filled: Filled[] }> {
   if (!Object.values(values).some(hasBox)) return { buffer: src, filled: [] };
   const before = await readBack(src);
-  const { buffer, written } = await writeChoiceCells(src, choiceCells(values, before.fields, before.tables));
+  const { buffer, written } = await writeChoiceCells(src, choiceCells(values, before.fields, before.tables), before.blocks);
   return {
     buffer,
     filled: written.map((c) => ({ label: c.name, key: normLabel(c.name), value: c.text, row: c.row, col: c.col, target: { table: c.table, row: c.row, col: c.col } })),

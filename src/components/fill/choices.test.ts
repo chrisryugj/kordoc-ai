@@ -34,3 +34,12 @@ describe("62차 H2 대괄호 꼴 상자([ ] 책임 [ ] 참여)", () => {
     expect(toggleChoice("[V] 책임 [ ] 참여", 0, false)).toBe("[ ] 책임 [ ] 참여");
   });
 });
+
+/** 63차: 위첨자로 적은 선택지(약물운전자 정황진술보고서 "□<sup>예</sup> □<sup>아니오</sup>")의 첨자 표시가 체크 옆 글로 보였다 */
+describe("63차 위첨자 선택지", () => {
+  it("선택지 글에서 첨자 표시를 빼고, 보내는 값(칸 글)은 그대로", () => {
+    const v = "∘과도한 흥분 □<sup>예</sup> □<sup>아니오</sup>";
+    expect(choicesOf(v)).toEqual(["예", "아니오"]);
+    expect(toggleChoice(v, 1, true)).toBe("∘과도한 흥분 □<sup>예</sup> ☑<sup>아니오</sup>");
+  });
+});

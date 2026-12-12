@@ -6,8 +6,10 @@ const CHECKED = /^(?:[■☑▣]|\[[^\S\n]*[√✓✔Vv○][^\S\n]*\])$/;
  *  상자가 글 뒤에 붙은 꼴("생태계교란 생물[ ]": 마지막 상자 뒤가 비고 첫 상자 앞에 글)은 상자 앞 글 */
 export const choicesOf = (v: string): string[] => {
   const boxes = [...v.matchAll(BOXES)];
-  const after = boxes.map((m, i) => v.slice(m.index + m[0].length, boxes[i + 1]?.index ?? v.length).trim());
-  const before = boxes.map((m, i) => v.slice(i ? boxes[i - 1].index + boxes[i - 1][0].length : 0, m.index).trim());
+  // 위첨자로 적은 선택지("□<sup>예</sup>")의 첨자 표시는 화면 글에서 뺀다 ("<sup>예</sup>" 가 체크 옆에 글자로 보였다)
+  const plain = (s: string) => s.replace(/<\/?su[bp]>/g, "").trim();
+  const after = boxes.map((m, i) => plain(v.slice(m.index + m[0].length, boxes[i + 1]?.index ?? v.length)));
+  const before = boxes.map((m, i) => plain(v.slice(i ? boxes[i - 1].index + boxes[i - 1][0].length : 0, m.index)));
   return after.length && !after[after.length - 1] && before[0] ? before : after;
 };
 
