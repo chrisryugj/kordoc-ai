@@ -7,9 +7,8 @@
 import { readFile } from 'node:fs/promises';
 import { previewClose, previewOpen, previewPages } from './kordoc-preview.js';
 import type { PagePreview } from '../../types/rpc-contract.js';
-import { logger } from '../../infra/logger.js';
 import { formatOf, tiffPages } from '../files/format.js';
-import { isHeavyPage, openPdf, rasterPdfPage } from './pdfium.js';
+import { pdfPageCount, renderPdfPage } from '../pdf-pages/work.js';
 
 const DEFAULT_PAGES = 5;
 const MAX_PAGES = 20;
@@ -92,26 +91,18 @@ async function renderHangul(path: string, spec: string | undefined, maxW: number
 }
 
 async function renderPdf(path: string, spec: string | undefined, maxW: number, password: string | undefined, signal?: AbortSignal) {
-  const doc = await openPdf(new Uint8Array(await readFile(path)), password);
-  try {
-    const count = doc.getPageCount();
-    const wanted = spec?.trim() ? parsePageSpec(spec, count) : Array.from({ length: Math.min(DEFAULT_PAGES, count) }, (_, i) => i + 1);
-    if (!wanted.length) throw new Error(`고른 쪽이 문서에 없습니다. 이 문서는 ${count}쪽입니다.`);
-    const pages: PagePreview[] = [];
-    for (const n of wanted.slice(0, MAX_PAGES)) {
-      signal?.throwIfAborted();
-      // 그림이 너무 큰 쪽은 비워 둔다 (화면은 받지 못한 쪽을 빈 자리로 두고 다시 묻지 않는다)
-      const r = await rasterPdfPage(doc, n, maxW).catch((err: unknown) => {
-        if (!isHeavyPage(err)) throw err;
-        logger.warn(`[render_pages] ${err instanceof Error ? err.message : err}`);
-        return null;
-      });
-      if (r) pages.push({ page: n, width: pt(r.width), height: pt(r.height), data_url: dataUrl('image/png', r.data) });
-    }
-    return { page_count: count, pages };
-  } finally {
-    doc.destroy();
+  // 작업자(pdf-work)의 PDFium 으로: 엔진 스레드에서 열면 WASM 힙이 원본을 품고 줄지 않았다
+  const count = await pdfPageCount(path, password, signal);
+  const wanted = spec?.trim() ? parsePageSpec(spec, count) : Array.from({ length: Math.min(DEFAULT_PAGES, count) }, (_, i) => i + 1);
+  if (!wanted.length) throw new Error(`고른 쪽이 문서에 없습니다. 이 문서는 ${count}쪽입니다.`);
+  const pages: PagePreview[] = [];
+  for (const n of wanted.slice(0, MAX_PAGES)) {
+    signal?.throwIfAborted();
+    // 그림이 너무 큰 쪽은 비워 둔다 (화면은 받지 못한 쪽을 빈 자리로 두고 다시 묻지 않는다)
+    const r = (await renderPdfPage({ path, password, n, width: maxW, skipHeavy: true }, signal)).page;
+    if (r) pages.push({ page: n, width: pt(r.width), height: pt(r.height), data_url: dataUrl('image/png', r.data) });
   }
+  return { page_count: count, pages };
 }
 
 /** 이미지 — width·height 는 원본 픽셀 */

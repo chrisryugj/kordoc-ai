@@ -25,9 +25,8 @@ import { pageBox, stampPdf } from '../export/stamp.js';
 import { shrinkImages } from '../pdf-shrink/index.js';
 import { formatOf } from '../files/format.js';
 import { dropPartial, outputDir, outputFile, resultDir, safeFileName, stemOf, uniquePath } from '../output/index.js';
-import { openPdf, rasterPdfPage } from '../render/pdfium.js';
 import { parsePageSpec } from '../render/index.js';
-import { inspectPdf, thumbsOf } from './work.js';
+import { inspectPdf, pdfPageCount, renderPdfPage, thumbsOf, withPdfFile } from './work.js';
 import { MAX_WORK_BYTES } from './tree.js';
 
 /** PDF 작업에 넣는 파일 크기 상한 (합본 PDF 도 같이 쓰도록 tree.ts 에 둔다) */
@@ -458,42 +457,45 @@ export async function pdfToImages(
 ): Promise<{ output_dir: string; files: string[] }> {
   const original = p.source ?? p.path;
   if (!original) throw new Error('그림으로 바꿀 문서를 고르세요.');
-  let bytes: Uint8Array;
-  if (p.items?.length) bytes = await (await buildPdf(p.items, sources(signal, p.items))).save();
-  else if (p.path) bytes = new Uint8Array(await readFile(formatOf(p.path) === 'pdf' ? p.path : await convertedPdf(p.path, signal)));
-  else throw new Error('그림으로 바꿀 쪽이 없습니다.');
-  const doc = await openPdf(bytes).catch((err: unknown) => {
+  // 쪽은 작업자(pdf-work)의 PDFium 으로 그린다: 엔진 스레드에서 열면 150MB PDF 한 쪽에 엔진 RSS 212 → 693MB 가 GC 뒤에도 남았다.
+  // 쪽 조립 결과는 바이트라 임시 파일로 넘긴다
+  if (p.items?.length) return withPdfFile(await (await buildPdf(p.items, sources(signal, p.items))).save(), (path) => pagesToImages(path, original, p, signal));
+  if (p.path) return pagesToImages(formatOf(p.path) === 'pdf' ? p.path : await convertedPdf(p.path, signal), original, p, signal);
+  throw new Error('그림으로 바꿀 쪽이 없습니다.');
+}
+
+async function pagesToImages(
+  pdf: string,
+  original: string,
+  p: { pages?: string; items?: PdfComposePage[]; format?: 'png' | 'jpg'; dpi?: number; output_dir?: string },
+  signal?: AbortSignal,
+): Promise<{ output_dir: string; files: string[] }> {
+  const count = await pdfPageCount(pdf, undefined, signal).catch((err: unknown) => {
     if (err instanceof Error && /암호/.test(err.message)) throw new Error('열기 암호가 걸린 PDF는 그림으로 바꿀 수 없습니다. 암호를 푼 사본을 저장해 다시 해 보세요.');
     throw err;
   });
+  const wanted = p.pages?.trim() && !p.items?.length ? parsePageSpec(p.pages, count) : Array.from({ length: count }, (_, i) => i + 1);
+  if (!wanted.length) throw new Error(`고른 쪽이 문서에 없습니다. 이 문서는 ${count}쪽입니다.`);
+  const dpi = Math.min(Math.max(p.dpi ?? 150, 72), 300);
+  const jpg = p.format === 'jpg';
+  const stem = stemOf(original);
+  const dir = uniquePath(join(p.output_dir ? outputDir({ output_dir: p.output_dir }) : outputDir({ source: original }), safeFileName(`${stem}_그림`)));
+  mkdirSync(dir, { recursive: true });
+  const digits = Math.max(2, String(count).length);
+  const files: string[] = [];
   try {
-    const count = doc.getPageCount();
-    const wanted = p.pages?.trim() && !p.items?.length ? parsePageSpec(p.pages, count) : Array.from({ length: count }, (_, i) => i + 1);
-    if (!wanted.length) throw new Error(`고른 쪽이 문서에 없습니다. 이 문서는 ${count}쪽입니다.`);
-    const dpi = Math.min(Math.max(p.dpi ?? 150, 72), 300);
-    const jpg = p.format === 'jpg';
-    const stem = stemOf(original);
-    const dir = uniquePath(join(p.output_dir ? outputDir({ output_dir: p.output_dir }) : outputDir({ source: original }), safeFileName(`${stem}_그림`)));
-    mkdirSync(dir, { recursive: true });
-    const digits = Math.max(2, String(count).length);
-    const files: string[] = [];
-    try {
-      for (const [i, n] of wanted.entries()) {
-        signal?.throwIfAborted();
-        sendProgress({ current: i + 1, total: wanted.length, message: `쪽을 그림으로 (${i + 1}/${wanted.length})` });
-        const page = doc.getPage(n - 1);
-        const r = await rasterPdfPage(doc, n, Math.round((page.getOriginalSize().originalWidth / 72) * dpi), jpg ? 'jpeg' : 'png', 90, page, dpi / 72);
-        const file = join(dir, `${safeFileName(stem)}_${String(n).padStart(digits, '0')}.${jpg ? 'jpg' : 'png'}`);
-        files.push(file);
-        await writeFile(file, r.data);
-      }
-    } catch (err) {
-      // 멈추거나 쓰다 실패하면 반쯤 만든 그림을 남기지 않는다
-      await dropPartial(files, dir);
-      throw err;
+    for (const [i, n] of wanted.entries()) {
+      signal?.throwIfAborted();
+      sendProgress({ current: i + 1, total: wanted.length, message: `쪽을 그림으로 (${i + 1}/${wanted.length})` });
+      const r = await renderPdfPage({ path: pdf, n, dpi, format: jpg ? 'jpeg' : 'png', quality: 90 }, signal);
+      const file = join(dir, `${safeFileName(stem)}_${String(n).padStart(digits, '0')}.${jpg ? 'jpg' : 'png'}`);
+      files.push(file);
+      await writeFile(file, r.page!.data);
     }
-    return { output_dir: dir, files };
-  } finally {
-    doc.destroy();
+  } catch (err) {
+    // 멈추거나 쓰다 실패하면 반쯤 만든 그림을 남기지 않는다
+    await dropPartial(files, dir);
+    throw err;
   }
+  return { output_dir: dir, files };
 }

@@ -6,10 +6,12 @@
  * 작업자는 요청을 겹쳐 받는다: 멈춘 요청은 쪽 사이에서 그만둬 다음 요청이 그 뒤에 줄 서지 않는다.
  */
 
-import { createHash } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
-import { checkPageTree, MAX_WORK_PAGES, tooManyPages } from './tree.js';
+import { checkPageTree, MAX_WORK_BYTES, MAX_WORK_PAGES, tooManyPages } from './tree.js';
 import type { PDFiumDocument } from '@hyzyla/pdfium';
 import type { PdfWorkSource } from '../../types/rpc-contract.js';
 import { registerJob, runJob, type JobHandle } from '../../infra/worker.js';
@@ -48,12 +50,12 @@ function holder() {
     }
   };
   return {
-    async hold(path: string, bytes?: Uint8Array): Promise<Held> {
+    async hold(path: string, bytes?: Uint8Array, password?: string): Promise<Held> {
       const st = await stat(path);
-      const key = `${path}\0${st.size}\0${st.mtimeMs}\0${st.ctimeMs}\0${st.ino}`;
+      const key = `${path}\0${st.size}\0${st.mtimeMs}\0${st.ctimeMs}\0${st.ino}\0${password ?? ''}`;
       let h = held.get(key);
       if (!h) {
-        const doc = await openPdf(bytes ?? new Uint8Array(await readFile(path)));
+        const doc = await openPdf(bytes ?? new Uint8Array(await readFile(path)), password);
         h = held.get(key);
         if (h) doc.destroy();
         else {
@@ -160,11 +162,53 @@ async function thumbs(cache: Holder, p: ThumbsReq, stop: () => void): Promise<Th
   }
 }
 
+/** 쪽 하나 그리기(n 이 없으면 쪽 수만). 폭은 width(px) 또는 dpi(쪽 폭 pt 에서 셈, 배율도 dpi 까지).
+ *  skipHeavy: 그림이 너무 큰 쪽은 오류 대신 data 없이 (미리보기는 빈 자리로 둔다) */
+type RenderReq = { path: string; password?: string; n?: number; width?: number; dpi?: number; format?: 'png' | 'jpeg'; quality?: number; skipHeavy?: boolean };
+export type Rendered = { page_count: number; page?: { data: Buffer; width: number; height: number; pxWidth: number; pxHeight: number } | null };
+
+async function render(cache: Holder, p: RenderReq): Promise<Rendered> {
+  const h = await cache.hold(p.path, undefined, p.password);
+  try {
+    const count = h.doc.getPageCount();
+    if (!p.n) return { page_count: count };
+    if (p.n < 1 || p.n > count) throw new Error(`고른 쪽이 문서에 없습니다. 이 문서는 ${count}쪽입니다.`);
+    const pg = h.doc.getPage(p.n - 1);
+    const width = p.dpi ? Math.round((pg.getOriginalSize().originalWidth / 72) * p.dpi) : (p.width ?? 1000);
+    const r = await rasterPdfPage(h.doc, p.n, width, p.format ?? 'png', p.quality ?? 85, pg, p.dpi ? p.dpi / 72 : undefined).catch((err: unknown) => {
+      if (!p.skipHeavy || !isHeavyPage(err)) throw err;
+      logger.warn(`[pdf-work] ${err instanceof Error ? err.message : err}`);
+      return null;
+    });
+    return { page_count: count, page: r && { data: r.data, width: r.width, height: r.height, pxWidth: r.pxWidth, pxHeight: r.pxHeight } };
+  } finally {
+    cache.release(h);
+  }
+}
+
+/** 쪽마다 글 (PDFium 이 읽은 그대로) */
+async function texts(cache: Holder, path: string, stop: () => void): Promise<string[]> {
+  const h = await cache.hold(path);
+  try {
+    const out: string[] = [];
+    for (let i = 0; i < h.doc.getPageCount(); i++) {
+      stop();
+      const pg = h.doc.getPage(i);
+      try { out.push(pg.getText()); } finally { closePdfPage(pg); }
+    }
+    return out;
+  } finally {
+    cache.release(h);
+  }
+}
+
 type Req =
   | { op: 'inspect'; id: number; path: string }
   | ({ op: 'thumbs'; id: number } & ThumbsReq)
+  | ({ op: 'render'; id: number } & RenderReq)
+  | { op: 'texts'; id: number; path: string }
   | { op: 'cancel'; id: number };
-type Reply = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string };
+type Reply = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string; code?: string };
 
 registerJob(JOB, async (_data: unknown, port) => {
   const cache = holder();
@@ -175,9 +219,14 @@ registerJob(JOB, async (_data: unknown, port) => {
     if (req.op === 'cancel') { cancelled.add(req.id); continue; }
     const stop = () => { if (cancelled.has(req.id)) throw new DOMException('작업을 취소했습니다', 'AbortError'); };
     // 기다리지 않고 다음 요청을 받는다: 멈춘 요청의 cancel 이 그 요청이 끝나기 전에 닿게
-    void (req.op === 'inspect' ? inspect(cache, req.path) : thumbs(cache, req, stop)).then(
+    const run = req.op === 'inspect' ? inspect(cache, req.path)
+      : req.op === 'render' ? render(cache, req)
+        : req.op === 'texts' ? texts(cache, req.path, stop)
+          : thumbs(cache, req, stop);
+    void (run as Promise<unknown>).then(
       (value) => port.send({ id: req.id, ok: true, value } satisfies Reply),
-      (err: unknown) => port.send({ id: req.id, ok: false, error: err instanceof Error ? err.message : String(err) } satisfies Reply),
+      // 오류 code(그림이 너무 큰 쪽 등)도 넘긴다: 받는 쪽이 code 로 가른다
+      (err: unknown) => port.send({ id: req.id, ok: false, error: err instanceof Error ? err.message : String(err), code: (err as { code?: string })?.code } satisfies Reply),
     ).finally(() => cancelled.delete(req.id));
   }
 });
@@ -197,7 +246,7 @@ function worker(): JobHandle<unknown> {
       if (!w) return;
       waits.delete(m.id);
       if (m.ok) w.resolve(m.value);
-      else w.reject(new Error(m.error));
+      else w.reject(Object.assign(new Error(m.error), m.code ? { code: m.code } : {}));
     },
   });
   job = mine;
@@ -253,5 +302,42 @@ function ask<T>(req: WithoutId<Exclude<Req, { op: 'cancel' }>>, signal?: AbortSi
 
 export const inspectPdf = (path: string, signal?: AbortSignal) => ask<Inspected>({ op: 'inspect', path }, signal);
 export const thumbsOf = (p: ThumbsReq, signal?: AbortSignal) => ask<Thumbs>({ op: 'thumbs', ...p }, signal);
+
+/** 작업자가 열 PDF 의 크기 상한을 본다 (작업자 메모리가 파일의 약 3배) */
+async function checkBytes(path: string): Promise<void> {
+  const size = (await stat(path)).size;
+  if (size > MAX_WORK_BYTES) throw new Error(`${Math.round(size / 1048576).toLocaleString('ko-KR')}MB PDF는 쪽을 그리지 않습니다(${MAX_WORK_BYTES / 1048576}MB까지). PDF 용량 줄이기를 하거나 PDF 프로그램에서 쪽을 나눠 저장한 뒤 다시 해 보세요.`);
+}
+
+/** 쪽 그림·쪽 수·쪽 글을 엔진 스레드 대신 작업자의 PDFium 으로. 엔진 스레드에서 열면 WASM 힙이 원본을 통째로 품고 줄지 않아
+ *  150MB PDF 한 쪽을 그림 파일로 저장한 뒤 엔진 RSS 가 212 → 693MB(GC 뒤에도) 였다 */
+export async function pdfPageCount(path: string, password?: string, signal?: AbortSignal): Promise<number> {
+  await checkBytes(path);
+  return (await ask<Rendered>({ op: 'render', path, password }, signal)).page_count;
+}
+export async function renderPdfPage(p: RenderReq & { n: number }, signal?: AbortSignal): Promise<Rendered> {
+  await checkBytes(p.path);
+  const r = await ask<Rendered>({ op: 'render', ...p }, signal);
+  // 작업자에서 넘어온 그림은 Uint8Array 다: 받는 쪽(sharp·toString('base64'))은 Buffer 를 쓴다
+  if (r.page) r.page.data = Buffer.from(r.page.data.buffer, r.page.data.byteOffset, r.page.data.byteLength);
+  return r;
+}
+export async function pdfPageTexts(path: string, signal?: AbortSignal): Promise<string[]> {
+  await checkBytes(path);
+  return ask<string[]>({ op: 'texts', path }, signal);
+}
+
+/** 바이트로만 있는 PDF(한글을 바꾼 PDF·쪽 조립 결과)를 작업자가 열 수 있게 임시 파일로 두고 run 뒤 지운다 */
+export async function withPdfFile<T>(bytes: Uint8Array, run: (path: string) => Promise<T>): Promise<T> {
+  const dir = join(tmpdir(), 'kordoc-pdf-work');
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, `r-${randomUUID()}.pdf`);
+  await writeFile(path, bytes);
+  try {
+    return await run(path);
+  } finally {
+    await rm(path, { force: true }).catch(() => undefined);
+  }
+}
 /** 작업자가 떠 있는지 (시험용) */
 export const pdfWorkStats = (): { worker: boolean; waiting: number } => ({ worker: !!job, waiting: waits.size });

@@ -5,7 +5,7 @@ import { basename, join } from 'node:path';
 import type { DocInfo, FileEntry } from '../../types/rpc-contract.js';
 import { DAMAGED, parseFailure } from '../errors.js';
 import { parseBytes, parseWarnings } from '../converter/index.js';
-import { openPdf } from '../render/pdfium.js';
+import { pdfPageCount } from '../pdf-pages/work.js';
 import { estimatePages } from '../render/rhwp.js';
 import { kordocPageCount } from '../render/kordoc-preview.js';
 import { formatOf, isJunkName, LAYOUT_FORMATS, PARSEABLE, tiffPages } from './format.js';
@@ -119,10 +119,10 @@ export async function docInfo(path: string, password?: string, exactPages = fals
   let pages: string | undefined;
   if (format === 'pdf') {
     try {
-      const doc = await openPdf(new Uint8Array(buf), password);
-      pages = samplePages(doc.getPageCount());
-      doc.destroy();
+      // 쪽 수는 작업자(pdf-work)의 PDFium 으로: 엔진 스레드에서 열면 WASM 힙이 원본을 품고 줄지 않았다
+      pages = samplePages(await pdfPageCount(path, password, signal));
     } catch (err) {
+      if (signal?.aborted) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       if (/암호/.test(msg)) return locked(msg);
     }

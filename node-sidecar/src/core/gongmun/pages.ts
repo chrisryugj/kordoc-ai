@@ -12,7 +12,7 @@ import { showFieldGuides } from '../render/guides.js';
 
 /** 쪽 글을 모으는 쪽 수 상한 (글자 찾기용이라 이보다 뒤 쪽은 쪽 번호 없이) */
 const MAX_PAGES = 3000;
-import { closePdfPage, openPdf } from '../render/pdfium.js';
+import { pdfPageTexts } from '../pdf-pages/work.js';
 
 const squash = (s: string) => s.replace(/\\([\\`*_{}[\]()#+\-.!~$>|])/g, '$1').replace(/\*\*/g, '').replace(/[\s 　]+/g, '');
 const decode = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&amp;/g, '&');
@@ -35,19 +35,8 @@ async function load(path: string, signal?: AbortSignal): Promise<string[] | null
     }
     return out;
   }
-  if (fmt === 'pdf') {
-    const doc = await openPdf(bytes);
-    try {
-      const out: string[] = [];
-      for (let i = 0; i < doc.getPageCount(); i++) {
-        const pg = doc.getPage(i);
-        try { out.push(squash(pg.getText())); } finally { closePdfPage(pg); }
-      }
-      return out;
-    } finally {
-      doc.destroy();
-    }
-  }
+  // 작업자(pdf-work)의 PDFium 으로: 엔진 스레드에서 열면 WASM 힙이 원본을 품고 줄지 않았다
+  if (fmt === 'pdf') return (await pdfPageTexts(path, signal)).map(squash);
   return null;
 }
 

@@ -18,7 +18,7 @@ import { errorText } from '../errors.js';
 import { parseDoc } from '../converter/index.js';
 import { formatOf, TEXT_FORMATS, tiffPages } from '../files/format.js';
 import { outputFile, sameFile, stemOf } from '../output/index.js';
-import { openPdf, rasterPdfPage } from '../render/pdfium.js';
+import { pdfPageCount, renderPdfPage, withPdfFile } from '../pdf-pages/work.js';
 import { rhwpPages, tooBigForRhwp } from '../render/rhwp.js';
 import { kordocPages } from '../render/kordoc-preview.js';
 import { BrowserError, htmlToPdf, pagesToPdf, withAssetDir, withBrowserSession } from './chromium.js';
@@ -168,10 +168,10 @@ export async function loadPdf(bytes: Uint8Array, opt: { pages?: ReadonlySet<numb
   const raster = (i: number) => !bad || bad.has(i);
   logger.info(`[pdf] ${doc ? `그대로 옮길 수 없는 객체를 쓰는 ${bad!.size}쪽` : '보안 설정 PDF'} → 쪽 그림으로`);
   opt.onSecured?.();
-  const src = await openPdf(bytes);
-  try {
+  // 쪽 그림은 작업자(pdf-work)의 PDFium 으로: 엔진 스레드에서 열면 WASM 힙이 원본을 품고 줄지 않았다
+  return withPdfFile(bytes, async (src) => {
     const out = await PDFDocument.create();
-    const count = src.getPageCount();
+    const count = await pdfPageCount(src, undefined, opt.signal);
     const total = [...Array(count).keys()].filter((i) => raster(i) && (!opt.pages || opt.pages.has(i))).length;
     const kept = doc ? await out.copyPages(doc, doc.getPageIndices().filter((i) => !raster(i))) : [];
     if (total > SECURED_MAX_PAGES) throw new Error(`${doc ? '그대로 옮길 수 없는 객체가 든' : '보안 설정이 걸린'} PDF는 쪽을 그림으로 바꿔 넣는데, ${total.toLocaleString('ko-KR')}쪽은 너무 많습니다(${SECURED_MAX_PAGES}쪽까지). ${doc ? 'PDF 프로그램에서 다시 저장한' : '보안을 푼'} 사본을 넣거나 쪽을 나눠 넣으세요.`);
@@ -180,15 +180,13 @@ export async function loadPdf(bytes: Uint8Array, opt: { pages?: ReadonlySet<numb
       opt.signal?.throwIfAborted();
       if (!raster(n - 1)) { out.addPage(kept.shift()!); continue; }
       if (opt.pages && !opt.pages.has(n - 1)) { out.addPage([1, 1]); continue; }
-      const r = await rasterPdfPage(src, n, 1300, 'jpeg');
+      const r = (await renderPdfPage({ path: src, n, width: 1300, format: 'jpeg' }, opt.signal)).page!;
       const pic = await out.embedJpg(r.data);
       out.addPage([r.width, r.height]).drawImage(pic, { x: 0, y: 0, width: r.width, height: r.height });
       if (++done % 10 === 0) sendProgress({ current: done, total, message: `PDF 쪽을 그림으로 (${done}/${total})` });
     }
     return out;
-  } finally {
-    src.destroy();
-  }
+  });
 }
 
 /** 이름을 고른 뒤 다른 저장이 먼저 끝나도 그 결과를 덮지 않는다. 덮기 확인은 명시한 경로에만 적용한다. */

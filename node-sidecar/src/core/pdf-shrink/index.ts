@@ -13,7 +13,7 @@ import { atomicWriteFile } from '../files/io.js';
 import { inflateSync } from 'node:zlib';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, type PDFObject } from 'pdf-lib';
 import { docToPdf } from '../export/index.js';
-import { openPdf, rasterPdfPage } from '../render/pdfium.js';
+import { pdfPageCount, renderPdfPage, withPdfFile } from '../pdf-pages/work.js';
 import { outputFile, stemOf } from '../output/index.js';
 import { sendProgress } from '../../infra/progress.js';
 import { checkPageTree, PageTreeError, tooManyPagesOutside } from '../pdf-pages/tree.js';
@@ -214,29 +214,21 @@ export async function shrinkImages(bytes: Uint8Array, level: ShrinkLevel, signal
   return { bytes: await doc.save({ useObjectStreams: !pdfa1 }), images, shrunk, skippedBytes };
 }
 
-/** 쪽마다 그림으로 — 글자 복사·검색이 안 된다 */
-async function rasterize(bytes: Uint8Array, step: { dpi: number; quality: number }, signal?: AbortSignal): Promise<Uint8Array> {
-  const src = await openPdf(bytes).catch((err: unknown) => {
+/** 쪽마다 그림으로: 글자 복사·검색이 안 된다. 쪽은 작업자(pdf-work)의 PDFium 으로(엔진 스레드에서 열면 WASM 힙이 원본을 품고 줄지 않았다) */
+async function rasterize(src: string, step: { dpi: number; quality: number }, signal?: AbortSignal): Promise<Uint8Array> {
+  const n = await pdfPageCount(src, undefined, signal).catch((err: unknown) => {
     if (err instanceof Error && /암호/.test(err.message)) throw new Error('열기 암호가 걸린 PDF는 줄일 수 없습니다. 암호를 푼 사본을 저장해 다시 해 보세요.');
     throw err;
   });
-  try {
-    const out = await PDFDocument.create();
-    const n = src.getPageCount();
-    for (let i = 1; i <= n; i++) {
-      signal?.throwIfAborted();
-      // 크기를 보려고 불러 둔 쪽을 그대로 그린다(그리면서 닫힌다) — 따로 또 불러 그리면 이 쪽 객체가 닫히지 않고 남았다
-      const page = src.getPage(i - 1);
-      const { originalWidth } = page.getOriginalSize();
-      const r = await rasterPdfPage(src, i, Math.round((originalWidth / 72) * step.dpi), 'jpeg', step.quality, page);
-      const pic = await out.embedJpg(r.data);
-      out.addPage([r.width, r.height]).drawImage(pic, { x: 0, y: 0, width: r.width, height: r.height });
-      sendProgress({ current: i, total: n, message: `쪽을 그림으로 바꾸는 중 (${i}/${n}쪽)` });
-    }
-    return await out.save({ useObjectStreams: true });
-  } finally {
-    src.destroy();
+  const out = await PDFDocument.create();
+  for (let i = 1; i <= n; i++) {
+    signal?.throwIfAborted();
+    const r = (await renderPdfPage({ path: src, n: i, dpi: step.dpi, format: 'jpeg', quality: step.quality }, signal)).page!;
+    const pic = await out.embedJpg(r.data);
+    out.addPage([r.width, r.height]).drawImage(pic, { x: 0, y: 0, width: r.width, height: r.height });
+    sendProgress({ current: i, total: n, message: `쪽을 그림으로 바꾸는 중 (${i}/${n}쪽)` });
   }
+  return out.save({ useObjectStreams: true });
 }
 
 const mb = (b: number) => (b >= MB ? `${(b / MB).toFixed(b < 10 * MB ? 1 : 0)}MB` : `${Math.max(1, Math.round(b / 1024))}KB`);
@@ -284,11 +276,13 @@ async function shrinkBody(p: ShrinkParams, source: Uint8Array, signal?: AbortSig
 
   let textKept = true;
   if (p.allow_raster && target && best.bytes.length > target) {
-    for (const step of RASTER_STEPS) {
-      const r = await rasterize(source, step, signal);
-      if (r.length < best.bytes.length) { best = { ...best, bytes: r, level: 'raster' }; textKept = false; }
-      if (best.bytes.length <= target) break;
-    }
+    await withPdfFile(source, async (src) => {
+      for (const step of RASTER_STEPS) {
+        const r = await rasterize(src, step, signal);
+        if (r.length < best.bytes.length) { best = { ...best, bytes: r, level: 'raster' }; textKept = false; }
+        if (best.bytes.length <= target) break;
+      }
+    });
   }
 
   const after = best.bytes.length;

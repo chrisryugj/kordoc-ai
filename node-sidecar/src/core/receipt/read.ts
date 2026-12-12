@@ -16,7 +16,7 @@ import { parseBytes } from '../converter/index.js';
 import { errorText, parseFailure } from '../errors.js';
 import { formatOf } from '../files/format.js';
 import { ocrModelsReady } from '../system/index.js';
-import { openPdf } from '../render/pdfium.js';
+import { pdfPageCount } from '../pdf-pages/work.js';
 import { linesFromMarkdown, linesFromOcr, looksRefund, maskCardLines, parseReceipt, purposeOf, type ReceiptLine } from './parse.js';
 
 /** PDF 한 파일에서 영수증으로 볼 쪽 수 상한 */
@@ -60,10 +60,10 @@ async function detLongSide(buf: Buffer): Promise<number | undefined> {
 }
 
 /** PDF 쪽 수 (못 세면 0) */
-async function pdfPages(buf: Buffer): Promise<number> {
+async function pdfPages(path: string, signal?: AbortSignal): Promise<number> {
   try {
-    const doc = await openPdf(new Uint8Array(buf));
-    try { return doc.getPageCount(); } finally { doc.destroy(); }
+    // 작업자(pdf-work)의 PDFium 으로: 엔진 스레드에서 열면 WASM 힙이 원본을 품고 줄지 않았다
+    return await pdfPageCount(path, undefined, signal);
   } catch {
     return 0;
   }
@@ -80,7 +80,7 @@ export async function readOne(path: string, signal?: AbortSignal, warn?: (messag
   signal?.throwIfAborted();
   const longSide = fmt === 'image' ? await detLongSide(buf) : undefined;
   // 한 파일에서 읽는 쪽 수에는 상한이 있다. 넘는 쪽을 말없이 빼면 지출조서의 건수와 합계가 줄어든 채 저장된다 → 알린다
-  const total = fmt === 'pdf' ? await pdfPages(buf) : 0;
+  const total = fmt === 'pdf' ? await pdfPages(path, signal) : 0;
   if (total > MAX_PAGES) warn?.(`${basename(path)}: ${total}쪽 가운데 앞 ${MAX_PAGES}쪽만 읽었습니다. 뒤쪽 영수증 ${total - MAX_PAGES}쪽은 빠졌으니 PDF를 나눠서 다시 넣으세요.`);
   const r = await parseBytes(buf, {
     filePath: path,
