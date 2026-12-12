@@ -1,7 +1,7 @@
 /** RPC 메서드 — 시스템·설정·파일 열기·목록 펼치기·MCP·모델·배치 매니페스트 */
 
 import { execFile } from 'node:child_process';
-import { readdir, readFile, rm, stat } from 'node:fs/promises';
+import { readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { RpcRouter } from '../router.js';
@@ -74,8 +74,12 @@ export function registerSystem(router: RpcRouter): void {
   reg('open_file', async (p) => {
     const file = reqPath(p.path);
     if (!(await stat(file)).isFile()) throw new Error('파일이 아닙니다. 파일을 고르세요.');
-    const ext = file.toLowerCase().match(/\.[^.\\/]+$/)?.[0] ?? '';
+    // 링크는 실제 경로로 풀어 그 형식을 본다: 맥에서 "보고.pdf" 이름의 링크가 실행 파일을 가리키면 open 이 터미널로 실행했다
+    const real = await realpath(file);
+    const extOf = (p: string) => p.toLowerCase().match(/\.[^.\\/]+$/)?.[0] ?? '';
+    const ext = extOf(file);
     if (!OPENABLE_EXT.has(ext)) throw new Error(`이 형식은 앱에서 열 수 없습니다: ${ext || '확장자 없음'}`);
+    if (!OPENABLE_EXT.has(extOf(real))) throw new Error(`이 파일은 다른 형식의 파일을 가리키는 링크라 열지 않았습니다: ${basename(file)}`);
     if (process.platform === 'win32') return launch(winTool('explorer'), explorerArgs(file), true);
     return launch(opener(), [file]);
   });

@@ -15,6 +15,9 @@ import { parsePageSpec } from '../render/index.js';
 
 export type Dispatch = <M extends RpcMethod>(method: M, params: RpcParams<M>) => Promise<RpcResult<M>>;
 
+/** AI 가 열 수 있는 결과 형식 (도구가 만드는 파일: 한글·PDF·가린 사본의 워드·엑셀·파워포인트, 표 뽑기 CSV) */
+const RESULT_EXT = /\.(?:hwp|hwpx|pdf|docx|xlsx|pptx|csv)$/i;
+
 export interface WorkToolDef { name: string; description: string; inputSchema: Record<string, unknown> }
 export interface WorkToolResult {
   output: string; summary: string; isError?: boolean; files?: string[];
@@ -485,8 +488,16 @@ export const WORK_TOOLS: WorkTool[] = [
     description: '만든 파일을 사용자 PC 의 기본 프로그램으로 엽니다. 사용자가 보여 달라고 할 때만.',
     inputSchema: obj({ path }, ['path']),
     async run(a, d) {
-      await d('open_file', { path: s(a.path) });
-      return { output: '열었습니다.', summary: `열기 · ${s(a.path).split(/[\\/]/).pop()}` };
+      // 우리 도구가 만드는 결과 형식만 연다: 문서 속 지시가 붙인 폴더의 .html 을 기본 브라우저로 열게 할 수 있었다.
+      // 링크는 실제 경로로 풀어 본다: 맥에서 "보고.pdf" 이름의 링크가 실행 파일을 가리키면 open 이 터미널로 실행했다
+      const name = s(a.path);
+      let real: string;
+      try { real = realpathSync.native(name); } catch { return { output: `열 파일이 없습니다: ${name}`, summary: '하지 못함 · 파일 없음', isError: true }; }
+      if (!RESULT_EXT.test(name) || !RESULT_EXT.test(real)) {
+        return { output: '만든 결과 파일(한글·PDF·워드·엑셀·파워포인트·CSV)만 열 수 있습니다. 다른 파일은 열지 말고, 필요하면 사용자에게 직접 열어 달라고 하세요.', summary: '하지 못함 · 결과 파일이 아님', isError: true };
+      }
+      await d('open_file', { path: name });
+      return { output: '열었습니다.', summary: `열기 · ${name.split(/[\\/]/).pop()}` };
     },
   },
 ];
