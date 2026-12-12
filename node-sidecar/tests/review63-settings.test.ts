@@ -114,6 +114,26 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('M16 �
   });
 });
 
+describe('L8 설정 값 크기 상한', () => {
+  it('아주 긴 글·아주 긴 목록은 기본값으로, 모르는 구획은 화면에 보내지 않는다(파일에는 남긴다)', async () => {
+    writeUser({
+      version: 2,
+      org: { name: '가온시', approval_line: Array.from({ length: 20000 }, (_, i) => `직위${i}`), address: '가'.repeat(2 * 1024 * 1024) },
+      junk: { list: Array.from({ length: 200000 }, (_, i) => i) },
+    });
+    reload();
+    const s = getSettings() as unknown as Record<string, unknown> & ReturnType<typeof getSettings>;
+    expect(s.org.name).toBe('가온시');
+    expect(s.org.approval_line).toEqual([]);
+    expect(s.org.address).toBe('');
+    expect(s.junk).toBeUndefined();
+    expect(JSON.stringify(s).length).toBeLessThan(20_000);
+    // 다른 칸을 저장해도 모르는 구획은 파일에 그대로
+    await updateSettings({ org: { dept: '총무과' } }, { byUser: true });
+    expect(JSON.parse(readFileSync(join(data, 'settings.json'), 'utf-8')).junk.list.length).toBe(200000);
+  });
+});
+
 describe('L9 기관이 고정한 법제처 아이디', () => {
   it('화면으로 가는 설정에서 가리고, 사용자가 넣은 자기 아이디는 그대로 둔다', async () => {
     const { maskSecrets } = await import('../src/infra/config.js');

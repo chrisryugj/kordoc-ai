@@ -163,6 +163,9 @@ const ITEM_OK: Record<string, (x: unknown) => boolean> = {
   'receipt.columns': (x) => isObj(x) && typeof x.header === 'string' && typeof x.field === 'string',
 };
 const KIND: Record<string, string> = { string: '글자', number: '숫자', boolean: 'true·false' };
+/** 설정 한 칸 글의 상한(경로·주소·이름 모두 이 안이다)과 목록 칸(결재선·지출조서 칸 대응)의 항목 수 상한 */
+const MAX_TEXT = 4_096;
+const MAX_ITEMS = 100;
 
 /** 기본값과 꼴이 다른 값은 버린다 (그 자리는 기본값으로). 묶음({ }) 자리에 묶음이 아닌 값, 목록 자리에 목록이 아니거나 항목 꼴이 틀린 값,
  *  글자·숫자·참거짓 칸에 다른 타입. 손으로 고친 settings.json 의 "openai": null 하나로 get_settings 가 TypeError 를 내 설정 화면이 열리지 않았고,
@@ -188,8 +191,12 @@ function dropBadShapes(o: Obj, shape: Obj, at = ''): Obj {
       if (isObj(v)) out[k] = dropBadShapes(v, d, `${path}.`);
       else bad('{ } 묶음이');
     } else if (Array.isArray(d)) {
-      if (Array.isArray(v) && v.every(ITEM_OK[path] ?? (() => true))) out[k] = v;
+      if (Array.isArray(v) && v.length > MAX_ITEMS) bad(`${MAX_ITEMS}개 아래의 목록이`);
+      else if (Array.isArray(v) && v.every(ITEM_OK[path] ?? (() => true))) out[k] = v;
       else bad('맞는 꼴의 목록이');
+    } else if (typeof v === 'string' && v.length > MAX_TEXT) {
+      // 손으로 고친 settings.json 의 아주 큰 값(주소 2MB·결재선 2만 칸)에 설정 화면이 4.8초 멈추고 DOM 이 30만 개였다
+      bad(`${MAX_TEXT.toLocaleString('en-US')}자 아래의 글이`);
     } else if (d !== undefined && typeof v !== typeof d) {
       // 폐쇄망 모드 자리의 틀린 값은 켬으로 둔다(조이는 쪽): 손으로 "true" 처럼 적은 사람의 폐쇄망 모드가 풀리지 않게
       if (path === 'privacy.offline') { out[k] = true; bad(`${KIND.boolean}가`, '폐쇄망 모드를 켭니다'); }
@@ -483,7 +490,9 @@ function dropAdminOnly(layer: Obj): Obj {
 function compose(): Settings {
   let s = structuredClone(DEFAULT_SETTINGS) as unknown as Obj;
   for (const layer of [policy?.defaults, dropAdminOnly(structuredClone(user)), policy?.locked]) if (layer) s = deepMerge(s, structuredClone(layer));
-  delete s.policy; // settings.json 을 손으로 고쳐 넣은 표지는 버린다
+  // 이 판이 모르는 구획은 화면에 보내지 않는다(파일에는 그대로 남겨 다음 판이 읽는다): 손으로 넣은 20만 칸 묶음이 설정 화면까지 갔다.
+  // settings.json 을 손으로 고쳐 넣은 표지(policy·broken)도 버린다
+  for (const k of Object.keys(s)) if (!Object.hasOwn(DEFAULT_SETTINGS, k)) delete s[k];
   delete s.broken;
   if (unreadMark) s.broken = { ...unreadMark };
   else if (brokenMark) s.broken = { ...brokenMark };
