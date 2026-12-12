@@ -29,7 +29,7 @@ export function csvDelimiter(text: string): string {
   return best;
 }
 
-/** RFC 4180 — 쉼표(또는 delim) 구분, 큰따옴표 칸 안의 구분자·줄바꿈·"" 허용 */
+/** RFC 4180: 쉼표(또는 delim) 구분, 큰따옴표 칸 안의 구분자·줄바꿈·"" 허용 */
 export function parseCsv(text: string, delim = ','): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
