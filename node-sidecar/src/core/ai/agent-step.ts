@@ -212,6 +212,7 @@ const looksLikeJson = (text: string) => /\{\s*"(say|calls)"/.test(text);
 
 /** 편집기 AI 한 차례 답 글자 상한 */
 const AGENT_ANSWER_CHARS = 240_000;
+const EMPTY_ANSWER = 'AI가 빈 답을 보내 일을 하지 못했습니다. 다시 시도하거나 설정 › AI 연결에서 다른 모델을 고르세요.';
 /** 한 차례에 실행할 도구 호출 상한. 넘는 호출은 하지 않고 dropped 로 센다(화면 루프가 "나눠 부르라"는 결과로 알린다).
  *  상한이 없어 한 차례 3,000개가 그대로 실행되고 대화가 3,000번 저장됐다 */
 export const AGENT_MAX_CALLS = 25;
@@ -226,6 +227,8 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
   const messages = fitMessages(p.events, Math.max(2_000, room - cost));
   // 도구 인자에 칸 수천 개가 실릴 수 있다(칸 채우기 2천 칸): 받는 글자 상한을 넉넉히
   let r = await ask({ system, messages, schema: REPLY, signal, stream: false, answerChars: AGENT_ANSWER_CHARS });
+  // 빈 답은 "할 말 없이 끝"이 아니다: 그대로 내면 작업 AI 화면이 "끝났습니다"로 그렸다
+  if (!r.text.trim()) throw new Error(EMPTY_ANSWER);
   let reply: { say?: unknown; calls?: unknown };
   try {
     reply = parseJsonLoose(r.text);
@@ -239,6 +242,7 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
       schema: REPLY, signal, stream: false, answerChars: AGENT_ANSWER_CHARS,
     });
     r = { ...r, redacted: r.redacted + first };
+    if (!r.text.trim()) throw new Error(EMPTY_ANSWER);
     try {
       reply = parseJsonLoose(r.text);
     } catch {

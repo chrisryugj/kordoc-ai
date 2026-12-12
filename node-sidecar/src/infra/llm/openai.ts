@@ -11,7 +11,10 @@
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { assertAllowed, isFakeLoopback, isPrivateAddress } from '../net-guard.js';
-import { createThinkFilter, httpError, sendRetrying, sseData, type ChatRequest, type LlmProvider } from './types.js';
+import { createThinkFilter, httpError, readCapped, sendRetrying, sseData, type ChatRequest, type LlmProvider } from './types.js';
+
+/** 흐름(SSE)으로도 JSON 답으로도 읽지 못한 응답 */
+const NOT_STREAM = (type: string) => `AI 서버의 응답 형식(${type.split(';')[0].trim() || '형식 없음'})을 읽지 못했습니다. 흐름(stream) 응답을 지원하는 OpenAI 호환 서버인지, 설정 › AI 연결의 주소 끝이 /v1 인지 확인하세요.`;
 
 export interface OpenAiConfig {
   base_url: string;
@@ -228,7 +231,24 @@ export function createOpenAiProvider(cfg: OpenAiConfig, timeoutMs: number): LlmP
         };
         let finish: string | undefined;
         let done = false;
+        const type = res.headers.get('content-type') ?? '';
+        // 흐름(SSE)을 받지 않고 JSON 한 덩이로 답하는 서버: 그 답을 읽는다 (흐름으로 읽으면 data 줄이 없어 빈 답을 정상 끝으로 넘겼다)
+        if (/json/i.test(type)) {
+          const raw = await readCapped(res, signal);
+          let body: { choices?: Array<{ message?: { content?: unknown }; finish_reason?: string | null }>; error?: { message?: string } };
+          try { body = JSON.parse(raw); } catch { throw new Error(NOT_STREAM(type)); }
+          if (body.error) throw new Error(`AI 서버: ${body.error.message ?? '알 수 없는 오류'}`);
+          const choice = body.choices?.[0];
+          if (typeof choice?.message?.content !== 'string') throw new Error(NOT_STREAM(type));
+          if (choice.finish_reason === 'content_filter') throw new Error('AI 서버가 내용 기준에 걸린다며 답을 멈췄습니다. 내용을 바꾸거나 다른 모델로 다시 시도하세요.');
+          if (choice.finish_reason === 'length') req.onTruncated?.();
+          pass(choice.message.content);
+          pass(null);
+          return out;
+        }
+        let sawData = false;
         for await (const data of sseData(res, signal)) {
+          sawData = true;
           touch();
           if (data === '[DONE]') { done = true; break; }
           let chunk: { choices?: Array<{ delta?: { content?: string | null }; finish_reason?: string | null }>; error?: { message?: string } };
@@ -245,6 +265,8 @@ export function createOpenAiProvider(cfg: OpenAiConfig, timeoutMs: number): LlmP
           }
         }
         pass(null);
+        // 흐름 형식이 아닌 답(HTML·글)인데 data 줄이 하나도 없었다: 빈 답으로 넘기지 않고 알린다
+        if (!sawData && !/event-stream/i.test(type)) throw new Error(NOT_STREAM(type));
         // 마침 신호도 [DONE] 도 없이 흐름이 끝났다: 연결이 중간에 끊긴 답 ([DONE] 만 보내고 마침 신호를 안 주는 서버는 정상으로 본다)
         if (!finish && !done) req.onTruncated?.();
         return out;
