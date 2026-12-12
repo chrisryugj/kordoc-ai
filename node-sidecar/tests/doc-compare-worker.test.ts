@@ -2,7 +2,7 @@
  *  시험에서는 시작 파일을 모르므로 같은 스레드에서 돈다. 여기서는 넘기는 일·취소 신호·주고받는 값의 복제만 본다 */
 
 import { describe, it, expect, vi } from 'vitest';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { markdownToHwpx } from 'kordoc';
 import { setupEnv } from './doc-helpers.js';
@@ -26,13 +26,19 @@ describe('compare 작업자', () => {
     const ac = new AbortController();
     const r = await compareDocs({ old_path: a, new_path: b }, ac.signal);
     expect(r.stats.modified).toBe(2);
+    // 작은 문서 둘은 작업자 없이 비교한다(64차: 작업자를 띄우는 데만 0.3초)
+    expect(vi.mocked(runJob).mock.calls.filter(([kind]) => kind === 'compare')).toHaveLength(0);
 
+    // 큰 문서는 작업자로, 취소 신호를 함께 준다 (못 읽는 바이트라 작업자에서 실패한다)
+    const big = join(env.work, 'big.hwpx');
+    writeFileSync(big, Buffer.alloc(300 * 1024, 0x20));
+    await compareDocs({ old_path: big, new_path: b }, ac.signal).catch(() => undefined);
     const calls = vi.mocked(runJob).mock.calls.filter(([kind]) => kind === 'compare');
     expect(calls).toHaveLength(1);
-    const [, data, opts] = calls[0];
+    const [, , opts] = calls[0];
     expect(opts?.signal).toBe(ac.signal);
     // 작업자는 복제된 값(Buffer 가 아닌 Uint8Array)을 받는다: 그 꼴로도 같은 결과이고, 결과도 복제해 돌려받을 수 있어야 한다
-    const sent = structuredClone(data) as { a: Uint8Array; b: Uint8Array };
+    const sent = structuredClone({ a: readFileSync(a), b: readFileSync(b) }) as { a: Uint8Array; b: Uint8Array };
     expect(Buffer.isBuffer(sent.a)).toBe(false);
     const res = await runJob<{ stats: unknown; diffs: unknown[] }>('compare', sent).result;
     expect(structuredClone(res)).toEqual(res);

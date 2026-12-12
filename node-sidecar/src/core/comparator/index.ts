@@ -14,6 +14,7 @@ import { registerJob, runJob } from '../../infra/worker.js';
 import { buildXlsx } from '../excel/xlsx.js';
 import { outputFile, stemOf } from '../output/index.js';
 import { parseFailure } from '../errors.js';
+import { zipXmlBytes } from '../files/zip-read.js';
 
 type Row = CompareResult['rows'][number];
 interface Seg { text: string; changed: boolean }
@@ -258,7 +259,20 @@ function foldEqualPairs(out: DiffResult): DiffResult {
 }
 
 /** 작업자 스레드에서 두 문서를 읽고 비교한다 (1,000문단 비교에 엔진이 18초쯤 멈추고 취소도 못 받았다). 받는 값은 구조화 복제되는 Uint8Array */
-registerJob('compare', async ({ a, b }: { a: Uint8Array; b: Uint8Array }): Promise<DiffResult> => {
+registerJob('compare', (data: { a: Uint8Array; b: Uint8Array }) => compareBytes(data));
+
+/** 이보다 작은 문서 둘은 작업자 없이 이 스레드에서 비교한다. 작업자를 띄우는 데만 0.3초라 6KB 문서 비교가 늘 300ms 걸렸다(글 보기 15ms, 64차).
+ *  HWP·PDF 는 바이트가 작아도 풀린 내용·쪽이 많을 수 있어 늘 작업자로, HWPX 등 ZIP 은 풀린 XML 크기도 본다(쪽 미리보기 kordocPages 와 같은 기준) */
+const INLINE_BYTES = 256 * 1024;
+const INLINE_XML_BYTES = 2 * 1024 * 1024;
+const light = (u: Uint8Array): boolean => {
+  if (u.length >= INLINE_BYTES) return false;
+  if (u[0] === 0xd0 && u[1] === 0xcf && u[2] === 0x11 && u[3] === 0xe0) return false;
+  if (u[0] === 0x25 && u[1] === 0x50 && u[2] === 0x44 && u[3] === 0x46) return false;
+  return zipXmlBytes(u) < INLINE_XML_BYTES;
+};
+
+async function compareBytes({ a, b }: { a: Uint8Array; b: Uint8Array }): Promise<DiffResult> {
   const buf = (u: Uint8Array) => Buffer.from(u.buffer, u.byteOffset, u.byteLength);
   const [ra, rb] = await Promise.all([parse(buf(a)), parse(buf(b))]);
   // kordoc compare 와 같은 문구 (compareError 가 어느 쪽인지 읽는다)
@@ -274,7 +288,7 @@ registerJob('compare', async ({ a, b }: { a: Uint8Array; b: Uint8Array }): Promi
     if (partial) throw new Error(side + '의 일부를 읽지 못해 비교를 중단했습니다. ' + partial.message);
   }
   return diffBlockLists(ra.blocks, rb.blocks);
-});
+}
 
 /** 여러 줄 글(표는 행마다 한 줄)은 줄부터 맞추고, 짝지은 줄 안에서 어절을 견준다. 사이에 남은 줄은 차례대로 짝짓고 남는 줄은 통째로 바뀜 */
 function lineDiff(a: string, b: string): { old: Seg[]; new: Seg[] } {
@@ -489,8 +503,10 @@ export async function diffFiles(oldPath: string, newPath: string, signal?: Abort
   sendProgress({ current: 0, total: 2, message: '두 문서 읽는 중' });
   const [a, b] = await Promise.all([readFile(oldPath), readFile(newPath)]);
   signal?.throwIfAborted();
-  // 작업자에서 비교한다: 엔진은 그동안 다른 요청을 받고, 취소하면 작업자를 끝내 바로 멈춘다 (시작 파일을 모르는 시험에서는 같은 스레드)
-  const diff = await runJob<DiffResult>('compare', { a, b }, { signal }).result.catch((err) => { throw compareError(err); });
+  // 작업자에서 비교한다: 엔진은 그동안 다른 요청을 받고, 취소하면 작업자를 끝내 바로 멈춘다 (시작 파일을 모르는 시험에서는 같은 스레드).
+  // 작은 문서 둘은 작업자 없이(light)
+  const run = light(a) && light(b) ? compareBytes({ a, b }) : runJob<DiffResult>('compare', { a, b }, { signal }).result;
+  const diff = await run.catch((err) => { throw compareError(err); });
   signal?.throwIfAborted();
   // 엔진은 99% 넘게 닮은 문단·표를 "같음"으로 낸다. 긴 조문에서 금액 한 글자("1,000만원" → "9,000만원")나
   // "할 수 있으며" → "할 수 없으며" 만 바뀐 것이 "바뀐 곳 없음"으로 나가면 안 된다 → 글이 한 글자라도 다르면 "변경"
