@@ -1,6 +1,6 @@
 /** 문서(작업대) — 연 문서 목록 · 쪽 미리보기 · 도구 패널(읽기·고치기·검토·내보내기) */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileUp, FilePen, FileStack, PanelLeftClose, PanelLeftOpen, X, BookOpenText, Reply } from "lucide-react";
 import { useApp } from "../../state/app";
 import { ScreenHeader } from "../shell/ScreenHeader";
@@ -35,7 +35,26 @@ export function WorkbenchScreen({ active }: { active: boolean }) {
   useEffect(() => registerDrop("workbench", (paths) => openDocs(paths)), [registerDrop, openDocs]);
   useEffect(() => setBadge("workbench", docs.length ? String(docs.length) : undefined), [docs.length, setBadge]);
 
-  const open = () => void pickFiles().then((p) => p.length && openDocs(p));
+  // 문서를 연 뒤 초점은 문서 제목으로, 화면 읽기 프로그램에는 연 문서를 알린다.
+  // 빈 화면의 "문서 열기" 단추는 문서가 열리면 사라져 초점이 body 로 빠지고 다음 Tab 이 도구 칸 중간으로 갔다
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const focusTitle = useRef(false);
+  const [opened, setOpened] = useState("");
+  const open = () => void pickFiles().then((p) => { if (p.length) { focusTitle.current = true; openDocs(p); } });
+  const docCount = useRef(docs.length);
+  useEffect(() => {
+    const added = docs.length > docCount.current;
+    docCount.current = docs.length;
+    if (!active || !current) return;
+    if (added) setOpened(`${current.name} 문서를 열었습니다.`);
+    // 닫기로 단추가 사라져 초점이 빠진 때도 제목으로
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (!focusTitle.current && !lost) return;
+    focusTitle.current = false;
+    titleRef.current?.focus();
+    // 지금 문서·연 문서 수가 바뀔 때만 (문서 정보가 들어와 current 가 새 객체가 될 때는 다시 옮기지 않는다)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePath, active, docs.length]);
   const menu = useFileMenu();
   const info = current?.info;
   // 머리에는 문서 열기와 이 문서에 맞는 주 행동 하나만. 나머지는 도구 탭 안에
@@ -57,7 +76,9 @@ export function WorkbenchScreen({ active }: { active: boolean }) {
 
   return (
     <div className="kd-screen" hidden={!active}>
+      <p className="sr-only" aria-live="polite" role="status">{opened}</p>
       <ScreenHeader
+        titleRef={titleRef}
         title={current ? current.name : "문서 보기"}
         sub={sub}
         actions={(
