@@ -5,6 +5,8 @@ mod shell;
 mod sidecar;
 #[cfg(windows)]
 mod windows_startup;
+#[cfg(target_os = "macos")]
+mod mac_single;
 
 use shell::ShellCollector;
 use sidecar::manager::SidecarManager;
@@ -224,6 +226,20 @@ fn route_url(app: &tauri::AppHandle, url: &str) {
     }
 }
 
+/// 두 번째 실행(우클릭 메뉴·파일 더블클릭·실행 파일 직접 실행)이 넘긴 인자: 동작이면 묶음 수집기로, 아니면 창을 연다
+fn second_instance(app: &tauri::AppHandle, args: Vec<String>, cwd: String) {
+    // 이 콜백은 Windows 에서 창 메시지 스레드(주 스레드)다: 파일 있는지 보기가 네트워크 드라이브에서 멈출 수 있어 주 스레드 밖에서
+    let app = app.clone();
+    shell::off_main(move || {
+        if let Some((action, paths)) = shell::parse_args(&args, std::path::Path::new(&cwd)) {
+            app.state::<ShellCollector>().push(&app, &action, paths);
+        } else if !args.iter().any(|a| a.starts_with("kordoc:")) {
+            // kordoc:// 주소는 deep-link 플러그인이 따로 넘긴다 (빠른 동작이면 창을 띄우지 않게 여기서 열지 않는다)
+            show_main(&app);
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     if let Some(code) = shell::cli_shell_menu(&std::env::args().collect::<Vec<_>>()) {
@@ -247,22 +263,26 @@ pub fn run() {
     });
     // 두 번째 실행(우클릭 메뉴·파일 더블클릭) → 첫 인스턴스로 인자 전달 (Windows).
     // features=["deep-link"] 라 kordoc:// 인자는 deep-link 플러그인 on_open_url 로 간다.
-    // macOS 는 걸지 않는다: Finder 빠른 동작·다음으로 열기·kordoc:// 는 실행 파일을 새로 띄우지 않고 운영체제가 켜진 앱에 넘긴다
-    // (RunEvent::Opened·deep-link). 고정한 2.4.0 의 macOS 판은 모든 사용자가 쓰는 /tmp/<앱 id>_si.sock 을 쓰고(다른 사용자가 먼저 만든
-    // 소켓에 이어지면 앱이 켜지자마자 꺼지고 실행 인자가 그쪽으로 간다), 그 소켓을 tokio 작업 스레드 하나를 막는 읽기로 듣는다
+    // macOS 는 플러그인을 걸지 않는다: 2.5.5 도 macOS 판은 모든 사용자가 쓰는 /tmp/<앱 id>_si.sock 을 쓴다(다른 사용자가 먼저 만든
+    // 소켓에 이어지면 앱이 켜지자마자 꺼지고 실행 인자가 그쪽으로 간다. 듣기가 작업 스레드를 막던 것은 2.4.3 에서 고쳐졌다).
+    // Finder 빠른 동작·다음으로 열기·kordoc:// 는 운영체제가 켜진 앱에 넘기고(RunEvent::Opened·deep-link), 실행 파일을 직접 두 번 띄우는 것은
+    // 이 사용자 폴더의 소켓으로 같은 일을 하는 mac_single 이 맡는다
     #[cfg(not(target_os = "macos"))]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-        // 이 콜백은 Windows 에서 창 메시지 스레드(주 스레드)다: 파일 있는지 보기가 네트워크 드라이브에서 멈출 수 있어 주 스레드 밖에서
-        let app = app.clone();
-        shell::off_main(move || {
-            if let Some((action, paths)) = shell::parse_args(&args, std::path::Path::new(&cwd)) {
-                app.state::<ShellCollector>().push(&app, &action, paths);
-            } else if !args.iter().any(|a| a.starts_with("kordoc:")) {
-                // kordoc:// 주소는 deep-link 플러그인이 따로 넘긴다 (빠른 동작이면 창을 띄우지 않게 여기서 열지 않는다)
-                show_main(&app);
-            }
-        });
-    }));
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| second_instance(app, args, cwd)));
+    #[cfg(target_os = "macos")]
+    let mac_lock = {
+        let args: Vec<String> = std::env::args().collect();
+        let cwd = std::env::current_dir().unwrap_or_default().to_string_lossy().into_owned();
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let paths = mac_single::socket_paths(home.as_deref(), &std::env::temp_dir(), &context.config().identifier);
+        match mac_single::claim_first(&paths, &cwd, &args) {
+            Some(mac_single::Start::Forwarded) => std::process::exit(0),
+            Some(mac_single::Start::First(lock)) => Some(lock),
+            None => None,
+        }
+    };
+    #[cfg(target_os = "macos")]
+    let mac_socket = mac_lock.as_ref().map(|l| l.path().to_path_buf());
     let app = builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
@@ -316,6 +336,13 @@ pub fn run() {
             fit_to_work_area(&window);
 
             let handle = app.handle().clone();
+
+            // macOS: 실행 파일을 직접 다시 띄운 뒤 실행이 넘기는 인자를 받는다
+            #[cfg(target_os = "macos")]
+            if let Some(lock) = mac_lock {
+                let h = handle.clone();
+                mac_single::listen(lock, move |args, cwd| second_instance(&h, args, cwd));
+            }
 
             // 붙여 넣은 글·그림의 임시 파일 가운데 오래된 것을 치운다
             commands::clipboard::sweep_old();
@@ -450,6 +477,10 @@ pub fn run() {
     app
         .run(move |app, event| match event {
             tauri::RunEvent::Exit => {
+                #[cfg(target_os = "macos")]
+                if let Some(p) = &mac_socket {
+                    mac_single::release(p);
+                }
                 let mgr = mgr_for_exit.clone();
                 tauri::async_runtime::block_on(async move { mgr.stop().await });
             }
@@ -522,14 +553,18 @@ mod tests {
 
     #[test]
     fn macos_runs_without_the_shared_tmp_socket() {
-        // macOS 는 single-instance 플러그인(2.4.0: 모든 사용자가 쓰는 /tmp 소켓, 작업 스레드를 막는 듣기)을 걸지 않는다.
-        // 그래도 되는 까닭: Finder 빠른 동작은 실행 파일을 다시 띄우지 않고 kordoc:// 주소를 연다(운영체제가 켜진 앱에 넘김)
+        // macOS 는 single-instance 플러그인(2.5.5 도 모든 사용자가 쓰는 /tmp 소켓)을 걸지 않는다.
+        // Finder 빠른 동작은 실행 파일을 다시 띄우지 않고 kordoc:// 주소를 연다(운영체제가 켜진 앱에 넘김).
+        // 실행 파일을 직접 두 번 띄우는 것은 사용자 폴더 소켓의 mac_single 이 받는다(63차: 앱이 둘 떴다)
         let lib = include_str!("lib.rs").replace("\r\n", "\n");
         let before = &lib[..lib.find("tauri_plugin_single_instance::init(").expect("single-instance")];
         let attr = before.rfind("#[cfg(").expect("cfg");
         assert!(before[attr..].starts_with("#[cfg(not(target_os = \"macos\"))]\n    let builder = builder.plugin("), "{}", &before[attr..]);
         let menu = include_str!("shell/menu.rs");
         assert!(menu.contains("a.openLocation(\"kordoc://"), "맥 빠른 동작이 주소 대신 실행 파일을 띄우면 single-instance 없이 앱이 둘 뜬다");
+        assert!(lib.contains("mac_single::claim_first(") && lib.contains("mac_single::listen("), "macOS 에서 실행 파일을 직접 두 번 띄우면 앱이 둘 뜬다");
+        let toml = include_str!("../Cargo.toml");
+        assert!(toml.contains("tauri-plugin-single-instance = { version = \"=2.5.5\""), "듣기가 작업 스레드를 막던 2.4.0 으로 돌아가지 않게");
     }
 
     #[test]
