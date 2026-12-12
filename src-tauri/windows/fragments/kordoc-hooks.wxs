@@ -4,7 +4,8 @@
   1. Stop engines before files are checked or replaced (install, upgrade, uninstall).
      Another AI app connected over MCP keeps running <INSTALLDIR>\node\node.exe; a locked node.exe
      made the installer ask to close programs or leave old and new files mixed.
-     Only node.exe under INSTALLDIR is stopped (other Node programs are left alone).
+     Only the bundled engine itself, INSTALLDIR\node\node.exe, is stopped (other Node programs are left alone: matching every
+     node.exe under INSTALLDIR also stopped other programs' node.exe when INSTALLDIR was a shared folder such as Program Files).
   2. On a real uninstall (not an upgrade), remove the Explorer right-click menu keys that the app itself
      added under HKCU (src-tauri/src/shell.rs EXTS and FOLDER_KEYS; a unit test there checks this list).
      The MSI installs per machine and may be removed by an administrator or SYSTEM (GPO), so the keys
@@ -41,7 +42,7 @@
     </DirectoryRef>
 
     <Property Id="KordocDirScript" Value="$d=(Get-ItemProperty -LiteralPath 'HKLM:\Software\KorDoc\KorDoc AI' -Name InstallDir -EA 0).InstallDir;if(!$d){$d=(Get-ItemProperty -LiteralPath 'HKCU:\Software\KorDoc\KorDoc AI' -Name InstallDir -EA 0).InstallDir};if(!$d){exit};" />
-    <Property Id="KordocStopScript" Value="if(!$d){exit};$d=$d.TrimEnd('\')+'\';Get-Process node -EA 0|?{$_.Path -and $_.Path.StartsWith($d,5)}|Stop-Process -Force -EA 0" />
+    <Property Id="KordocStopScript" Value="if(!$d){exit};$d=$d.TrimEnd('\')+'\node\node.exe';Get-Process node -EA 0|?{$_.Path -eq $d}|Stop-Process -Force -EA 0" />
     <Property Id="KordocMenuScript" Value="$d=$d.TrimEnd('\')+'\';$x=($d+'kordoc-ai.exe').ToLowerInvariant();$m=-join((New-Object Text.UTF8Encoding).GetBytes($x)|%{$_.ToString('x2')});$e='.hwp','.hwpx','.hml','.hwpml','.pdf','.docx','.xls','.xlsx','.pptx','.png','.jpg','.jpeg','.webp';$k=@($e|%{'Software\Classes\SystemFileAssociations\'+$_+'\shell\KorDoc'})+'Software\Classes\Directory\shell\KorDoc','Software\Classes\Directory\Background\shell\KorDoc','Software\Classes\kordoc';foreach($r in @('HKCU:')+@(Get-ChildItem Registry::HKEY_USERS -EA 0|%{'Registry::'+$_.Name})){foreach($y in $k){$p=$r+'\'+$y;$v=(Get-ItemProperty -LiteralPath $p -Name KorDocExe -EA 0).KorDocExe;$c=@(Get-ChildItem -LiteralPath $p -Recurse -EA 0|?{$_.PSChildName -eq 'command'}|%{''+$_.GetValue('')})-join'|';if($v -eq $m -or (!$v -and ($r -eq 'HKCU:' -or $c.ToLowerInvariant().Contains($x)))){Remove-Item -LiteralPath $p -Recurse -Force -EA 0}}}" />
 
     <Property Id="KordocMcpScript" Value="$d=$d.TrimEnd('\')+'\';$p=Start-Process -FilePath ($d+'node\node.exe') -ArgumentList 'bundle.mjs','--mcp-remove' -WorkingDirectory ($d+'node-sidecar\dist') -WindowStyle Hidden -PassThru -EA 0;if($p -and !$p.WaitForExit(20000)){$p.Kill()}" />

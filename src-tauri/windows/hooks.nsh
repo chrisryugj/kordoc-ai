@@ -13,11 +13,13 @@
 ; Another AI app (Claude Desktop, Cursor, Codex ...) that the user connected over MCP keeps running the bundled
 ; node.exe from this folder ("<INSTDIR>\node\node.exe ... --mcp"). Tauri only checks kordoc-ai.exe, so an upgrade
 ; or uninstall met a locked node.exe ("Error opening file for writing", or old and new files mixed).
-; Stop only node.exe processes whose path is under $INSTDIR (other Node programs are left alone). The folder goes to
+; Stop only node.exe processes whose path is exactly this install's bundled engine, $INSTDIR\node\node.exe (other Node
+; programs are left alone: matching every node.exe under $INSTDIR also stopped other programs' node.exe when the install folder
+; was a shared one such as C:\Program Files itself or the desktop). The folder goes to
 ; PowerShell through an environment variable, not inside the command, so any folder name is safe. The engines are found with
 ; Get-Process, not WMI (a broken WMI service, not rare on managed PCs, hung Get-CimInstance and the whole installer with it),
 ; and nsExec gives up after 15 seconds. Same script as the MSI fragment. Script (UTF-16LE, base64):
-;   $d=$env:KD_DIR;if(!$d){exit};$d=$d.TrimEnd('\')+'\';Get-Process node -EA 0|?{$_.Path -and $_.Path.StartsWith($d,5)}|Stop-Process -Force -EA 0
+;   $d=$env:KD_DIR;if(!$d){exit};$d=$d.TrimEnd('\')+'\node\node.exe';Get-Process node -EA 0|?{$_.Path -eq $d}|Stop-Process -Force -EA 0
 ; The installer is 32-bit: without turning off file system redirection $SYSDIR\WindowsPowerShell starts the 32-bit PowerShell
 ; (SysWOW64), which cannot read the Path of the 64-bit node.exe, so no engine was ever stopped.
 !macro KORDOC_STOP_ENGINES
@@ -26,7 +28,7 @@
   ${If} ${RunningX64}
     ${DisableX64FSRedirection}
   ${EndIf}
-  nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -EncodedCommand JABkAD0AJABlAG4AdgA6AEsARABfAEQASQBSADsAaQBmACgAIQAkAGQAKQB7AGUAeABpAHQAfQA7ACQAZAA9ACQAZAAuAFQAcgBpAG0ARQBuAGQAKAAnAFwAJwApACsAJwBcACcAOwBHAGUAdAAtAFAAcgBvAGMAZQBzAHMAIABuAG8AZABlACAALQBFAEEAIAAwAHwAPwB7ACQAXwAuAFAAYQB0AGgAIAAtAGEAbgBkACAAJABfAC4AUABhAHQAaAAuAFMAdABhAHIAdABzAFcAaQB0AGgAKAAkAGQALAA1ACkAfQB8AFMAdABvAHAALQBQAHIAbwBjAGUAcwBzACAALQBGAG8AcgBjAGUAIAAtAEUAQQAgADAA'
+  nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -EncodedCommand JABkAD0AJABlAG4AdgA6AEsARABfAEQASQBSADsAaQBmACgAIQAkAGQAKQB7AGUAeABpAHQAfQA7ACQAZAA9ACQAZAAuAFQAcgBpAG0ARQBuAGQAKAAnAFwAJwApACsAJwBcAG4AbwBkAGUAXABuAG8AZABlAC4AZQB4AGUAJwA7AEcAZQB0AC0AUAByAG8AYwBlAHMAcwAgAG4AbwBkAGUAIAAtAEUAQQAgADAAfAA/AHsAJABfAC4AUABhAHQAaAAgAC0AZQBxACAAJABkAH0AfABTAHQAbwBwAC0AUAByAG8AYwBlAHMAcwAgAC0ARgBvAHIAYwBlACAALQBFAEEAIAAwAA=='
   ${If} ${RunningX64}
     ${EnableX64FSRedirection}
   ${EndIf}
