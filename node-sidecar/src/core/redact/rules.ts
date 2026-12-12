@@ -138,6 +138,8 @@ export function countRead(markdown: string, rules: readonly RedactRule[], keep: 
 /** 칸을 이어 본 줄에서 쓰는 규칙: 번호 규칙만(주소·전자우편·이름은 칸을 이어도 번호를 만들지 않고, 주소 규칙이 가장 비싸다) */
 /** 이어 붙여 한 번에 검사하는 표 줄 사이 (숫자·기호가 아닌 글자: 번호가 줄을 넘어 이어지지 않는다) */
 const ROW_SEP = '\n가\n';
+/** 한 번에 이어 검사하는 표 줄 수 */
+const ROWS_PER_CHECK = 50;
 const rowRules = (opts: Opts) => (opts.rules ?? DEFAULT_REDACT_RULES).filter((r) => r !== 'address' && r !== 'email' && r !== 'name');
 
 /** 표 줄의 칸을 이어 본 글에서만 걸리는 곳: 칸에 나눠 적은 주민번호·전화번호(| 900101 | - | 1234567 |). kordoc 은 칸마다 보아 못 잡는다.
@@ -169,11 +171,19 @@ export function splitCellHits(markdown: string, opts: Opts = {}): RedactHit[] {
     off += tight.text.length + ROW_SEP.length;
   }
   if (!rows.length) return out;
-  // 줄들을 한 글로 이어 규칙 검사는 한 번만 (줄마다 kordoc 를 부르니 HTML 표 명부에서 가림 시간의 4할이었다).
-  // 줄 사이에 숫자가 아닌 글자를 끼워 번호가 줄을 넘어 이어지지 않게 하고, 그래도 넘는 것은 버린다
-  const joined = rows.map((r) => r.tight.text).join(ROW_SEP);
-  // 주민번호·전화번호만: 통계 표의 "-"(빈 값) 칸을 이어 보면 숫자 칸이 계좌번호 꼴(110-3456-7890)이 되어 가려졌다
-  for (const g of redactText(joined, { ...opts, rules: rowRules(opts), maskChar }).hits.filter((x) => x.rule === 'rrn' || x.rule === 'phone')) {
+  // 줄 몇십 개씩 이어 규칙 검사를 한 번에 (줄마다 kordoc 를 부르니 HTML 표 명부에서 가림 시간의 4할이었다. 한 글로 다 이으면
+  // kordoc 검사가 걸린 곳 수에 제곱으로 느려져 명부 1만 줄이 더 느렸다). 줄 사이에 숫자가 아닌 글자를 끼워 번호가 줄을 넘어 이어지지
+  // 않게 하고, 그래도 넘는 것은 버린다
+  const hits: RedactHit[] = [];
+  for (let s = 0; s < rows.length; s += ROWS_PER_CHECK) {
+    const chunk = rows.slice(s, s + ROWS_PER_CHECK);
+    const joined = chunk.map((r) => r.tight.text).join(ROW_SEP);
+    // 주민번호·전화번호만: 통계 표의 "-"(빈 값) 칸을 이어 보면 숫자 칸이 계좌번호 꼴(110-3456-7890)이 되어 가려졌다
+    for (const g of redactText(joined, { ...opts, rules: rowRules(opts), maskChar }).hits) {
+      if (g.rule === 'rrn' || g.rule === 'phone') hits.push({ ...g, index: g.index + chunk[0].off });
+    }
+  }
+  for (const g of hits) {
     let lo = 0;
     let hi = rows.length;
     while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (rows[mid].off <= g.index) lo = mid; else hi = mid; }
