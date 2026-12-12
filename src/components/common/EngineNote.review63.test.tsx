@@ -46,7 +46,8 @@ describe.skipIf(!hasDom)("엔진을 끝내 못 켰을 때 홈·접수함", () =>
   });
 
   it("켜는 중이면 한 줄만", async () => {
-    app.engine = { ...app.engine, status: "starting" };
+    // 처음 켜는 중은 오류 글이 비어 있다 (64차: 오류 글이 남은 켜는 중은 스스로 다시 켜는 중이라 멈춤 안내를 그대로 둔다)
+    app.engine = { ...app.engine, status: "starting", error: "" };
     const text = await render(<InboxScreen active />);
     expect(text).toContain("문서 엔진을 켜는 중입니다.");
     expect(text).not.toContain("다시 켜기");

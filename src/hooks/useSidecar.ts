@@ -57,6 +57,8 @@ export function useSidecar() {
 
   const restart = useCallback(() => {
     resetEngineRestarts();
+    // 사용자가 누른 다시 켜기는 앞 오류 글을 비운다: 또 멈추면 그 결과를 새로 알린다 (EngineNote 는 오류 글이 남은 켜는 중에 안내를 그대로 둔다)
+    setErrorMessage("");
     setStatus("starting");
     invokeCmd("sidecar_start").catch((e) => { setStatus("error"); setErrorMessage(translateError(String(e))); });
   }, []);

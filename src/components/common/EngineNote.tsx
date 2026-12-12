@@ -20,7 +20,9 @@ export function engineNoteText(error: string): string {
 export function EngineNote({ starting }: { starting?: string }) {
   const { ready, engine } = useApp();
   if (ready) return null;
-  if (engine.status === "error") {
+  // 멈춘 뒤 화면이 스스로 다시 켜는 동안(오류 글이 남은 켜는 중)도 같은 안내 상자를 둔다: 상자가 내려갔다 다시 뜨면
+  // role=alert 가 다시 켤 때마다(0·10·30초) 새로 읽혔다. 사용자가 다시 켜기를 누르면 오류 글을 비워 그 결과는 다시 알린다
+  if (engine.status === "error" || (engine.status === "starting" && engine.error)) {
     return (
       <Note tone="err">
         <div className="flex flex-wrap items-center justify-between gap-2">
