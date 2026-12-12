@@ -468,13 +468,28 @@ function readPolicy(source: string, shape: Obj, cachedOnly: boolean): Policy {
   const problems: string[] = [];
   const drop = (path: string, why: string) => { logger.warn(`[policy] ${path} 무시: ${why}`); problems.push(`${path}: ${why}`); };
   const failsafe: string[] = [];
+  /** 고정 묶음 자체를 못 읽으면(이름 철자·대소문자가 틀림, 묶음이 아님) 고정이 하나도 안 걸려 사용자 값이 그대로 쓰였다(64차):
+   *  기관이 무엇을 고정하려 했는지 모르니 FAILSAFE 네 칸을 모두 가장 조이는 값으로 */
+  const allSafe = Object.keys(FAILSAFE);
+  const allSafeText = allSafe.map((s) => FAILSAFE[s][1]).join('·');
   const part = (name: 'defaults' | 'locked'): Obj => {
     if (raw[name] === undefined) return {};
     if (isObj(raw[name])) return pick(raw[name] as Obj, shape, name, drop, failsafe);
+    if (name === 'locked') {
+      failsafe.push(...allSafe);
+      drop(name, `{ } 묶음이 아님. 무엇을 고정하려 했는지 몰라 가장 조이는 값(${allSafeText})으로 고정함`);
+      return {};
+    }
     drop(name, '{ } 묶음이 아님');
     return {};
   };
-  for (const k of Object.keys(raw)) if (!['version', 'notice', 'defaults', 'locked'].includes(k)) drop(k, '없는 항목');
+  for (const k of Object.keys(raw)) {
+    if (['version', 'notice', 'defaults', 'locked'].includes(k)) continue;
+    if (editDistance(k, 'locked') <= 2) {
+      failsafe.push(...allSafe);
+      drop(k, `없는 항목. "locked" 와 철자가 가까워 고정 묶음으로 보고 가장 조이는 값(${allSafeText})으로 고정함. 이름을 "locked" 로 고치세요`);
+    } else drop(k, '없는 항목');
+  }
   if (raw.notice !== undefined && typeof raw.notice !== 'string') drop('notice', '글자여야 함');
   const notice = typeof raw.notice === 'string' && raw.notice.trim() ? raw.notice.trim() : undefined;
   const defaults = part('defaults');
