@@ -32,10 +32,14 @@ export function AiQuickSetup({ onSettings }: { onSettings?: () => void } = {}) {
   const toSettings = onSettings ?? (() => openSettings("set-ai"));
   // 기관이 AI 공급자를 고정했으면 다른 공급자로는 바꿀 수 없다(엔진이 저장에서 버린다: 수 GB 를 받고도 AI 가 켜지지 않았다).
   // 고정한 것이 내장 AI·켜 둔 AI 프로그램이면 그 단추만 둔다(모델 파일·주소만 채우면 켜진다)
-  const pinned = useLocked()("ai.provider");
+  const lk = useLocked();
+  const pinned = lk("ai.provider");
   const pinnedTo = pinned ? settings?.ai.provider : undefined;
-  const allowServer = !pinned || pinnedTo === "local";
+  // 기관이 AI 프로그램 주소를 정했으면 이 PC 에서 찾은 다른 주소로 켜지 않는다(엔진이 주소를 버려 찾은 것과 다른 서버로 붙었다)
+  const allowServer = (!pinned || pinnedTo === "local") && !lk("ai.local.base_url");
   const allowEmbedded = !pinned || pinnedTo === "embedded";
+  // 기관이 내장 AI 모델 파일을 정했으면 받지 않고 그 파일로 켠다: 받은 모델 경로는 엔진이 버려 수 GB 를 받고도 쓰지 않았다
+  const pathPinned = lk("ai.embedded.model_path");
   /** 받기(수 분)가 끝난 때의 설정: 그사이 설정 화면에서 저장한 AI 연결을 누를 때 값으로 덮지 않게 */
   const latest = useRef(settings);
   latest.current = settings;
@@ -59,17 +63,20 @@ export function AiQuickSetup({ onSettings }: { onSettings?: () => void } = {}) {
   };
 
   const useEmbedded = async () => {
-    if (!model || !settings) return;
+    if (!settings || (!model && !pathPinned)) return;
     setBusy(true);
     setError("");
     try {
-      let path = have;
-      if (!path) path = (await downloadModel(model.id)).path;
-      const now = latest.current ?? settings;
-      if (now.ai.provider !== settings.ai.provider) {
-        setError("받는 동안 다른 AI 연결을 저장해 두어 그대로 둡니다. 내장 AI를 쓰려면 설정 › AI 연결에서 고르세요.");
-      } else {
-        await saveSettings({ ai: { provider: "embedded", embedded: { ...now.ai.embedded, model_path: path } } });
+      if (pathPinned) await saveSettings({ ai: { provider: "embedded" } });
+      else if (model) {
+        let path = have;
+        if (!path) path = (await downloadModel(model.id)).path;
+        const now = latest.current ?? settings;
+        if (now.ai.provider !== settings.ai.provider) {
+          setError("받는 동안 다른 AI 연결을 저장해 두어 그대로 둡니다. 내장 AI를 쓰려면 설정 › AI 연결에서 고르세요.");
+        } else {
+          await saveSettings({ ai: { provider: "embedded", embedded: { ...now.ai.embedded, model_path: path } } });
+        }
       }
     } catch (e) { if (!isAbort(e)) setError(errorText(e)); }
     setBusy(false);
@@ -79,6 +86,7 @@ export function AiQuickSetup({ onSettings }: { onSettings?: () => void } = {}) {
   // 세부는 작은 글 한 줄: 찾은 프로그램의 모델, 없으면 내장 AI 크기
   const detail = server && allowServer ? `이 PC에서 · ${firstChatModel(server.models)}`
     // 모델 이름(영문·크기 표기)은 처음 쓰는 사람에게 뜻이 없다 → 내장 AI 와 받을 크기·필요한 메모리만
+    : pathPinned ? "이 PC에서 · 기관에서 정한 내장 AI"
     : model ? `이 PC에서 · 내장 AI${have ? "" : ` (${model.size_gb}GB 받기, 메모리 ${model.ram_gb}GB 이상)`}` : "";
 
   if (pinned && !allowServer && !allowEmbedded) {
@@ -103,10 +111,10 @@ export function AiQuickSetup({ onSettings }: { onSettings?: () => void } = {}) {
                 켜 둔 AI 프로그램 쓰기
               </Button>
             )}
-            {model && allowEmbedded && (
-              <Button size="sm" variant={server && allowServer ? "secondary" : "primary"} disabled={busy || (offline && !have)} onClick={() => void useEmbedded()}
-                data-tip={have ? "받아 둔 내장 AI로 바로 켭니다" : offline ? "인터넷이 막힌 PC라 받을 수 없습니다. 설정에서 모델 파일을 가져오세요" : "한 번 받으면 인터넷 없이 됩니다"}>
-                {have ? "내장 AI 켜기" : "내장 AI 받기"}
+            {(model || pathPinned) && allowEmbedded && (
+              <Button size="sm" variant={server && allowServer ? "secondary" : "primary"} disabled={busy || (!pathPinned && offline && !have)} onClick={() => void useEmbedded()}
+                data-tip={pathPinned ? "기관에서 정한 내장 AI 모델 파일로 켭니다" : have ? "받아 둔 내장 AI로 바로 켭니다" : offline ? "인터넷이 막힌 PC라 받을 수 없습니다. 설정에서 모델 파일을 가져오세요" : "한 번 받으면 인터넷 없이 됩니다"}>
+                {pathPinned || have ? "내장 AI 켜기" : "내장 AI 받기"}
               </Button>
             )}
           </span>
