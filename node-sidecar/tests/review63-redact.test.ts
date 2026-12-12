@@ -1,8 +1,8 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { markdownToHwpx } from 'kordoc';
-import { setupEnv } from './doc-helpers.js';
+import { sample, setupEnv } from './doc-helpers.js';
 
 vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof import('../src/infra/progress.js')>()), sendProgress: vi.fn() }));
 // kordoc parse 가 원본 바이트를 몇 번 읽는지 센다
@@ -50,5 +50,20 @@ describe('63차 한글 가리기: 사본 손질은 작업자에서, 원본은 �
     const r = await redact({ path, rules: ['phone'] });
     expect(r.hits.find((h) => h.rule === 'phone')?.count).toBe(30);
     expect(r.total).toBe(30);
+  }, 60_000);
+
+  it('같은 원본을 동시에 가려도 글 사본·PDF 사본이 서로를 덮지 않는다', async () => {
+    const { work } = setupEnv();
+    const { redact } = await import('../src/core/redact/index.js');
+    const txt = join(work, '연락처.txt');
+    writeFileSync(txt, Array.from({ length: 200 }, (_, i) => `담당 ${i}: 010-2345-${String(1000 + i)}`).join('\n'));
+    const pdfSrc = join(work, '연락처.pdf');
+    copyFileSync(sample('1-받은공문_도민체육대회 참가 협조 요청.pdf'), pdfSrc);
+    for (const path of [txt, pdfSrc]) {
+      const rs = await Promise.all([0, 1, 2].map(() => redact({ path, rules: ['phone', 'email'] })));
+      const outs = rs.map((r) => r.output_path).filter(Boolean);
+      expect(outs.length).toBe(3);
+      expect(new Set(outs).size).toBe(3);
+    }
   }, 60_000);
 });
