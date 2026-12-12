@@ -18,7 +18,7 @@ import { parseCsv } from '../excel/csv.js';
 import { formatOf, TEXT_FORMATS } from '../files/format.js';
 import { atomicWriteFile } from '../files/io.js';
 import { zipXmlBytes } from '../files/zip-read.js';
-import { outputDir, outputFile, stemOf, uniquePath } from '../output/index.js';
+import { batchOutput, outputFile, stemOf, uniquePath } from '../output/index.js';
 import { assertPageSpec, kordocPages } from '../render/index.js';
 import { markdownToPlain } from './plain.js';
 import { gatedOcr } from '../ocr/models.js';
@@ -272,12 +272,16 @@ export async function convert(p: ConvertParams & { path: string; save?: boolean;
 export async function convertBatch(p: ConvertParams & { paths: string[] }, signal: AbortSignal): Promise<{ results: BatchItemResult[]; output_dir: string }> {
   const results: BatchItemResult[] = [];
   const total = p.paths.length;
+  const out = batchOutput(p.output_dir);
   for (const [i, path] of p.paths.entries()) {
     signal.throwIfAborted();
     // 수는 끝낸 파일 수: 시작할 때 i+1 을 보내면 마지막 파일을 하는 내내 100%로 보였다(끝난 파일 알림만 i+1)
     const step = { current: i, total, message: `${basename(path)} 변환 중 (${i + 1}/${total})` };
     sendProgress(step);
     try {
+      // 결과 폴더에 못 쓰면 문서를 읽기 전에 실패로 (읽기 전용 폴더에서 파일마다 끝까지 읽은 뒤 권한 오류였다)
+      const bad = out.problem(path);
+      if (bad) throw bad;
       // 파일 안 쪽 진행(읽는 중 3/40쪽)은 파일 단계 안에서 낸다: 파일 수는 그대로, 글만 덧붙는다 (큰 스캔 PDF 하나에 진행이 멈춰 보였다)
       const r = await progressScope.run(step, () => convert({ ...p, path, save: true }, signal, true));
       // 엔진 경고(글자 층 없는 스캔 쪽·그림 상한)를 버리면 거의 빈 결과가 "완료"로 보였다 (to_hwpx_batch 와 같이 싣는다)
@@ -289,5 +293,5 @@ export async function convertBatch(p: ConvertParams & { paths: string[] }, signa
     // 끝난 파일마다 결과를 알린다: 중간에 멈추면 응답이 없어, 이것이 없으면 이미 만든 파일이 화면에 "대기"로 남는다
     sendProgress({ ...step, current: i + 1, item: results[results.length - 1] });
   }
-  return { results, output_dir: outputDir({ output_dir: p.output_dir, source: p.paths[0] }) };
+  return { results, output_dir: out.dir(p.paths[0]) };
 }

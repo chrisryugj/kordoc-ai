@@ -5,7 +5,8 @@
  * (예외: 폴더 감시는 같은 원본의 변환 결과를 갱신하므로 덮어쓴다 — core/watch)
  */
 
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rmdirSync, statSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { rm, rmdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -129,18 +130,58 @@ function fenced(dir: string): string {
   return join(fence, basename(dir) || 'KorDoc AI 결과');
 }
 
-/** 저장 폴더 — output_dir → 설정 출력 폴더 → 원본 옆 → 문서 폴더. 없으면 만든다 */
-export function outputDir(opts: { output_dir?: string; source?: string }): string {
+/** 저장 폴더 자리 — output_dir → 설정 출력 폴더 → 원본 옆 → 문서 폴더 (만들지 않는다) */
+function outputDirPath(opts: { output_dir?: string; source?: string }): string {
   const configured = getSettings().convert.output_dir?.trim();
-  const dir = fenced(opts.output_dir
+  return fenced(opts.output_dir
     ? validatePath(opts.output_dir)
     : configured
       ? validatePath(configured)
       : opts.source
         ? dirname(opts.source)
         : documentsDir());
+}
+
+/** 저장 폴더 — output_dir → 설정 출력 폴더 → 원본 옆 → 문서 폴더. 없으면 만든다 */
+export function outputDir(opts: { output_dir?: string; source?: string }): string {
+  const dir = outputDirPath(opts);
   mkdirSync(dir, { recursive: true });
   return dir;
+}
+
+/** 폴더를 만들고 그 안에 파일을 만들 수 있나: 못 하면 그 오류(경로는 폴더로), 되면 null */
+function writeProblem(dir: string): unknown {
+  try {
+    mkdirSync(dir, { recursive: true });
+    const probe = join(dir, `.kordoc-w-${process.pid}-${randomBytes(4).toString('hex')}.tmp`);
+    closeSync(openSync(probe, 'wx'));
+    rmSync(probe, { force: true });
+    return null;
+  } catch (err) {
+    // 시험 파일 이름이 아니라 폴더 이름으로 알린다
+    if ((err as NodeJS.ErrnoException).path) (err as NodeJS.ErrnoException).path = dir;
+    return err;
+  }
+}
+
+/** 일괄 작업의 저장 폴더: 원본마다 시작 전에 만들고 쓸 수 있는지 본다(폴더마다 한 번).
+ *  안 보면 읽기 전용 폴더에서 파일마다 문서를 끝까지 읽은 뒤에야 권한 오류가 났고, 끝에 폴더를 다시 만들다 난 영어 오류
+ *  ("EACCES … mkdir '<전체 경로>'")로 일괄 전체가 끝나 파일별 결과가 사라졌다 */
+export function batchOutput(output_dir?: string) {
+  const seen = new Map<string, unknown>();
+  return {
+    /** 이 원본의 결과를 쓸 수 없으면 그 오류, 쓸 수 있으면 null */
+    problem(source: string): unknown {
+      let dir: string;
+      try { dir = outputDirPath({ output_dir, source }); } catch (err) { return err; }
+      if (!seen.has(dir)) seen.set(dir, writeProblem(dir));
+      return seen.get(dir) ?? null;
+    },
+    /** 응답에 실을 저장 폴더 (만들지 못하는 폴더여도 던지지 않는다) */
+    dir(source?: string): string {
+      try { return outputDirPath({ output_dir, source }); } catch { return output_dir ?? ''; }
+    },
+  };
 }
 
 /** 파일 이름 한도(macOS·Windows 255바이트 안팎)에 맞춘다 — 긴 한글 이름(84자 = 252바이트)에 "_용량줄임" 같은 뒷말을 붙이면 넘어

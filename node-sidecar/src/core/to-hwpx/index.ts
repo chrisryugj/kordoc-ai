@@ -16,7 +16,7 @@ import { cleanMessage, errorText } from '../errors.js';
 import { ocrAsked, parseBytes, parseDoc, parseWarnings, textAsMarkdown, type OcrMode } from '../converter/index.js';
 import { formatOf } from '../files/format.js';
 import { AUTO_FIT, guessPreset, PRESETS, presetOf } from '../gongmun/index.js';
-import { outputDir, outputFile, stemOf } from '../output/index.js';
+import { batchOutput, outputFile, stemOf } from '../output/index.js';
 
 /** 표 칸 수 상한: 넘으면 한글 문서로 열 때 몇 분씩 걸리거나 열리지 않는다(엑셀 873KB·칸 20만 → HWPX XML 115MB, 다시 읽기 240초에 실패) */
 const MAX_TABLE_CELLS = 100_000;
@@ -102,12 +102,16 @@ export async function toHwpx(
 
 export async function toHwpxBatch(p: { paths: string[]; preset?: string; output_dir?: string }, signal: AbortSignal): Promise<{ results: BatchItemResult[]; output_dir: string }> {
   const results: BatchItemResult[] = [];
+  const out = batchOutput(p.output_dir);
   for (const [i, path] of p.paths.entries()) {
     signal.throwIfAborted();
     // 수는 끝낸 파일 수 (끝난 파일 알림만 i+1): 한 파일이면 시작하자마자 100%였다
     const step = { current: i, total: p.paths.length, message: `${basename(path)} 한글로 바꾸는 중 (${i + 1}/${p.paths.length})` };
     sendProgress(step);
     try {
+      // 결과 폴더에 못 쓰면 문서를 읽기 전에 실패로 (convert_batch 와 같다)
+      const bad = out.problem(path);
+      if (bad) throw bad;
       const r = await toHwpx({ path, preset: p.preset, output_dir: p.output_dir }, signal, true);
       results.push({ path, ok: true, output_path: r.output_path, note: r.style, ...(r.warnings.length ? { warnings: r.warnings } : {}) });
     } catch (err) {
@@ -117,5 +121,5 @@ export async function toHwpxBatch(p: { paths: string[]; preset?: string; output_
     // 끝난 파일마다 결과를 알린다 (멈춰도 화면이 만든 파일을 안다)
     sendProgress({ ...step, current: i + 1, item: results[results.length - 1] });
   }
-  return { results, output_dir: outputDir({ output_dir: p.output_dir, source: p.paths[0] }) };
+  return { results, output_dir: out.dir(p.paths[0]) };
 }

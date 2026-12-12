@@ -19,7 +19,7 @@ import { atomicWriteFile } from '../files/io.js';
 import { parseDoc } from '../converter/index.js';
 import { formatOf } from '../files/format.js';
 import { parseCliJson, runKordocCli } from '../kordoc-cli.js';
-import { outputDir, outputFile, stemOf } from '../output/index.js';
+import { batchOutput, outputFile, stemOf } from '../output/index.js';
 import { patchDocument } from '../hwpx-tools/index.js';
 import { withVersionXml } from '../merge/hwpx-merge.js';
 import { exportPdf } from '../export/index.js';
@@ -506,12 +506,16 @@ export async function redactBatch(
   signal: AbortSignal,
 ): Promise<{ results: Array<BatchItemResult & { total?: number; residual?: number; notes?: string[] }>; output_dir: string }> {
   const results: Array<BatchItemResult & { total?: number; residual?: number; notes?: string[] }> = [];
+  const out = batchOutput(p.output_dir);
   for (const [i, path] of p.paths.entries()) {
     signal.throwIfAborted();
     // 수는 끝낸 파일 수: 시작할 때 i+1 을 보내면 마지막 파일을 하는 내내 100%로 보였다(끝난 파일 알림만 i+1)
     const step = { current: i, total: p.paths.length, message: `${i + 1}/${p.paths.length} 가리는 중` };
     sendProgress(step);
     try {
+      // 결과 폴더에 못 쓰면 가리기 전에 실패로 (convert_batch 와 같다)
+      const bad = out.problem(path);
+      if (bad) throw bad;
       const r = await progressScope.run(step, () => redact({ path, rules: p.rules, mask_char: p.mask_char, output_dir: p.output_dir, keep: p.keep }, signal));
       // 남은 곳의 까닭(표 칸에 나눠 적은 번호·개체·문서 이력 …)도 넘긴다: 일괄에서는 "남은 의심 1곳"만 보여 어디를 볼지 몰랐다
       results.push({ path, ok: true, output_path: r.output_path, total: r.total, residual: r.residual, ...(r.notes?.length ? { notes: r.notes } : {}) });
@@ -522,5 +526,5 @@ export async function redactBatch(
     // 끝난 파일마다 결과를 알린다 (멈춰도 화면이 만든 사본과 남은 의심 곳 수를 안다)
     sendProgress({ ...step, current: i + 1, item: results[results.length - 1] });
   }
-  return { results, output_dir: outputDir({ output_dir: p.output_dir, source: p.paths[0] }) };
+  return { results, output_dir: out.dir(p.paths[0]) };
 }
