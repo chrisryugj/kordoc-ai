@@ -86,6 +86,24 @@ describe.skipIf(!hasDom)("62차 M 넣을 칸에 다른 칸 이름", () => {
   });
 });
 
+describe.skipIf(!hasDom)("62차 L 저장 안 한 값이 있을 때 Esc 로 닫기", () => {
+  it("묻는 줄이 뜨면 초점이 \"버리고 닫기\"로 가고, \"계속 채우기\"면 입력 칸으로 돌아온다", async () => {
+    // 대화상자 키(useDialogKeys)는 보이는 상자만 키를 받는다: jsdom 은 자리를 그리지 않아 보이는 것으로 둔다
+    const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+    await open();
+    const input = document.querySelector<HTMLInputElement>('input[data-kd-field="주 소"]')!;
+    act(() => input.focus());
+    type(input, "가온시");
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    // 옛 코드: 초점이 입력 칸에 남았다
+    expect(document.activeElement?.textContent).toBe("버리고 닫기");
+    const keep = [...document.querySelectorAll("button")].find((b) => b.textContent === "계속 채우기")!;
+    await act(async () => { keep.click(); await new Promise((r) => setTimeout(r, 50)); });
+    expect(document.activeElement).toBe(input);
+    rects.mockRestore();
+  });
+});
+
 describe.skipIf(!hasDom)("62차 H2 \"[ ] 책임 [ ] 참여\" 꼴 체크 칸", () => {
   it("선택지마다 체크를 두고, 고른 상자만 [√] 로 바꾼 칸 글 전체를 보낸다(\"☑\" 하나가 아니라)", async () => {
     schema = { ...schema, fields: [

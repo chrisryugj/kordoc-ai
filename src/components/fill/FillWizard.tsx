@@ -328,6 +328,21 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
   const [unsaved, setUnsaved] = useState(false);
   const [askClose, setAskClose] = useState(false);
   const requestClose = useCallback(() => { if (unsaved) setAskClose(true); else onClose(); }, [unsaved, onClose]);
+  // 묻는 줄이 뜨면 초점을 "버리고 닫기"로 (Esc 로 물었는데 초점이 입력 칸에 남아 Tab 으로 한참 찾아야 했다).
+  // "계속 채우기"로 줄이 사라지면 물을 때 있던 자리로 되돌린다
+  const discardRef = useRef<HTMLButtonElement>(null);
+  const askFrom = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!askClose) return;
+    askFrom.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    discardRef.current?.focus();
+  }, [askClose]);
+  const keepFilling = () => {
+    setAskClose(false);
+    const back = askFrom.current;
+    askFrom.current = null;
+    requestAnimationFrame(() => back?.isConnected && back.focus());
+  };
   // 트레이 "완전 종료" 전에도 같은 것을 묻는다 (닫기만 묻고 끄기는 말없이 값을 버렸다)
   const { ask, dialog } = useAsk();
   useEffect(() => onQuitGuard(async () => !unsaved || askQuit(ask, "저장하지 않은 값", `${file.name}에 넣은 값을 아직 저장하지 않았습니다. 앱을 끄면 넣은 값은 사라집니다.`)), [unsaved, ask, file.name]);
@@ -504,8 +519,8 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         {askClose && (
           <span className="flex items-center gap-2 shrink-0" role="alert">
             <span className="kd-small" style={{ color: "var(--color-warning)" }}>넣은 값을 아직 저장하지 않았습니다</span>
-            <button type="button" className="kd-link kd-small" onClick={onClose}>버리고 닫기</button>
-            <button type="button" className="kd-link kd-small" onClick={() => setAskClose(false)}>계속 채우기</button>
+            <button ref={discardRef} type="button" className="kd-link kd-small" onClick={onClose}>버리고 닫기</button>
+            <button type="button" className="kd-link kd-small" onClick={keepFilling}>계속 채우기</button>
           </span>
         )}
         <button onClick={requestClose} type="button" className="kd-icon-btn" aria-label="닫기">
