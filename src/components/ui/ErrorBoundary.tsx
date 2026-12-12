@@ -91,8 +91,13 @@ export class ErrorBoundary extends Component<Props, State> {
           >
             문제가 반복되면 오류 내용을 복사해 관리자에게 전하세요.
           </p>
+          {/* 한국어 문장(앱이 낸 오류)이면 그대로, 아니면(자바스크립트 영어 원문) 뜻만 알리고 원문은 접어 둔다 */}
+          {this.state.error && /[가-힣]/.test(this.state.error.message) && (
+            <p className="ts-sm mb-3 text-center max-w-md" style={{ color: "var(--color-text-primary)" }}>{this.state.error.message}</p>
+          )}
           {this.state.error && (
-            <div className="relative max-w-lg w-full mb-4">
+            <details className="relative max-w-lg w-full mb-4">
+              <summary className="ts-2xs mb-2 text-center" style={{ color: "var(--color-text-muted)", cursor: "pointer" }}>관리자에게 전할 오류 내용 보기</summary>
               <pre
                 className="ts-2xs text-mono p-3 rounded-lg overflow-auto"
                 style={{
@@ -105,14 +110,14 @@ export class ErrorBoundary extends Component<Props, State> {
               </pre>
               <button
                 onClick={this.handleCopyError}
-                className="absolute top-2 right-2 p-1 rounded transition-colors"
+                className="mt-1 p-1 rounded transition-colors"
                 style={{ color: "var(--color-text-muted)" }}
                 title="오류 내용 복사"
                 aria-label="오류 내용 복사"
               >
                 {this.state.copied ? <Check size={14} /> : <Copy size={14} />}
               </button>
-            </div>
+            </details>
           )}
           {/* 공용 단추: 어두운 화면에서도 초록 위 글자색(accent-ink)과 누름·초점 모양이 맞는다 */}
           <Button onClick={this.handleReset}>
