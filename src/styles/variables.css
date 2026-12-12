@@ -3,34 +3,35 @@
    흰 작업 면 + 옅은 회색 탐색 + 로고 초록 한 가지 강조색. 글자 위계는 --fs-* 일곱 단계
    ============================================ */
 
-/* Pretendard 폰트 번들링 (400·500·600·700. 800 은 쓰지 않는다) */
+/* Pretendard 폰트 번들링 (400·500·600·700. 800 은 쓰지 않는다).
+   OTF 표를 그대로 WOFF2 로 감싼 파일(한글 11,172 음절 그대로): 네 굵기 6.3MB 에서 3.2MB */
 @font-face {
   font-family: 'Pretendard';
   font-weight: 400;
   font-style: normal;
   font-display: swap;
-  src: url('/fonts/Pretendard-Regular.otf') format('opentype');
+  src: url('/fonts/Pretendard-Regular.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Pretendard';
   font-weight: 500;
   font-style: normal;
   font-display: swap;
-  src: url('/fonts/Pretendard-Medium.otf') format('opentype');
+  src: url('/fonts/Pretendard-Medium.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Pretendard';
   font-weight: 600;
   font-style: normal;
   font-display: swap;
-  src: url('/fonts/Pretendard-SemiBold.otf') format('opentype');
+  src: url('/fonts/Pretendard-SemiBold.woff2') format('woff2');
 }
 @font-face {
   font-family: 'Pretendard';
   font-weight: 700;
   font-style: normal;
   font-display: swap;
-  src: url('/fonts/Pretendard-Bold.otf') format('opentype');
+  src: url('/fonts/Pretendard-Bold.woff2') format('woff2');
 }
 
 @theme {
