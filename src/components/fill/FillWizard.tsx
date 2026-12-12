@@ -27,6 +27,7 @@ import type { ImportedFile } from "../../types/pipeline";
 import { dirName, joinPath } from "../../lib/format";
 import { pickSavePath } from "../../lib/native";
 import { choicesOf, marksOf, toggleChoice } from "./choices";
+import { clashGroups, placesByLabel, type Place } from "./places";
 import { errorText, isAbort } from "../../lib/rpc";
 
 // ── 사이드카 응답 타입 (node-sidecar/src/core/fill과 동기) ──
@@ -39,6 +40,10 @@ interface SchemaField {
   type: FieldType;
   required?: boolean;
   empty: boolean;
+  /** 칸 자리(0부터)와 표 번호: 채우기에 같이 넘겨 엔진이 다른 줄 칸에 넣지 않게 한다 */
+  row: number;
+  col: number;
+  table?: number;
 }
 
 interface FormSchemaRes {
@@ -62,6 +67,8 @@ interface FormFillRes {
   overwritten?: string[];
   /** 보낸 이름(key)과 다른 이름의 칸(label)에 넣은 값 */
   elsewhere?: Array<{ key: string; label: string }>;
+  /** 칸 목록과 다른 줄의 칸에 들어가 넣지 않은 이름 */
+  misplaced?: string[];
   output_path: string;
   verification: { reparse_ok: boolean; changed_blocks: number };
   doc_b64?: string;
@@ -101,8 +108,8 @@ function colLetter(c: number): string {
 
 const norm = (s: string) => s.replace(/[\s:：()（）·*※★]/g, "");
 
-/** 다시 읽어 확인했고 모든 값이 제 이름 칸에 들어갔다 (이름이 다른 칸에 넣은 값이 있으면 "다시 읽어 확인함"을 붙이지 않는다) */
-const verified = (r: FormFillRes) => r.verification.reparse_ok && !r.elsewhere?.length;
+/** 다시 읽어 확인했고 모든 값이 제 이름 칸에 들어갔다 (이름이 다른 칸에 넣은 값, 다른 줄이라 넣지 않은 값이 있으면 "다시 읽어 확인함"을 붙이지 않는다) */
+const verified = (r: FormFillRes) => r.verification.reparse_ok && !r.elsewhere?.length && !r.misplaced?.length;
 
 /** 값이 들어간 곳을 사람 말로 — 표 칸은 1부터 */
 function placeText(f: FormFillRes["filled"][number]): string {
@@ -126,6 +133,10 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [fields, setFields] = useState<SchemaField[]>([]);
+  /** 칸 이름마다 그 이름 칸들의 자리 (채우기에 같이 넘긴다) */
+  const [places, setPlaces] = useState<Record<string, Place[]>>({});
+  /** 엔진이 같은 이름으로 찾는 칸이 여러 곳인 칸 이름 → 묶음 이름들 (값을 넣지 않는다) */
+  const [clash, setClash] = useState<Map<string, string[]>>(() => new Map());
   const [values, setValues] = useState<Record<string, string>>({});
   const [sources, setSources] = useState<Record<string, ValueSource>>({});
   const [fillResult, setFillResult] = useState<FormFillRes | null>(null);
@@ -153,6 +164,8 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
   const [focusedLabel, setFocusedLabel] = useState("");
 
   const labels = useMemo(() => fields.map((f) => f.label), [fields]);
+  /** 목록에 보일 칸: 엔진이 같은 이름으로 찾는 칸 묶음은 앞 이름 하나만 */
+  const shownFields = useMemo(() => fields.filter((f) => (clash.get(f.label)?.[0] ?? f.label) === f.label), [fields, clash]);
   /** 미리보기에 그려진 값 (칸을 고르면 그 값을 짚는다) */
   const shown = useRef<Array<{ label: string; value: string }>>([]);
   const annotate = useCallback((raw: string) => annotateValues(annotateLabels(raw, labels), shown.current), [labels]);
@@ -219,11 +232,14 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         if (!res.fillable) { setLoadError(`${(res.fillable_reason || "채우기를 지원하지 않는 형식입니다").replace(/[.\s]+$/, "")}. 한글 편집기로 열어 직접 채우세요.`); return; }
         // 같은 이름 칸이 여러 곳이면(위임인·수임인 줄의 "성명") 값 하나를 같이 쓰므로 입력 칸도 하나로 (둘이면 React 열쇠가 겹쳐 입력이 엉켰다)
         setFields(res.fields.filter((f, i) => res.fields.findIndex((g) => g.label === f.label) === i));
+        setPlaces(placesByLabel(res.fields));
+        const clashing = clashGroups(res.fields);
+        setClash(clashing);
         // 기존 값은 초기값 + 출처 '양식 기존 값'. 같은 이름 칸이 둘이면 입력 칸이 가리키는 앞 칸의 값만 (뒤 칸 값이 앞 칸 입력에 보였다)
         const init: Record<string, string> = {};
         const src: Record<string, ValueSource> = {};
         for (const f of res.fields.filter((f, i) => res.fields.findIndex((g) => g.label === f.label) === i)) {
-          if (!f.empty && f.value.trim()) {
+          if (!f.empty && f.value.trim() && !clashing.has(f.label)) {
             init[f.label] = f.value.trim();
             src[f.label] = { kind: "existing" };
           }
@@ -318,10 +334,12 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
   const fillValues = useMemo(() => {
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(values)) {
-      if (v.trim() && sources[k]?.kind !== "existing") out[k] = v;
+      if (v.trim() && sources[k]?.kind !== "existing" && !clash.has(k)) out[k] = v;
     }
     return out;
-  }, [values, sources]);
+  }, [values, sources, clash]);
+  /** 보낼 값의 칸 자리: 엔진이 칸 목록과 다른 줄 칸에 넣으면 넣지 않고 알린다 */
+  const fillPlaces = useMemo(() => Object.fromEntries(Object.keys(fillValues).filter((k) => places[k]).map((k) => [k, places[k]])), [fillValues, places]);
 
   // ── 명부(xlsx) 가져오기 — 출처 배지의 핵심 경로 ──
   const handleRosterImport = useCallback(async () => {
@@ -348,12 +366,12 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       const pairs = new Map<number, (typeof fields)[number]>();
       const taken = new Set<string>();
       heads.forEach((h, c) => {
-        const f = h ? fields.find((x) => norm(x.label) === h && !taken.has(x.label)) : undefined;
+        const f = h ? fields.find((x) => norm(x.label) === h && !taken.has(x.label) && !clash.has(x.label)) : undefined;
         if (f) { pairs.set(c, f); taken.add(f.label); }
       });
       heads.forEach((h, c) => {
         if (!h || pairs.has(c)) return;
-        const f = fields.find((x) => { const fl = norm(x.label); return !taken.has(x.label) && (fl.startsWith(h) || h.startsWith(fl)); });
+        const f = fields.find((x) => { const fl = norm(x.label); return !taken.has(x.label) && !clash.has(x.label) && (fl.startsWith(h) || h.startsWith(fl)); });
         if (f) { pairs.set(c, f); taken.add(f.label); }
       });
       for (const [c, field] of pairs) {
@@ -369,7 +387,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     } catch (e) {
       showToast(`명부를 가져오지 못했습니다: ${errorText(e)}`, "error");
     }
-  }, [fields, values, sources, setValue, sidecarCall, showToast]);
+  }, [fields, clash, values, sources, setValue, sidecarCall, showToast]);
 
   // ── 미리보기 반영 (dry_run, 값을 고치면 저절로) / 저장 ──
   const preview = useCallback(async () => {
@@ -389,7 +407,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     }
     setBusy((b) => b || "preview");
     try {
-      const res = await sidecarCall("form_fill", { input_path: file.path, values: fillValues, dry_run: true }, { signal: ac.signal }) as FormFillRes;
+      const res = await sidecarCall("form_fill", { input_path: file.path, values: fillValues, places: fillPlaces, dry_run: true }, { signal: ac.signal }) as FormFillRes;
       if (seq !== previewSeq.current) return;
       setFillResult(res);
       shown.current = res.filled.map((f) => ({ label: f.label, value: f.value }));
@@ -403,7 +421,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       if (previewCtrl.current === ac) previewCtrl.current = null;
       setBusy((b) => (b === "preview" ? "" : b));
     }
-  }, [fillValues, file.path, sidecarCall, loadPreviewDoc, renderPage, page]);
+  }, [fillValues, fillPlaces, file.path, sidecarCall, loadPreviewDoc, renderPage, page]);
 
   // 값을 고치고 0.7초 쉬면 미리보기에 반영
   const firstValues = useRef(true);
@@ -430,7 +448,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     previewCtrl.current?.abort(); // 돌던 미리보기가 엔진을 잡고 있지 않게
     const startedAt = edits.current;
     try {
-      const res = await sidecarCall("form_fill", { input_path: file.path, values: fillValues, output_path: target.path, overwrite: target.overwrite }) as FormFillRes;
+      const res = await sidecarCall("form_fill", { input_path: file.path, values: fillValues, places: fillPlaces, output_path: target.path, overwrite: target.overwrite }) as FormFillRes;
       setFillResult(res);
       shown.current = res.filled.map((f) => ({ label: f.label, value: f.value }));
       if (res.doc_b64) {
@@ -441,14 +459,14 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         // 저장하는 사이(경로 고른 뒤 채우기·다시 읽기 1~2초) 또 고친 값은 파일에 없다: 저장 전으로 남겨 닫을 때 묻게 한다
         if (edits.current === startedAt) setUnsaved(false);
         setAskClose(false);
-        showToast(`저장했습니다${res.output_path ? ` (${res.output_path.split(/[\\/]/).pop()})` : ""}: 칸 ${res.filled.length}개 채움${verified(res) ? " · 다시 읽어 확인함" : res.elsewhere?.length ? " · 이름이 다른 칸에 넣은 값은 자리를 확인하세요" : ""}`, "success");
+        showToast(`저장했습니다${res.output_path ? ` (${res.output_path.split(/[\\/]/).pop()})` : ""}: 칸 ${res.filled.length}개 채움${verified(res) ? " · 다시 읽어 확인함" : res.elsewhere?.length ? " · 이름이 다른 칸에 넣은 값은 자리를 확인하세요" : res.misplaced?.length ? " · 넣지 않은 값이 있습니다" : ""}`, "success");
       }
     } catch (e) {
       showToast(`저장하지 못했습니다: ${errorText(e)}`, "error");
     } finally {
       setBusy("");
     }
-  }, [fillValues, file, outputDir, saveDir, sidecarCall, showToast, loadPreviewDoc, renderPage, page]);
+  }, [fillValues, fillPlaces, file, outputDir, saveDir, sidecarCall, showToast, loadPreviewDoc, renderPage, page]);
 
   /** 칸 이름 → 값이 들어간 곳 */
   const placeOf = useMemo(() => new Map((fillResult?.filled ?? []).map((f) => [norm(f.label), f])), [fillResult]);
@@ -509,7 +527,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
           <div className="flex flex-col overflow-hidden" style={{ width: 380, borderRight: "1px solid var(--color-border)" }}>
             <div className="flex items-center justify-between px-4 py-2.5 shrink-0">
               <span className="kd-label kd-num">
-                입력 항목 {fields.length}개
+                입력 항목 {shownFields.length}개
               </span>
               <Button variant="secondary" size="sm" onClick={handleRosterImport} data-tip="엑셀·CSV 명부에서 칸 이름과 같은 열의 값을 가져옵니다">
                 <span className="flex items-center gap-1.5"><Table2 size={13} /> 명부에서 가져오기</span>
@@ -522,10 +540,26 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                   채울 칸을 찾지 못했습니다. 표에 이름 칸과 값 칸이 있거나 "성명:"처럼 쓴 양식인지 확인하세요.
                 </p>
               )}
-              {fields.map((f) => {
+              {shownFields.map((f) => {
                 const meta = TYPE_META[f.type];
                 const src = sources[f.label];
                 const wasFilled = filledSet.has(norm(f.label));
+                const group = clash.get(f.label);
+                if (group) {
+                  // 엔진이 같은 이름으로 찾는 칸이 여러 곳: 어느 줄 칸에 들어갈지 몰라 넣지 않는다 (신고인 "성 명" 값이 사망자 "성명" 칸에 들어갔다)
+                  return (
+                    <div key={`${f.label}-${f.type}`} data-kd-clash={group.join("|")}>
+                      <p className="kd-label flex items-center gap-1.5 mb-1">
+                        <span style={{ color: "var(--color-text-muted)" }}>{meta.icon}</span>
+                        {group.join(" · ")}
+                        <span className="kd-badge" data-tone="warn">넣지 않음</span>
+                      </p>
+                      <p className="kd-small" style={{ color: "var(--color-warning)" }}>
+                        이름이 띄어쓰기·괄호만 다른 칸이 여러 곳에 있어 값을 넣지 않습니다. 어느 칸인지 정할 수 없으니 저장한 문서를 한글 편집기에서 열어 직접 넣으세요.
+                      </p>
+                    </div>
+                  );
+                }
                 return (
                   <div key={`${f.label}-${f.type}`}>
                     <label className="kd-label flex items-center gap-1.5 mb-1">
@@ -637,10 +671,17 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                     <ShieldCheck size={13} />
                     {verified(fillResult)
                       ? `다시 읽어 확인함 · 칸 ${fillResult.filled.length}개 채움 · 바뀐 곳 ${fillResult.verification.changed_blocks}곳`
-                      : fillResult.verification.reparse_ok
-                        ? `칸 ${fillResult.filled.length}개 채움 · 이름이 다른 칸에 넣은 값이 있어 아래 자리를 미리보기에서 확인하세요`
-                        : "다시 읽어 확인하지 못했습니다. 저장한 파일을 열어 확인하세요"}
+                      : !fillResult.verification.reparse_ok
+                        ? "다시 읽어 확인하지 못했습니다. 저장한 파일을 열어 확인하세요"
+                        : fillResult.elsewhere?.length
+                          ? `칸 ${fillResult.filled.length}개 채움 · 이름이 다른 칸에 넣은 값이 있어 아래 자리를 미리보기에서 확인하세요`
+                          : `칸 ${fillResult.filled.length}개 채움 · 넣지 않은 값이 있어 아래를 확인하세요`}
                   </div>
+                  {(fillResult.misplaced?.length ?? 0) > 0 && (
+                    <p className="kd-small" style={{ color: "var(--color-warning)" }}>
+                      칸 목록과 다른 줄의 칸에 들어가려 해 넣지 않았습니다: {fillResult.misplaced!.join(", ")}. 편집기에서 직접 넣으세요.
+                    </p>
+                  )}
                   {(fillResult.elsewhere?.length ?? 0) > 0 && (
                     <p className="kd-small" style={{ color: "var(--color-warning)" }}>
                       이름이 다른 칸에 넣었습니다: {fillResult.elsewhere!.map((e) => `${e.key} → ${e.label} 칸`).join(", ")}. 자리가 틀렸으면 그 값을 지우고 편집기에서 직접 넣으세요.

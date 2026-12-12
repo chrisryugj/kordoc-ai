@@ -22,7 +22,7 @@ import { watchList, watchStart, watchStop } from '../../core/watch/index.js';
 import { mergeFiles, splitPdf, splitHangul, extractPdfPages, getPdfPageCount } from '../../core/merge/index.js';
 import { pdfCompose, pdfOpen, pdfThumbs, pdfToImages } from '../../core/pdf-pages/index.js';
 import { printFiles, listPrinters } from '../../core/print/index.js';
-import { formSchema, formFill, patchBlocks } from '../../core/fill/index.js';
+import { formSchema, formFill, patchBlocks, toPlaces } from '../../core/fill/index.js';
 import { renderPreview } from '../../core/preview/index.js';
 import { editOpen, editPatch, editUndo, editRedo, editSave, editClose } from '../../core/edit/index.js';
 import { outputFile, splitDirOf, stemOf } from '../../core/output/index.js';
@@ -184,6 +184,7 @@ export function registerDocuments(router: RpcRouter): void {
     dry_run: bool(p.dry_run),
     include_doc: bool(p.include_doc),
     overwrite: bool(p.overwrite),
+    places: toPlaces(p.places),
   }, signal), { heavy: true });
   reg('patch_blocks', (p, signal) => {
     const input_path = optPath(p.input_path);
