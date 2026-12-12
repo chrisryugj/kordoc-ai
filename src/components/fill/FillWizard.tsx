@@ -328,14 +328,15 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
   const [unsaved, setUnsaved] = useState(false);
   const [askClose, setAskClose] = useState(false);
   const requestClose = useCallback(() => { if (unsaved) setAskClose(true); else onClose(); }, [unsaved, onClose]);
-  // 묻는 줄이 뜨면 초점을 "버리고 닫기"로 (Esc 로 물었는데 초점이 입력 칸에 남아 Tab 으로 한참 찾아야 했다).
+  // 묻는 줄이 뜨면 초점을 "계속 채우기"로 (Esc 로 물었는데 초점이 입력 칸에 남아 Tab 으로 한참 찾아야 했다).
+  // 버리기 단추에 두면 Esc 뒤 Enter 한 번에 넣은 값이 사라진다. 바로 앞 Tab 이 "버리고 닫기".
   // "계속 채우기"로 줄이 사라지면 물을 때 있던 자리로 되돌린다
-  const discardRef = useRef<HTMLButtonElement>(null);
+  const keepRef = useRef<HTMLButtonElement>(null);
   const askFrom = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!askClose) return;
     askFrom.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    discardRef.current?.focus();
+    keepRef.current?.focus();
   }, [askClose]);
   const keepFilling = () => {
     setAskClose(false);
@@ -519,8 +520,8 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         {askClose && (
           <span className="flex items-center gap-2 shrink-0" role="alert">
             <span className="kd-small" style={{ color: "var(--color-warning)" }}>넣은 값을 아직 저장하지 않았습니다</span>
-            <button ref={discardRef} type="button" className="kd-link kd-small" onClick={onClose}>버리고 닫기</button>
-            <button type="button" className="kd-link kd-small" onClick={keepFilling}>계속 채우기</button>
+            <button type="button" className="kd-link kd-small" onClick={onClose}>버리고 닫기</button>
+            <button ref={keepRef} type="button" className="kd-link kd-small" onClick={keepFilling}>계속 채우기</button>
           </span>
         )}
         <button onClick={requestClose} type="button" className="kd-icon-btn" aria-label="닫기">

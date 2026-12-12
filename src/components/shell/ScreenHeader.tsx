@@ -1,6 +1,6 @@
 import type { ReactNode, Ref } from "react";
 
-/** 화면 머리 — 제목 + 한 줄 설명 + 오른쪽 동작. titleRef 를 주면 제목이 초점을 받을 수 있다(Tab 차례에는 없음) */
+/** 화면 머리: 제목 + 한 줄 설명 + 오른쪽 동작. titleRef 를 주면 제목이 초점을 받을 수 있다(Tab 차례에는 없음) */
 export function ScreenHeader({ title, sub, actions, children, titleRef }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; children?: ReactNode; titleRef?: Ref<HTMLHeadingElement> }) {
   return (
     <header className="kd-head">

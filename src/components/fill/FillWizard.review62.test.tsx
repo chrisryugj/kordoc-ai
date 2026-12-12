@@ -3,7 +3,7 @@
  *     띄어쓰기만 다른 칸은 묶어 "넣지 않음"으로 알리고, 보내는 값에는 칸 목록 자리(places)를 같이 넘긴다
  *  M  다른 칸 이름이 적힌 칸이라 넣지 않은 값(label_cells)을 알린다
  *  H2 "[ ] 책임 [ ] 참여" 꼴 체크 칸을 선택지로 읽어 고른 상자만 바꾼 칸 글 전체를 보낸다
- *  L  Esc 로 닫기를 물으면 초점이 "버리고 닫기"로 · 미리보기 칸 이름을 키보드로 눌러 입력 칸으로 */
+ *  L  Esc 로 닫기를 물으면 초점이 "계속 채우기"로 · 미리보기 칸 이름을 키보드로 눌러 입력 칸으로 */
 import { hasDom } from "../../test/dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -91,7 +91,7 @@ describe.skipIf(!hasDom)("62차 M 넣을 칸에 다른 칸 이름", () => {
 });
 
 describe.skipIf(!hasDom)("62차 L 저장 안 한 값이 있을 때 Esc 로 닫기", () => {
-  it("묻는 줄이 뜨면 초점이 \"버리고 닫기\"로 가고, \"계속 채우기\"면 입력 칸으로 돌아온다", async () => {
+  it("묻는 줄이 뜨면 초점이 \"계속 채우기\"로 가고(Esc 뒤 Enter 로 값이 사라지지 않게), 누르면 입력 칸으로 돌아온다", async () => {
     // 대화상자 키(useDialogKeys)는 보이는 상자만 키를 받는다: jsdom 은 자리를 그리지 않아 보이는 것으로 둔다
     const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
     await open();
@@ -100,7 +100,7 @@ describe.skipIf(!hasDom)("62차 L 저장 안 한 값이 있을 때 Esc 로 닫�
     type(input, "가온시");
     await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     // 옛 코드: 초점이 입력 칸에 남았다
-    expect(document.activeElement?.textContent).toBe("버리고 닫기");
+    expect(document.activeElement?.textContent).toBe("계속 채우기");
     const keep = [...document.querySelectorAll("button")].find((b) => b.textContent === "계속 채우기")!;
     await act(async () => { keep.click(); await new Promise((r) => setTimeout(r, 50)); });
     expect(document.activeElement).toBe(input);
