@@ -114,7 +114,8 @@ describe('결과 이름', () => {
     writes.length = 0;
     const r = await pageFit({ path: src });
     expect(r.output_path).toBeDefined();
-    expect(writes.at(-1)).toEqual({ path: r.output_path, claimed: true });
+    // 사본을 쓴 뒤 앱이 쓴 판 표(editor-written.json)도 쓴다: 사본 쓰기만 본다
+    expect(writes.filter((w) => w.path === r.output_path)).toEqual([{ path: r.output_path, claimed: true }]);
     expect(statSync(r.output_path!).size).toBeGreaterThan(0);
 
     const src2 = join(env.work, '쓰기실패.hwpx');

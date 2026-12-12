@@ -43,7 +43,8 @@ export async function sameAsLastWritten(path: string): Promise<boolean> {
     return false; // 내용을 확인할 수 없으면 기존 백업 절차가 덮어쓰기 가능 여부를 정한다
   }
 }
-function rememberWritten(path: string, bytes: Uint8Array): Promise<void> {
+/** 앱이 쓴 판으로 적는다 (덮어쓰기 백업·쪽 다듬기 사본에 다시 쓰기가 sameAsLastWritten 으로 본다) */
+export function rememberWritten(path: string, bytes: Uint8Array): Promise<void> {
   return marks(async () => {
     const st = await stat(path);
     const all = await readWritten();
