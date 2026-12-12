@@ -273,7 +273,7 @@ const RANGES: Record<string, readonly [number, number, string]> = {
   'impact.baselines.*': [0, 1_440, '0~1440분(하루)의 정수'],
 };
 
-/** 꼴(타입)은 맞는 값의 뜻 검사 — 설정 자리(path: "ai.timeout_ms")마다. 맞으면 쓸 값(대소문자를 맞춘 값), 아니면 까닭.
+/** 꼴(타입)은 맞는 값의 뜻 검사: 설정 자리(path: "ai.timeout_ms")마다. 맞으면 쓸 값(대소문자를 맞춘 값), 아니면 까닭.
  *  AI 시간 상한 0·음수·1e10 이면 모든 AI 가 1ms 안에 실패했고, 공급자 "Embedded" 같은 대소문자 틀림에 AI 가 모두 막혔다.
  *  기관 배포 설정(pick)과 settings.json(config dropBadShapes)이 같이 쓴다 */
 export function checkValue(path: string, v: unknown): { value: unknown } | { why: string } {

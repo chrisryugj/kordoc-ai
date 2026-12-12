@@ -71,7 +71,7 @@ export interface Settings {
     template_name: string;
     columns: Array<{ header: string; field: string; by: string }>;
   };
-  /** 기관 배포 설정(읽기 전용, get_settings 가 채움) — 파일 위치·안내·고정된 항목 경로("privacy.offline" 꼴).
+  /** 기관 배포 설정(읽기 전용, get_settings 가 채움): 파일 위치·안내·고정된 항목 경로("privacy.offline" 꼴).
    *  problems 는 파일은 읽었지만 쓰지 않은 값(없는 항목·틀린 꼴·모르는 값·범위 밖, "locked.ai.provider: 모르는 값 …") */
   policy?: { source: string; notice?: string; locked: string[]; error?: string; problems?: string[] };
   /** settings.json 이 깨져 옆으로 옮기고 기본값으로 열었다(읽기 전용, get_settings 가 채움). file 은 옮겨 둔 파일, at 은 틀린 곳(줄·칸),

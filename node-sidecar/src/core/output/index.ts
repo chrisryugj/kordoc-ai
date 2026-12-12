@@ -130,7 +130,7 @@ function fenced(dir: string): string {
   return join(fence, basename(dir) || 'KorDoc AI 결과');
 }
 
-/** 저장 폴더 자리 — output_dir → 설정 출력 폴더 → 원본 옆 → 문서 폴더 (만들지 않는다) */
+/** 저장 폴더 자리: output_dir → 설정 출력 폴더 → 원본 옆 → 문서 폴더 (만들지 않는다) */
 function outputDirPath(opts: { output_dir?: string; source?: string }): string {
   const configured = getSettings().convert.output_dir?.trim();
   return fenced(opts.output_dir
@@ -142,7 +142,7 @@ function outputDirPath(opts: { output_dir?: string; source?: string }): string {
         : documentsDir());
 }
 
-/** 저장 폴더 — output_dir → 설정 출력 폴더 → 원본 옆 → 문서 폴더. 없으면 만든다 */
+/** 저장 폴더: output_dir → 설정 출력 폴더 → 원본 옆 → 문서 폴더. 없으면 만든다 */
 export function outputDir(opts: { output_dir?: string; source?: string }): string {
   const dir = outputDirPath(opts);
   mkdirSync(dir, { recursive: true });
