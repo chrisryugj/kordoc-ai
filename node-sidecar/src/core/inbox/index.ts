@@ -314,9 +314,11 @@ export async function inboxAdd(paths: string[], signal?: AbortSignal): Promise<{
         const here = inboxId(path);
         // 같은 공문(문서번호·제목·보낸 곳·요청 기한이 모두 같음)을 다른 파일(HWPX·PDF 사본)로 또 넣으면 새 줄을 만들지 않고 있는 줄을 그대로 둔다:
         // 두 줄이 생겨 기한 배지·접수대장에 두 번 셌다
+        // 문서번호가 없으면 읽은 글 지문이 같은 줄(같은 공문을 "공문 (1).txt" 로 다시 받음: 두 줄이 생겨 효과 집계에 두 번 들어갔다)
         const dues = (r: Array<{ due?: string }>) => r.map((q) => q.due ?? '').sort().join(',');
-        const twin = ex.doc_number ? list.find((x) => inboxId(x.path) !== here && x.doc_number === ex.doc_number && (x.title ?? '') === (ex.title ?? '')
-          && (x.sender ?? '') === (ex.sender ?? '') && dues(x.requests) === dues(ex.requests)) : undefined;
+        const twin = list.find((x) => inboxId(x.path) !== here && (ex.doc_number
+          ? x.doc_number === ex.doc_number && (x.title ?? '') === (ex.title ?? '') && (x.sender ?? '') === (ex.sender ?? '') && dues(x.requests) === dues(ex.requests)
+          : !x.doc_number && x.fp === ex.fp));
         if (twin) return view(twin);
         // 같은 경로의 같은 공문(문서번호, 없으면 지문)일 때만 뽑은 값을 갱신하고 사람이 정한 끝냄·메모·기한을 이어받는다.
         // 같은 이름으로 새 공문을 받아 덮어쓴 파일(Downloads\공문.hwpx)은 다른 공문이다: 이어받으면 새 공문의 기한이 끝냄 목록에 숨었고,
