@@ -164,7 +164,9 @@ function SettingsBroken() {
   return (
     <Note tone="warn">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span>설정 파일이 깨져 기본값으로 열었습니다. 깨진 파일은 옆에 남겼습니다. 설정에서 되살리는 방법을 확인하세요.</span>
+        <span>{settings.broken.unreadable
+          ? "설정 파일을 읽을 권한이 없어 기본값으로 열었습니다(폐쇄망 모드는 켬). 파일은 그대로 둡니다. 설정에서 할 일을 확인하세요."
+          : "설정 파일이 깨져 기본값으로 열었습니다. 깨진 파일은 옆에 남겼습니다. 설정에서 되살리는 방법을 확인하세요."}</span>
         <Button size="sm" variant="secondary" onClick={() => go("settings")}>설정 열기</Button>
       </div>
     </Note>

@@ -75,6 +75,10 @@ let policy: Policy | null = null;
 type Broken = NonNullable<Settings['broken']>;
 /** 깨져 옆으로 옮긴 설정 파일. 새로 저장하면(persist) 없앤다 */
 let brokenMark: Broken | null = null;
+/** 설정 파일이 있는데 읽지 못해(권한) 폐쇄망 모드만 켠 기본값으로 열었다. 파일에 적지 않고, 다시 읽히면 없앤다 */
+let unreadMark: Broken | null = null;
+/** 마지막으로 읽어 낸 설정 파일 자리: 잠깐 못 읽을 때 앞서 읽은 값을 그대로 쓰는 것은 같은 파일일 때만 */
+let readFrom = '';
 /** API 키가 든 구획 — settings.json 에는 secret-box 로 암호화해 쓴다(Windows) */
 const KEY_SECTIONS = ['openai', 'gemini', 'anthropic', 'local'] as const;
 /** 풀지 못한 암호문(키가 바뀜 등) — 빈 칸으로 쓰되 파일에서는 지우지 않는다(사용자가 새 키를 넣기 전까지) */
@@ -355,9 +359,17 @@ export function reload(): Settings {
       // → 앞서 읽은 값이 있으면 그대로 쓰고(다음 확인 때 다시 읽게 표시), 처음이면 이번만 기본값으로 연다
       logger.warn(`[config] 설정 파일을 읽지 못했습니다(파일은 그대로 둠): ${(err as NodeJS.ErrnoException).code ?? err}`);
       loadedAt = -1;
-      if (cached) keepUser = true;
+      if (cached && readFrom === p && !unreadMark) keepUser = true;
+      else {
+        // 처음부터 못 읽었다(권한 000·다른 계정 소유): 빈 기본값으로 알림 없이 열려 사용자가 켠 폐쇄망 모드까지 꺼졌다.
+        // 깨진 파일처럼 화면에 알리고, 폐쇄망 모드는 조이는 쪽(켬)으로 둔다. 파일은 옮기지도 덮어쓰지도 않는다(저장은 applyUpdate 가 막는다)
+        unreadMark = { file: p, unreadable: true, offline: true };
+        loaded = { privacy: { offline: true } };
+      }
     }
     if (text !== null) {
+      unreadMark = null;
+      readFrom = p;
       try {
         // 메모장·PowerShell 로 손본 파일은 앞머리에 BOM 이 붙는다: 그대로 넘기면 깨진 파일로 보고 옆으로 치운다
         loaded = JSON.parse(text.replace(/^\uFEFF/, ''));
@@ -375,6 +387,7 @@ export function reload(): Settings {
       }
     }
   } else {
+    unreadMark = null;
     v1KeyMigrated = false;
     // 깨진 파일을 옆으로 옮긴 뒤 아직 새로 저장하지 않았다: 이 엔진이 옮겼든 다른 엔진(MCP)이 옮겼든 화면에 알린다. v1 이관은 하지 않는다
     brokenMark = brokenLeft();
@@ -472,7 +485,8 @@ function compose(): Settings {
   for (const layer of [policy?.defaults, dropAdminOnly(structuredClone(user)), policy?.locked]) if (layer) s = deepMerge(s, structuredClone(layer));
   delete s.policy; // settings.json 을 손으로 고쳐 넣은 표지는 버린다
   delete s.broken;
-  if (brokenMark) s.broken = { ...brokenMark };
+  if (unreadMark) s.broken = { ...unreadMark };
+  else if (brokenMark) s.broken = { ...brokenMark };
   if (policy) {
     s.policy = {
       source: policy.source,
@@ -535,7 +549,11 @@ async function applyUpdate(patch: Record<string, unknown>, by: SaveBy): Promise<
   // → 다시 읽어 보고, 그래도 못 읽으면 저장하지 않는다
   if (loadedAt === -1) {
     reload();
-    if (loadedAt === -1) throw new Error('설정 파일을 지금 읽을 수 없어 저장하지 않았습니다. 잠시 뒤 다시 저장하세요. 계속되면 앱을 끝냈다 다시 켜세요.');
+    if (loadedAt === -1) {
+      throw new Error(unreadMark
+        ? `설정 파일을 읽을 수 없어 저장하지 않았습니다(덮어쓰면 그 안의 기관 정보·AI 연결을 잃습니다). 파일(${unreadMark.file})의 권한에서 이 계정에 읽기·쓰기를 허용한 뒤 앱을 다시 켜세요.`
+        : '설정 파일을 지금 읽을 수 없어 저장하지 않았습니다. 잠시 뒤 다시 저장하세요. 계속되면 앱을 끝냈다 다시 켜세요.');
+    }
   }
   const shown = getSettings() as unknown as Obj;
   const sanitized: Record<string, unknown> = {};

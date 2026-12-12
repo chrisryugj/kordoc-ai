@@ -76,8 +76,9 @@ export interface Settings {
   policy?: { source: string; notice?: string; locked: string[]; error?: string; problems?: string[] };
   /** settings.json 이 깨져 옆으로 옮기고 기본값으로 열었다(읽기 전용, get_settings 가 채움). file 은 옮겨 둔 파일, at 은 틀린 곳(줄·칸),
    *  offline 은 깨진 파일에서 폐쇄망 모드를 찾아 그대로 켬, empty 는 빈 파일(되살릴 내용 없음). 화면에서 값을 넣어 저장하거나
-   *  안내를 닫거나(update_settings dismiss_broken) 되살리면 없어진다. 내부 저장(서식 학습·키 암호화)은 남긴다 */
-  broken?: { file: string; at?: string; offline?: boolean; empty?: boolean };
+   *  안내를 닫거나(update_settings dismiss_broken) 되살리면 없어진다. 내부 저장(서식 학습·키 암호화)은 남긴다.
+   *  unreadable 은 깨진 것이 아니라 읽을 수 없는 파일(권한): 옮기거나 덮어쓰지 않고 폐쇄망 모드만 켠 기본값으로 열었다(다시 읽히면 없어진다) */
+  broken?: { file: string; at?: string; offline?: boolean; empty?: boolean; unreadable?: boolean };
 }
 
 /** Progress notification 데이터 */

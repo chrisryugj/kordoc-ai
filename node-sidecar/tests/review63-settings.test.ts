@@ -1,7 +1,7 @@
 /** 63차 설정·정책: AI 시간 상한 범위(M13), 정해진 값 목록(M14), 효과 기준 시간·기록의 이상한 값(L7) */
 
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getSettings, reload, updateSettings } from '../src/infra/config.js';
@@ -88,6 +88,29 @@ describe('M14 정해진 값 목록', () => {
     writeUser({ ai: { provider: 'chatgpt' } });
     reload();
     expect(getSettings().ai.provider).toBe('none');
+  });
+});
+
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('M16 읽을 수 없는 settings.json', () => {
+  it('권한 000 이면 깨짐처럼 알리고 폐쇄망 모드는 켜며, 파일은 옮기거나 덮어쓰지 않는다. 다시 읽히면 안내가 사라진다', async () => {
+    const p = join(data, 'settings.json');
+    const original = JSON.stringify({ version: 2, org: { name: '가온시' }, privacy: { offline: false } });
+    writeFileSync(p, original);
+    chmodSync(p, 0o000);
+    try {
+      reload();
+      const s = getSettings();
+      expect(s.broken).toMatchObject({ file: p, unreadable: true, offline: true });
+      expect(s.privacy.offline).toBe(true);
+      await expect(updateSettings({ org: { dept: '총무과' } }, { byUser: true })).rejects.toThrow(/읽을 수 없어 저장하지 않았습니다/);
+      expect(readdirSync(data)).toEqual(['settings.json']);
+    } finally {
+      chmodSync(p, 0o600);
+    }
+    expect(readFileSync(p, 'utf-8')).toBe(original);
+    reload();
+    expect(getSettings().broken).toBeUndefined();
+    expect(getSettings().org.name).toBe('가온시');
   });
 });
 

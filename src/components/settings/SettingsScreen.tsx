@@ -199,7 +199,14 @@ export function SettingsScreen({ active }: { active: boolean }) {
               </Note>
             ) : null}
             {/* 설정 파일이 깨져 기본값으로 열림: 기관 정보·AI 연결이 비어 보이는 까닭과 되살리는 방법 */}
-            {settings?.broken && (
+            {settings?.broken?.unreadable && (
+              <Note tone="warn">
+                설정 파일을 읽을 권한이 없어 기본값으로 열었습니다. 폐쇄망 모드는 켠 채로 두고, 파일은 그대로 두며 덮어쓰지 않습니다(설정 저장도 막습니다).
+                {" 파일 속성(macOS 는 정보 가져오기)의 공유 및 권한에서 이 계정에 읽기·쓰기를 허용한 뒤 앱을 다시 켜세요. 직접 고치지 못하면 정보화 담당자에게 이 파일 위치를 알리세요."}
+                <span className="kd-path block">{settings.broken.file}</span>
+              </Note>
+            )}
+            {settings?.broken && !settings.broken.unreadable && (
               <Note tone="warn">
                 {settings.broken.empty
                   ? "설정 파일이 비어 있어 기본값으로 열었습니다. 되살릴 내용이 없으니 기관 정보·AI 연결을 다시 넣고 저장하세요."
