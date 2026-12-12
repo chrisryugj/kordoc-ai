@@ -34,6 +34,9 @@
 .kd-inbox-check { padding: 0 8px 0 0; margin: -8px 0; min-height: 36px; align-items: center; font-size: var(--fs-small); cursor: pointer; }
 .kd-inbox-check input { margin-top: 0; }
 
+/* 줄이 많으면 아래 "더 보기" */
+.kd-inbox-more-rows { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; }
+
 /* 펼친 자세히 보기 */
 .kd-inbox-detail > td { background: var(--color-bg-primary); padding: 4px 16px 16px 30px; }
 .kd-inbox-more { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.9fr); gap: 14px 24px; }

@@ -21,7 +21,10 @@ import "./inbox.css";
 type Filter = "todo" | "done" | "all";
 type Failed = Array<{ path: string; error: string }>;
 
-const LETTER_FILTER = [{ name: "받은 공문", extensions: ["hwp", "hwpx", "hml", "pdf", "docx", "png", "jpg", "jpeg", "webp", "tif", "tiff", "txt", "md"] }];
+/** 한 번에 그리는 줄 수 */
+const PAGE = 100;
+
+const LETTER_FILTER =[{ name: "받은 공문", extensions: ["hwp", "hwpx", "hml", "pdf", "docx", "png", "jpg", "jpeg", "webp", "tif", "tiff", "txt", "md"] }];
 
 export function InboxScreen({ active }: { active: boolean }) {
   const { ready, registerDrop, dragTarget, setBadge, toast } = useApp();
@@ -111,7 +114,8 @@ export function InboxScreen({ active }: { active: boolean }) {
     }
   };
 
-  const update = async (id: string, patch: InboxPatch) => {
+  // 줄(memo)에 넘기는 함수는 한 벌만: 공문마다 새로 만들면 상태 하나 바뀔 때 모든 줄을 다시 그렸다
+  const update = useCallback(async (id: string, patch: InboxPatch) => {
     // 끝냄 칸은 바로 바뀌어 보이게 (자리 옮김은 엔진 답을 받은 뒤)
     if (patch.status) setItems((prev) => prev?.map((x) => (x.id === id ? { ...x, status: patch.status! } : x)) ?? prev);
     try {
@@ -121,9 +125,9 @@ export function InboxScreen({ active }: { active: boolean }) {
       toast(`바꾸지 못했습니다: ${errorText(e)}`, "error");
       void load();
     }
-  };
+  }, [toast, load]);
 
-  const remove = async (it: InboxItem) => {
+  const remove = useCallback(async (it: InboxItem) => {
     try {
       await rpc("inbox_remove", { id: it.id });
       setItems((prev) => prev?.filter((x) => x.id !== it.id) ?? prev);
@@ -131,7 +135,10 @@ export function InboxScreen({ active }: { active: boolean }) {
     } catch (e) {
       toast(`빼지 못했습니다: ${errorText(e)}`, "error");
     }
-  };
+  }, [toast]);
+  const onUpdate = useCallback((id: string, p: InboxPatch) => void update(id, p), [update]);
+  const onRemove = useCallback((it: InboxItem) => void remove(it), [remove]);
+  const onToggle = useCallback((id: string) => setOpenId((cur) => (cur === id ? null : id)), []);
 
   const counts = useMemo(() => {
     const list = items ?? [];
@@ -142,7 +149,23 @@ export function InboxScreen({ active }: { active: boolean }) {
       over: left.filter((n) => n < 0).length, today: left.filter((n) => n === 0).length, soon: left.filter((n) => n > 0 && n <= 3).length,
     };
   }, [items, today]);
-  const shown = (items ?? []).filter((x) => filter === "all" || x.status === filter);
+  const shown = useMemo(() => (items ?? []).filter((x) => filter === "all" || x.status === filter), [items, filter]);
+  // 한 번에 PAGE 줄만 그리고 "더 보기"로 늘린다 (3,000줄을 다 그리면 요소 7만 8천 개·264ms). 보기를 바꾸면 처음부터
+  const [limit, setLimit] = useState(PAGE);
+  useEffect(() => setLimit(PAGE), [filter]);
+  // 펼친 공문(방금 넣은 공문)이 그린 줄 밖이면 거기까지 늘린다
+  useEffect(() => {
+    const at = openId ? shown.findIndex((x) => x.id === openId) : -1;
+    if (at >= limit) setLimit(Math.ceil((at + 1) / PAGE) * PAGE);
+  }, [openId, shown, limit]);
+  const visible = shown.slice(0, limit);
+  const tbody = useRef<HTMLTableSectionElement>(null);
+  const showMore = () => {
+    const first = visible.length;
+    setLimit((n) => n + PAGE);
+    // 키보드로 누른 사람이 새로 보인 첫 줄부터 이어 가게: 단추는 표 아래로 밀려난다
+    requestAnimationFrame(() => tbody.current?.querySelectorAll<HTMLElement>(".kd-inbox-row .kd-inbox-toggle")[first]?.focus());
+  };
   const summary = [counts.over && `기한 지남 ${num(counts.over)}건`, counts.today && `오늘 ${num(counts.today)}건`, counts.soon && `3일 안 ${num(counts.soon)}건`].filter(Boolean).join(" · ");
 
   return (
@@ -206,6 +229,7 @@ export function InboxScreen({ active }: { active: boolean }) {
                   {filter === "todo" ? "끝낸 공문은 끝냄에서 봅니다." : undefined}
                 </Empty>
               ) : (
+                <>
                 <table className="kd-table kd-inbox-table" aria-label="받은 공문 목록 (기한 순)">
                   <thead>
                     <tr>
@@ -213,14 +237,19 @@ export function InboxScreen({ active }: { active: boolean }) {
                       <th className="kd-inbox-w-state">상태</th><th className="kd-inbox-w-act" aria-label="동작" />
                     </tr>
                   </thead>
-                  <tbody>
-                    {shown.map((it) => (
-                      <InboxRow key={it.id} item={it} today={today} open={openId === it.id}
-                        onToggle={() => setOpenId((cur) => (cur === it.id ? null : it.id))}
-                        onUpdate={(p) => void update(it.id, p)} onRemove={() => void remove(it)} />
+                  <tbody ref={tbody}>
+                    {visible.map((it) => (
+                      <InboxRow key={it.id} item={it} today={today} open={openId === it.id} onToggle={onToggle} onUpdate={onUpdate} onRemove={onRemove} />
                     ))}
                   </tbody>
                 </table>
+                {shown.length > visible.length && (
+                  <div className="kd-inbox-more-rows">
+                    <span className="kd-small kd-muted kd-num">{num(shown.length)}건 가운데 {num(visible.length)}건</span>
+                    <Button variant="secondary" size="sm" onClick={showMore}>{num(Math.min(PAGE, shown.length - visible.length))}건 더 보기</Button>
+                  </div>
+                )}
+                </>
               )}
             </>
           )}

@@ -1,6 +1,6 @@
 /** 받은 공문 한 줄 + 펼친 자세히 보기 (요청 전체·문서 정보·기한 고치기·메모·열기·회신·빼기) */
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Check, ChevronRight, ExternalLink, Reply, Scale, Trash2 } from "lucide-react";
 import { useFileMenu } from "../common/file-menu";
 import { useApp } from "../../state/app";
@@ -17,16 +17,21 @@ import { autoDue, dueBadge, dueText, dueTimeOf, dueToSave, dueWithTime, type Inb
 
 export type InboxPatch = { status?: "todo" | "done"; due?: string | null; note?: string };
 
+/** 부르는 쪽은 공문마다 새 함수를 만들지 말고 id 를 받는 함수 하나를 넘긴다: 줄은 memo 라 받은 값이 같으면 다시 그리지 않는다
+ *  (끝냄 하나를 누를 때마다 3,000줄을 모두 다시 그렸다) */
 interface Props {
   item: InboxItem;
   open: boolean;
   today: string;
-  onToggle: () => void;
-  onUpdate: (patch: InboxPatch) => void;
-  onRemove: () => void;
+  onToggle: (id: string) => void;
+  onUpdate: (id: string, patch: InboxPatch) => void;
+  onRemove: (item: InboxItem) => void;
 }
 
-export function InboxRow({ item, open, today, onToggle, onUpdate, onRemove }: Props) {
+export const InboxRow = memo(function InboxRow({ item, open, today, onToggle: toggleId, onUpdate: updateId, onRemove: removeItem }: Props) {
+  const onToggle = () => toggleId(item.id);
+  const onUpdate = (patch: InboxPatch) => updateId(item.id, patch);
+  const onRemove = () => removeItem(item);
   const done = item.status === "done";
   const badge = item.due && !done ? dueBadge(item.due, today) : null;
   const first = item.requests[0];
@@ -107,7 +112,7 @@ export function InboxRow({ item, open, today, onToggle, onUpdate, onRemove }: Pr
       )}
     </>
   );
-}
+});
 
 function InboxDetail({ item, today, done, onUpdate, onRemove, onReply, replyLabel, replyTip, askRemove, law, checkLaw }: {
   item: InboxItem; today: string; done: boolean; onUpdate: (p: InboxPatch) => void; onRemove: () => void; onReply: () => void; replyLabel: string; replyTip: string; askRemove: number;
