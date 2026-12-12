@@ -220,6 +220,12 @@ export function createOpenAiProvider(cfg: OpenAiConfig, timeoutMs: number): LlmP
           out += t;
           req.onToken?.(t);
         };
+        /** 거름망을 거쳐 보이는 글만 내고, 숨긴 사고 글 수는 따로 알린다 (끝없는 사고 글도 답 상한에서 끊기게) */
+        const pass = (t: string | null) => {
+          const before = filter.hidden;
+          emit(t === null ? filter.flush() : filter.push(t));
+          if (filter.hidden > before) req.onHidden?.(filter.hidden - before);
+        };
         let finish: string | undefined;
         let done = false;
         for await (const data of sseData(res, signal)) {
@@ -235,10 +241,10 @@ export function createOpenAiProvider(cfg: OpenAiConfig, timeoutMs: number): LlmP
           const t = chunk.choices?.[0]?.delta?.content;
           if (t) {
             if (limit !== timeoutMs) { limit = timeoutMs; touch(); }
-            emit(filter.push(t));
+            pass(t);
           }
         }
-        emit(filter.flush());
+        pass(null);
         // 마침 신호도 [DONE] 도 없이 흐름이 끝났다: 연결이 중간에 끊긴 답 ([DONE] 만 보내고 마침 신호를 안 주는 서버는 정상으로 본다)
         if (!finish && !done) req.onTruncated?.();
         return out;

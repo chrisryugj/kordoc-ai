@@ -24,6 +24,8 @@ export interface ChatRequest {
   schema?: JsonSchema;
   signal: AbortSignal;
   onToken?: (text: string) => void;
+  /** 받았지만 보이지 않게 거른 글자 수 (사고 글 <think>). 답 글자 상한에 함께 센다 */
+  onHidden?: (chars: number) => void;
   /** 답이 길이 한도(max_tokens)에 걸려 중간에서 끊겼을 때 공급자가 부른다 */
   onTruncated?: () => void;
 }
@@ -116,33 +118,73 @@ export async function sendRetrying(send: () => Promise<Response>, signal: AbortS
 /** 사고 과정 태그(<think>…</think>)를 걷어 내는 스트림 거름망 — 본문에 사고를 섞어 보내는 서버(llama-server·LM Studio 일부) 대비
  *
  * push(조각) 은 새로 보여 줄 글만 돌려준다. 태그가 조각 경계에 걸려도 깨지지 않게 끝의 `<…` 는 잠시 붙잡아 둔다.
+ * 상태(사고 안인지·붙잡은 끝)만 들고 새 조각만 본다: 조각마다 받은 글 전체를 다시 훑어 30만 자 사고 글에 10.5초(주 스레드 4초 멈춤)였다.
+ * 닫히지 않은 <think> 뒤는 끝까지 보이지 않는다. 숨긴 글자 수는 hidden 으로 센다(답 글자 상한에 넣는다).
  */
-export function createThinkFilter(): { push(chunk: string): string; flush(): string } {
-  let raw = '';
-  let emitted = 0;
-  const visible = (final: boolean) => {
-    let v = raw.replace(/<think>[\s\S]*?<\/think>\s*/g, '');
-    const open = v.indexOf('<think>');
-    if (open >= 0) v = v.slice(0, open);
-    if (!final) {
-      const lt = v.lastIndexOf('<');
-      if (lt >= 0 && '<think>'.startsWith(v.slice(lt))) v = v.slice(0, lt);
-    }
-    return v;
+export function createThinkFilter(): { push(chunk: string): string; flush(): string; readonly hidden: number } {
+  const OPEN = '<think>';
+  const CLOSE = '</think>';
+  let thinking = false;
+  /** 닫는 태그 뒤 빈칸은 버린다 (다음 조각으로 이어져도) */
+  let skipSpace = false;
+  /** 조각 끝에 걸린 태그 앞부분 (다음 조각과 붙여 본다) */
+  let held = '';
+  let hidden = 0;
+  /** s 끝이 tag 의 앞부분이면 그 자리 (아니면 -1) */
+  const partialAt = (s: string, tag: string) => {
+    for (let k = Math.max(0, s.length - tag.length + 1); k < s.length; k++) if (tag.startsWith(s.slice(k))) return k;
+    return -1;
   };
   return {
     push(chunk) {
-      raw += chunk;
-      const v = visible(false);
-      const out = v.slice(emitted);
-      emitted = Math.max(emitted, v.length);
+      let s = held + chunk;
+      held = '';
+      let out = '';
+      while (s) {
+        if (thinking) {
+          const end = s.indexOf(CLOSE);
+          if (end < 0) {
+            const k = partialAt(s, CLOSE);
+            const keep = k < 0 ? '' : s.slice(k);
+            hidden += s.length - keep.length;
+            held = keep;
+            break;
+          }
+          hidden += end + CLOSE.length;
+          s = s.slice(end + CLOSE.length);
+          thinking = false;
+          skipSpace = true;
+          continue;
+        }
+        if (skipSpace) {
+          const t = s.replace(/^\s+/, '');
+          hidden += s.length - t.length;
+          s = t;
+          if (!s) break;
+          skipSpace = false;
+        }
+        const open = s.indexOf(OPEN);
+        if (open >= 0) {
+          out += s.slice(0, open);
+          hidden += OPEN.length;
+          s = s.slice(open + OPEN.length);
+          thinking = true;
+          continue;
+        }
+        const k = partialAt(s, OPEN);
+        out += k < 0 ? s : s.slice(0, k);
+        held = k < 0 ? '' : s.slice(k);
+        break;
+      }
       return out;
     },
     flush() {
-      const v = visible(true);
-      const out = v.slice(emitted);
-      emitted = v.length;
+      // 닫히지 않은 사고 안이면 붙잡은 것도 사고 글이다
+      const out = thinking ? '' : held;
+      if (thinking) hidden += held.length;
+      held = '';
       return out;
     },
+    get hidden() { return hidden; },
   };
 }

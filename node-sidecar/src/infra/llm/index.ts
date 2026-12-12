@@ -251,8 +251,8 @@ export async function ask(opts: AskOptions): Promise<{ text: string; redacted: n
   let over = false;
   /** 답이 길이 한도에서 끊겼다 (부른 쪽이 본다: 고쳐 쓰기는 끊긴 글을 문서에 넣으면 안 된다) */
   let truncated = false;
-  const count = (t: string) => {
-    got += t.length;
+  const count = (chars: number) => {
+    got += chars;
     if (got > cap && !over) { over = true; guard.abort(); }
   };
   const req: ChatRequest = {
@@ -263,7 +263,9 @@ export async function ask(opts: AskOptions): Promise<{ text: string; redacted: n
     schema: opts.schema,
     signal: AbortSignal.any([opts.signal, guard.signal]),
     // 화면으로 흘려보내지 않는 호출(stream: false)도 받는 글자는 센다: 끝난 뒤에만 보면 되풀이하는 답을 끝까지 기다리게 된다
-    onToken: (t) => { count(t); if (!over && opts.stream !== false) sendToken(t); },
+    onToken: (t) => { count(t.length); if (!over && opts.stream !== false) sendToken(t); },
+    // 숨긴 사고 글도 센다: 닫지 않은 <think> 뒤 30만 자를 상한 없이 받았다
+    onHidden: (chars) => count(chars),
     onTruncated: () => { truncated = true; },
   };
   let text: string;
