@@ -9,10 +9,13 @@ import { appliedZoom } from "./zoom";
 
 const IS_MAC = /Mac/i.test(navigator.userAgent);
 
+/** 글 보기·바꾸기·미리보기가 읽는 형식. BMP 는 엔진이 문서로 읽지 못해(그림 도구만 받는다) 넣지 않는다(64차) */
 export const DOC_EXTENSIONS = [
   "hwp", "hwpx", "hml", "pdf", "xls", "xlsx", "docx", "pptx",
-  "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "md", "txt", "csv",
+  "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "md", "txt", "csv",
 ];
+/** 그림 도구(크기 바꾸기·그림을 한글로)가 받는 그림 */
+export const PICTURE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"];
 
 export interface FileFilter {
   name: string;
@@ -20,7 +23,8 @@ export interface FileFilter {
 }
 
 export const FILTERS: Record<string, FileFilter[]> = {
-  docs: [{ name: "문서", extensions: DOC_EXTENSIONS }],
+  // 여러 파일 화면은 그림 도구도 이 고르기를 쓴다: BMP 는 두 번째 거르기(그림)로만
+  docs: [{ name: "문서", extensions: DOC_EXTENSIONS }, { name: "그림 (크기 바꾸기·한글로 바꾸기)", extensions: PICTURE_EXTENSIONS }],
   hangul: [{ name: "한글 문서", extensions: ["hwp", "hwpx"] }],
   hwpx: [{ name: "HWPX 문서", extensions: ["hwpx"] }],
   roster: [{ name: "명부 (엑셀·CSV)", extensions: ["xlsx", "xls", "csv"] }],
