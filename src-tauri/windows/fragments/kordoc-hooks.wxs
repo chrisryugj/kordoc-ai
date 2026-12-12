@@ -22,6 +22,10 @@
   writes it): a separate per-user install on the same PC keeps its own menu. A key without a mark (written by an old version or by
   the NSIS installer) is removed from the current user, and from another loaded user hive only when one of its commands opens this
   install's kordoc-ai.exe: another user's own per-user install keeps its menu and its kordoc:// key.
+  The same keys of the current user are removed once more without PowerShell (a PC that blocks PowerShell kept the whole menu):
+  KordocRemoveMenusApp runs this install's kordoc-ai.exe with "shell-menu uninstall-owned", which applies the same mark rule
+  (shell/registry.rs removable_by) with reg.exe. Its files are still there: menus go after the files-in-use check, before RemoveFiles.
+  The path is in double quotes, which no folder name can contain.
   3. On a real uninstall, the bundled engine runs once with the mcp-remove switch: it removes the kordoc-ai MCP entries that point
      at this install from the other AI apps (Claude Desktop, Cursor, Codex ...) of the user running the uninstall, keeping a backup.
      It is started by PowerShell with a hidden window (node.exe is a console program) and given up after 20 seconds (a home folder
@@ -53,6 +57,9 @@
     <CustomAction Id="KordocRemoveMenus" Directory="TARGETDIR" Execute="immediate" Return="ignore"
       ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;[KordocDirScript][KordocMenuScript]&quot;" />
 
+    <CustomAction Id="KordocRemoveMenusApp" Directory="TARGETDIR" Execute="immediate" Return="ignore"
+      ExeCommand="&quot;[INSTALLDIR]kordoc-ai.exe&quot; --shell-menu uninstall-owned" />
+
     <CustomAction Id="KordocRemoveMcp" Directory="TARGETDIR" Execute="immediate" Return="ignore"
       ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -Command &quot;[KordocDirScript][KordocMcpScript]&quot;" />
 
@@ -62,7 +69,8 @@
       <!-- Real uninstall only: an upgrade removes the old product with UPGRADINGPRODUCTCODE set and keeps the menu. -->
       <!-- Menus and MCP entries go after the files-in-use check: removed before it, a cancelled uninstall kept the app but lost them. -->
       <Custom Action="KordocRemoveMenus" After="InstallValidate">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
-      <Custom Action="KordocRemoveMcp" After="KordocRemoveMenus">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="KordocRemoveMenusApp" After="KordocRemoveMenus">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="KordocRemoveMcp" After="KordocRemoveMenusApp">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
     </InstallExecuteSequence>
   </Fragment>
 </Wix>

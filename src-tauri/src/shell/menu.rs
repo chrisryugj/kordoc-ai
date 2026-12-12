@@ -134,6 +134,21 @@ mod platform {
         import(&reg_remove_script())
     }
 
+    /// 설치 프로그램 제거용(`--shell-menu uninstall-owned`): 이 실행 파일이 건 키와 표지 없는 옛 키만 지운다(지금 사용자).
+    /// MSI 가 PowerShell 이 막힌 PC 에서도 메뉴가 남지 않게 부른다. 사용자가 누르는 빼기(uninstall)는 표지와 상관없이 지운다
+    pub fn uninstall_owned() -> Result<(), String> {
+        let _lock = MENU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let mark = exe_mark(&exe.to_string_lossy());
+        for k in uninstall_keys() {
+            // 없는 키는 조회가 실패한다: 지울 것이 없다
+            if reg_out(&["query", &k]).is_ok_and(|out| removable_by(&out, &mark)) {
+                reg(&["delete", &k, "/f"])?;
+            }
+        }
+        Ok(())
+    }
+
     /// kordoc:// 주소 키 (deep-link 플러그인 register_all 이 쓰는 곳)
     const LINK_KEY: &str = r"HKCU\Software\Classes\kordoc";
 
@@ -372,6 +387,9 @@ pub fn cli_shell_menu(args: &[String]) -> Option<i32> {
     let result = match args.get(2).map(String::as_str) {
         Some("install") => platform::install().map(|_| "우클릭 메뉴를 넣었습니다."),
         Some("uninstall") => platform::uninstall().map(|_| "우클릭 메뉴를 뺐습니다."),
+        // MSI 제거가 부른다 (이 설치가 건 키와 표지 없는 키만)
+        #[cfg(windows)]
+        Some("uninstall-owned") => platform::uninstall_owned().map(|_| "이 설치가 넣은 우클릭 메뉴를 뺐습니다."),
         Some("status") => Ok(if platform::status().installed { "우클릭 메뉴가 들어 있습니다." } else { "우클릭 메뉴가 없습니다." }),
         _ => Err("사용법: --shell-menu install | uninstall | status".to_string()),
     };

@@ -115,6 +115,19 @@ pub(super) fn reg_script(exe: &str) -> String {
     out
 }
 
+/// 설치 프로그램 제거가 보는 키: 메뉴 키와 kordoc:// 주소 키 (MSI PowerShell 스크립트 KordocMenuScript 의 목록과 같다)
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn uninstall_keys() -> Vec<String> {
+    EXTS.iter().map(|e| key(e)).chain(FOLDER_KEYS.iter().map(|(k, _)| k.to_string())).chain([r"HKCU\Software\Classes\kordoc".to_string()]).collect()
+}
+
+/// 제거 프로그램이 이 키를 지워도 되는가 (`reg query <키>` 출력): 표지(KorDocExe)가 이 설치 실행 파일 것이거나 표지가 없을 때만.
+/// 같은 사용자의 다른 설치(NSIS·MSI)가 건 메뉴는 남긴다
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn removable_by(reg_query_out: &str, mark: &str) -> bool {
+    reg_sz(reg_query_out, "KorDocExe").is_none_or(|m| m.eq_ignore_ascii_case(mark))
+}
+
 /// 메뉴 키만 지우는 .reg 글
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn reg_remove_script() -> String {
@@ -193,6 +206,24 @@ mod tests {
         for k in EXTS.iter().map(|e| key(e)).chain(FOLDER_KEYS.iter().map(|(k, _)| k.to_string())) {
             assert!(rm.contains(&format!("[-{}]", reg_root(&k))), "{} 빼기가 없습니다", k);
         }
+    }
+
+    #[test]
+    fn installer_cleanup_keeps_other_installs_menus() {
+        // 64차 W3: PowerShell 이 막힌 PC 의 MSI 제거가 부르는 uninstall-owned 는 표지가 이 설치 것이거나 없는 키만 지운다
+        let me = exe_mark(r"C:\Program Files\KorDoc AI\kordoc-ai.exe");
+        let other = exe_mark(r"C:\Users\김가온\AppData\Local\KorDoc AI\kordoc-ai.exe");
+        let out = |m: &str| format!("\r\nHKEY_CURRENT_USER\\Software\\Classes\\SystemFileAssociations\\.hwp\\shell\\KorDoc\r\n    MUIVerb    REG_SZ    KorDoc AI\r\n    KorDocExe    REG_SZ    {m}\r\n    KorDocApp    REG_SZ    2.3.3\r\n");
+        assert!(removable_by(&out(&me), &me));
+        assert!(removable_by(&out(&me.to_uppercase()), &me));
+        assert!(!removable_by(&out(&other), &me));
+        assert!(removable_by("\r\nHKEY_CURRENT_USER\\Software\\Classes\\Directory\\shell\\KorDoc\r\n    MUIVerb    REG_SZ    KorDoc AI\r\n", &me));
+        // MSI 스크립트와 같은 키 목록 (메뉴 키 + kordoc:// 주소 키)
+        let keys = uninstall_keys();
+        let wxs = include_str!("../../windows/fragments/kordoc-hooks.wxs");
+        assert_eq!(keys.len(), EXTS.len() + FOLDER_KEYS.len() + 1);
+        assert!(keys.iter().any(|k| k == r"HKCU\Software\Classes\kordoc") && wxs.contains(r"'Software\Classes\kordoc'"));
+        assert!(wxs.contains(r#"ExeCommand="&quot;[INSTALLDIR]kordoc-ai.exe&quot; --shell-menu uninstall-owned""#));
     }
 
     #[test]

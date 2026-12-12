@@ -7,120 +7,13 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const WIN = join(__dirname, '..', '..', 'src-tauri', 'windows');
-const nsh = readFileSync(join(WIN, 'hooks.nsh'), 'utf8').replace(/\r\n/g, '\n');
 const wxs = readFileSync(join(WIN, 'fragments', 'kordoc-hooks.wxs'), 'utf8');
 
 /** shell.rs exe_mark 와 같은 꼴: 경로(소문자) UTF-8 바이트의 16진수 */
 const mark = (exe: string) => Buffer.from(exe.toLowerCase(), 'utf8').toString('hex');
-const EXTS = ['.hwp', '.hwpx', '.hml', '.hwpml', '.pdf', '.docx', '.xls', '.xlsx', '.pptx', '.png', '.jpg', '.jpeg', '.webp'];
-const MENU = [...EXTS.map((e) => `Software\\Classes\\SystemFileAssociations\\${e}\\shell\\KorDoc`), 'Software\\Classes\\Directory\\shell\\KorDoc', 'Software\\Classes\\Directory\\Background\\shell\\KorDoc'];
 
-const NSIS_DIR = 'C:\\Users\\김가온\\AppData\\Local\\KorDoc AI';
-const NSIS_EXE = `${NSIS_DIR}\\kordoc-ai.exe`;
-const MSI_EXE = 'C:\\Program Files\\KorDoc AI\\kordoc-ai.exe';
-
-/** NSIS 표지 스크립트가 해야 하는 일 (글은 아래 시험이 그대로 맞춰 본다) */
-const MARK_SCRIPT = "$ProgressPreference='SilentlyContinue';$d=$env:KD_DIR;if(!$d){exit};$d=$d.TrimEnd('\\')+'\\';[Console]::Out.Write(-join([Text.Encoding]::UTF8.GetBytes(($d+'kordoc-ai.exe').ToLowerInvariant())|%{$_.ToString('x2')}))";
-
-/** hooks.nsh 의 매크로 몸 (줄 끝 ; 주석은 뗀다) */
-function body(name: string): string[] {
-  for (const m of nsh.matchAll(/!macro (\S+)([\s\S]*?)!macroend/g)) {
-    if (m[1] === name) return m[2].split(/\r?\n/).map((l) => l.replace(/\s;.*$/, '').trim()).filter((l) => l && !l.startsWith(';'));
-  }
-  throw new Error(`${name} 없음`);
-}
-
-/** NSIS 몇 줄짜리 흉내: 이 매크로에 쓰인 명령만 (Push·Pop·ReadRegStr·DeleteRegKey·System::Call 환경 변수·nsExec::ExecToStack·LogicLib If/OrIf/AndIf/EndIf).
- *  powershell 은 띄우지 못하니 표지 스크립트 글이 MARK_SCRIPT 와 같을 때만 그 결과(KD_DIR 의 표지)를 낸다 */
-function runNsis(lines: string[], hkcu: Map<string, Record<string, string>>, opts: { shellOk?: boolean } = {}): { stackLeft: number } {
-  const vars: Record<string, string> = { $INSTDIR: NSIS_DIR, $EXEDIR: 'C:\\Users\\김가온\\AppData\\Local\\Temp\\~nsu.tmp', $UpdateMode: '0', $1: 'keep1', $2: 'keep2' };
-  const env: Record<string, string> = {};
-  const stack: string[] = [];
-  const val = (t: string) => t.replace(/^"|"$/g, '').replace(/\$\w+/g, (v) => vars[v] ?? v);
-  /** 열린 If 마다 [지금 참인가, 바깥이 참인가] */
-  const ifs: Array<{ on: boolean; outer: boolean }> = [];
-  const active = () => ifs.every((f) => f.on);
-  const cond = (a: string, op: string, b: string) => {
-    const [x, y] = [val(a), val(b)];
-    if (op === '==') return x.toLowerCase() === y.toLowerCase(); // StrCmp 은 대소문자 무시
-    if (op === '!=') return x.toLowerCase() !== y.toLowerCase();
-    if (op === '<>') return Number(x) !== Number(y);
-    throw new Error(`모르는 비교 ${op}`);
-  };
-  for (const line of lines) {
-    let m: RegExpExecArray | null;
-    if ((m = /^\$\{If\} (\S+) (==|!=|<>) (\S+)$/.exec(line))) { const outer = active(); ifs.push({ on: cond(m[1], m[2], m[3]), outer }); continue; }
-    if ((m = /^\$\{OrIf\} (\S+) (==|!=|<>) (\S+)$/.exec(line))) { const f = ifs.at(-1)!; f.on = f.on || cond(m[1], m[2], m[3]); continue; }
-    if ((m = /^\$\{AndIf\} (\S+) (==|!=|<>) (\S+)$/.exec(line))) { const f = ifs.at(-1)!; f.on = f.on && cond(m[1], m[2], m[3]); continue; }
-    if (line === '${EndIf}') { ifs.pop(); continue; }
-    if (!active()) continue;
-    if ((m = /^Push (\$\w+)$/.exec(line))) { stack.push(vars[m[1]]); continue; }
-    if ((m = /^Pop (\$\w+)$/.exec(line))) { if (!stack.length) throw new Error('빈 스택에서 Pop'); vars[m[1]] = stack.pop()!; continue; }
-    if ((m = /^System::Call 'Kernel32::SetEnvironmentVariable\(t "(\w+)", t "([^"]*)"\)i'$/.exec(line))) { env[m[1]] = val(m[2]); continue; }
-    if ((m = /^nsExec::ExecToStack \/TIMEOUT=\d+ '"\$SYSDIR\\WindowsPowerShell\\v1\.0\\powershell\.exe" -NoProfile -NonInteractive -EncodedCommand ([A-Za-z0-9+/=]+)'$/.exec(line))) {
-      const script = Buffer.from(m[1], 'base64').toString('utf16le');
-      const ok = opts.shellOk !== false && script === MARK_SCRIPT && !!env.KD_DIR;
-      stack.push(ok ? mark(`${env.KD_DIR.replace(/\\+$/, '')}\\kordoc-ai.exe`) : 'powershell: 실행하지 못함');
-      stack.push(ok ? '0' : 'error');
-      continue;
-    }
-    if ((m = /^ReadRegStr (\$\w+) HKCU "([^"]+)" "(\w+)"$/.exec(line))) { vars[m[1]] = hkcu.get(m[2])?.[m[3]] ?? ''; continue; }
-    if ((m = /^DeleteRegKey HKCU "([^"]+)"$/.exec(line))) { hkcu.delete(m[1]); continue; }
-    if (line.startsWith('!insertmacro ')) continue;
-    throw new Error(`흉내 못 내는 줄: ${line}`);
-  }
-  expect(ifs).toEqual([]);
-  // 레지스터를 지켜 돌려준다
-  expect([vars.$1, vars.$2]).toEqual(['keep1', 'keep2']);
-  return { stackLeft: stack.length };
-}
-
-describe('55차 중간2: NSIS 진짜 제거는 이 설치 표지이거나 표지 없는 메뉴만 지운다', () => {
-  const post = body('NSIS_HOOK_POSTUNINSTALL');
-
-  it('표지 스크립트 글은 shell.rs exe_mark 와 같은 표지를 내고, 파일은 ASCII 그대로', () => {
-    const enc = /-EncodedCommand ([A-Za-z0-9+/=]+)'/.exec(post.join('\n'))![1];
-    expect(Buffer.from(enc, 'base64').toString('utf16le')).toBe(MARK_SCRIPT);
-    // 주석의 스크립트 글과 실제 글이 같다
-    expect(nsh).toContain(`;   ${MARK_SCRIPT}\n`);
-    expect(/^[\x09\x0a\x0d\x20-\x7e]*$/.test(nsh)).toBe(true);
-    // NSIS 글자열 상한(1024)
-    const cmd = post.find((l) => l.startsWith('nsExec::ExecToStack'))!.replace('$SYSDIR', 'C:\\Windows\\SysWOW64');
-    expect(cmd.length).toBeLessThan(1024);
-  });
-
-  it('같은 사용자의 MSI 설치가 건 메뉴(MSI 표지)는 남긴다', () => {
-    const hkcu = new Map(MENU.map((k) => [k, { KorDocExe: mark(MSI_EXE) }]));
-    expect(runNsis(post, hkcu).stackLeft).toBe(0);
-    expect([...hkcu.keys()]).toEqual(MENU);
-  });
-
-  it('이 설치가 건 메뉴와 표지 없는 옛 메뉴는 지운다', () => {
-    const hkcu = new Map<string, Record<string, string>>(MENU.map((k, i) => [k, i % 2 === 0 ? {} : { KorDocExe: mark(NSIS_EXE) }]));
-    hkcu.set('Software\\Classes\\kordoc', { KorDocExe: mark(MSI_EXE) });
-    runNsis(post, hkcu);
-    expect([...hkcu.keys()]).toEqual(['Software\\Classes\\kordoc']);
-  });
-
-  it('섞여 있으면 이 설치·표지 없는 것만', () => {
-    const hkcu = new Map<string, Record<string, string>>([[MENU[0], { KorDocExe: mark(MSI_EXE) }], [MENU[1], { KorDocExe: mark(NSIS_EXE) }], [MENU[2], {}]]);
-    runNsis(post, hkcu);
-    expect([...hkcu.keys()]).toEqual([MENU[0]]);
-  });
-
-  it('PowerShell 이 안 되면 표지 없는 키만 지운다 (다른 설치의 메뉴를 지우는 쪽으로 틀리지 않는다)', () => {
-    const hkcu = new Map<string, Record<string, string>>([[MENU[0], { KorDocExe: mark(MSI_EXE) }], [MENU[1], { KorDocExe: mark(NSIS_EXE) }], [MENU[2], {}]]);
-    runNsis(post, hkcu, { shellOk: false });
-    expect([...hkcu.keys()]).toEqual([MENU[0], MENU[1]]);
-  });
-
-  it('업데이트(/UPDATE)·새 판 설치가 앞서 부른 제거는 아무것도 지우지 않는다', () => {
-    const hkcu = new Map<string, Record<string, string>>(MENU.map((k) => [k, {}]));
-    const upd = post.map((l) => l.replace('$UpdateMode <> 1', '1 <> 1'));
-    runNsis(upd, hkcu);
-    expect(hkcu.size).toBe(MENU.length);
-  });
-});
+// 중간2(NSIS 진짜 제거의 표지 규칙) 시험은 64차에 PowerShell 표지 스크립트를 NSIS 안 계산으로 바꾸며 review64-installer-menu 로 옮겼다
+// (같은 경우: MSI 표지는 남김·이 설치와 표지 없는 것은 지움·섞임·업데이트 제거는 아무것도 안 지움, 더해 PowerShell 이 막힌 PC)
 
 /** wxs 속성 값 (XML 글 풀기) */
 function props(installDir: string): Record<string, string> {

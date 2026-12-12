@@ -57,24 +57,60 @@
   ${EndIf}
 !macroend
 
+; This install's mark, worked out here without PowerShell: a PC that blocks PowerShell kept this install's whole menu after removal
+; (the mark came from PowerShell, and without it only keys without a mark went). "<INSTDIR>\kordoc-ai.exe" in lower case
+; (CharLowerW), its UTF-8 bytes (WideCharToMultiByte), each byte as two hex digits: the same as shell.rs exe_mark.
+; Result in $2; $3 to $7 are kept. If a call fails, $2 stays empty and only keys without a mark go.
+!macro KORDOC_EXE_MARK
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  Push $7
+  StrCpy $3 $INSTDIR
+  StrCpy $4 $3 1 -1
+  ${If} $4 == "\"
+    StrCpy $3 $3 -1
+  ${EndIf}
+  StrCpy $3 "$3\kordoc-ai.exe"
+  System::Call 'user32::CharLowerW(w r3r3)'
+  System::Call 'kernel32::WideCharToMultiByte(i 65001, i 0, w r3, i -1, p 0, i 0, p 0, p 0) i .r4'
+  StrCpy $2 ""
+  ${If} $4 > 1
+    System::Alloc $4
+    Pop $5
+    System::Call 'kernel32::WideCharToMultiByte(i 65001, i 0, w r3, i -1, p r5, i r4, p 0, p 0) i .r4'
+    IntOp $4 $4 - 1
+    StrCpy $6 0
+    ${While} $6 < $4
+      IntPtrOp $3 $5 + $6
+      System::Call '*$3(&i1 .r7)'
+      IntOp $7 $7 & 0xFF
+      IntFmt $7 "%02x" $7
+      StrCpy $2 "$2$7"
+      IntOp $6 $6 + 1
+    ${EndWhile}
+    System::Free $5
+  ${EndIf}
+  Pop $7
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+!macroend
+
 ; The menu keys go only after the uninstall really went through: the template asks to close a running app after PREUNINSTALL,
 ; and cancelling there kept the app but its right-click menu was already gone.
 ; A key goes only when this install wrote it or it carries no mark (written by an old version): the app writes KorDocExe, the hex of
 ; its own kordoc-ai.exe path in lower case as UTF-8 bytes (shell.rs exe_mark). A per-machine MSI install that the same user ran
 ; later and that put its own menu there keeps it (the MSI fragment follows the same rule). This install's mark ($2) comes from
-; PowerShell, the folder again through KD_DIR. nsExec takes stdout and stderr together, so the script prints nothing else: no
-; progress records, no cmdlet that loads a module (a first start of PowerShell can report "Preparing modules"). Script (UTF-16LE, base64):
-;   $ProgressPreference='SilentlyContinue';$d=$env:KD_DIR;if(!$d){exit};$d=$d.TrimEnd('\')+'\';[Console]::Out.Write(-join([Text.Encoding]::UTF8.GetBytes(($d+'kordoc-ai.exe').ToLowerInvariant())|%{$_.ToString('x2')}))
-; If PowerShell fails or times out, $2 is not a mark and only keys without a mark go.
+; KORDOC_EXE_MARK above.
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
   ${AndIf} $EXEDIR != $INSTDIR
     Push $1
     Push $2
-    System::Call 'Kernel32::SetEnvironmentVariable(t "KD_DIR", t "$INSTDIR")i'
-    nsExec::ExecToStack /TIMEOUT=15000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -EncodedCommand JABQAHIAbwBnAHIAZQBzAHMAUAByAGUAZgBlAHIAZQBuAGMAZQA9ACcAUwBpAGwAZQBuAHQAbAB5AEMAbwBuAHQAaQBuAHUAZQAnADsAJABkAD0AJABlAG4AdgA6AEsARABfAEQASQBSADsAaQBmACgAIQAkAGQAKQB7AGUAeABpAHQAfQA7ACQAZAA9ACQAZAAuAFQAcgBpAG0ARQBuAGQAKAAnAFwAJwApACsAJwBcACcAOwBbAEMAbwBuAHMAbwBsAGUAXQA6ADoATwB1AHQALgBXAHIAaQB0AGUAKAAtAGoAbwBpAG4AKABbAFQAZQB4AHQALgBFAG4AYwBvAGQAaQBuAGcAXQA6ADoAVQBUAEYAOAAuAEcAZQB0AEIAeQB0AGUAcwAoACgAJABkACsAJwBrAG8AcgBkAG8AYwAtAGEAaQAuAGUAeABlACcAKQAuAFQAbwBMAG8AdwBlAHIASQBuAHYAYQByAGkAYQBuAHQAKAApACkAfAAlAHsAJABfAC4AVABvAFMAdAByAGkAbgBnACgAJwB4ADIAJwApAH0AKQApAA=='
-    Pop $2 ; exit code
-    Pop $2 ; printed text: the mark
+    !insertmacro KORDOC_EXE_MARK
     ReadRegStr $1 HKCU "Software\Classes\SystemFileAssociations\.hwp\shell\KorDoc" "KorDocExe"
     ${If} $1 == ""
     ${OrIf} $1 == $2
