@@ -506,8 +506,9 @@ export function twoReceipts(lines: ReceiptLine[]): boolean {
 /** 외화 표시나 소수점 둘째 자리 금액 */
 const FOREIGN = /USD|US\$|\$|€|EUR|¥|JPY|CNY|元|(?<![\d.])\d{1,3}(?:,\d{3})*\.\d{2}(?!\d)/;
 
-/** multiple: 영수증이 두 장 넘게 든 것 같다(twoReceipts). 그때 합계·날짜·가게 이름은 사람이 보게 0.8 아래로 */
-export function parseReceipt(raw: ReceiptLine[]): { fields: ReceiptFields; items: ReceiptItem[]; multiple?: boolean } {
+/** multiple: 영수증이 두 장 넘게 든 것 같다(twoReceipts). 그때 합계·날짜·가게 이름은 사람이 보게 0.8 아래로.
+ *  anchored: 날짜·사업자번호·합계 이름표 가운데 하나라도 읽었다 (없으면 영수증으로 읽지 못한 글) */
+export function parseReceipt(raw: ReceiptLine[]): { fields: ReceiptFields; items: ReceiptItem[]; anchored: boolean; multiple?: boolean } {
   // 카드번호는 처음부터 가린 줄로 (근거 줄에 남지 않게)
   const lines = maskCardLines(raw);
   const items = findItems(lines);
@@ -546,10 +547,13 @@ export function parseReceipt(raw: ReceiptLine[]): { fields: ReceiptFields; items
   set('payment', pay.payment);
   set('card', pay.card);
   set('approval', findApproval(lines));
-  if (!twoReceipts(lines)) return { fields, items };
+  // 날짜·사업자번호·합계 이름표가 하나도 없으면 영수증 글로 읽지 못한 것이다 (180도 뒤집힌 스캔 쪽의 깨진 글에서 큰 숫자를 합계로 골랐다)
+  const anchored = !!fields.date || !!fields.brn
+    || lines.some((l) => { const h = head(l).replace(TAX_INCLUDED, ''); return !NOT_TOTAL.test(h) && TOTAL_TIERS.some((re) => re.test(h)); });
+  if (!twoReceipts(lines)) return { fields, items, anchored };
   for (const k of ['total', 'date', 'vendor'] as const) {
     const v = fields[k];
     if (v) fields[k] = { ...v, confidence: Math.min(v.confidence, 0.7) };
   }
-  return { fields, items, multiple: true };
+  return { fields, items, anchored, multiple: true };
 }

@@ -28,13 +28,19 @@ const NEEDS_OCR_MODEL = '글자층이 없는 스캔 PDF라 글자 읽기(OCR) �
 function fromLines(path: string, raw: ReceiptLine[], via: 'text' | 'ocr', page?: number, emptyError = '글자를 찾지 못했습니다. 영수증이 잘 보이게 다시 찍거나 스캔하세요.', warn?: (message: string) => void): ReceiptRead {
   // 화면·AI 로 가는 읽은 줄도 카드번호는 앞 네 자리만
   const lines = maskCardLines(raw);
-  const { fields, items, multiple } = parseReceipt(lines);
-  const ok = lines.length > 0;
+  const { fields, items, anchored, multiple } = parseReceipt(lines);
+  // 글은 있는데 날짜·사업자번호·합계 이름표가 하나도 없으면(180도 뒤집힌 스캔 쪽의 깨진 글) 읽은 것으로 치지 않는다:
+  // 깨진 글의 큰 숫자를 합계로 넣어 지출조서에 엉뚱한 금액이 들어갔다
+  const garbled = lines.length > 0 && !anchored;
+  const ok = lines.length > 0 && !garbled;
   // 두 장을 한 장으로 읽으면 다른 장 금액이 지출조서에서 말없이 빠진다
   if (ok && multiple) warn?.(`${basename(path)}${page ? ` ${page}쪽` : ''}: 영수증이 두 장 넘게 한 번에 찍힌 것 같습니다. 한 장으로 읽어 다른 영수증 금액은 빠졌으니 영수증을 한 장씩 찍거나 스캔해 다시 넣으세요.`);
+  const error = garbled
+    ? `${page ? `${page}쪽: ` : ''}날짜·사업자번호·합계를 하나도 읽지 못했습니다. 영수증이 뒤집혔거나 흐리면 바로 세워 또렷하게 다시 찍거나 스캔하세요.`
+    : emptyError;
   return {
-    path, ...(page ? { page } : {}), ok, via, fields, items, purpose: purposeOf(items), lines: lines.map((l) => l.text),
-    ...(ok ? {} : { error: emptyError }),
+    path, ...(page ? { page } : {}), ok, via, fields: ok ? fields : {}, items: ok ? items : [], purpose: purposeOf(ok ? items : []), lines: lines.map((l) => l.text),
+    ...(ok ? {} : { error }),
   };
 }
 

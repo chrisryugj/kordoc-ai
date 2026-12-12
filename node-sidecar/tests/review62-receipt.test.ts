@@ -1,8 +1,19 @@
 /** 62차 리뷰: 영수증 규칙 뽑기
- *  M5 "1, 234, 567"(쉼표마다 빈칸)을 1,234원 믿음 0.92 로 읽었다 */
+ *  M5 "1, 234, 567"(쉼표마다 빈칸)을 1,234원 믿음 0.92 로 읽었다
+ *  M6 한 사진에 영수증 두 장이면 한 장으로 읽어 다른 장 금액이 알림 없이 빠졌다
+ *  M7 스캔 PDF 의 180도 뒤집힌 쪽을 깨진 글에서 금액을 골라 성공으로 읽었다 */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { PDFDocument } from 'pdf-lib';
+import sharp from 'sharp';
 import { parseReceipt, type ReceiptLine } from '../src/core/receipt/parse.js';
+import { receiptRead } from '../src/core/receipt/read.js';
+import { ocrModelsReady } from '../src/core/system/index.js';
+import { scratchEnv, RECEIPTS } from './review46-env.js';
+
+vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof import('../src/infra/progress.js')>()), sendProgress: vi.fn(), sendNotification: vi.fn() }));
 
 const L = (...rows: Array<string | string[]>): ReceiptLine[] =>
   rows.map((r) => (Array.isArray(r) ? { text: r.join(' '), cells: r, confidence: 0.95 } : { text: r, cells: [r], confidence: 0.95 }));
@@ -51,4 +62,31 @@ describe('M6 한 사진에 영수증 두 장', () => {
     const split = parseReceipt(L('가온식당', '2026-11-01', ['합계금액', '45,000'], ['현금', '15,000'], ['신용카드', '30,000'], ['승인금액', '30,000']));
     expect(split.multiple).toBeUndefined();
   });
+});
+
+describe('M7 뒤집힌 스캔 쪽', () => {
+  it('날짜·사업자번호·합계 이름표가 하나도 없으면 영수증으로 읽지 못한 것', () => {
+    // 180도 뒤집힌 쪽을 OCR 로 읽은 글 (리뷰 재현)
+    const flipped = parseReceipt(L('미7해y문', '82998라:흠금1을', '068L-****-**78-라79:흐금터1E', '008‘82 티E융F', '008‘82 IC을', 't9‘z IAIC금'));
+    expect(flipped.anchored).toBe(false);
+    expect(parseReceipt(L('가온마트', ['합계', '23,800'])).anchored).toBe(true);
+    expect(parseReceipt(L('가온마트', '2026-10-28', '사무용품 23,800')).anchored).toBe(true);
+  });
+
+  it.skipIf(!ocrModelsReady())('스캔 PDF 의 바른 쪽은 읽고 뒤집힌 쪽은 실패로 알린다 (깨진 글의 금액을 넣지 않는다)', async () => {
+    const env = scratchEnv('r62-flip');
+    const png = readFileSync(join(RECEIPTS, 'mart.png'));
+    const doc = await PDFDocument.create();
+    for (const bytes of [png, await sharp(png).rotate(180).png().toBuffer()]) {
+      const img = await doc.embedPng(bytes);
+      doc.addPage([img.width, img.height]).drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
+    }
+    const path = join(env.work, '스캔영수증.pdf');
+    writeFileSync(path, await doc.save());
+    const r = await receiptRead({ paths: [path] }, new AbortController().signal);
+    expect(r.receipts.map((x) => [x.page, x.ok])).toEqual([[1, true], [2, false]]);
+    expect(r.receipts[0].fields.total?.value).toBe('23800');
+    expect(r.receipts[1].error).toMatch(/^2쪽: 날짜·사업자번호·합계를 하나도 읽지 못했습니다\. 영수증이 뒤집혔거나/);
+    expect(r.receipts[1].fields).toEqual({});
+  }, 60_000);
 });
