@@ -19,7 +19,8 @@ const width = (s: string) => [...s].reduce((w, ch) => w + (/[\u1100-\u11FF\u3130
 
 export async function writeXlsx(header: string[], rows: string[][], sheetName = '추출'): Promise<Buffer> {
   const all = [header, ...rows];
-  const widths = header.map((_, c) => Math.min(60, Math.max(8, ...all.map((r) => Math.max(...(r[c] ?? '').split('\n').map(width))) ) + 2));
+  // 줄·칸 글 줄이 많아도 펼쳐 넘기지 않는다(인자 한도로 영어 스택 넘침, 64차)
+  const widths = header.map((_, c) => Math.min(60, all.reduce((m, r) => (r[c] ?? '').split('\n').reduce((n, l) => Math.max(n, width(l)), m), 8) + 2));
   const cell = (v: string, r: number, c: number, bold: boolean) =>
     `<c r="${colName(c)}${r + 1}" t="inlineStr"${bold ? ' s="1"' : ''}><is><t xml:space="preserve">${esc(v ?? '')}</t></is></c>`;
   const sheetRows = all.map((row, r) => `<row r="${r + 1}">${row.map((v, c) => cell(v, r, c, r === 0)).join('')}</row>`).join('');

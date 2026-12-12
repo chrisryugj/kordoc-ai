@@ -160,7 +160,7 @@ interface Frame {
 /** 표지(첫 쪽: 글이 적고 큰 제목) · 목차 쪽("목 차") — 서식 재기에서 빼고 따로 적는다 */
 function detectFront(doc: HwpxDoc): { front?: StyleFormat['front']; skip: Set<number> } {
   const skip = new Set<number>();
-  const lastPage = Math.max(0, ...doc.paras.map((p) => p.page));
+  const lastPage = doc.paras.reduce((m, p) => Math.max(m, p.page), 0);
   const p0 = doc.paras.filter((p) => p.page === 0 && visible(p.text));
   const big = (p: Para) => (modeOf(contentShapes(p, 0), shapeKey)?.pt ?? 0) >= 18;
   const cover = lastPage >= 1 && p0.reduce((n, p) => n + visible(p.text), 0) < 200 && p0.some(big);

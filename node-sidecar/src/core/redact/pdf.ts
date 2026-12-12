@@ -256,7 +256,7 @@ function tableCellBoxes(b: IRBlock, rules: readonly RedactRule[], keep: (s: stri
     const plain = hitsIn(cell.text);
     const found = tight.length === cell.text.length ? plain : [plain, hitsIn(tight)].sort((a, b) => b.length - a.length)[0];
     if (!found.length) return;
-    hits.push(...found.map((h) => ({ rule: h.rule, masked: h.masked })));
+    for (const h of found) hits.push({ rule: h.rule, masked: h.masked });
     const cw = width / t.cols;
     const rh = height / t.rows;
     out.push({ x0: x + c * cw, x1: x + (c + Math.max(1, cell.colSpan)) * cw, y0: y + height - (r + Math.max(1, cell.rowSpan)) * rh, y1: y + height - r * rh, view: true });
@@ -358,7 +358,7 @@ export async function redactPdf(
         for (const h of found) {
           const b = charBoxes(page, tp, text, charAt, h.index, h.index + h.length);
           if (!b.length) residual++;
-          boxes.push(...b);
+          for (const x of b) boxes.push(x);
           hits.push({ rule: h.rule, masked: h.masked });
         }
         pageBoxes.push(boxes);
@@ -388,14 +388,15 @@ export async function redactPdf(
         // 글자층에서 이미 정확한 자리로 가린 글은 건너뛴다 (어림 상자로 넓게 덧칠하지 않게). 그림에만 있는 글이 여기서 걸린다.
         // 같은 글이 글자층과 그림 양쪽에 있으면 여기서 빠지지만, 칠한 쪽을 다시 읽는 마지막 검사에서 걸려 칠해진다
         const skip = layer === undefined ? keep : (s: string) => keep(s) || layer.includes(squeeze(s));
-        const lineH = Math.min(...blocks.filter((b) => !b.table && b.bbox).map((b) => b.bbox!.height), 14);
+        // 펼쳐 넘기지 않는다: 글 덩이가 아주 많은 쪽에서 인자 한도로 영어 스택 넘침(64차)
+        const lineH = blocks.reduce((m, b) => (!b.table && b.bbox ? Math.min(m, b.bbox.height) : m), 14);
         const boxes = pageBoxes[pn - 1];
         for (const b of blocks) {
-          if (b.table) { boxes.push(...tableCellBoxes(b, rules, skip, hits)); continue; }
+          if (b.table) { for (const x of tableCellBoxes(b, rules, skip, hits)) boxes.push(x); continue; }
           const text = b.text ?? '';
           const found = pageHits(text, rules, known, skip, located);
           for (const h of found) {
-            boxes.push(...estimateBoxes({ text, bbox: b.bbox! }, h.index, h.index + h.length, lineH));
+            for (const x of estimateBoxes({ text, bbox: b.bbox! }, h.index, h.index + h.length, lineH)) boxes.push(x);
             hits.push({ rule: h.rule, masked: h.masked });
           }
         }
@@ -481,12 +482,12 @@ export async function redactPdf(
         const blocks = by.get(k + 1) ?? [];
         const left: PdfHit[] = [];
         const boxes: Box[] = [];
-        const lineH = Math.min(...blocks.filter((b) => !b.table).map((b) => b.bbox!.height), 34);
+        const lineH = blocks.reduce((m, b) => (!b.table ? Math.min(m, b.bbox!.height) : m), 34);
         for (const b of blocks) {
-          if (b.table) { boxes.push(...tableCellBoxes(b, rules, keep, left)); continue; }
+          if (b.table) { for (const x of tableCellBoxes(b, rules, keep, left)) boxes.push(x); continue; }
           const text = b.text ?? '';
           for (const h of pageHits(text, rules, known, keep)) {
-            boxes.push(...estimateBoxes({ text, bbox: b.bbox! }, h.index, h.index + h.length, lineH));
+            for (const x of estimateBoxes({ text, bbox: b.bbox! }, h.index, h.index + h.length, lineH)) boxes.push(x);
             left.push({ rule: h.rule, masked: h.masked });
           }
         }
@@ -495,7 +496,7 @@ export async function redactPdf(
         touched.push(pn);
         if (!paintLeft) continue;
         // 글자층 쪽에서 새로 걸린 곳(그림·주석·양식 칸의 글)은 찾은 곳에도 넣는다. 스캔 쪽은 처음 읽을 때 이미 셌다
-        if (mixed.has(pn)) hits.push(...left);
+        if (mixed.has(pn)) for (const h of left) hits.push(h);
         const shot = shots[pn - 1];
         const { data, info } = await sharp(shot.jpg).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
         const px = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);

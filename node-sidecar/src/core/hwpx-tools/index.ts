@@ -31,7 +31,7 @@ async function sealTexts(doc: Buffer): Promise<string[]> {
     walk(scan.tables, 0);
     walk(scan.orphanTables, 0);
     paras.sort((a, b) => a.start - b.start);
-    out.push(...paras.map((p) => p.text));
+    for (const p of paras) out.push(p.text);
   }
   return out;
 }

@@ -169,7 +169,7 @@ async function readExcel(path: string, signal: AbortSignal): Promise<{ header: s
   const dropped: string[] = sheets.filter((x) => SUMMARY_SHEET.test(x.name) && use.length).map((x) => x.name);
   read.forEach((more, i) => {
     if (i === bestAt || !more) return;
-    if (key(more.header) === key(first.header)) first.rows.push(...more.rows);
+    if (key(more.header) === key(first.header)) for (const r of more.rows) first.rows.push(r);
     else if (more.rows.length) dropped.push(picked[i].name || `${i + 1}번째 시트`);
   });
   return dropped.length ? { ...first, dropped } : first;

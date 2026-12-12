@@ -44,7 +44,7 @@ function rosterFromGrid(grid: string[][]): string[] {
   const ordered = [...new Set(cands)];
   let col = ordered.find((i) => deptish(i) >= 0.5) ?? ordered[0] ?? -1;
   if (col < 0) {
-    const cols = Math.max(...rows.map((r) => r.length));
+    const cols = rows.reduce((m, r) => Math.max(m, r.length), -Infinity);
     const texty = (c: number) => rows.filter((r) => /[가-힣]/.test(r[c] ?? '') && !/^\d+$/.test(norm(r[c] ?? ''))).length;
     col = Array.from({ length: cols }, (_, c) => c).sort((a, b) => texty(b) - texty(a) || a - b)[0];
     body = rows;
