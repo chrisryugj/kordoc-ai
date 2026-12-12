@@ -12,7 +12,8 @@ import { errorText } from '../errors.js';
 import { parseDoc } from '../converter/index.js';
 import { buildXlsx } from '../excel/xlsx.js';
 import { formatOf } from '../files/format.js';
-import { outputDir, outputFile, safeFileName, stemOf, uniquePath } from '../output/index.js';
+import { dropPartial, outputDir, outputFile, safeFileName, stemOf, uniquePath } from '../output/index.js';
+import { existsSync } from 'node:fs';
 
 export async function extractImages(p: { path: string; output_dir?: string; allow_empty?: boolean }, signal?: AbortSignal): Promise<{ output_dir: string; count: number }> {
   const r = await parseDoc(p.path, { images: true, ocr: 'off', signal });
@@ -22,8 +23,23 @@ export async function extractImages(p: { path: string; output_dir?: string; allo
     throw new Error('이 문서에는 꺼낼 그림이 없습니다.');
   }
   const dir = p.output_dir ?? uniquePath(join(outputDir({ source: p.path }), `${safeFileName(stemOf(p.path))}_그림`));
+  // 미리 있던 폴더(사용자가 고른 폴더)는 멈춰도 지우지 않는다
+  const made = !existsSync(dir);
   await mkdir(dir, { recursive: true });
-  for (const img of images) await writeFile(uniquePath(join(dir, safeFileName(img.filename, 'image'))), img.data);
+  const written: string[] = [];
+  try {
+    for (const img of images) {
+      // 그림마다 멈춤을 본다: 안 보면 멈춘 뒤에도 수백 장을 끝까지 썼다
+      signal?.throwIfAborted();
+      const file = uniquePath(join(dir, safeFileName(img.filename, 'image')));
+      written.push(file);
+      await writeFile(file, img.data);
+    }
+  } catch (err) {
+    // 멈추거나 쓰다 실패하면 이번에 쓴 그림을 지우고, 엔진이 만든 폴더는 비었으면 지운다
+    await dropPartial(written, made ? dir : undefined);
+    throw err;
+  }
   return { output_dir: dir, count: images.length };
 }
 
