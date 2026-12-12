@@ -46,3 +46,49 @@ describe('M5: HTML 표', () => {
     expect(leaks('<table>\n<tr><th>성명</th><th colspan="2">주민등록번호</th></tr>\n<tr><td>김가온</td><td>900101</td><td>1234567</td></tr>\n</table>', '1234567')).toBe(false);
   });
 });
+
+describe('L3: 가림이 놓치던 꼴', () => {
+  it('밑줄로 이은 주민번호 (이름표가 있을 때, 없으면 날짜·성별 자리를 본다)', () => {
+    expect(maskForCloud('주민번호 900101_1234567')).toBe('주민번호 900101_●●●●●●●');
+    expect(leaks('김가온 900101_1234567 참석', '1234567')).toBe(true);
+    expect(leaks('파일 202612_1234567.hwp', '1234567')).toBe(true);
+  });
+
+  it('이름표 붙은 붙여 쓴 16자리 카드 (룬 검사에 안 맞아도). 이름표 없으면 그대로', () => {
+    expect(maskForCloud('카드번호 1234567890123456')).toBe('카드번호 1234●●●●●●●●3456');
+    expect(maskForCloud('<table><tr><th>카드</th></tr><tr><td>1234567890123456</td></tr></table>')).toContain('1234●●●●●●●●3456');
+    expect(maskForCloud('관리번호 1234567890123456')).toBe('관리번호 1234567890123456');
+  });
+
+  it('[at]·[dot] 로 풀어 쓴 전자우편', () => {
+    expect(maskForCloud('메일 hong [at] korea [dot] kr')).toBe('메일 h●●● [at] korea [dot] kr');
+    expect(maskForCloud('문의: gildong.hong{at}gaon.go.kr')).toBe('문의: g●●●●●●●●●●●{at}gaon.go.kr');
+    // 도메인 꼴이 아니면 그대로
+    expect(maskForCloud('회의 [at] 3시')).toBe('회의 [at] 3시');
+  });
+
+  it('다른 모양 숫자로 쓴 번호: 아라비아·수학 굵은·동그라미 숫자, 숫자 옆 키릴 О', () => {
+    for (const [text, secret] of [
+      ['연락처 ٠١٠-١٢٣٤-٥٦٧٨', '١٢٣٤'],
+      ['연락처 ۰۱۰-۱۲۳۴-۵۶۷۸', '۱۲۳۴'],
+      ['연락처 𝟎𝟏𝟎-𝟏𝟐𝟑𝟒-𝟓𝟔𝟕𝟖', '𝟏𝟐𝟑𝟒'],
+      ['연락처 ⓪①⓪-①②③④-⑤⑥⑦⑧', '①②③④'],
+      ['연락처 О10-1234-5678', '1234'],
+      ['주민등록번호 ٩٠٠١٠١-١٢٣٤٥٦٧', '١٢٣٤٥٦٧'],
+    ]) expect(leaks(text, secret), text).toBe(false);
+    // 길이는 그대로 (수학 숫자는 UTF-16 두 칸이라 ● 둘)
+    expect(maskForCloud('연락처 𝟎𝟏𝟎-𝟏𝟐𝟑𝟒-𝟓𝟔𝟕𝟖')).toBe('연락처 𝟎𝟏𝟎-●●●●●●●●-𝟓𝟔𝟕𝟖');
+  });
+
+  it('동그라미 숫자 글머리·러시아 글은 그대로', () => {
+    for (const t of ['① 개요 ② 추진 계획 ③ 행정사항', '①②③④⑤⑥⑦⑧⑨', 'Остров 2026', '② 2026. 1. 5.(월) 10:00']) expect(maskForCloud(t), t).toBe(t);
+  });
+
+  it('차량번호는 차량 이름표가 있을 때 뒤 4자리를 가리고, 판결 인용은 그대로', () => {
+    expect(maskForCloud('차량 12가3456')).toBe('차량 12가●●●●');
+    expect(maskForCloud('- 차량번호: 123가 4567')).toBe('- 차량번호: 123가 ●●●●');
+    expect(maskForCloud('<table><tr><th>차량번호</th></tr><tr><td>96거9823</td></tr></table>')).toContain('96거●●●●');
+    expect(maskForCloud('대법원 96다1234 판결')).toBe('대법원 96다1234 판결');
+    expect(maskForCloud('유세차량을 손괴한 행위(서울고법 1998. 10. 13. 선고 98노 1925 판결)')).toBe('유세차량을 손괴한 행위(서울고법 1998. 10. 13. 선고 98노 1925 판결)');
+  });
+});

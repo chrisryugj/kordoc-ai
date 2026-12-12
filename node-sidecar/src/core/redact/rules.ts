@@ -312,14 +312,23 @@ const PHONE_NO_ZERO = /^(?:2\d{7,8}|[13-7]\d{8,9})$/;
 // 카드번호 4-4-4-4 (빈칸이나 줄표로 같게 띄움). 카드번호 검사(룬)에 맞는 것은 kordoc 이 이름표 없이 가리고,
 // 여기서는 검사에 안 맞아도 앞(같은 줄 40자 안)이나 그 열 머리 칸에 "카드"가 있을 때만 가린다
 const CARD4 = /(?<![\w-])(\d{4})([- ])(\d{4})\2(\d{4})\2(\d{4})(?![\w-])(?![- ]\d)/g;
+/** 붙여 쓴 16자리 (이름표 있을 때만, 룬 검사에 맞으면 kordoc 이 이미 가린다) */
+const CARD16 = /(?<![\w-])(\d{4})(\d{8})(\d{4})(?![\w-])/g;
 const CARD_LABEL = /카\s*드/;
+// 글로 풀어 쓴 전자우편 "hong [at] korea [dot] kr" (kordoc 은 @·(at) 꼴만 본다). 아이디 첫 글자만 남기고 가린다
+const EMAIL_SPELLED = /(?<![\w.%+-])([A-Za-z0-9][\w.%+-]*)(\s*[[({]\s*(?:at|골뱅이)\s*[\])}]\s*)([A-Za-z0-9-]+(?:\s*(?:[[({]\s*(?:dot|점)\s*[\])}]|\.)\s*[A-Za-z0-9-]+)+)/gi;
+// 차량번호 "12가3456"·"123가 4567" (kordoc 규칙에 없어 운전면허 규칙으로 센다). 법원 사건번호("96다1234")와 꼴이 같아
+// 같은 줄 앞 40자나 열 머리에 차량 이름표가 있을 때만, 뒤 4자리를 가린다
+const PLATE = /(?<!\d)(\d{2,3}\s?[가나다라마거너더러머버서어저고노도로모보소오조구누두루무부수우주아바사자배하허호]\s?)(\d{4})(?!\d)/g;
+const PLATE_LABEL = /차\s*량|차\s*번|자\s*동\s*차|번\s*호\s*판|주\s*차|승\s*용\s*차|화\s*물\s*차/;
+const COURT = /법원|고법|지법|대법|선고|판결|사건/;
 // 주민등록번호 13자리를 붙여 쓰거나 빈칸으로 띄운 꼴. kordoc 은 이 꼴을 바로 앞(같은 칸·40자)에 "주민번호·주민등록·생년월일" 이름표가
 // 있을 때만 가려 "주민 9001011234567"·이름표 없는 명부 칸이 그대로 나갔다. 외부 AI 로 보낼 글만:
 //  - 같은 줄이나 그 열 머리 칸에 "주민"이 있으면 줄표·점으로 띄운 꼴까지 날짜를 보지 않고 가린다
 //  - 이름표가 없으면 앞 6자리가 있을 수 있는 생년월일이고 성별 자리가 1~8 일 때만(검증 숫자는 보지 않는다: 2020년 10월 뒤
 //    발급 번호는 뒤 자리가 임의 번호라 맞지 않는 것도 있을 수 있다). 같은 줄 앞이나 열 머리에 다른 번호 이름표(법인·사업자·계좌·카드·
 //    문서번호 등)가 있으면 그 번호로 본다
-const RRN13 = /(?<![\w@.-])(\d{6})( {0,2}- {0,2}|[  .·/~]{0,2})(\d{7})(?![\w@-])(?![.·/~]\d)/g;
+const RRN13 = /(?<![\w@.-])(\d{6})( {0,2}- {0,2}|[  .·/~_]{0,2})(\d{7})(?![\w@-])(?![.·/~]\d)/g;
 const RRN_LABEL = /주\s*민/;
 const OTHER_NO_LABEL = /법\s*인|사\s*업\s*자|계\s*좌|예\s*금|은\s*행|카\s*드|문\s*서|접\s*수|관\s*리|일\s*련|고\s*유|코\s*드|바\s*코\s*드|주\s*문|송\s*장|운\s*송|등\s*기|과\s*제|사\s*건|ISBN|ISSN/i;
 /** 있을 수 있는 생년월일(앞 6자리)과 성별 자리(1·2·5·6 은 1900년대, 3·4·7·8 은 2000년대, 올해까지) */
@@ -333,7 +342,8 @@ function birthOk(front: string, gender: string): boolean {
   return day <= new Date(year, month, 0).getDate();
 }
 
-/** kordoc·주소 규칙 밖에서 외부 AI 로 보낼 글만 더 가리는 곳: 전화 열의 앞 0 빠진 숫자, 이름표 달린 카드번호, 붙여 쓴 주민번호 */
+/** kordoc·주소 규칙 밖에서 외부 AI 로 보낼 글만 더 가리는 곳: 전화 열의 앞 0 빠진 숫자, 이름표 달린 카드번호, 붙여 쓴 주민번호,
+ *  글로 풀어 쓴 전자우편, 이름표 달린 차량번호 */
 function cloudExtraHits(text: string, opts: Opts): RedactHit[] {
   const rules = opts.rules ?? DEFAULT_REDACT_RULES;
   const maskChar = opts.maskChar || '●';
@@ -341,7 +351,9 @@ function cloudExtraHits(text: string, opts: Opts): RedactHit[] {
   const phone = rules.includes('phone');
   const card = rules.includes('card');
   const rrn = rules.includes('rrn');
-  if (!phone && !card && !rrn) return out;
+  const email = rules.includes('email');
+  const plate = rules.includes('driver');
+  if (!phone && !card && !rrn && !email && !plate) return out;
   const cells = tableCells(text);
   // 칸은 자리 순: 이분 찾기 (명부 1만 줄에서 칸마다 다 훑지 않게)
   const cellAt = (at: number) => {
@@ -360,7 +372,7 @@ function cloudExtraHits(text: string, opts: Opts): RedactHit[] {
       const line = before + text.slice(end, to < 0 ? Math.min(text.length, end + 200) : Math.min(to, end + 200));
       const head = cellAt(at)?.head ?? '';
       const labelled = RRN_LABEL.test(line) || RRN_LABEL.test(head);
-      if (!labelled && (/-/.test(m[2]) || /[.·/~]/.test(m[2]) || !birthOk(m[1], m[3][0]) || OTHER_NO_LABEL.test(before.slice(-40)) || OTHER_NO_LABEL.test(head))) continue;
+      if (!labelled && (/-/.test(m[2]) || /[.·/~_]/.test(m[2]) || !birthOk(m[1], m[3][0]) || OTHER_NO_LABEL.test(before.slice(-40)) || OTHER_NO_LABEL.test(head))) continue;
       if (/^(\d)\1*$/.test(m[1] + m[3])) continue;
       out.push({ rule: 'rrn', index: at, length: m[0].length, masked: `${m[1]}${m[2]}${maskChar.repeat(7)}` });
     }
@@ -384,6 +396,89 @@ function cloudExtraHits(text: string, opts: Opts): RedactHit[] {
       const sep = m[2];
       out.push({ rule: 'card', index: at, length: m[0].length, masked: `${m[1]}${sep}${maskChar.repeat(4)}${sep}${maskChar.repeat(4)}${sep}${m[5]}` });
     }
+    for (const m of text.matchAll(CARD16)) {
+      const at = m.index;
+      const line = text.slice(Math.max(0, at - 40), at);
+      if (/^(\d)\1*$/.test(m[0])) continue;
+      if (!CARD_LABEL.test(line.slice(line.lastIndexOf('\n') + 1)) && !CARD_LABEL.test(cellAt(at)?.head ?? '')) continue;
+      out.push({ rule: 'card', index: at, length: 16, masked: `${m[1]}${maskChar.repeat(8)}${m[3]}` });
+    }
+  }
+  if (email) {
+    for (const m of text.matchAll(EMAIL_SPELLED)) {
+      if (m[1].length < 2) continue;
+      out.push({ rule: 'email', index: m.index, length: m[1].length, masked: m[1][0] + maskChar.repeat(m[1].length - 1) });
+    }
+  }
+  if (plate) {
+    for (const m of text.matchAll(PLATE)) {
+      const at = m.index;
+      const line = text.slice(Math.max(0, at - 40), at);
+      if (!PLATE_LABEL.test(line.slice(line.lastIndexOf('\n') + 1)) && !PLATE_LABEL.test(cellAt(at)?.head ?? '')) continue;
+      // 판결 인용 (실문서: "유세차량을 손괴한 행위(서울고법 … 선고 98노 1925 판결)")
+      if (COURT.test(line.slice(-20)) || /^\s*(?:판결|결정|선고)/.test(text.slice(at + m[0].length, at + m[0].length + 8))) continue;
+      out.push({ rule: 'driver', index: at + m[1].length, length: 4, masked: maskChar.repeat(4) });
+    }
+  }
+  return out;
+}
+
+/** 다른 모양 숫자 → 0~9: 아라비아·페르시아 숫자, 수학 숫자(굵은·겹선 등), 동그라미 숫자 */
+function digitOf(cp: number): number | undefined {
+  if (cp >= 0x660 && cp <= 0x669) return cp - 0x660;
+  if (cp >= 0x6f0 && cp <= 0x6f9) return cp - 0x6f0;
+  if (cp >= 0x1d7ce && cp <= 0x1d7ff) return (cp - 0x1d7ce) % 10;
+  if (cp === 0x24ea || cp === 0x24ff) return 0;
+  for (const start of [0x2460, 0x2776, 0x2780, 0x278a]) if (cp >= start && cp <= start + 8) return cp - start + 1;
+  return undefined;
+}
+/** 숫자 옆에 오면 0 으로 보는 글자: 키릴·그리스 О·о */
+const O_LIKE = new Set([0x41e, 0x43e, 0x39f, 0x3bf]);
+const ODD_DIGIT = /[٠-٩۰-۹①-⑨⓪⓿❶-❾➀-➈➊-➒ОоΟο\u{1D7CE}-\u{1D7FF}]/u;
+
+/** 다른 모양 숫자로 쓴 번호 ("٠١٠-١٢٣٤-٥٦٧٨"·"𝟎𝟏𝟎-…"·"⓪①⓪-…"·"О10-…"): 0~9 로 바꾼 글에서 번호 규칙에 걸리고 그 자리에 다른 모양 숫자가
+ *  든 것만. 보낼 글은 원래 글자를 두고 가린 자리만 ● (글자 하나가 UTF-16 두 칸이면 ● 둘: 자리 길이를 맞춘다) */
+function oddDigitHits(source: string, opts: Opts): RedactHit[] {
+  if (!ODD_DIGIT.test(source)) return [];
+  // 줄마다 본다: 동그라미 숫자 글머리("① 개요")는 흔해서 문서 전체를 다시 가려 보면 느리다
+  const out: RedactHit[] = [];
+  let start = 0;
+  for (const line of source.split('\n')) {
+    const at0 = start;
+    start += line.length + 1;
+    if (ODD_DIGIT.test(line)) out.push(...oddLineHits(line, opts).map((h) => ({ ...h, index: h.index + at0 })));
+  }
+  return out;
+}
+
+function oddLineHits(source: string, opts: Opts): RedactHit[] {
+  const maskChar = opts.maskChar || '●';
+  const chars: Array<{ ch: string; at: number; d?: number }> = [];
+  let i = 0;
+  for (const ch of source) { chars.push({ ch, at: i, d: digitOf(ch.codePointAt(0)!) }); i += ch.length; }
+  const digitish = (c?: { ch: string; d?: number }) => !!c && (c.d !== undefined || (c.ch >= '0' && c.ch <= '9'));
+  for (const [k, c] of chars.entries()) if (O_LIKE.has(c.ch.codePointAt(0)!) && (digitish(chars[k - 1]) || digitish(chars[k + 1]))) c.d = 0;
+  // 다른 모양 숫자가 다른 숫자와 붙어(사이에 줄표·점·빈칸 하나까지) 번호를 이룰 때만 더 본다
+  const near = (k: number, s: number) => digitish(chars[k + s]) || (/^[-. ]$/.test(chars[k + s]?.ch ?? '') && digitish(chars[k + 2 * s]));
+  if (!chars.some((c, k) => c.d !== undefined && (near(k, -1) || near(k, 1)))) return [];
+  // 바꾼 글의 한 칸(UTF-16)마다 원래 자리·길이·바꾼 글자인지
+  let folded = '';
+  const map: Array<{ at: number; w: number; odd: boolean }> = [];
+  for (const c of chars) {
+    if (c.d !== undefined) { folded += String(c.d); map.push({ at: c.at, w: c.ch.length, odd: true }); continue; }
+    folded += c.ch;
+    for (let k = 0; k < c.ch.length; k++) map.push({ at: c.at + k, w: 1, odd: false });
+  }
+  const rules = (opts.rules ?? DEFAULT_REDACT_RULES).filter((r) => r !== 'address' && r !== 'email' && r !== 'name');
+  const hits = [...kordocText(folded, { rules, maskChar }).hits, ...cloudExtraHits(folded, { ...opts, rules })];
+  const out: RedactHit[] = [];
+  for (const h of hits) {
+    const span = map.slice(h.index, h.index + h.length);
+    if (!span.some((m) => m.odd)) continue;
+    const same = h.masked.length === h.length ? (k: number) => h.masked[k] === folded[h.index + k] : (k: number) => !/\d/.test(folded[h.index + k]);
+    const masked = span.map((m, k) => (same(k) ? source.slice(m.at, m.at + m.w) : maskChar.repeat(m.w))).join('');
+    const last = span[span.length - 1];
+    out.push({ rule: h.rule, index: span[0].at, length: last.at + last.w - span[0].at, masked });
   }
   return out;
 }
@@ -489,6 +584,8 @@ export function redactForCloud(text: string, opts: Opts = {}): ReturnType<typeof
   // 칸에 나눠 적은 번호: JSON 칸 배열과 HTML 표 줄 (마크다운 표 줄은 redactMarkdownCells 가 본다)
   const rows = notOverlapping([...jsonRowHits(source, o), ...htmlRowHits(source, o)], base.hits);
   const more = [...rows, ...notOverlapping(cloudExtraHits(source, o), [...base.hits, ...rows])];
+  // 다른 모양 숫자로 쓴 번호 (아라비아·수학·동그라미 숫자, 숫자 옆 키릴 О)
+  more.push(...notOverlapping(oddDigitHits(source, o), [...base.hits, ...more]));
   if (!more.length) return { ...base, source };
   return { ...base, text: applyHits(base.text, more), hits: [...base.hits, ...more].sort((a, b) => a.index - b.index), source };
 }
