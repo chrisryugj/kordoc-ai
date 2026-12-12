@@ -40,4 +40,15 @@ describe('63차 한글 가리기: 사본 손질은 작업자에서, 원본은 �
     expect(back.success && back.markdown).toContain('02-450-1234');
     expect(back.success && back.markdown).not.toContain('010-1234-1000');
   }, 60_000);
+
+  it('첫 쪽 미리보기 글에 같은 번호가 다시 나와도 두 번 세지 않는다 (30줄 명부 전화 56건)', async () => {
+    const { work } = setupEnv();
+    const rows = Array.from({ length: 30 }, (_, i) => `| ${i + 1} | 010-${String(1000 + i)}-${String(i).padStart(4, '0')} |`);
+    const path = join(work, '명부.hwpx');
+    writeFileSync(path, Buffer.from(await markdownToHwpx(['# 명부', '', '| 번호 | 연락처 |', '| --- | --- |', ...rows].join('\n'))));
+    const { redact } = await import('../src/core/redact/index.js');
+    const r = await redact({ path, rules: ['phone'] });
+    expect(r.hits.find((h) => h.rule === 'phone')?.count).toBe(30);
+    expect(r.total).toBe(30);
+  }, 60_000);
 });

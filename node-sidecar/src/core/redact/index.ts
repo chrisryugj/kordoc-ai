@@ -53,7 +53,22 @@ export interface RedactParams {
   suffix?: string;
 }
 
-interface CliHit { rule: RedactRule; masked: string }
+/** where: 찾은 자리 갈래 (본문 table·paragraph …, 첫 쪽 미리보기 글은 preview) */
+interface CliHit { rule: RedactRule; masked: string; where?: string }
+
+/** 미리보기 글(PrvText)은 본문 앞부분을 옮긴 것이라 같은 개인정보를 두 번 센다: 30줄 명부의 전화가 56건이었다.
+ *  본문에서 같은 가린 모양을 찾은 만큼은 미리보기 몫을 빼고, 본문에 없는 것(예전 판 글이 남은 미리보기)만 센다 */
+export function dropPreviewDuplicates<T extends CliHit>(hits: T[]): T[] {
+  const body = new Map<string, number>();
+  for (const h of hits) if (h.where !== 'preview') body.set(h.masked, (body.get(h.masked) ?? 0) + 1);
+  return hits.filter((h) => {
+    if (h.where !== 'preview') return true;
+    const n = body.get(h.masked) ?? 0;
+    if (!n) return true;
+    body.set(h.masked, n - 1);
+    return false;
+  });
+}
 interface CliReport {
   format: string;
   hits: CliHit[];
@@ -254,7 +269,7 @@ async function finishHangul(d: FinishIn, stage: (message: string) => void): Prom
     return parsed.get(key)!;
   };
   const readKeep = (path: string) => readFile(path).then((b) => parse(b, { layoutTables: 'keep' })).then((r) => (r.success ? r.markdown : ''), () => '');
-  let listed = report.fileHits.length ? report.fileHits : report.hits;
+  let listed = dropPreviewDuplicates(report.fileHits.length ? report.fileHits : report.hits);
   let keptCount = 0;
   const more: string[] = [];
   let leftover = 0;
