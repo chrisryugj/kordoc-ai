@@ -11,7 +11,7 @@ import { basename } from 'node:path';
 import { blocksToMarkdown, markdownToHwpx, type IRBlock } from 'kordoc';
 import { rhwpConvert, tooBigForRhwp } from '../render/rhwp.js';
 import type { BatchItemResult } from '../../types/rpc-contract.js';
-import { sendProgress } from '../../infra/progress.js';
+import { progressScope, sendProgress } from '../../infra/progress.js';
 import { cleanMessage, errorText } from '../errors.js';
 import { ocrAsked, parseBytes, parseDoc, parseWarnings, textAsMarkdown, type OcrMode } from '../converter/index.js';
 import { formatOf } from '../files/format.js';
@@ -60,7 +60,7 @@ export async function toHwpx(
     if (bytes) return { output_path: await save(bytes), warnings, style: '서식 그대로' };
   }
   // PDF 그림은 쪽 끝에 몰지 않고 읽는 차례 제자리에
-  const r = await parseDoc(p.path, { ocr: p.ocr, images: true, imagePlacement: 'flow', progressLabel: quiet ? undefined : `${basename(p.path)} 읽는 중`, signal });
+  const r = await parseDoc(p.path, { ocr: p.ocr, images: true, imagePlacement: 'flow', progressLabel: quiet ? '읽는 중' : `${basename(p.path)} 읽는 중`, signal });
   if (!r.markdown.trim()) throw new Error('문서에서 글자를 찾지 못했습니다. 스캔본이면 글자 읽기(OCR)를 켜고 다시 시도하세요.');
   const cells = cellsOf(r.blocks);
   if (cells > MAX_TABLE_CELLS) throw new Error(`표 칸이 너무 많아(약 ${Math.round(cells / 10_000)}만 칸) 한글 문서로 바꾸면 열 때 몇 분씩 걸리거나 열리지 않습니다. 필요한 시트나 범위만 따로 저장해 바꾸거나 엑셀로 두세요.`);
@@ -112,7 +112,8 @@ export async function toHwpxBatch(p: { paths: string[]; preset?: string; output_
       // 결과 폴더에 못 쓰면 문서를 읽기 전에 실패로 (convert_batch 와 같다)
       const bad = out.problem(path);
       if (bad) throw bad;
-      const r = await toHwpx({ path, preset: p.preset, output_dir: p.output_dir }, signal, true);
+      // 파일 안 쪽 진행(읽는 중 3/30쪽)은 파일 단계 안에서: 30쪽 PDF 하나에 알림이 시작·끝 두 개뿐이었다
+      const r = await progressScope.run(step, () => toHwpx({ path, preset: p.preset, output_dir: p.output_dir }, signal, true));
       results.push({ path, ok: true, output_path: r.output_path, note: r.style, ...(r.warnings.length ? { warnings: r.warnings } : {}) });
     } catch (err) {
       if (signal.aborted) throw err;
