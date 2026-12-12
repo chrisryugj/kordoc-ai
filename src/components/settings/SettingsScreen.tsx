@@ -188,6 +188,16 @@ export function SettingsScreen({ active }: { active: boolean }) {
                 <span className="kd-path block">{settings.policy.source}</span>
               </Note>
             )}
+            {/* 파일은 읽었지만 쓰지 않은 값: 고정했는데 안 먹는 까닭을 담당자가 알게 */}
+            {settings?.policy?.problems?.length ? (
+              <Note tone="warn">
+                {`기관 배포 설정의 값 ${settings.policy.problems.length}개는 틀려서 쓰지 않았습니다. 그 칸은 이 PC의 값이나 기본값으로 둡니다. 아래 내용을 정보화 담당자에게 알려 정책 파일을 고치게 하세요.`}
+                <ul className="kd-small mt-1">
+                  {settings.policy.problems.slice(0, 8).map((p) => <li key={p} className="kd-path">{p}</li>)}
+                  {settings.policy.problems.length > 8 && <li>외 {settings.policy.problems.length - 8}개</li>}
+                </ul>
+              </Note>
+            ) : null}
             {/* 설정 파일이 깨져 기본값으로 열림: 기관 정보·AI 연결이 비어 보이는 까닭과 되살리는 방법 */}
             {settings?.broken && (
               <Note tone="warn">

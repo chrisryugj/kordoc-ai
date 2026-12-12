@@ -71,8 +71,9 @@ export interface Settings {
     template_name: string;
     columns: Array<{ header: string; field: string; by: string }>;
   };
-  /** 기관 배포 설정(읽기 전용, get_settings 가 채움) — 파일 위치·안내·고정된 항목 경로("privacy.offline" 꼴) */
-  policy?: { source: string; notice?: string; locked: string[]; error?: string };
+  /** 기관 배포 설정(읽기 전용, get_settings 가 채움) — 파일 위치·안내·고정된 항목 경로("privacy.offline" 꼴).
+   *  problems 는 파일은 읽었지만 쓰지 않은 값(없는 항목·틀린 꼴·모르는 값·범위 밖, "locked.ai.provider: 모르는 값 …") */
+  policy?: { source: string; notice?: string; locked: string[]; error?: string; problems?: string[] };
   /** settings.json 이 깨져 옆으로 옮기고 기본값으로 열었다(읽기 전용, get_settings 가 채움). file 은 옮겨 둔 파일, at 은 틀린 곳(줄·칸),
    *  offline 은 깨진 파일에서 폐쇄망 모드를 찾아 그대로 켬, empty 는 빈 파일(되살릴 내용 없음). 화면에서 값을 넣어 저장하거나
    *  안내를 닫거나(update_settings dismiss_broken) 되살리면 없어진다. 내부 저장(서식 학습·키 암호화)은 남긴다 */

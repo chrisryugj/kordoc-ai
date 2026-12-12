@@ -29,6 +29,8 @@ export interface Policy {
   error?: string;
   /** 소유자·권한을 확인하지 못해 미뤄 둔 것 (나쁘다고 확인된 것이 아니다) → 잠시 뒤 다시 본다 */
   unverified?: boolean;
+  /** 파일은 읽었지만 쓰지 않은 값들 ("locked.ai.provider: 모르는 값 …") */
+  problems?: string[];
 }
 
 /** 합칠 때 절대 쓰지 않는 키 (프로토타입 오염) */
@@ -256,15 +258,51 @@ function readPolicyFile(source: string): Obj {
 
 const KIND: Record<string, string> = { string: '글자', number: '숫자', boolean: 'true·false' };
 
-/** shape(기본 설정)와 같은 자리·같은 타입인 값만 남긴다 */
+/** 정해진 값만 받는 자리 (대소문자·앞뒤 빈칸은 맞춰 받는다) */
+const ENUMS: Record<string, readonly string[]> = {
+  'ai.provider': ['none', 'embedded', 'openai', 'local', 'gemini', 'anthropic', 'claude-code', 'codex', 'gemini-cli'],
+  'ai.embedded.gpu': ['auto', 'off'],
+  'convert.ocr': ['auto', 'force', 'off'],
+  'general.log_level': ['debug', 'info', 'warn', 'error'],
+};
+/** 정수 범위 [최소, 최대, 안내]. impact.baselines.* 는 일 종류마다 한 건 기준 분 */
+const RANGES: Record<string, readonly [number, number, string]> = {
+  'ai.timeout_ms': [5_000, 3_600_000, '5초~60분(5000~3600000 밀리초)의 정수'],
+};
+
+/** 꼴(타입)은 맞는 값의 뜻 검사 — 설정 자리(path: "ai.timeout_ms")마다. 맞으면 쓸 값(대소문자를 맞춘 값), 아니면 까닭.
+ *  AI 시간 상한 0·음수·1e10 이면 모든 AI 가 1ms 안에 실패했고, 공급자 "Embedded" 같은 대소문자 틀림에 AI 가 모두 막혔다.
+ *  기관 배포 설정(pick)과 settings.json(config dropBadShapes)이 같이 쓴다 */
+export function checkValue(path: string, v: unknown): { value: unknown } | { why: string } {
+  const key = path.startsWith('impact.baselines.') ? 'impact.baselines.*' : path;
+  const list = ENUMS[key];
+  if (list && typeof v === 'string') {
+    const hit = list.find((x) => x === v.trim().toLowerCase());
+    return hit ? { value: hit } : { why: `모르는 값 "${v.slice(0, 40)}"(${list.join('·')} 가운데 하나여야 함)` };
+  }
+  const range = RANGES[key];
+  if (range && typeof v === 'number') {
+    const [lo, hi, text] = range;
+    return Number.isInteger(v) && v >= lo && v <= hi ? { value: v } : { why: `${text}여야 함` };
+  }
+  return { value: v };
+}
+
+/** shape(기본 설정)와 같은 자리·같은 타입인 값만 남긴다. 정해진 값·범위도 본다(checkValue) */
 function pick(raw: Obj, shape: Obj, at: string, drop: (path: string, why: string) => void): Obj {
   const out: Obj = {};
   const free = Object.keys(shape).length === 0; // 자유 키 맵 — 지금은 impact.baselines(일 종류 → 분)뿐
+  /** "locked.ai.timeout_ms" → "ai.timeout_ms" */
+  const setting = (path: string) => path.slice(path.indexOf('.') + 1);
+  const put = (k: string, path: string, v: unknown) => {
+    const c = checkValue(setting(path), v);
+    if ('why' in c) drop(path, c.why); else out[k] = c.value;
+  };
   for (const [k, v] of Object.entries(raw)) {
     const path = `${at}.${k}`;
     if (FORBIDDEN_KEYS.has(k)) drop(path, '쓸 수 없는 이름');
     else if (free) {
-      if (typeof v === 'number') out[k] = v;
+      if (typeof v === 'number') put(k, path, v);
       else drop(path, '숫자가 아님');
     } else if (!Object.hasOwn(shape, k)) drop(path, '없는 항목');
     else if (isObj(shape[k])) {
@@ -278,7 +316,7 @@ function pick(raw: Obj, shape: Obj, at: string, drop: (path: string, why: string
     } else if (typeof v === 'string' && /dir$/.test(k) && isUncLike(v)) {
       // 저장 위치를 공유 폴더(UNC)로 고정하면 모든 저장이 막힌다 → 그 값만 빼고 기본 위치(문서\KorDoc AI 결과)로
       drop(path, '네트워크 경로(UNC)는 쓸 수 없음: 드라이브 문자(Z:)로 연결한 폴더를 쓰세요');
-    } else if (typeof v === typeof shape[k]) out[k] = v;
+    } else if (typeof v === typeof shape[k]) put(k, path, v);
     else drop(path, `${KIND[typeof shape[k]]}여야 함`);
   }
   return out;
@@ -359,7 +397,9 @@ function readPolicy(source: string, shape: Obj, cachedOnly: boolean): Policy {
     return { source, defaults: {}, locked, lockedPaths, error, ...(unverified ? { unverified: true } : {}) };
   }
 
-  const drop = (path: string, why: string) => logger.warn(`[policy] ${path} 무시: ${why}`);
+  // 버린 값은 화면에도 알린다(설정의 기관 배포 설정 안내): 로그에만 남기면 고정한 값이 왜 안 먹는지 담당자가 알 길이 없었다
+  const problems: string[] = [];
+  const drop = (path: string, why: string) => { logger.warn(`[policy] ${path} 무시: ${why}`); problems.push(`${path}: ${why}`); };
   const part = (name: 'defaults' | 'locked'): Obj => {
     if (raw[name] === undefined) return {};
     if (isObj(raw[name])) return pick(raw[name] as Obj, shape, name, drop);
@@ -373,5 +413,5 @@ function readPolicy(source: string, shape: Obj, cachedOnly: boolean): Policy {
   const locked = part('locked');
   const lockedPaths = leafPaths(locked);
   logger.info(`[policy] 기관 배포 설정 적용: ${source} (기본값 ${leafPaths(defaults).length}개, 고정 ${lockedPaths.length}개)`);
-  return { source, notice, defaults, locked, lockedPaths };
+  return { source, notice, defaults, locked, lockedPaths, ...(problems.length ? { problems } : {}) };
 }

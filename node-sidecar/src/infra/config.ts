@@ -14,7 +14,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import type { Settings } from '../types/index.js';
 import { logger } from './logger.js';
 import { renameRetry } from './rename.js';
-import { FORBIDDEN_KEYS, isObj, loadPolicy, onMachinePolicyChange, policyCandidates, recheckMachinePolicies, type Policy } from './policy.js';
+import { checkValue, FORBIDDEN_KEYS, isObj, loadPolicy, onMachinePolicyChange, policyCandidates, recheckMachinePolicies, type Policy } from './policy.js';
 import { hasSecretKey, isSealed, seal, unseal } from './secret-box.js';
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -171,8 +171,14 @@ function dropBadShapes(o: Obj, shape: Obj, at = ''): Obj {
     const path = at + k;
     const d = shape[k];
     const bad = (what: string, then = '기본값으로 씁니다') => logger.warn(`[config] 설정의 ${path} 가 ${what} 아니라 ${then}`);
+    // 꼴은 맞아도 뜻이 틀린 값(정해진 값 밖·범위 밖, policy checkValue)은 그 자리를 기본값으로: AI 시간 상한 0 이면 모든 AI 가 1ms 안에 실패했다
+    const keep = (val: unknown) => {
+      const c = checkValue(path, val);
+      if ('why' in c) logger.warn(`[config] 설정의 ${path} 값을 쓰지 않고 기본값으로 씁니다: ${c.why}`);
+      else out[k] = c.value;
+    };
     if (free) {
-      if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+      if (typeof v === 'number' && Number.isFinite(v)) keep(v);
       else bad('숫자가');
     } else if (isObj(d)) {
       if (isObj(v)) out[k] = dropBadShapes(v, d, `${path}.`);
@@ -184,7 +190,7 @@ function dropBadShapes(o: Obj, shape: Obj, at = ''): Obj {
       // 폐쇄망 모드 자리의 틀린 값은 켬으로 둔다(조이는 쪽): 손으로 "true" 처럼 적은 사람의 폐쇄망 모드가 풀리지 않게
       if (path === 'privacy.offline') { out[k] = true; bad(`${KIND.boolean}가`, '폐쇄망 모드를 켭니다'); }
       else bad(`${KIND[typeof d] ?? typeof d}가`);
-    } else out[k] = v;
+    } else keep(v);
   }
   return out;
 }
@@ -473,6 +479,7 @@ function compose(): Settings {
       ...(policy.notice ? { notice: policy.notice } : {}),
       locked: [...policy.lockedPaths],
       ...(policy.error ? { error: policy.error } : {}),
+      ...(policy.problems?.length ? { problems: [...policy.problems] } : {}),
     };
   }
   cached = Object.freeze(s as unknown as Settings);
