@@ -89,6 +89,9 @@ function keptMark(b: unknown): InboxBroken | undefined {
   return { file: f, ...(typeof at === 'string' && at ? { at } : {}), ...(empty === true ? { empty: true } : {}) };
 }
 
+/** 한 달 한 일 종류 건수의 상한 (이보다 크면 손으로 고친 값으로 보고 버린다) */
+const MAX_COUNT = 10_000_000;
+
 /** 읽은 기록의 꼴을 맞춘다: months 가 빠진 파일(JSON 은 맞음)에서 효과 화면이 영어 TypeError 로 막히고 그 뒤 건수가 하나도 안 쌓였다.
  *  숫자가 아닌 건수·꼴이 틀린 달은 버린다. 판이 다르면 null */
 function shape(raw: unknown): UsageFile | null {
@@ -97,8 +100,9 @@ function shape(raw: unknown): UsageFile | null {
   const at = (v: unknown) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : undefined);
   const months: UsageFile['months'] = {};
   for (const [mon, counts] of Object.entries(o.months && typeof o.months === 'object' ? o.months : {})) {
-    if (!counts || typeof counts !== 'object') continue;
-    months[mon] = Object.fromEntries(Object.entries(counts as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1])));
+    // 달은 "YYYY-MM"(01~12)만, 건수는 0 이상 정수만: 음수·소수·1e308 건수와 "2025-13" 달이 화면에 "-2시간 -30분"·끝없는 수로 나왔다
+    if (!counts || typeof counts !== 'object' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(mon)) continue;
+    months[mon] = Object.fromEntries(Object.entries(counts as Record<string, unknown>).filter((e): e is [string, number] => Number.isSafeInteger(e[1]) && (e[1] as number) >= 0 && (e[1] as number) <= MAX_COUNT));
   }
   const cleared_at = at(o.cleared_at);
   const broken = keptMark(o.broken);

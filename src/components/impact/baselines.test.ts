@@ -40,4 +40,12 @@ describe("editedBaselines (51차 UI-10)", () => {
     expect(editedBaselines(rows, { merge: "." })).toEqual({ bad: { key: "merge", label: "문서 합치기", empty: false } });
     expect(editedBaselines(rows, { merge: "0" })).toEqual({ values: { merge: 0 } });
   });
+
+  it("63차 L7: 소수·하루(1440분) 넘는 값은 엔진이 버려 저장 뒤 되돌아가므로 저장 전에 막는다", () => {
+    const bad = { bad: { key: "merge", label: "문서 합치기", empty: false } };
+    expect(editedBaselines(rows, { merge: "2.5" })).toEqual(bad);
+    expect(editedBaselines(rows, { merge: "1441" })).toEqual(bad);
+    expect(editedBaselines(rows, { merge: "99999999" })).toEqual(bad);
+    expect(editedBaselines(rows, { merge: "1440" })).toEqual({ values: { merge: 1440 } });
+  });
 });

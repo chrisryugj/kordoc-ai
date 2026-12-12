@@ -91,3 +91,36 @@ describe('M14 정해진 값 목록', () => {
   });
 });
 
+describe('L7 효과 기준 시간', () => {
+  it('음수·소수·아주 큰 기준 시간은 버리고 기본 가정치로 (설정·정책 모두)', async () => {
+    writeUser({ impact: { baselines: { convert: -30, lint: 1e300, fill: 2.5, draft: 45 } } });
+    writePolicy('{ "version": 1, "locked": { "impact": { "baselines": { "ocr": 1e999, "compare": 30 } } } }');
+    reload();
+    const s = getSettings();
+    expect(s.impact.baselines).toEqual({ draft: 45, compare: 30 });
+    expect(s.policy?.problems?.join('\n')).toMatch(/locked\.impact\.baselines\.ocr: 0~1440분/);
+    const { usageReport } = await import('../src/infra/usage.js');
+    const r = usageReport('all');
+    for (const i of r.items) expect(Number.isInteger(i.baseline_min) && i.baseline_min >= 0).toBe(true);
+  });
+
+  it('효과 기록의 음수·소수·1e308 건수와 "2025-13" 같은 달은 버린다', async () => {
+    writeUser({});
+    reload();
+    const month = new Date().toISOString().slice(0, 7);
+    writeFileSync(join(data, 'usage.json'), JSON.stringify({ version: 1, since: `${month}-01T00:00:00.000Z`, months: {
+      [month]: { draft: -3, fill: 2.5, ocr: 1e308, lint: 3 },
+      '2025-13': { redact: 7 },
+    } }));
+    const usage = await import('../src/infra/usage.js');
+    // 효과 화면은 볼 때마다 파일의 지금 기록을 읽는다
+    const r = usage.usageReport('all');
+    const count = (k: string) => r.items.find((i) => i.key === k)?.count;
+    expect(count('lint')).toBe(3);
+    expect(count('draft')).toBe(0);
+    expect(count('fill')).toBe(0);
+    expect(count('ocr')).toBe(0);
+    expect(count('redact')).toBe(0);
+    expect(Number.isFinite(r.total_saved_min)).toBe(true);
+  });
+});

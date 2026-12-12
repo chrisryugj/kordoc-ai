@@ -13,8 +13,12 @@ export function keepEdits(
   }));
 }
 
+/** 한 건 기준 시간의 상한(분): 하루. 엔진(policy checkValue)과 같은 범위 */
+export const BASELINE_MAX = 1440;
+
 /** 저장할 기준 시간: 고친 칸만 (안 고친 칸까지 쓰면 기본 가정치가 기관이 정한 값으로 굳었다).
- *  비었거나 숫자가 아닌 칸이 있으면 저장하지 않고 그 칸을 돌려준다 (빈 칸이 Number("") 로 0분이 됐다) */
+ *  비었거나 0~1440 의 정수가 아닌 칸이 있으면 저장하지 않고 그 칸을 돌려준다 (빈 칸이 Number("") 로 0분이 됐고,
+ *  소수·아주 큰 수를 저장하면 엔진이 버려 "저장했습니다" 뒤 값이 되돌아갔다) */
 export function editedBaselines(
   items: Array<{ key: string; label: string; baseline_min: number }>,
   base: Record<string, string>,
@@ -24,7 +28,7 @@ export function editedBaselines(
     const typed = base[i.key];
     if (typed === undefined || typed === String(i.baseline_min)) continue;
     const v = typed.trim();
-    if (!/^\d+(\.\d+)?$/.test(v)) return { bad: { key: i.key, label: i.label, empty: !v } };
+    if (!/^\d{1,4}$/.test(v) || Number(v) > BASELINE_MAX) return { bad: { key: i.key, label: i.label, empty: !v } };
     values[i.key] = Number(v);
   }
   return { values };

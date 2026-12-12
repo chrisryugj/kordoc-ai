@@ -16,13 +16,14 @@ import { Button } from "../ui/Button";
 import { Modal } from "../ui/Modal";
 import { Seg } from "../common/Field";
 import { ErrorLine, Note, SavedFile, Working } from "../common/Status";
-import { editedBaselines, keepEdits } from "./baselines";
+import { BASELINE_MAX, editedBaselines, keepEdits } from "./baselines";
 import { UsageBrokenNote } from "./BrokenNote";
 import { unitText } from "./units";
 
 /** 분을 먼저 반올림한 뒤 시간으로 나눈다 (59.5분이 "60분", 119.5분이 "1시간 60분"이었다) */
 const hm = (min: number) => {
-  const total = Math.round(min);
+  // 손으로 고친 기록의 음수가 "-2시간 -30분"으로 나왔다 (엔진이 거르지만 화면도 0 아래로 보이지 않는다)
+  const total = Math.max(0, Math.round(min));
   const h = Math.floor(total / 60);
   const m = total % 60;
   return h ? `${num(h)}시간${m ? ` ${m}분` : ""}` : `${m}분`;
@@ -68,7 +69,7 @@ export function ImpactScreen({ active }: { active: boolean }) {
     if ("bad" in r) {
       setBaseError(r.bad.empty
         ? `${r.bad.label}의 기준 시간 칸이 비어 있습니다. 한 건에 걸리는 분을 적은 뒤 저장하세요.`
-        : `${r.bad.label}의 기준 시간이 숫자가 아닙니다. 한 건에 걸리는 분을 숫자로 적은 뒤 저장하세요.`);
+        : `${r.bad.label}의 기준 시간은 0에서 ${num(BASELINE_MAX)}까지의 분(정수)으로 적어야 합니다. 고친 뒤 저장하세요.`);
       document.querySelector<HTMLInputElement>(`.kd-impact-table input[data-base="${r.bad.key}"]`)?.focus();
       return;
     }
@@ -138,7 +139,7 @@ export function ImpactScreen({ active }: { active: boolean }) {
                       <td className="text-right">
                         <span className="inline-flex items-center gap-1.5">
                           <input className="kd-input kd-num text-right" style={{ width: 72, height: 30 }} inputMode="numeric" value={baseOf(i)} aria-label={`${i.label} 한 건 기준 분`} data-base={i.key}
-                            onChange={(e) => { setBaseError(""); setBase((b) => ({ ...b, [i.key]: e.target.value.replace(/[^\d.]/g, "") })); }} />
+                            onChange={(e) => { setBaseError(""); setBase((b) => ({ ...b, [i.key]: e.target.value.replace(/\D/g, "") })); }} />
                           <span className="kd-small kd-muted">분</span>
                         </span>
                       </td>

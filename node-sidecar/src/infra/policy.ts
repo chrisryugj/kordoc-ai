@@ -268,6 +268,8 @@ const ENUMS: Record<string, readonly string[]> = {
 /** 정수 범위 [최소, 최대, 안내]. impact.baselines.* 는 일 종류마다 한 건 기준 분 */
 const RANGES: Record<string, readonly [number, number, string]> = {
   'ai.timeout_ms': [5_000, 3_600_000, '5초~60분(5000~3600000 밀리초)의 정수'],
+  // 음수·소수·1e300 기준 시간이 효과 화면에 "-2시간 -30분"·끝없는 수로 나왔다
+  'impact.baselines.*': [0, 1_440, '0~1440분(하루)의 정수'],
 };
 
 /** 꼴(타입)은 맞는 값의 뜻 검사 — 설정 자리(path: "ai.timeout_ms")마다. 맞으면 쓸 값(대소문자를 맞춘 값), 아니면 까닭.
