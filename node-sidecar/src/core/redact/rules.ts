@@ -231,6 +231,9 @@ function htmlRows(text: string): HtmlCell[][] {
   const close = /<\/t[dh]\s*>|<table\b/gi;
   for (const m of text.matchAll(/<(\/?)(table|tr|td|th)\b([^>]*)>/gi)) {
     const tag = m[2].toLowerCase();
+    // <table> 없이 붙여 넣은 칸 조각("<td>010</td><td>1234</td>…")도 한 표·한 줄로 본다
+    if (!m[1] && tag !== 'table' && !stack.length) stack.push({ heads: [], headed: false, spans: [], row: null, col: 0 });
+    if (!m[1] && (tag === 'td' || tag === 'th') && !stack.at(-1)!.row) { stack.at(-1)!.row = []; stack.at(-1)!.col = 0; }
     const t = stack.at(-1);
     if (tag === 'table') {
       if (!m[1]) { stack.push({ heads: [], headed: false, spans: [], row: null, col: 0 }); continue; }
@@ -372,7 +375,8 @@ function cloudExtraHits(text: string, opts: Opts): RedactHit[] {
       const line = before + text.slice(end, to < 0 ? Math.min(text.length, end + 200) : Math.min(to, end + 200));
       const head = cellAt(at)?.head ?? '';
       const labelled = RRN_LABEL.test(line) || RRN_LABEL.test(head);
-      if (!labelled && (/-/.test(m[2]) || /[.·/~_]/.test(m[2]) || !birthOk(m[1], m[3][0]) || OTHER_NO_LABEL.test(before.slice(-40)) || OTHER_NO_LABEL.test(head))) continue;
+      // 밑줄로 이은 꼴("900101_1234567")은 붙여 쓴 꼴처럼 생년월일·성별 자리로 본다(63차: 이름표가 없으면 그대로 나갔다)
+      if (!labelled && (/-/.test(m[2]) || /[.·/~]/.test(m[2]) || !birthOk(m[1], m[3][0]) || OTHER_NO_LABEL.test(before.slice(-40)) || OTHER_NO_LABEL.test(head))) continue;
       if (/^(\d)\1*$/.test(m[1] + m[3])) continue;
       out.push({ rule: 'rrn', index: at, length: m[0].length, masked: `${m[1]}${m[2]}${maskChar.repeat(7)}` });
     }
@@ -435,37 +439,58 @@ function digitOf(cp: number): number | undefined {
 /** 숫자 옆에 오면 0 으로 보는 글자: 키릴·그리스 О·о */
 const O_LIKE = new Set([0x41e, 0x43e, 0x39f, 0x3bf]);
 const ODD_DIGIT = /[٠-٩۰-۹①-⑨⓪⓿❶-❾➀-➈➊-➒ОоΟο\u{1D7CE}-\u{1D7FF}]/u;
+/** 한글로 읽어 쓴 숫자("공일공 일이삼사 오육칠팔"·"영일영"): 숫자 글자만 세 자 넘게 이어진 낱말(앞뒤가 한글이 아님)일 때만 숫자로 본다 */
+const KO_DIGIT: Record<string, number> = { 공: 0, 영: 0, 일: 1, 이: 2, 삼: 3, 사: 4, 오: 5, 육: 6, 칠: 7, 팔: 8, 구: 9 };
+const KO_RUN = /(?<![가-힣])[공영일이삼사오육칠팔구]{3,}(?![가-힣])/g;
+/** JSON 글의 숫자·줄표·점·빈칸 이스케이프("010-1234-5678"): 그 글자 하나로 본다 */
+const FOLDABLE = new RegExp(`${ODD_DIGIT.source}|${KO_RUN.source}|\\\\u00(?:3\\d|2[dDbBeE0])`, 'u');
+const foldable = (s: string) => FOLDABLE.test(s);
 
-/** 다른 모양 숫자로 쓴 번호 ("٠١٠-١٢٣٤-٥٦٧٨"·"𝟎𝟏𝟎-…"·"⓪①⓪-…"·"О10-…"): 0~9 로 바꾼 글에서 번호 규칙에 걸리고 그 자리에 다른 모양 숫자가
- *  든 것만. 보낼 글은 원래 글자를 두고 가린 자리만 ● (글자 하나가 UTF-16 두 칸이면 ● 둘: 자리 길이를 맞춘다) */
+/** 다른 모양으로 쓴 번호: 다른 모양 숫자("٠١٠-١٢٣٤-٥٦٧٨"·"𝟎𝟏𝟎-…"·"⓪①⓪-…"·"О10-…"), 한글로 읽어 쓴 숫자, JSON 이스케이프.
+ *  0~9 와 기호로 바꾼 글에서 번호 규칙에 걸리고 그 자리에 바꾼 글자가 든 것만. 보낼 글은 원래 글자를 두고 가린 자리만 ●
+ *  (글자 하나가 UTF-16 두 칸이면 ● 둘, 이스케이프 "1" 이면 ● 여섯: 자리 길이를 맞춘다) */
 function oddDigitHits(source: string, opts: Opts): RedactHit[] {
-  if (!ODD_DIGIT.test(source)) return [];
+  if (!foldable(source)) return [];
   // 줄마다 본다: 동그라미 숫자 글머리("① 개요")는 흔해서 문서 전체를 다시 가려 보면 느리다
   const out: RedactHit[] = [];
   let start = 0;
   for (const line of source.split('\n')) {
     const at0 = start;
     start += line.length + 1;
-    if (ODD_DIGIT.test(line)) out.push(...oddLineHits(line, opts).map((h) => ({ ...h, index: h.index + at0 })));
+    if (foldable(line)) out.push(...oddLineHits(line, opts).map((h) => ({ ...h, index: h.index + at0 })));
   }
   return out;
 }
 
 function oddLineHits(source: string, opts: Opts): RedactHit[] {
   const maskChar = opts.maskChar || '●';
-  const chars: Array<{ ch: string; at: number; d?: number }> = [];
-  let i = 0;
-  for (const ch of source) { chars.push({ ch, at: i, d: digitOf(ch.codePointAt(0)!) }); i += ch.length; }
+  // 한 칸 = 원래 글의 한 조각(글자 하나·이스케이프 하나)과 바꾼 글자(d: 숫자, sym: 기호)
+  const chars: Array<{ ch: string; at: number; d?: number; sym?: string }> = [];
+  const ko = new Set<number>();
+  for (const m of source.matchAll(KO_RUN)) for (let k = 0; k < m[0].length; k++) ko.add(m.index + k);
+  for (let i = 0; i < source.length;) {
+    const esc = source[i] === '\\' ? /^\\u00(?:3\d|2[dDbBeE0])/.exec(source.slice(i, i + 6)) : null;
+    if (esc) {
+      const c = String.fromCharCode(parseInt(esc[0].slice(2), 16));
+      chars.push({ ch: esc[0], at: i, ...(/\d/.test(c) ? { d: Number(c) } : { sym: c }) });
+      i += 6;
+      continue;
+    }
+    const ch = String.fromCodePoint(source.codePointAt(i)!);
+    chars.push({ ch, at: i, d: ko.has(i) ? KO_DIGIT[ch] : digitOf(ch.codePointAt(0)!) });
+    i += ch.length;
+  }
   const digitish = (c?: { ch: string; d?: number }) => !!c && (c.d !== undefined || (c.ch >= '0' && c.ch <= '9'));
   for (const [k, c] of chars.entries()) if (O_LIKE.has(c.ch.codePointAt(0)!) && (digitish(chars[k - 1]) || digitish(chars[k + 1]))) c.d = 0;
-  // 다른 모양 숫자가 다른 숫자와 붙어(사이에 줄표·점·빈칸 하나까지) 번호를 이룰 때만 더 본다
-  const near = (k: number, s: number) => digitish(chars[k + s]) || (/^[-. ]$/.test(chars[k + s]?.ch ?? '') && digitish(chars[k + 2 * s]));
-  if (!chars.some((c, k) => c.d !== undefined && (near(k, -1) || near(k, 1)))) return [];
+  // 바꾼 글자가 다른 숫자와 붙어(사이에 줄표·점·빈칸 하나까지) 번호를 이룰 때만 더 본다
+  const sep = (c?: { ch: string; sym?: string }) => /^[-. ]$/.test(c?.sym ?? c?.ch ?? '');
+  const near = (k: number, s: number) => digitish(chars[k + s]) || (sep(chars[k + s]) && digitish(chars[k + 2 * s]));
+  if (!chars.some((c, k) => (c.d !== undefined || c.sym !== undefined) && (near(k, -1) || near(k, 1)))) return [];
   // 바꾼 글의 한 칸(UTF-16)마다 원래 자리·길이·바꾼 글자인지
   let folded = '';
   const map: Array<{ at: number; w: number; odd: boolean }> = [];
   for (const c of chars) {
-    if (c.d !== undefined) { folded += String(c.d); map.push({ at: c.at, w: c.ch.length, odd: true }); continue; }
+    if (c.d !== undefined || c.sym !== undefined) { folded += c.sym ?? String(c.d); map.push({ at: c.at, w: c.ch.length, odd: true }); continue; }
     folded += c.ch;
     for (let k = 0; k < c.ch.length; k++) map.push({ at: c.at + k, w: 1, odd: false });
   }

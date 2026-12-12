@@ -106,20 +106,40 @@ export const maskForCloud = (text: string): string => redactForCloud(text, { rul
  *  어느 값인지 알 수 없어 뺀다. 긴 모양부터 (짧은 모양이 긴 모양 안을 먼저 바꾸지 않게) */
 /** 모두 ● 인 가림 꼴 (띄어 쓰지 않은 주소 "시청로1" → "●●●●") */
 const allDots = (s: string) => /^●+$/.test(s);
-/** 글 끝의 낱말 (빈칸 앞, 글자·숫자만): 모두 ● 인 꼴을 되돌릴 때 보낸 글과 답에서 그 꼴 바로 앞 낱말을 견준다 */
-const wordBefore = (s: string) => /([가-힣A-Za-z0-9]+)\s*$/.exec(s.slice(-24))?.[1] ?? '';
+/** 글 끝의 낱말 (빈칸 앞, 글자·숫자만): 모두 ● 인 꼴을 되돌릴 때 보낸 글과 답에서 그 꼴 바로 앞 낱말을 견준다.
+ *  표 칸 경계(HTML 태그·마크다운 |)와 칸 사이 줄표·점은 건너뛴다: 칸에 나눠 적은 번호의 가린 칸("<td>010</td><td>●●●●</td>")은
+ *  앞 칸 글이 열쇠다(칸 단위 대응표). 건너뛰지 않으면 앞 낱말이 없어 되돌리지 못했고, 답이 마크다운 표로 바꿔 써도 같은 열쇠다 */
+const wordBefore = (s: string) => /([가-힣A-Za-z0-9]+)(?:\s|<\/?t[dhr]\b[^<>]*>|\||[-.·])*$/i.exec(s.slice(-64))?.[1] ?? '';
+/** 글 앞의 낱말 (같은 건너뛰기): 같은 모양·같은 앞 낱말의 값이 여럿일 때 다음 칸 글로 가른다 */
+const wordAfter = (s: string) => /^(?:\s|<\/?t[dhr]\b[^<>]*>|\||[-.·])*([가-힣A-Za-z0-9]+)/i.exec(s.slice(0, 64))?.[1] ?? '';
 
 /** 가린 모양마다 원래 값들: 보낸 글과 같은 가리기로 (칸에 나눠 적은 번호·끊긴 번호까지), 자리는 끊긴 곳을 붙인 글(r.source) 기준.
- *  모두 ● 인 꼴은 보낸 글에서 그 꼴 바로 앞에 있던 낱말(시·구 이름 등)도 모은다 */
-function masksOf(source: string): Map<string, { originals: Set<string>; before: Set<string> }> {
+ *  모두 ● 인 꼴은 보낸 글에서 그 꼴 바로 앞에 있던 낱말(시·구 이름, 표의 앞 칸 글)과 함께 묶는다: 앞 낱말이 다르면 다른 값이다
+ *  (명부의 칸에 나눠 적은 전화 가운데 칸 "●●●●" 는 사람마다 같은 모양이라 모양만 보면 되돌릴 수 없었다. 칸 단위 대응표) */
+function masksOf(source: string): Map<string, { masked: string; originals: Set<string>; before: Set<string>; after?: string }> {
   const r = redactForCloud(source, { rules: CLOUD_RULES });
-  const byMask = new Map<string, { originals: Set<string>; before: Set<string> }>();
+  type Entry = { masked: string; originals: Set<string>; before: Set<string>; after?: string };
+  const byMask = new Map<string, Entry>();
+  const add = (key: string, masked: string, original: string, w: string, after?: string) => {
+    if (!byMask.has(key)) byMask.set(key, { masked, originals: new Set(), before: new Set(), ...(after === undefined ? {} : { after }) });
+    const e = byMask.get(key)!;
+    e.originals.add(original);
+    if (w) e.before.add(w);
+  };
+  const dots: Array<{ masked: string; original: string; w: string; after: string }> = [];
   for (const h of r.hits) {
     if (!h.masked.includes('●')) continue;
-    if (!byMask.has(h.masked)) byMask.set(h.masked, { originals: new Set(), before: new Set() });
-    const e = byMask.get(h.masked)!;
-    e.originals.add(r.source.slice(h.index, h.index + h.length));
-    if (allDots(h.masked)) { const w = wordBefore(r.source.slice(Math.max(0, h.index - 24), h.index)); if (w) e.before.add(w); }
+    const original = r.source.slice(h.index, h.index + h.length);
+    if (!allDots(h.masked)) { add(h.masked, h.masked, original, ''); continue; }
+    dots.push({ masked: h.masked, original, w: wordBefore(r.source.slice(Math.max(0, h.index - 64), h.index)), after: wordAfter(r.source.slice(h.index + h.length, h.index + h.length + 64)) });
+  }
+  // 모양·앞 낱말이 같은데 값이 다르면(명부마다 앞 칸이 "010") 뒤 낱말(다음 칸 글)까지 본다
+  const values = new Map<string, Set<string>>();
+  for (const d of dots) values.set(`${d.masked}\u0001${d.w}`, (values.get(`${d.masked}\u0001${d.w}`) ?? new Set()).add(d.original));
+  for (const d of dots) {
+    const key = `${d.masked}\u0001${d.w}`;
+    if (values.get(key)!.size > 1) add(`${key}\u0001${d.after}`, d.masked, d.original, d.w, d.after);
+    else add(key, d.masked, d.original, d.w);
   }
   return byMask;
 }
@@ -127,35 +147,39 @@ function masksOf(source: string): Map<string, { originals: Set<string>; before: 
 /** 서로 다른 값이 같은 모양으로 가려져 되돌릴 수 없는 가림 모양 (같은 구·같은 길이 주소 둘, 끝 4자리가 같은 전화 둘) */
 export function ambiguousMasks(source: string, literal = source): string[] {
   const dots = literal.includes('●');
-  return [...masksOf(source)].filter(([masked, e]) => e.originals.size > 1 && !(dots && literal.includes(masked))).map(([m]) => m);
+  return [...new Set([...masksOf(source).values()].filter((e) => e.originals.size > 1 && !(dots && literal.includes(e.masked))).map((e) => e.masked))];
 }
 
-/** 가린 모양 → 원래 값 (모두 ● 인 꼴은 셋째 칸에 보낸 글에서 그 꼴 앞에 있던 낱말들) */
-export type MaskTable = Array<[string, string, string[]?]>;
+/** 가린 모양 → 원래 값 (모두 ● 인 꼴은 셋째 칸에 보낸 글에서 그 꼴 앞에 있던 낱말, 넷째 칸에 가를 때만 뒤 낱말.
+ *  같은 모양이 앞·뒤 낱말마다 따로 있을 수 있다) */
+export type MaskTable = Array<[string, string, string[]?, string?]>;
 
 export function maskTable(source: string, literal = source): MaskTable {
   const byMask = masksOf(source);
   // 가린 모양에는 늘 ● 가 든다: 글에 ● 가 없으면 모양마다 글 전체를 훑지 않는다 (명부 1만 줄에서 2초 넘게 걸렸다)
   const dots = literal.includes('●');
-  return [...byMask]
-    .filter(([masked, e]) => e.originals.size === 1 && !(dots && literal.includes(masked)))
-    .map(([masked, e]): [string, string, string[]?] => (allDots(masked) ? [masked, [...e.originals][0], [...e.before]] : [masked, [...e.originals][0]]))
+  return [...byMask.values()]
+    .filter((e) => e.originals.size === 1 && !(dots && literal.includes(e.masked)))
+    .map((e): [string, string, string[]?, string?] => (allDots(e.masked)
+      ? [e.masked, [...e.originals][0], [...e.before], ...(e.after === undefined ? [] : [e.after])] as [string, string, string[], string?]
+      : [e.masked, [...e.originals][0]]))
     .sort((a, b) => b[0].length - a[0].length);
 }
 
-type Shape = { off: number; len: number; m: Map<string, string>; before: Map<string, string[]> };
+/** m: 모양 → [원래 값, 앞 낱말들, 뒤 낱말(가를 때만)] 목록 (모두 ● 인 꼴만 여럿일 수 있다) */
+type Shape = { off: number; len: number; m: Map<string, Array<[string, string[], string?]>> };
 const shapeCache = new WeakMap<MaskTable, Shape[]>();
 /** 대응표를 (첫 ● 앞 글자 수, 모양 길이) 묶음으로 (표마다 한 번: 편집기 AI 는 칸마다 되돌린다) */
 function shapesOf(table: MaskTable): Shape[] {
   const hit = shapeCache.get(table);
   if (hit) return hit;
   const byShape = new Map<string, Shape>();
-  for (const [masked, original, before] of table) {
+  for (const [masked, original, before, after] of table) {
     const off = masked.indexOf('●');
     const k = `${off}:${masked.length}`;
-    if (!byShape.has(k)) byShape.set(k, { off, len: masked.length, m: new Map(), before: new Map() });
-    byShape.get(k)!.m.set(masked, original);
-    byShape.get(k)!.before.set(masked, before ?? []);
+    if (!byShape.has(k)) byShape.set(k, { off, len: masked.length, m: new Map() });
+    const m = byShape.get(k)!.m;
+    m.set(masked, [...(m.get(masked) ?? []), [original, before ?? [], after]]);
   }
   const shapes = [...byShape.values()].sort((a, b) => b.len - a.len);
   shapeCache.set(table, shapes);
@@ -184,14 +208,17 @@ export function restoreWith(table: MaskTable, answer: string): string {
       const start = p - s.off;
       if (start < at) continue;
       const cand = answer.slice(start, start + s.len);
-      const original = s.m.get(cand);
+      const list = s.m.get(cand);
       // 앞뒤 ● 는 후보가 ● 로 시작·끝날 때만 본다: 후보가 "010-" 처럼 글자로 시작하면 앞의 ● 는 다른 가린 값이다
       // (모양 전체 앞뒤를 보았더니 "900101-●●●●●●●, 010-●●●●-5678"·"(주소, 전화)"·"● 글머리표 뒤 전화"의 전화를 되돌리지 않았다)
-      if (original === undefined || (cand.startsWith('●') && dotBefore(start)) || (cand.endsWith('●') && dotAfter(start + s.len))) continue;
+      if (list === undefined || (cand.startsWith('●') && dotBefore(start)) || (cand.endsWith('●') && dotAfter(start + s.len))) continue;
       if (allDots(cand) && (numberSide(answer[start - 1], answer[start - 2]) || numberSide(answer[start + s.len], answer[start + s.len + 1]))) continue;
-      // 모두 ● 인 꼴은 보낸 글에서 그 꼴 바로 앞에 있던 낱말(시·구 이름)이 답에서도 바로 앞에 있을 때만: 모델이 스스로 쓴 자리표시
-      // "참석 인원 ●●●●명"·"행사 장소: ●●●●" 가 같은 길이 주소로 바뀌어 "참석 인원 시청로1명" 이 되었다
-      if (allDots(cand) && !s.before.get(cand)?.includes(wordBefore(answer.slice(Math.max(0, start - 24), start)))) continue;
+      // 모두 ● 인 꼴은 보낸 글에서 그 꼴 바로 앞에 있던 낱말(시·구 이름, 표의 앞 칸 글)이 답에서도 바로 앞에 있을 때만, 그 낱말의 값으로:
+      // 모델이 스스로 쓴 자리표시 "참석 인원 ●●●●명"·"행사 장소: ●●●●" 가 같은 길이 주소로 바뀌어 "참석 인원 시청로1명" 이 되었다
+      const word = allDots(cand) ? wordBefore(answer.slice(Math.max(0, start - 64), start)) : '';
+      const next = allDots(cand) ? wordAfter(answer.slice(start + s.len, start + s.len + 64)) : '';
+      const original = allDots(cand) ? list.find(([, before, after]) => before.includes(word) && (after === undefined || after === next))?.[0] : list[0][0];
+      if (original === undefined) continue;
       out += answer.slice(at, start) + original;
       at = start + s.len;
       break;
