@@ -256,7 +256,7 @@ impl SidecarManager {
 
         let mut child = cmd.spawn().map_err(|e| {
             tracing::error!("사이드카 실행 실패 {:?} (cwd {:?}): {}", node, sidecar_dir, e);
-            AppError::Sidecar(format!("문서 엔진을 켜지 못했습니다. 백신 프로그램이 막았는지 확인하고, 계속되면 앱을 다시 설치하세요. ({})", e))
+            AppError::Sidecar(spawn_error_text(&e))
         })?;
         let stdin = child.stdin.take().ok_or_else(|| AppError::Sidecar("문서 엔진을 켜지 못했습니다. 앱을 다시 켜세요.".into()))?;
         let stdout = child.stdout.take().ok_or_else(|| AppError::Sidecar("문서 엔진을 켜지 못했습니다. 앱을 다시 켜세요.".into()))?;
@@ -626,6 +626,22 @@ impl SidecarManager {
     }
 }
 
+/// 엔진을 띄우지 못한 까닭 → 화면 문장. 운영체제 영어 원문("Permission denied (os error 13)")을 문장 끝에 붙이지 않고
+/// 까닭에 맞는 할 일을 적는다. 원문은 로그(tracing)에만 남는다. 모르는 까닭은 오류 번호만 덧붙인다
+fn spawn_error_text(e: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    let head = "문서 엔진을 켜지 못했습니다.";
+    match e.kind() {
+        ErrorKind::NotFound => format!("{head} 엔진 실행 파일을 찾지 못했습니다. 백신 프로그램이 파일을 지웠거나 옮겼는지 확인하고, 앱을 다시 설치하세요."),
+        ErrorKind::PermissionDenied => format!("{head} 엔진 실행 파일을 실행할 권한이 없습니다. 백신·기관 보안 프로그램이 막았는지 확인해 이 앱을 허용하고, 계속되면 정보화 담당자에게 문의하세요."),
+        ErrorKind::OutOfMemory => format!("{head} 메모리가 부족합니다. 다른 프로그램을 닫고 앱을 다시 켜세요."),
+        _ => match e.raw_os_error() {
+            Some(code) => format!("{head} 백신 프로그램이 막았는지 확인하고, 계속되면 앱을 다시 설치하세요(오류 번호 {code})."),
+            None => format!("{head} 백신 프로그램이 막았는지 확인하고, 계속되면 앱을 다시 설치하세요."),
+        },
+    }
+}
+
 /// 가짜 엔진 시험은 KORDOC_SIDECAR_DIR·KORDOC_NODE_PATH(프로세스 전체 값)를 바꾼다: 함께 돌면 서로의 가짜 엔진을 띄운다
 #[cfg(test)]
 static FAKE_ENGINE_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -648,6 +664,23 @@ mod tests {
         assert_eq!(read_line_lossy(&mut r).as_deref(), Some("{\"id\":2}"));
         assert_eq!(read_line_lossy(&mut r).as_deref(), Some("last"));
         assert_eq!(read_line_lossy(&mut r), None);
+    }
+
+    #[test]
+    fn spawn_error_is_korean_without_os_text() {
+        // 엔진을 못 띄운 문장 끝에 운영체제 영어 원문("Permission denied (os error 13)")이 붙었다
+        for e in [
+            std::io::Error::from_raw_os_error(13),
+            std::io::Error::from_raw_os_error(2),
+            std::io::Error::from_raw_os_error(8),
+            std::io::Error::new(std::io::ErrorKind::Other, "weird failure"),
+        ] {
+            let t = spawn_error_text(&e);
+            assert!(t.starts_with("문서 엔진을 켜지 못했습니다."), "{t}");
+            assert!(!t.chars().any(|c| c.is_ascii_alphabetic()), "영어가 섞임: {t}");
+        }
+        assert!(spawn_error_text(&std::io::Error::from_raw_os_error(13)).contains("권한"));
+        assert!(spawn_error_text(&std::io::Error::from_raw_os_error(2)).contains("찾지 못했습니다"));
     }
 
     #[test]
