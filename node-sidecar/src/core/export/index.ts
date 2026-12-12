@@ -24,7 +24,7 @@ import { kordocPages } from '../render/kordoc-preview.js';
 import { BrowserError, htmlToPdf, pagesToPdf, withAssetDir, withBrowserSession } from './chromium.js';
 import { stampPdf } from './stamp.js';
 import { markLinkTargets, relink } from '../pdf-pages/links.js';
-import { MAX_WORK_BYTES } from '../pdf-pages/tree.js';
+import { checkPageTree, MAX_WORK_BYTES, tooManyPagesOutside } from '../pdf-pages/tree.js';
 
 const A4: [number, number] = [595.28, 841.89];
 
@@ -158,6 +158,8 @@ export async function loadPdf(bytes: Uint8Array, opt: { pages?: ReadonlySet<numb
   } catch (err) {
     if (!/encrypt/i.test(err instanceof Error ? `${err.name} ${err.message}` : String(err))) throw err;
   }
+  // 쪽 나무를 펼치기 전에 본다: 순환 나무는 영어 "Maximum call stack", 같은 가지를 겹쳐 가리킨 4KB 파일은 9만 쪽으로 펼쳐졌다
+  if (doc) checkPageTree(doc, tooManyPagesOutside);
   if (doc && !opt.copy) return doc;
   // copy: 쪽을 옮겨 새 PDF 를 만든다. 그대로 옮길 수 없는 객체를 쓰는 쪽은 보안 PDF 처럼 쪽 그림으로 (옮기면 글자가 깨진다, pdf-safe.ts).
   // 나머지 쪽은 그대로 옮긴다(글자 복사·찾기가 되게)

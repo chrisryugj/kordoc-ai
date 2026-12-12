@@ -6,12 +6,13 @@ import { PDFDocument } from 'pdf-lib';
 import { assertPageSpec, parsePageSpec } from '../render/index.js';
 import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
-import type { MergeFilesParams, MergeFilesResult } from './types.js';
+import type { MergeFailure, MergeFilesParams, MergeFilesResult } from './types.js';
 import { atomicWriteFile } from '../files/io.js';
 import { dropPartial, resultDir, stemOf } from '../output/index.js';
 import { loadPdf, securedNote } from '../export/index.js';
 import { errorText } from '../errors.js';
 import { saveCopied } from '../export/pdf-safe.js';
+import { checkPageTree, tooManyPagesOutside } from '../pdf-pages/tree.js';
 
 /** 여러 PDF를 하나로 병합 */
 export async function concatPdf(
@@ -20,6 +21,8 @@ export async function concatPdf(
 ): Promise<MergeFilesResult> {
   const { files, output_path } = params;
   const failedFiles: string[] = [];
+  // 못 넣은 까닭 (안 주면 "읽지 못했습니다" 한 문장으로만 보여 손상된 쪽 목록·쪽 수 상한 안내가 묻혔다)
+  const failed: MergeFailure[] = [];
   const secured: string[] = [];
   const merged = await PDFDocument.create();
 
@@ -41,12 +44,13 @@ export async function concatPdf(
       for (const page of pages) merged.addPage(page);
     } catch (err) {
       failedFiles.push(files[i]);
+      failed.push({ path: files[i], error: errorText(err) });
       // 로그에는 파일 이름만 (MCP 엔진의 stderr 는 AI 프로그램 로그에 남는다). 파일 오류 원문에도 전체 경로가 들어 다듬은 문장으로
       logger.warn(`[concat-pdf] 실패: ${basename(files[i])}: ${errorText(err)}`);
     }
   }
 
-  if (merged.getPageCount() === 0) throw new Error('합칠 수 있는 PDF 파일이 없습니다');
+  if (merged.getPageCount() === 0) throw new Error(`합칠 수 있는 PDF 파일이 없습니다. ${failed[0]?.error ?? ''}`.trim());
 
   await mkdir(dirname(output_path), { recursive: true });
   const outputBytes = await saveCopied(merged);
@@ -60,6 +64,7 @@ export async function concatPdf(
     file_count: files.length,
     total_length: outputBytes.length,
     failed_files: failedFiles,
+    failed,
     ...(secured.length ? { warnings: [securedNote(secured)] } : {}),
   };
 }
@@ -100,6 +105,7 @@ function parseRanges(rangeStr: string, maxPage: number): number[][] {
 export async function getPdfPageCount(filePath: string): Promise<{ page_count: number }> {
   const buffer = await readFile(filePath);
   const doc = await PDFDocument.load(buffer);
+  checkPageTree(doc, tooManyPagesOutside);
   return { page_count: doc.getPageCount() };
 }
 

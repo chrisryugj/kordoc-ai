@@ -16,6 +16,7 @@ import { docToPdf } from '../export/index.js';
 import { openPdf, rasterPdfPage } from '../render/pdfium.js';
 import { outputFile, stemOf } from '../output/index.js';
 import { sendProgress } from '../../infra/progress.js';
+import { checkPageTree, PageTreeError, tooManyPagesOutside } from '../pdf-pages/tree.js';
 import type { PdfShrinkLevel, PdfShrinkResult } from '../../types/rpc-contract.js';
 
 export type ShrinkLevel = PdfShrinkLevel;
@@ -173,6 +174,8 @@ export function bytesMatch(bytes: Uint8Array, re: RegExp, chunk = 64 * MB): bool
 /** 그림만 줄인 PDF 바이트 */
 export async function shrinkImages(bytes: Uint8Array, level: ShrinkLevel, signal?: AbortSignal): Promise<{ bytes: Uint8Array; images: number; shrunk: number; skippedBytes: number }> {
   const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  // 저장(save)이 쪽 수를 세며 쪽 나무를 펼친다: 순환 나무는 영어 스택 넘침, 겹친 가지는 그만큼 쪽을 만든다
+  checkPageTree(doc, tooManyPagesOutside);
   const lvl = LEVELS[level];
   const imgs = doc.context.enumerateIndirectObjects()
     .filter((e): e is [PDFRef, PDFRawStream] => e[1] instanceof PDFRawStream && name(e[1].dict.get(PDFName.of('Subtype'))) === 'Image');
@@ -269,7 +272,7 @@ async function shrinkBody(p: ShrinkParams, source: Uint8Array, signal?: AbortSig
     try {
       r = await shrinkImages(source, level, signal);
     } catch (err) {
-      if (signal?.aborted) throw err;
+      if (signal?.aborted || err instanceof PageTreeError) throw err;
       // 보안 설정·손상으로 구조를 못 고치는 PDF — 그림으로 바꾸기만 남는다
       loaded = false;
       break;

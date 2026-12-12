@@ -13,12 +13,19 @@ export const MAX_WORK_BYTES = 500 * 1024 * 1024;
 export const tooManyPages = (n: number) =>
   `${n.toLocaleString('ko-KR')}쪽 PDF는 PDF 작업에서 열지 않습니다(${MAX_WORK_PAGES.toLocaleString('ko-KR')}쪽까지). PDF 프로그램에서 쪽을 나눠 저장한 뒤 나눈 파일을 넣으세요.`;
 
+/** PDF 작업 밖(나누기·뽑기·합치기·합본·쪽 번호·용량 줄이기)에서 쪽이 상한을 넘을 때 */
+export const tooManyPagesOutside = (n: number) =>
+  `${n.toLocaleString('ko-KR')}쪽 PDF는 한 번에 다루지 않습니다(${MAX_WORK_PAGES.toLocaleString('ko-KR')}쪽까지). PDF 프로그램에서 쪽을 나눠 저장한 뒤 나눈 파일을 넣으세요.`;
+
 const SHARED = 'PDF의 쪽 목록이 손상되어(같은 쪽을 여러 번 가리킴) 열 수 없습니다. PDF 프로그램에서 다른 이름으로 저장하거나 PDF로 인쇄한 사본을 넣으세요.';
+
+/** 쪽 나무 검사가 거절한 것 (용량 줄이기처럼 못 연 PDF 를 다른 길로 넘기는 곳이 이것만은 그대로 알리게) */
+export class PageTreeError extends Error {}
 
 /** 쪽 나무를 pdf-lib 이 펼치기 전에 본다. pdf-lib 은 되부름으로 펼쳐 자기를 가리키는 나무에서 "Maximum call stack" 으로 죽고,
  *  같은 가지를 겹쳐 가리키면 그만큼 쪽을 만든다. 같은 쪽·가지 객체를 두 번 만나면(순환 포함) 손상으로 거절하고,
- *  쪽이 상한을 넘으면 거기서 그만 센다 */
-export function checkPageTree(doc: PDFDocument): void {
+ *  쪽이 상한을 넘으면 거기서 그만 센다. tooMany: 상한 안내 문장 (PDF 작업 밖은 tooManyPagesOutside) */
+export function checkPageTree(doc: PDFDocument, tooMany: (n: number) => string = tooManyPages): void {
   const ctx = doc.context;
   const seen = new Set<string>();
   const root = doc.catalog.get(PDFName.of('Pages'));
@@ -29,13 +36,13 @@ export function checkPageTree(doc: PDFDocument): void {
     let node: PDFObject | undefined = o;
     if (o instanceof PDFRef) {
       const key = o.toString();
-      if (seen.has(key)) throw new Error(SHARED);
+      if (seen.has(key)) throw new PageTreeError(SHARED);
       seen.add(key);
       node = ctx.lookup(o);
     }
     if (!(node instanceof PDFDict)) continue;
     if (node.get(PDFName.of('Type')) === PDFName.of('Page')) {
-      if (++leaves > MAX_WORK_PAGES) throw new Error(tooManyPages(Math.max(leaves, countOf(doc))));
+      if (++leaves > MAX_WORK_PAGES) throw new PageTreeError(tooMany(Math.max(leaves, countOf(doc))));
       continue;
     }
     const kids = node.lookupMaybe(PDFName.of('Kids'), PDFArray);
