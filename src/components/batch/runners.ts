@@ -95,7 +95,8 @@ function live<T extends { path: string }>(env: RunEnv, row: (item: T) => RowStat
   return {
     signal: env.signal,
     onProgress: (p: Progress) => {
-      env.onProgress(p);
+      // 멈춘 뒤에 오는 것은 엔진이 끝낸 파일 알림뿐이다: 줄만 채우고 진행 막대는 건드리지 않는다
+      if (!env.signal.aborted) env.onProgress(p);
       const item = p.item as T | undefined;
       if (item && typeof item.path === "string") {
         env.setRow(item.path, row(item));

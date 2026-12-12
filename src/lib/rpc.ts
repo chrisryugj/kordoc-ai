@@ -150,8 +150,9 @@ export async function rpc<M extends RpcMethod>(method: M, params: RpcParams<M>, 
   }
 
   let onAbort: (() => void) | undefined;
+  let call: Promise<unknown> | undefined;
   try {
-    const call = sidecarInvoke(method, payload);
+    call = sidecarInvoke(method, payload);
     if (!signal) return (await call) as RpcResult<M>;
     // 취소 뒤 늦게 오는 오류는 버리고, 결과는 onLate 로 (엔진이 cancel 을 받기 전에 끝냈으면 결과가 그대로 온다)
     call.then((r) => { if (signal.aborted) opts.onLate?.(r); }, () => undefined);
@@ -164,7 +165,15 @@ export async function rpc<M extends RpcMethod>(method: M, params: RpcParams<M>, 
     });
     return (await Promise.race([call, aborted])) as RpcResult<M>;
   } finally {
-    if (stream) streamHandlers.delete(stream);
+    const handler = stream ? streamHandlers.get(stream) : undefined;
+    if (stream && handler && signal?.aborted && call) {
+      // 멈춘 뒤에도 엔진이 그때 하던 파일을 끝내 알리면(끝난 파일 item) 엔진 응답이 올 때까지는 받는다: 끊으면 만든 파일의 줄이
+      // "대기"로 남았고 다시 하면 "(2)" 이름으로 또 만들었다. 그 밖의 알림(진행 글·AI 글자)은 받지 않는다
+      const id = stream;
+      streamHandlers.set(id, (n) => { if (n.method === "progress" && n.params.item) handler(n); });
+      const drop = () => { streamHandlers.delete(id); };
+      call.then(drop, drop);
+    } else if (stream) streamHandlers.delete(stream);
     if (onAbort) signal?.removeEventListener("abort", onAbort);
   }
 }

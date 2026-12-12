@@ -219,6 +219,8 @@ export async function convert(p: ConvertParams & { path: string; save?: boolean;
     signal,
   });
 
+  // 멈췄으면 쓰지 않는다 (글 만들기가 끝난 뒤 온 멈춤에도 파일을 써서, 화면은 "대기"인데 결과가 생겼다)
+  signal?.throwIfAborted();
   // 이름은 빈 파일로 잡는다(claim): 같은 이름 결과를 동시에 만드는 변환 둘이 한 이름을 골라 뒤 결과가 앞 결과를 덮었다
   const outPath = save ? outputFile({ output_dir: p.output_dir, source: p.path, name: stemOf(p.path) + EXT[format], claim: true }) : undefined;
   const images = outPath ? (r.images ?? []) : [];
