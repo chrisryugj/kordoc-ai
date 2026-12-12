@@ -186,7 +186,7 @@ export function stripUntil(text: string): string {
 /** 상대 쪽 일정을 뜻하는 기한 앞말. 이행·검수·사용은 넣지 않는다: 감사 처분요구·시정의 "이행기한"은 받은 기관이 할 일이다 */
 const THEIR_SCHEDULE = /^(?:납품|납기|준공|착공|완공|계약|공사|하자|보증|유효|만료)/;
 
-/** 기한 칸 한 줄 — "제출기한: 날짜" · "신청기간: 날짜~날짜" · "설문조사: ~날짜". label 은 앞말(제출·납부…, 없으면 빈 문자열), 날짜 뒤에 시각이 있으면 time */
+/** 기한 칸 한 줄: "제출기한: 날짜" · "신청기간: 날짜~날짜" · "설문조사: ~날짜". label 은 앞말(제출·납부…, 없으면 빈 문자열), 날짜 뒤에 시각이 있으면 time */
 export function labeledDue(line: string, ref: string): { label: string; due: string; time?: string } | undefined {
   const hit = (label: string, due: string, m: RegExpExecArray) => {
     const time = clockIn(CLOCK_HEAD, line.slice(m.index + m[0].length));

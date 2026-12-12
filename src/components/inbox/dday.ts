@@ -69,7 +69,7 @@ export function dueText(due: string, today = todayIso()): string {
   return `${y !== Number(today.slice(0, 4)) ? `${y}. ` : ""}${m}. ${d}.(${wd})`;
 }
 
-/** 할 일 가운데 기한이 지났거나 3근무일 안인 것 — 탐색 배지와 알림에 쓴다 */
+/** 할 일 가운데 기한이 지났거나 3근무일 안인 것. 탐색 배지와 알림에 쓴다 */
 export function urgentCount(items: InboxItem[], today = todayIso()): number {
   return items.filter((it) => isSoon(it, today)).length;
 }
