@@ -44,3 +44,6 @@
 /* 하나로 합치기·나누기: 결과 모양 한 줄 */
 .kd-batch-plan { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--color-accent-subtle); color: var(--color-text-primary); font-size: var(--fs-body); font-weight: 600; }
 .kd-batch-plan svg { flex: none; color: var(--color-accent); }
+
+/* 파일 목록 더 보기 (한 번에 100줄) */
+.kd-batch-more-rows { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; padding: 10px 0 4px; }

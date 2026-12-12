@@ -30,6 +30,11 @@ import { WatchPanel } from "./WatchPanel";
 
 const toImported = (f: FileEntry): ImportedFile => ({ path: f.path, name: f.name, size: f.size, type: detectFileType(f.name) });
 
+/** 목록에 담는 파일 합계 상한 (엔진 scan_paths 가 한 번에 담는 수와 같다). 넣을 때마다 2,000개씩 늘어 6,000줄을 다 그리면 요소 9만 개였다 */
+const MAX_LIST = 2000;
+/** 한 번에 그리는 줄 수 ("더 보기"로 늘린다) */
+const PAGE = 100;
+
 function RowStatus({ s }: { s?: RowState }) {
   if (!s || (s.status === "wait" && !s.note)) return <span className="kd-status"><Circle size={13} /> 대기</span>;
   if (s.status === "run") return <span className="kd-status" data-tone="busy"><Loader2 size={13} className="kd-spin" /> 하는 중</span>;
@@ -67,6 +72,9 @@ export function BatchScreen({ active }: { active: boolean }) {
   const menu = useFileMenu();
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [skipped, setSkipped] = useState(0);
+  // 목록 상한(MAX_LIST)을 넘어 넣지 않은 파일 수, 그린 줄 수
+  const [capped, setCapped] = useState(0);
+  const [limit, setLimit] = useState(PAGE);
   // 서무가 가장 품이 많이 드는 일 (부서 제출물 모으기)
   const [task, setTask] = useState<BatchTaskId>("collect");
   const [opts, setOpts] = useState<BatchOpts>(DEFAULT_OPTS);
@@ -166,7 +174,13 @@ export function BatchScreen({ active }: { active: boolean }) {
       if (r.truncated) toast("문서가 2,000개를 넘거나 폴더가 12단계보다 깊어 일부만 올렸습니다. 나머지는 폴더를 나눠 다시 넣으세요.", "error");
       const base = replace ? [] : filesRef.current;
       const have = new Set(base.map((f) => f.path));
-      const fresh = r.files.filter((f) => !have.has(f.path));
+      const all = r.files.filter((f) => !have.has(f.path));
+      // 합계 상한을 넘는 것은 넣지 않고 그 수를 알린다 (말없이 빼면 일부만으로 끝난 줄 모른다)
+      const fresh = all.slice(0, Math.max(0, MAX_LIST - base.length));
+      const over = all.length - fresh.length;
+      setCapped(over);
+      if (over) toast(`여러 파일 목록은 ${num(MAX_LIST)}개까지 담습니다. ${num(over)}개는 넣지 않았습니다. 지금 목록을 끝낸 뒤 나머지를 넣으세요.`, "error");
+      if (replace) setLimit(PAGE);
       const added = fresh.length;
       const merged = [...base, ...fresh];
       filesRef.current = merged;
@@ -295,7 +309,15 @@ export function BatchScreen({ active }: { active: boolean }) {
 
   const pickIn = () => void pickFiles().then((p) => add(p));
   const pickDir = () => void pickFolder().then((d) => { if (d) void add([d]); });
-  const clearAll = () => void dropEdits().then((ok) => { if (ok) { refocus.current = 0; setFiles([]); setRows({}); run.reset(); setGatherPrev(""); setLate(0); } });
+  const clearAll = () => void dropEdits().then((ok) => { if (ok) { refocus.current = 0; setFiles([]); setRows({}); run.reset(); setGatherPrev(""); setLate(0); setCapped(0); setLimit(PAGE); } });
+  // 더 보기: 키보드로 누른 사람이 새로 보인 첫 줄부터 이어 가게 그 줄의 첫 단추로 (마지막 더 보기는 단추가 사라져 초점이 본문으로 빠졌다)
+  const moreAt = useRef<number | null>(null);
+  const showMore = () => { moreAt.current = limit; setLimit((n) => n + PAGE); };
+  useEffect(() => {
+    const at = moreAt.current;
+    moreAt.current = null;
+    if (at !== null) fileBox.current?.querySelector(".kd-filetable")?.children[at]?.querySelector<HTMLElement>("button")?.focus();
+  }, [limit]);
   const showFiles = def.min > 0;
   const ordered = task === "bundle" || task === "join" || task === "imghwpx";
   const plan = resultLine(task, usable.map((f) => f.format), opts);
@@ -362,6 +384,7 @@ export function BatchScreen({ active }: { active: boolean }) {
                       )}
                     </div>
                     {skipped > 0 && <p className="kd-small kd-muted py-1">지원하지 않는 파일 {num(skipped)}개는 뺐습니다.</p>}
+                    {capped > 0 && <p className="kd-small py-1" role="status">목록은 {num(MAX_LIST)}개까지 담아 {num(capped)}개는 넣지 않았습니다. 지금 목록을 끝낸 뒤 나머지를 넣으세요.</p>}
                     {files.length === 0 ? (
                       <div className="kd-dropzone kd-batch-drop mt-3" data-over={dragTarget === "batch"} data-tip="폴더를 놓으면 안쪽 문서까지 모두 넣습니다">
                         <Layers size={28} className="kd-muted" aria-hidden="true" />
@@ -378,9 +401,17 @@ export function BatchScreen({ active }: { active: boolean }) {
                         setFiles((prev) => [...order.map((p) => prev.find((f) => f.path === p)!), ...prev.filter((f) => !order.includes(f.path) && !accepts(def, f.format))]);
                       }} /></div>
                     ) : (
-                      <ul className="kd-filetable">
-                        {files.map((f) => <FileRow key={f.path} f={f} s={rows[f.path]} off={!accepts(def, f.format)} busy={run.busy} act={rowAct} />)}
-                      </ul>
+                      <>
+                        <ul className="kd-filetable">
+                          {files.slice(0, limit).map((f) => <FileRow key={f.path} f={f} s={rows[f.path]} off={!accepts(def, f.format)} busy={run.busy} act={rowAct} />)}
+                        </ul>
+                        {files.length > limit && (
+                          <div className="kd-batch-more-rows">
+                            <span className="kd-small kd-muted kd-num">{num(files.length)}개 가운데 {num(limit)}개</span>
+                            <Button variant="secondary" size="sm" onClick={showMore}>{num(Math.min(PAGE, files.length - limit))}개 더 보기</Button>
+                          </div>
+                        )}
+                      </>
                     )}
                   </section>
                 )}
