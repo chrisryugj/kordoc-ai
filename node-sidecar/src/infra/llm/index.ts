@@ -20,12 +20,30 @@ import type { ChatMessage, ChatRequest, JsonSchema, LlmProvider } from './types.
 
 export type { ChatImage, ChatMessage, JsonSchema, LlmProvider } from './types.js';
 
-/** 구독 계정 연결이 꺼져 있을 때 — 기관이 막았는지, 사용자가 아직 켜지 않았는지 */
+/** 기관 배포 설정을 고쳐야 할 때의 할 일 */
+const ASK_ADMIN = '정보화 담당자에게 알려 기관 배포 설정(정책 파일)을 고치게 하세요.';
+/** "설정 › AI 연결에서 다른 AI를 고르세요" 자리: 기관 배포 설정이 AI 연결 칸을 고정했으면 이 PC 에서 고를 수 없다 */
+const chooseOther = () => (getSettings().policy?.locked.includes('ai.provider')
+  ? ` 기관 배포 설정이 AI 연결을 고정해 이 PC에서는 다른 AI를 고를 수 없습니다. ${ASK_ADMIN}`
+  : ' 설정 › AI 연결에서 다른 AI를 고르세요.');
+
+/** 구독 계정 연결이 꺼져 있을 때: 기관이 막았는지(정책 값이 틀려 막은 것 포함), 사용자가 아직 켜지 않았는지 */
 function subscriptionOff(): Error {
-  const lockedOff = getSettings().policy?.locked.includes('ai.allow_subscription');
-  return new Error(lockedOff
-    ? '기관에서 구독 계정(Claude Code·Codex·Antigravity CLI) 연결을 막았습니다. 설정 › AI 연결에서 다른 AI를 고르세요.'
+  const policy = getSettings().policy;
+  if (policy?.failsafe?.includes('ai.allow_subscription')) {
+    return new Error(`기관 배포 설정이 정한 구독 계정 연결 값이 잘못되어 구독 계정(Claude Code·Codex·Antigravity CLI) 연결을 막았습니다.${chooseOther()}`);
+  }
+  return new Error(policy?.locked.includes('ai.allow_subscription')
+    ? `기관에서 구독 계정(Claude Code·Codex·Antigravity CLI) 연결을 막았습니다.${chooseOther()}`
     : '구독 계정으로 문서 보내기가 꺼져 있습니다. 설정 › AI 연결의 구독 계정에서 문서 보내기를 허용하거나 다른 AI를 고르세요.');
+}
+
+/** AI 연결이 없을 때: 기관 배포 설정의 값이 틀려 AI 를 끈 것인지(policy FAILSAFE), 기관이 꺼 둔 것인지, 아직 고르지 않은 것인지 */
+function notConnected(): Error {
+  const policy = getSettings().policy;
+  if (policy?.failsafe?.includes('ai.provider')) return new Error(`기관 배포 설정이 정한 AI 연결 값이 잘못되어 AI를 끈 상태로 두었습니다. ${ASK_ADMIN}`);
+  if (policy?.locked.includes('ai.provider')) return new Error('기관 배포 설정이 AI 연결을 꺼 두었습니다. AI가 필요하면 정보화 담당자에게 문의하세요.');
+  return new Error('AI가 아직 연결되지 않았습니다. 설정 › AI 연결에서 내장 모델이나 AI 서버를 고르세요.');
 }
 
 export function getProvider(): LlmProvider {
@@ -51,10 +69,13 @@ export function getProvider(): LlmProvider {
       p = createGeminiCliProvider(ai.gemini_cli, ai.timeout_ms);
       break;
     default:
-      throw new Error('AI가 아직 연결되지 않았습니다. 설정 › AI 연결에서 내장 모델이나 AI 서버를 고르세요.');
+      throw notConnected();
   }
   if (privacy.offline && p.isCloud) {
-    throw new Error('폐쇄망 모드에서는 외부 AI를 쓸 수 없습니다. 내장 모델이나 기관 내부 AI 서버를 고르세요.');
+    // 기관이 AI 연결을 외부 AI 로 고정하고 폐쇄망 모드도 켰으면(값이 틀려 켠 것 포함) 이 PC 에서 고를 수 없다
+    throw new Error(getSettings().policy?.locked.includes('ai.provider')
+      ? `폐쇄망 모드에서는 외부 AI를 쓸 수 없는데 기관 배포 설정이 AI 연결을 외부 AI로 고정했습니다. ${ASK_ADMIN}`
+      : '폐쇄망 모드에서는 외부 AI를 쓸 수 없습니다. 내장 모델이나 기관 내부 AI 서버를 고르세요.');
   }
   return p;
 }

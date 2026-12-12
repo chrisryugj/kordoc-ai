@@ -17,11 +17,19 @@ export function subscriptionProblem(ai: AiStatus | null): string | null {
  *  keep: 안내를 보이는 동안에도 자식을 없애지 않고 감춰 둔다. 하던 대화·붙인 문서·다듬던 글이 있는 화면에 쓴다
  *  (대화 중에 구독 로그인이 풀리거나 설정에서 AI 갈래를 바꾸는 순간 그것들이 사라지지 않게) */
 export function AiGate({ children, keep }: { children: ReactNode; keep?: boolean }) {
-  const { ai, openSettings } = useApp();
+  const { ai, openSettings, settings } = useApp();
   const ok = !!ai?.configured;
   if (ok && !keep) return <>{children}</>;
   const problem = subscriptionProblem(ai);
-  const notice = problem ? (
+  // 기관 배포 설정이 AI 연결을 고정했으면 이 PC 에서 고를 수 없다: "설정에서 고르세요" 대신 엔진이 준 담당자 안내
+  // (구독 프로그램 로그아웃처럼 이 PC 에서 고칠 문제는 아래 안내가 먼저)
+  const pinned = !problem && !!settings?.policy?.locked.includes("ai.provider") && !!ai?.error;
+  const notice = pinned ? (
+    <Empty icon={<Sparkles size={28} />} title="AI를 쓸 수 없습니다"
+      action={<Button onClick={() => openSettings("set-ai")}>AI 연결 열기</Button>}>
+      {ai?.error}
+    </Empty>
+  ) : problem ? (
     <Empty icon={<Sparkles size={28} />} title="구독 계정 연결을 쓸 수 없습니다"
       action={<Button onClick={() => openSettings("set-ai")}>AI 연결 열기</Button>}>
       {problem} 고친 뒤 이 창으로 돌아오면 다시 확인합니다.

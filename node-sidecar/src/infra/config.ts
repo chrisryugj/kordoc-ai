@@ -503,6 +503,7 @@ function compose(): Settings {
       locked: [...policy.lockedPaths],
       ...(policy.error ? { error: policy.error } : {}),
       ...(policy.problems?.length ? { problems: [...policy.problems] } : {}),
+      ...(policy.failsafe?.length ? { failsafe: [...policy.failsafe] } : {}),
     };
   }
   cached = Object.freeze(s as unknown as Settings);

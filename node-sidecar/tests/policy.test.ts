@@ -216,7 +216,7 @@ describe('잘못된 정책 파일', () => {
     expect(s.privacy.offline).toBe(true);
   });
 
-  it('금지 키(__proto__ 등)·허용 밖 구획·모르는 항목·타입이 다른 값은 그 값만 버린다', () => {
+  it('금지 키(__proto__ 등)·허용 밖 구획·모르는 항목·타입이 다른 값은 그 값만 버린다(고정한 폐쇄망 모드는 켬으로 고정)', () => {
     writePolicy(`{"version":1,
       "defaults":{"__proto__":{"polluted":true},"org":{"constructor":{"x":1},"name":"가온시"}},
       "locked":{"version":3,"policy":{"locked":["x"]},"privacy":{"offline":"true"},
@@ -226,11 +226,12 @@ describe('잘못된 정책 파일', () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
     expect(Object.prototype).not.toHaveProperty('polluted');
     expect(s.org.name).toBe('가온시');
-    expect(s.privacy.offline).toBe(false);
+    // 고정하려던 폐쇄망 모드 값이 틀리면 버리지 않고 켬으로 고정한다 (버리면 폐쇄망 모드가 풀렸다)
+    expect(s.privacy.offline).toBe(true);
     expect(s.ai.timeout_ms).toBe(180_000);
     expect(s.version).toBe(2);
     expect(s.impact.baselines).toEqual({ draft: 30 });
-    expect(sorted(s.policy?.locked)).toEqual(['ai.openai.base_url', 'impact.baselines.draft']);
+    expect(sorted(s.policy?.locked)).toEqual(['ai.openai.base_url', 'impact.baselines.draft', 'privacy.offline']);
     expect(s.policy?.error).toBeUndefined();
   });
 });

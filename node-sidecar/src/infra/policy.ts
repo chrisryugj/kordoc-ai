@@ -31,6 +31,8 @@ export interface Policy {
   unverified?: boolean;
   /** 파일은 읽었지만 쓰지 않은 값들 ("locked.ai.provider: 모르는 값 …") */
   problems?: string[];
+  /** 고정한 값이 틀려 가장 조이는 값으로 대신 고정한 칸 ("ai.provider" 꼴, FAILSAFE) */
+  failsafe?: string[];
 }
 
 /** 합칠 때 절대 쓰지 않는 키 (프로토타입 오염) */
@@ -291,15 +293,32 @@ export function checkValue(path: string, v: unknown): { value: unknown } | { why
   return { value: v };
 }
 
-/** shape(기본 설정)와 같은 자리·같은 타입인 값만 남긴다. 정해진 값·범위도 본다(checkValue) */
-function pick(raw: Obj, shape: Obj, at: string, drop: (path: string, why: string) => void): Obj {
+/** 고정(locked)한 값이 틀렸을 때 버리지 않고 대신 고정하는 가장 조이는 값과 그 이름. 버리면 그 칸이 풀려, 기관이 외부 AI·구독 프로그램을
+ *  막거나 폐쇄망 모드를 고정하려다 철자 하나 틀린 정책(provider "embeded", offline "true")에서 사용자가 외부 AI 를 고를 수 있었다 */
+export const FAILSAFE: Readonly<Record<string, readonly [unknown, string]>> = {
+  'ai.provider': ['none', 'AI 끔'],
+  'privacy.offline': [true, '폐쇄망 모드 켬'],
+  'ai.allow_subscription': [false, '구독 계정 연결 막음'],
+  'ai.redact_before_cloud': [true, '보내기 전 가리기 켬'],
+};
+
+/** shape(기본 설정)와 같은 자리·같은 타입인 값만 남긴다. 정해진 값·범위도 본다(checkValue).
+ *  고정(locked) 쪽의 FAILSAFE 칸은 틀린 값 대신 가장 조이는 값으로 두고 그 칸을 pinned 에 적는다 */
+function pick(raw: Obj, shape: Obj, at: string, drop: (path: string, why: string) => void, pinned: string[] = []): Obj {
   const out: Obj = {};
   const free = Object.keys(shape).length === 0; // 자유 키 맵 — 지금은 impact.baselines(일 종류 → 분)뿐
   /** "locked.ai.timeout_ms" → "ai.timeout_ms" */
   const setting = (path: string) => path.slice(path.indexOf('.') + 1);
+  const bad = (k: string, path: string, why: string) => {
+    const safe = path.startsWith('locked.') ? FAILSAFE[setting(path)] : undefined;
+    if (!safe) { drop(path, why); return; }
+    out[k] = safe[0];
+    pinned.push(setting(path));
+    drop(path, `${why}. 대신 가장 조이는 값(${safe[1]})으로 고정함`);
+  };
   const put = (k: string, path: string, v: unknown) => {
     const c = checkValue(setting(path), v);
-    if ('why' in c) drop(path, c.why); else out[k] = c.value;
+    if ('why' in c) bad(k, path, c.why); else out[k] = c.value;
   };
   for (const [k, v] of Object.entries(raw)) {
     const path = `${at}.${k}`;
@@ -310,7 +329,7 @@ function pick(raw: Obj, shape: Obj, at: string, drop: (path: string, why: string
     } else if (!Object.hasOwn(shape, k)) drop(path, '없는 항목');
     else if (isObj(shape[k])) {
       if (!isObj(v)) { drop(path, '{ } 묶음이 아님'); continue; }
-      const sub = pick(v, shape[k] as Obj, path, drop);
+      const sub = pick(v, shape[k] as Obj, path, drop, pinned);
       if (Object.keys(sub).length) out[k] = sub;
     } else if (Array.isArray(shape[k])) {
       // 배열은 결재선(직위 글자 목록)뿐
@@ -320,7 +339,7 @@ function pick(raw: Obj, shape: Obj, at: string, drop: (path: string, why: string
       // 저장 위치를 공유 폴더(UNC)로 고정하면 모든 저장이 막힌다 → 그 값만 빼고 기본 위치(문서\KorDoc AI 결과)로
       drop(path, '네트워크 경로(UNC)는 쓸 수 없음: 드라이브 문자(Z:)로 연결한 폴더를 쓰세요');
     } else if (typeof v === typeof shape[k]) put(k, path, v);
-    else drop(path, `${KIND[typeof shape[k]]}여야 함`);
+    else bad(k, path, `${KIND[typeof shape[k]]}여야 함`);
   }
   return out;
 }
@@ -403,9 +422,10 @@ function readPolicy(source: string, shape: Obj, cachedOnly: boolean): Policy {
   // 버린 값은 화면에도 알린다(설정의 기관 배포 설정 안내): 로그에만 남기면 고정한 값이 왜 안 먹는지 담당자가 알 길이 없었다
   const problems: string[] = [];
   const drop = (path: string, why: string) => { logger.warn(`[policy] ${path} 무시: ${why}`); problems.push(`${path}: ${why}`); };
+  const failsafe: string[] = [];
   const part = (name: 'defaults' | 'locked'): Obj => {
     if (raw[name] === undefined) return {};
-    if (isObj(raw[name])) return pick(raw[name] as Obj, shape, name, drop);
+    if (isObj(raw[name])) return pick(raw[name] as Obj, shape, name, drop, failsafe);
     drop(name, '{ } 묶음이 아님');
     return {};
   };
@@ -416,5 +436,5 @@ function readPolicy(source: string, shape: Obj, cachedOnly: boolean): Policy {
   const locked = part('locked');
   const lockedPaths = leafPaths(locked);
   logger.info(`[policy] 기관 배포 설정 적용: ${source} (기본값 ${leafPaths(defaults).length}개, 고정 ${lockedPaths.length}개)`);
-  return { source, notice, defaults, locked, lockedPaths, ...(problems.length ? { problems } : {}) };
+  return { source, notice, defaults, locked, lockedPaths, ...(problems.length ? { problems } : {}), ...(failsafe.length ? { failsafe } : {}) };
 }

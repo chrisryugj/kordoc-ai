@@ -62,7 +62,8 @@ export function aiStatus(): AiStatus {
       break;
     }
     default:
-      missing = 'AI가 아직 연결되지 않았습니다. 설정 › AI 연결에서 내장 모델이나 AI 서버를 고르세요.';
+      // 문장은 getProvider 가 정한다: 기관 배포 설정이 AI 연결을 끈 것이면(틀린 값으로 끈 것 포함) "설정에서 고르세요"가 아니라 담당자 안내
+      break;
   }
   try {
     const p = getProvider();

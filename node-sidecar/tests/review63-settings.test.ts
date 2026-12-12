@@ -68,14 +68,15 @@ describe('M14 정해진 값 목록', () => {
     expect(s.policy?.problems).toBeUndefined();
   });
 
-  it('모르는 값은 고정하지 않고 정책 오류로 알린다', () => {
+  it('모르는 값은 정책 오류로 알린다. 보안과 상관없는 칸은 고정하지 않고, 공급자는 AI 끔으로 고정한다(63차 남은 것)', () => {
     writePolicy({ version: 1, locked: { ai: { provider: 'embeded' }, general: { log_level: 'loud' } } });
-    writeUser({ ai: { provider: 'openai' } });
+    writeUser({ ai: { provider: 'openai' }, general: { log_level: 'debug' } });
     reload();
     const s = getSettings();
-    // 잠기지 않아 이 PC 의 값이 그대로 (화면 칸도 잠기지 않는다)
-    expect(s.ai.provider).toBe('openai');
-    expect(s.policy?.locked).not.toContain('ai.provider');
+    expect(s.general.log_level).toBe('debug');
+    expect(s.policy?.locked).not.toContain('general.log_level');
+    expect(s.ai.provider).toBe('none');
+    expect(s.policy?.locked).toContain('ai.provider');
     const p = s.policy?.problems?.join('\n') ?? '';
     expect(p).toMatch(/locked\.ai\.provider: 모르는 값 "embeded"/);
     expect(p).toMatch(/locked\.general\.log_level/);
