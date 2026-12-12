@@ -85,12 +85,16 @@ export const normLabel = (l: string) => l.trim().replace(/<\/?su[bp]>/g, '').rep
 const squashed = (t: string) => t.replace(/\s+/g, '');
 
 /** 다시 읽은 표 칸 글(채우기 결과 target 의 표 번호 차례), 빈칸을 뺀 본문 글, 칸 찾기와 같은 칸 목록(표 번호 포함) */
-async function readBack(buf: ArrayBuffer): Promise<{ tables: string[][][]; text: string; fields: SchemaField[] }> {
+async function readBack(buf: ArrayBuffer): Promise<{ tables: string[][][]; spans: number[][][]; text: string; fields: SchemaField[] }> {
   const r = await parse(buf, { layoutTables: 'keep', keepTrailingEmptyCols: true });
   const tables: string[][][] = [];
-  if (!r.success) return { tables, text: '', fields: [] };
-  eachTable(r.blocks, (b) => { tables.push(b.table!.cells.map((row) => row.map((c) => c?.text ?? ''))); });
-  return { tables, text: squashed(r.markdown), fields: withTables(r.blocks, extractFormSchema(r.blocks).fields) };
+  const spans: number[][][] = [];
+  if (!r.success) return { tables, spans, text: '', fields: [] };
+  eachTable(r.blocks, (b) => {
+    tables.push(b.table!.cells.map((row) => row.map((c) => c?.text ?? '')));
+    spans.push(b.table!.cells.map((row) => row.map((c) => c?.colSpan ?? 1)));
+  });
+  return { tables, spans, text: squashed(r.markdown), fields: withTables(r.blocks, extractFormSchema(r.blocks).fields) };
 }
 
 type Filled = Awaited<ReturnType<typeof fillGuarded>>['filled'][number];
@@ -179,8 +183,8 @@ const DATE_SLOT = /^\d*년\d*월\d*일$/;
 /** 양식 채우기 자리 막이: fillChecked 로 채운 뒤 값이 들어간 표 칸을 보고, 넣지 않을 이름을 빼고 다시 채운다.
  *  - places(칸 목록의 표·행)를 받은 이름이 다른 줄 칸에 들어갔으면 misplaced: kordoc 은 띄어쓰기를 지운 이름으로 칸을 찾아
  *    신고인 줄의 "성 명" 값이 사망자 줄 "성명" 칸에, 경력 줄 "구 분" 값이 교육 줄 "구분" 칸에 들어갔는데 다시 읽어 확인함으로 나왔다
- *  - 넣을 칸에 원래 있던 글이 다른 칸 이름이면 labelCells: 칸 찾기가 옆 칸 이름을 기존 값으로 잡아("연락처" 기존 값 "국적")
- *    값이 그 이름 칸을 지웠다(법령 서식 249개에서 134칸) */
+ *  - 넣을 칸에 원래 있던 글이 다른 칸 이름이고 채우면 그 이름이 지워지면 labelCells: 칸 찾기가 옆 칸 이름을 기존 값으로 잡아
+ *    ("연락처" 기존 값 "국적") 값이 그 이름 칸을 지웠다(법령 서식 249개에서 134칸) */
 async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, places?: FillPlaces) {
   const byKey = new Map(Object.keys(values).map((l) => [normLabel(l), l]));
   const sent = { ...values };
@@ -188,9 +192,11 @@ async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, plac
   const labelCells: Array<{ key: string; label: string }> = [];
   let before: Awaited<ReturnType<typeof readBack>> | null = null;
   let labels = new Set<string>();
+  let valueLabels = new Set<string>();
   let checked = await fillChecked(src, sent);
   for (let round = 0; round < 5; round++) {
     let dropped = false;
+    let after: string[][][] | null = null;
     for (const f of checked.fill.filled) {
       const name = f.key ? byKey.get(f.key) : undefined;
       if (!f.target || !name || !(name in sent)) continue;
@@ -203,12 +209,24 @@ async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, plac
       }
       if (!before) {
         before = await readBack(src);
-        // 칸 이름과, 칸 찾기가 옆 칸 이름을 기존 값으로 잡은 글("연락처" 기존 값 "국적": "국적"은 칸 목록에 이름으로 없다)
-        labels = new Set(before.fields.flatMap((x) => [normLabel(x.label), ...(isLabelCell(x.value) ? [normLabel(x.value)] : [])]));
+        labels = new Set(before.fields.map((x) => normLabel(x.label)));
+        // 칸 찾기가 옆 칸 이름을 기존 값으로 잡은 글("연락처" 기존 값 "국적": "국적"은 칸 목록에 이름으로 없다)
+        valueLabels = new Set(before.fields.filter((x) => isLabelCell(x.value)).map((x) => normLabel(x.value)));
       }
-      const raw = before.tables[f.target.table]?.[f.target.row]?.[f.target.col] ?? '';
+      const { table: t, row: r, col: c } = f.target;
+      const raw = before.tables[t]?.[r]?.[c] ?? '';
       const was = normLabel(raw);
-      if (was && was !== f.key && was !== normLabel(f.label) && labels.has(was) && !DATE_SLOT.test(was)) {
+      if (!was || was === f.key || was === normLabel(f.label) || DATE_SLOT.test(was)) continue;
+      // 기존 값으로 잡힌 이름 꼴 글은 칸 이름 자리일 때만 칸 이름으로 본다: 바로 오른쪽 칸이 비었거나("국적 | (빈칸)"),
+      // 넣으려는 칸의 이름 칸이 여러 열에 걸친 글 칸이다("연락처       | 국적": 이름 뒤 빈 자리에 적는 칸). "담당자 | 이가람" 의 이름은 값이다
+      const next = c + (before.spans[t]?.[r]?.[c] ?? 1);
+      const beside = next < (before.tables[t]?.[r]?.length ?? 0) && !squashed(before.tables[t][r][next]);
+      const own = before.fields.find((x) => x.table === t && x.row === r && normLabel(x.label) === normLabel(f.label));
+      const wide = !!own && (before.spans[t]?.[own.row]?.[own.col] ?? 1) >= 3;
+      if (!labels.has(was) && !(valueLabels.has(was) && (beside || wide))) continue;
+      // 그 이름이 채운 뒤에도 칸에 남았으면 지운 것이 아니다("주소 | (전화번호: )" 칸에 주소를 앞에 넣는 것, "(서명 또는 인)" 앞에 이름)
+      after ??= (await readBack(checked.fill.buffer)).tables;
+      if (!normLabel(after[f.target.table]?.[f.target.row]?.[f.target.col] ?? '').includes(was)) {
         labelCells.push({ key: name, label: raw.replace(/\s+/g, ' ').trim() });
         delete sent[name];
         dropped = true;
