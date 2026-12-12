@@ -115,9 +115,15 @@ export function holidaysOf(year: number): Holiday[] {
   return out;
 }
 
-/** 설정의 기관 휴일 한 줄: "2026-06-03" 또는 "2026-06-03 지방선거" (이름이 없으면 "기관 지정 휴일") */
+/** 기관 휴일 한 줄의 글자 상한 (설정 목록 항목 상한과 같다) */
+export const MAX_HOLIDAY_LINE = 200;
+
+/** 설정의 기관 휴일 한 줄: "2026-06-03" 또는 "2026-06-03 지방선거" (이름이 없으면 "기관 지정 휴일").
+ *  끝 빈칸을 먼저 걷고 이름은 빈칸 뒤 첫 글자부터 읽는다: 예전 꼴 (?:\s+(.+?))?\s*$ 는 이름 뒤 긴 빈칸에 제곱으로 걸려
+ *  빈칸 3만 2천 자 한 줄에 0.5초, 4천 자 100줄에 0.8초 멈췄다(64차). 상한을 넘는 줄은 날로 보지 않는다 */
 export function parseExtraHoliday(line: string): Holiday | undefined {
-  const m = /^\s*(\d{4})-(\d{2})-(\d{2})(?:\s+(.+?))?\s*$/.exec(line);
+  if (line.length > MAX_HOLIDAY_LINE) return undefined;
+  const m = /^\s*(\d{4})-(\d{2})-(\d{2})(?:\s+(\S.*))?$/.exec(line.trimEnd());
   if (!m) return undefined;
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
   const dt = new Date(Date.UTC(y, mo - 1, d));
