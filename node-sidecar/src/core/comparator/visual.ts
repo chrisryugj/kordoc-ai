@@ -448,7 +448,7 @@ export async function compareVisual(p: { old_path: string; new_path: string }, s
     const n = firstMark(newSide, k);
     const old = blockText(d.before);
     // 그림만 바뀐 곳은 대조표와 같은 말로 ("[그림] → [그림]" 으로 나와 무엇이 바뀌었는지 안 보였다)
-    const neu = imageChanged(d) ? '[그림 바뀜]' : blockText(d.after);
+    const neu = imageChanged(d) ? '[그림 바뀜]' : blockText(d.after, d.before);
     if (!old && !neu) return;
     const [so, sn] = d.type === 'modified' ? snippets(old, neu) : [snippets(old, '')[0], snippets('', neu)[1]];
     changes.push({ id: k, type: d.type as VisualChange['type'], old: so, new: sn, ...(o ? { old_page: o.page, old_y: o.y } : {}), ...(n ? { new_page: n.page, new_y: n.y } : {}) });

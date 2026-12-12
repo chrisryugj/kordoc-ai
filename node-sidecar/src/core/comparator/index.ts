@@ -32,17 +32,21 @@ const plain = (t: string) => t
     (_, label, url) => url === 'http://' + label || url === label ? label : label + ' (' + url + ')')
   .replace(/\\([\\`*_{}[\]()#+\-.!|<>~$])/g, '$1');
 
-/** 칸 속 가운뎃점과 칸 경계를 구분한다. 병합 범위는 첫 칸에 표시한다. */
-function tableText(t: NonNullable<IRBlock['table']>): string {
-  return t.cells.map((row) => row.map((c) => {
+/** 칸 속 가운뎃점과 칸 경계를 구분한다. 병합 범위는 첫 칸에 표시한다.
+ *  before(옛 표)를 주면 칸 안 그림 바이트가 달라진 칸의 그림 표지를 "[그림 바뀜]"으로 (사진만 바꾼 칸이 양쪽 같은 글로 나왔다) */
+function tableText(t: NonNullable<IRBlock['table']>, before?: IRBlock['table']): string {
+  return t.cells.map((row, r) => row.map((c, k) => {
     const merge = c.rowSpan > 1 || c.colSpan > 1 ? '[병합 ' + c.rowSpan + '행 ' + c.colSpan + '열] ' : '';
-    const text = plain(c.text.replace(IMAGE_MARK, '[그림]')).replace(/\s*\n\s*/g, ' ');
+    const sig = before ? cellImages(c.blocks) : '';
+    const swapped = !!before && sig !== cellImages(before.cells[r]?.[k]?.blocks);
+    let text = plain(c.text.replace(IMAGE_MARK, swapped ? '[그림 바뀜]' : '[그림]')).replace(/\s*\n\s*/g, ' ');
+    if (swapped && sig && !text.includes('[그림 바뀜]')) text = (text ? text + ' ' : '') + '[그림 바뀜]';
     return merge + (text.includes('│') ? '「' + text + '」' : text);
   }).join(' │ ')).join('\n');
 }
 
-/** 나란히 보기와 파일 대조표에 같은 글을 쓴다. */
-export function blockText(b?: IRBlock): string {
+/** 나란히 보기와 파일 대조표에 같은 글을 쓴다. before 는 바뀐 표의 옛 블록(칸 안 그림이 바뀐 칸 표시용) */
+export function blockText(b?: IRBlock, before?: IRBlock): string {
   if (!b) return '';
   const note = b.footnoteText?.trim() ? ` [각주: ${plain(b.footnoteText.trim())}]` : '';
   if (b.type === 'paragraph' || b.type === 'heading') return (plain(b.text ?? '') + note).normalize('NFC');
@@ -50,12 +54,19 @@ export function blockText(b?: IRBlock): string {
   if (b.type === 'list' && b.text !== undefined) return (plain(`${b.listMarker ? `${b.listMarker} ` : ''}${b.text}`) + note).normalize('NFC');
   if (b.type === 'image') return '[그림]';
   if (b.type === 'separator') return '';
-  if (b.type === 'table' && b.table) return tableText(b.table).normalize('NFC');
+  if (b.type === 'table' && b.table) return tableText(b.table, before?.type === 'table' ? before.table : undefined).normalize('NFC');
   return (plain(blocksToMarkdown([b]).trim()) + note).normalize('NFC');
 }
 
 /** 그림 블록의 바이트 지문 (없으면 빈 글) */
 const imageSig = (b?: IRBlock): string => (b?.type === 'image' && b.imageData?.data ? createHash('sha1').update(b.imageData.data).digest('hex').slice(0, 16) : '');
+
+/** 칸 안 그림(칸 안 표의 칸까지)의 바이트 지문들. 칸 글의 그림 표지는 이름뿐이라 사진만 바꾼 표가 "같음"이었다 */
+function cellImages(blocks?: IRBlock[]): string {
+  if (!blocks?.length) return '';
+  return blocks.map((b) => (b.type === 'table' && b.table ? b.table.cells.flat().map((c) => cellImages(c.blocks)).filter(Boolean).join(',') : imageSig(b)))
+    .filter(Boolean).join(',');
+}
 
 /** 같은지 견주는 글: 그림은 바이트 지문까지(그림만 바꾼 문서를 "두 문서 내용이 같습니다"로 냈다) */
 const normalized = (t: string) => t.normalize('NFC').replace(/\s+/g, ' ').trim();
@@ -64,7 +75,7 @@ const sameText = (b?: IRBlock): string => {
   if (b?.type === 'table' && b.table) {
     const { rows, cols, cells } = b.table;
     return JSON.stringify([rows, cols, cells.map((row) => row.map((c) => [
-      c.rowSpan, c.colSpan, normalized(c.text.replace(IMAGE_MARK, '[그림]')),
+      c.rowSpan, c.colSpan, normalized(c.text.replace(IMAGE_MARK, '[그림]')), cellImages(c.blocks),
     ]))]);
   }
   const sig = imageSig(b);
@@ -76,7 +87,7 @@ export const imageChanged = (d: BlockDiff): boolean => d.before?.type === 'image
 
 export function compareRows(diffs: BlockDiff[]): Row[] {
   const all: Row[] = diffs
-    .map((d) => ({ type: d.type, old: blockText(d.before), new: imageChanged(d) ? '[그림 바뀜]' : blockText(d.after) }))
+    .map((d) => ({ type: d.type, old: blockText(d.before), new: imageChanged(d) ? '[그림 바뀜]' : blockText(d.after, d.before) }))
     .filter((r) => r.old || r.new);
   const changed = (r?: Row) => !!r && r.type !== 'unchanged';
   return all.filter((r, i) => changed(r) || changed(all[i - 1]) || changed(all[i + 1]));
