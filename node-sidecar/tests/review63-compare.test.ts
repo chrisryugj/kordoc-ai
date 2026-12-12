@@ -31,3 +31,32 @@ describe('63차 비교: 표 칸 안 그림', () => {
     expect(same.stats.modified).toBe(0);
   });
 });
+
+describe('63차 나란히 보기: 낱말만 넣은 바뀜·빈 문서', () => {
+  const paras = (f: (i: number) => string) => Array.from({ length: 10 }, (_, i) => f(i + 1)).join('\n\n');
+  const base = (i: number) => `${i}. 가온시 ${i}번 항목은 담당 부서가 매월 점검하고 결과를 보고한다.`;
+  const file = async (work: string, name: string, md: string) => {
+    const path = join(work, name + '.hwpx');
+    writeFileSync(path, Buffer.from(await markdownToHwpx(md)));
+    return path;
+  };
+
+  it('문단에 낱말만 넣으면 원본 쪽에도 들어갈 자리와 쪽이 잡힌다', async () => {
+    const { work } = setupEnv();
+    const p = {
+      old_path: await file(work, 'ins-old', paras(base)),
+      new_path: await file(work, 'ins-new', paras((i) => (i === 6 ? base(i).replace('매월 점검하고', '매월 현장을 점검하고') : base(i)))),
+    };
+    const v = await compareVisual(p);
+    expect(v.changes).toHaveLength(1);
+    expect(v.changes[0]).toMatchObject({ old_page: 1, new_page: 1 });
+    const gap = v.old!.marks.find((m) => m.change === v.changes[0].id)!;
+    expect(gap.kind).toBe('gap');
+    // 넣은 자리는 6번 문단 줄 (새 쪽 상자와 같은 높이)
+    const add = v.new!.marks.find((m) => m.change === v.changes[0].id)!;
+    expect(Math.abs(gap.y - add.y)).toBeLessThan(0.02);
+    // 반대로 낱말만 뺀 바뀜은 새 쪽에 자리
+    const back = await compareVisual({ old_path: p.new_path, new_path: p.old_path });
+    expect(back.changes[0]).toMatchObject({ old_page: 1, new_page: 1 });
+  });
+});

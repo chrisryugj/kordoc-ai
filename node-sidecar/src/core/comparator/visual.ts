@@ -242,7 +242,16 @@ const pageText = (s: string) => unescapeMd(s.replace(INLINE_LINK, '$1').replace(
 /** 블록 글의 마크다운 이스케이프(\$·\~·\* …)는 쪽에 없는 글자라 뺀다 */
 const unescapeMd = (s: string) => s.replace(/\\([\\`*_{}[\]()#+\-.!|~$<>])/g, '$1');
 
-interface Unit { chars: string[]; mask: boolean[] }
+/** ins: 이쪽에 바뀐 글자가 없는 바뀜(다른 쪽에 낱말만 넣음·뺌)에서 다른 쪽 글이 들어갈 자리(이쪽 글자 차례) */
+interface Unit { chars: string[]; mask: boolean[]; ins?: number }
+
+/** 이쪽 글자는 모두 그대로이고 다른 쪽에만 바뀐 글자가 있으면, 다른 쪽 바뀐 첫 글자 앞의 같은 글자 수가 이쪽에서 들어갈 자리다
+ *  (낱말만 넣은 바뀜은 원본 쪽에 칠할 글자가 없어 원본 쪽 자리가 비고 목록이 "-/1쪽"이었다) */
+function withInsert(own: Unit, other: Unit): Unit {
+  if (own.mask.some(Boolean) || !other.mask.some(Boolean)) return own;
+  const ins = other.mask.indexOf(true);
+  return { ...own, ins };
+}
 
 /** 조각(글·바뀜) → 공백·칸 구분을 뺀 글자와 바뀜 표시 */
 function unitOf(segs: Array<{ text: string; changed: boolean }>): Unit {
@@ -301,7 +310,9 @@ function place(t: string[], S: string[], joined: string, from: number): { pairs:
 
 /** 한 쪽 글자 줄에 블록들을 차례로 맞춰, 글자마다 [바뀜 번호 | -1] 과 블록마다 그 앞까지 맞춘 마지막 글자(-1: 아직 없음)를 낸다.
  *  이쪽에 없는 블록은 그 글자 바로 뒤가 들어갈 자리다 (다음 글자 앞으로 잡으면 문서 끝에 넣은 내용이 쪽 번호 옆에 붙는다) */
-export function alignSide(units: Array<Unit | null>, glyphs: Glyph[]): { hit: Int32Array; after: number[]; first: number[] } {
+export function alignSide(units: Array<Unit | null>, glyphs: Glyph[]): {
+  hit: Int32Array; after: number[]; first: number[]; insAt: Array<{ g: number; before: boolean } | null>;
+} {
   // 아스트랄 글자는 한 칸으로 (indexOf 차례와 글자 차례를 맞추려고)
   const S = glyphs.map((g) => (g.c.length > 1 ? '�' : g.c));
   const joined = S.join('');
@@ -309,24 +320,36 @@ export function alignSide(units: Array<Unit | null>, glyphs: Glyph[]): { hit: In
   const after: number[] = [];
   /** 블록마다 맞춘 첫 글자 (-1: 못 맞춤) */
   const first: number[] = [];
+  /** 블록마다 다른 쪽 글이 들어갈 자리: 그 글자 뒤(before 면 앞). 맞춘 글자 가운데 들어갈 자리 바로 앞(없으면 바로 뒤) 것 */
+  const insAt: Array<{ g: number; before: boolean } | null> = [];
   let cur = 0;
   let last = -1;
   units.forEach((u, k) => {
     after.push(last);
     first.push(-1);
+    insAt.push(null);
     if (!u || !u.chars.length) return;
     const t = u.chars.map((c) => (c.length > 1 ? '�' : c));
+    let prev: { ti: number; si: number } | null = null;
+    let next: { ti: number; si: number } | null = null;
     for (let off = 0; off < t.length; off += CHUNK) {
       const part = t.slice(off, off + CHUNK);
       const r = place(part, S, joined, cur);
       if (!r) continue;
-      for (const [ti, si] of r.pairs) if (u.mask[off + ti]) hit[si] = k;
+      for (const [ti, si] of r.pairs) {
+        if (u.mask[off + ti]) hit[si] = k;
+        if (u.ins === undefined) continue;
+        if (off + ti < u.ins) { if (!prev || off + ti > prev.ti) prev = { ti: off + ti, si }; }
+        else if (!next || off + ti < next.ti) next = { ti: off + ti, si };
+      }
       if (first[k] < 0) first[k] = r.pairs[0][1];
       last = r.pairs[r.pairs.length - 1][1];
       cur = r.next;
     }
+    if (prev) insAt[k] = { g: prev.si, before: false };
+    else if (next) insAt[k] = { g: next.si, before: true };
   });
-  return { hit, after, first };
+  return { hit, after, first, insAt };
 }
 
 /** 바뀐 글자 → 줄마다 하나로 묶은 상자 (쪽 비율 좌표) */
@@ -357,11 +380,11 @@ function marksOf(hit: Int32Array, glyphs: Glyph[], pages: Layout['pages'], kind:
 }
 
 /** 다른 쪽에만 있는 블록이 이쪽에 들어갈(빠진) 자리 — 앞 블록 마지막 글자 바로 뒤(문서 맨 앞이면 첫 글자 앞)에 세로 막대 */
-function gapMark(after: number, glyphs: Glyph[], pages: Layout['pages'], change: number): VisualMark | null {
+function gapMark(after: number, glyphs: Glyph[], pages: Layout['pages'], change: number, before = after < 0): VisualMark | null {
   const g = glyphs[Math.max(0, after)];
   if (!g) return null;
   const pg = pages[g.p];
-  const x = after < 0 ? Math.max(0, g.x - 4) : Math.min(pg.width - 3, g.x + g.w + 1);
+  const x = before ? Math.max(0, g.x - 4) : Math.min(pg.width - 3, g.x + g.w + 1);
   return { page: g.p + 1, change, kind: 'gap', x: x / pg.width, y: g.y / pg.height, w: 3 / pg.width, h: g.h / pg.height };
 }
 
@@ -369,13 +392,15 @@ function sideOf(layout: Layout | string, units: Array<Unit | null>, diffs: Block
   if (typeof layout === 'string') return { why: layout };
   // 글자층이 없는 PDF(스캔본)는 쪽은 그려도 칠할 자리를 못 찾는다
   if (!layout.glyphs.length) return { why: '글자 정보가 없는 문서(스캔한 PDF 등)라 바뀐 곳을 쪽 위에 칠할 수 없습니다. 대조표로 보세요.' };
-  const { hit, after: starts, first } = alignSide(units, layout.glyphs);
+  const { hit, after: starts, first, insAt } = alignSide(units, layout.glyphs);
   const own = side === 'old' ? 'del' : 'add';
   const marks = marksOf(hit, layout.glyphs, layout.pages, own);
   const other = side === 'old' ? 'added' : 'removed';
   diffs.forEach((d, k) => {
-    if (d.type !== other) return;
-    const m = gapMark(starts[k], layout.glyphs, layout.pages, k);
+    // 블록 안에서 다른 쪽에만 낱말을 넣은(뺀) 바뀜: 이쪽은 들어갈 자리 막대
+    const at = d.type === 'modified' ? insAt[k] : null;
+    const m = d.type === other ? gapMark(starts[k], layout.glyphs, layout.pages, k)
+      : at ? gapMark(at.g, layout.glyphs, layout.pages, k, at.before) : null;
     if (m) marks.push(m);
   });
   // 그림 블록은 글자가 없어 상자·쪽을 못 잡았다(그림만 바뀐 곳이 목록에 쪽 자리 없이 나왔다): 앞 블록의 마지막 글자 뒤, 다음 블록의 첫 글자 앞에
@@ -428,8 +453,10 @@ export async function compareVisual(p: { old_path: string; new_path: string }, s
     // 링크 목적지와 첨자는 쪽 글자에 표시되지 않는다. 표시 글자가 같으면 해당 블록 위치를 표시한다.
     if (d.type === 'modified' && a !== b) {
       const w = wordDiff(a, b);
-      oldUnits.push(unitOf(w.old));
-      newUnits.push(unitOf(w.new));
+      const uo = unitOf(w.old);
+      const un = unitOf(w.new);
+      oldUnits.push(withInsert(uo, un));
+      newUnits.push(withInsert(un, uo));
     } else {
       const changed = d.type !== 'unchanged';
       oldUnits.push(d.before ? unitOf([{ text: a, changed }]) : null);
