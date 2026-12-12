@@ -33,7 +33,7 @@ export function useStartSample() {
 }
 
 export function HomeSamples({ collapsed = false }: { collapsed?: boolean }) {
-  const { ready, ai } = useApp();
+  const { ready, ai, engine } = useApp();
   const aiOff = !ai?.configured;
   const [samples, setSamples] = useState<Samples | null>(null);
   const start = useStartSample();
@@ -50,7 +50,9 @@ export function HomeSamples({ collapsed = false }: { collapsed?: boolean }) {
   const body = (
     <>
       {!samples ? (
-        <p className="kd-text kd-muted py-3">{ready ? "예제 문서 묶음을 찾지 못했습니다. 앱을 다시 설치해 보세요." : "문서 엔진을 켜는 중입니다."}</p>
+        <p className="kd-text kd-muted py-3">{ready ? "예제 문서 묶음을 찾지 못했습니다. 앱을 다시 설치해 보세요."
+          // 멈춘 까닭과 다시 켜기는 홈 맨 위 안내(EngineNote)에
+          : engine.status === "error" ? "문서 엔진이 멈춰 예제를 보이지 못했습니다. 맨 위 안내에서 다시 켜세요." : "문서 엔진을 켜는 중입니다."}</p>
       ) : (
         <>
           <div className="kd-rows">

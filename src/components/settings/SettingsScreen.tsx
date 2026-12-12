@@ -6,6 +6,7 @@ import { useApp, type Screen } from "../../state/app";
 import { ScreenHeader } from "../shell/ScreenHeader";
 import { Button } from "../ui/Button";
 import { Note } from "../common/Status";
+import { EngineNote } from "../common/EngineNote";
 import { OrgSection } from "./OrgSection";
 import { OrgDocsSection } from "./OrgDocsSection";
 import { AiSection } from "./AiSection";
@@ -165,15 +166,7 @@ export function SettingsScreen({ active }: { active: boolean }) {
         </nav>
         <div className="kd-settings-scroll" ref={scrollRef}>
           <div className="kd-settings-body">
-            {!ready && (engine.status === "error" ? (
-              <Note tone="err">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  {/* 엔진 오류 문장이 이미 "문서 엔진…"으로 시작하면 앞머리를 또 붙이지 않는다 */}
-                  <span>{engine.error.startsWith("문서 엔진") ? engine.error : `문서 엔진이 멈췄습니다${engine.error ? `: ${engine.error}` : "."}`}</span>
-                  <Button size="sm" variant="secondary" onClick={engine.restart}>다시 켜기</Button>
-                </div>
-              </Note>
-            ) : (
+            {!ready && (engine.status === "error" ? <EngineNote /> : (
               <>
                 <Note tone="info">문서 엔진을 켜는 중입니다. 잠시 뒤 설정을 읽어 옵니다.</Note>
                 {/* 설정을 읽어 오는 동안 구획 자리를 뼈대로 */}

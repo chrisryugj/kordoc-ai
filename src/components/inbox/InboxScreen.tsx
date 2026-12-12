@@ -12,6 +12,7 @@ import { ScreenHeader } from "../shell/ScreenHeader";
 import { Button } from "../ui/Button";
 import { Seg } from "../common/Field";
 import { Empty, ErrorLine, Note, SavedFile, Working } from "../common/Status";
+import { EngineNote } from "../common/EngineNote";
 import { SOON_WORKDAYS, sortItems, urgentCount, workdaysLeft, type InboxItem } from "./dday";
 import { useToday } from "./useToday";
 import { InboxRow, type InboxPatch } from "./InboxRow";
@@ -202,7 +203,7 @@ export function InboxScreen({ active }: { active: boolean }) {
           )}
 
           {items === null ? (
-            !loadError && <p className="kd-text kd-muted py-6">{ready ? "목록을 읽는 중입니다." : "문서 엔진을 켜는 중입니다."}</p>
+            !loadError && (ready ? <p className="kd-text kd-muted py-6">목록을 읽는 중입니다.</p> : <EngineNote starting="문서 엔진을 켜는 중입니다." />)
           ) : items.length === 0 ? (
             <div className="kd-dropzone mt-2" data-over={dragTarget === "inbox"}>
               <Empty icon={<Inbox size={30} />} title="받은 공문 없음"

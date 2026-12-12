@@ -8,6 +8,7 @@ import { Button } from "../ui/Button";
 import { ConfirmRemove } from "../ui/ConfirmRemove";
 import { FormatBadge } from "../common/FormatBadge";
 import { Note } from "../common/Status";
+import { EngineNote } from "../common/EngineNote";
 import { HomeIndex } from "./HomeIndex";
 import { HomeSamples } from "./HomeSamples";
 import { HomeTasks } from "./HomeTasks";
@@ -213,7 +214,8 @@ export function HomeScreen({ active }: { active: boolean }) {
     <div className="kd-screen" hidden={!active}>
       <div className="kd-body">
         <div className="kd-home">
-          {/* 급한 것(기한 공문·꺼진 문서)을 맨 위에, 그다음 입력창과 할 일 */}
+          {/* 급한 것(엔진 멈춤·기한 공문·꺼진 문서)을 맨 위에, 그다음 입력창과 할 일 */}
+          <EngineNote />
           <SettingsBroken />
           <DueSoon active={active} />
           <Recovered active={active} />
