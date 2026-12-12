@@ -148,16 +148,28 @@ function CmpTable({ rows }: { rows: Array<{ r: Row; i: number }> }) {
     io.observe(el);
     return () => io.disconnect();
   }, [left > 0, limit]);
+  // 단추로 누른 더 보기: 새로 보인 첫 줄로 초점을 옮긴다 (마지막 더 보기는 단추가 줄과 함께 사라져 초점이 본문으로 빠졌다)
+  const body = useRef<HTMLTableSectionElement>(null);
+  const focusAt = useRef<number | null>(null);
+  const showMore = () => { focusAt.current = limit; setLimit((n) => n + TABLE_STEP); };
+  useEffect(() => {
+    const at = focusAt.current;
+    focusAt.current = null;
+    const tr = at === null ? undefined : body.current?.rows[at];
+    if (!tr) return;
+    tr.tabIndex = -1;
+    tr.focus();
+  }, [limit]);
   return (
     <table className="kd-table kd-cmp">
       <thead><tr><th style={{ width: 84 }}>구분</th><th>현행</th><th>개정안</th></tr></thead>
-      <tbody>
+      <tbody ref={body}>
         {rows.slice(0, limit).map(({ r, i }) => <CmpRow key={i} r={r} />)}
         {left > 0 && (
           <tr ref={more}>
             <td colSpan={3} className="kd-small kd-muted">
               {num(limit)}줄까지 보임 · 남은 {num(left)}줄{" "}
-              <button type="button" className="kd-link" onClick={() => setLimit((n) => n + TABLE_STEP)}>더 보기</button>
+              <button type="button" className="kd-link" onClick={showMore}>더 보기</button>
             </td>
           </tr>
         )}
