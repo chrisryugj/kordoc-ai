@@ -43,7 +43,7 @@ export async function inboxExport(p: { output_path?: string }): Promise<{ output
     it.doc_number ?? '',
     it.sent_date ?? '',
     it.title ?? '',
-    requestCell(it.requests.map((r) => (r.due ? `${r.text} (${r.due}까지)` : r.text))),
+    requestCell(it.requests.map((r) => (r.due ? `${r.text} (${r.due}${r.due_time ? ` ${r.due_time}` : ''}까지)` : r.text))),
     it.due ?? '',
     it.status === 'done' ? '끝냄' : '할 일',
     it.note ?? '',

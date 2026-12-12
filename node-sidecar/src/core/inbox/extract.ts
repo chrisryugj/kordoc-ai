@@ -10,7 +10,7 @@
  */
 
 import { receivedDocRef } from '../ai/prompts.js';
-import { aroundDay, dateAtStart, todayIso, UNTIL_SRC, untilDates } from './dates.js';
+import { aroundDay, dateAtStart, todayIso, UNTIL_SRC, untilDates, untilHits } from './dates.js';
 import { isChore, itemIndex, looseDeadlines, MARKER, mergeDeadlines, requestText, type Found } from './requests.js';
 
 export interface Extracted {
@@ -18,7 +18,8 @@ export interface Extracted {
   doc_number?: string;
   sent_date?: string;
   title?: string;
-  requests: Array<{ text: string; due?: string }>;
+  /** due_time: 기한 시각 "HH:MM" (적혀 있을 때만) */
+  requests: Array<{ text: string; due?: string; due_time?: string }>;
 }
 
 /** HTML 표 → "| 칸 | 칸 |" 줄. 칸 안의 표(중첩 표)는 안쪽부터 칸 글로 편다: 바깥 표를 첫 "</table>" 에서 끊으면
@@ -189,10 +190,13 @@ function findRequests(lines: string[], ref: string, sent?: string): { found: Fou
       if ((asks || formal) && isChore(s)) continue;
       // "9. 30.까지 제출된 신청서를 검토한 결과 … 10. 30.까지 제출" 처럼 시행일 앞 날짜는 지난 일이다: 가장 이른 것을 고르면 그 날짜가 기한이 됐다.
       // 시행일 뒤(같은 날 포함) 날짜가 있으면 그것들만 본다
-      const all = untilDates(s, ref).sort();
+      const hits = untilHits(s, ref);
+      const all = hits.map((h) => h.due).sort();
       const ahead = sent ? all.filter((d) => d >= sent) : all;
       const dues = ahead.length ? ahead : all;
-      const entry = (): Found => ({ text: requestText(s), due: dues[0], line: p.line, item: p.item });
+      // 기한 시각(14:00·오전 10시)은 요청 글에서 지우니 따로 남긴다 (화면에 "14:00까지")
+      const time = hits.find((h) => h.due === dues[0] && h.time)?.time;
+      const entry = (): Found => ({ text: requestText(s), due: dues[0], ...(time ? { time } : {}), line: p.line, item: p.item });
       if (asks && (WANT.test(s) || dues.length)) found.push(entry());
       else if (!asks && !formal && dues.length && WANT.test(s) && !/다\.?$/.test(s)) found.push(entry()); // 개조식 "~까지 … 제출"
       else if (asks || formal) general.push(entry());

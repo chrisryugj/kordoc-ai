@@ -125,22 +125,53 @@ export function dateAtStart(text: string, ref: string, needYear = false): string
   return isoOf(m[1], m[2], m[3], m[4], ref, m[5] ?? m[6]);
 }
 
-/** 글 속 "~까지"·"~10.16." 기한 전부 */
-export function untilDates(text: string, ref: string): string[] {
-  const out: string[] = [];
+const CLOCK = String.raw`(오전|오후)?\s*(\d{1,2})\s*(?::\s*(\d{2})|시(?:\s*(\d{1,2})\s*분)?)`;
+/** 기한 글 끝(까지 앞)의 시각 */
+const CLOCK_END = new RegExp(`${CLOCK}\\s*(?:까\\s?지)?$`);
+/** 기한 날짜 바로 뒤의 시각 ("제출기한: 2026. 10. 23.(금) 18:00") */
+const CLOCK_HEAD = new RegExp(`^\\s*${CLOCK}`);
+
+/** 글에서 시각 → "HH:MM". "14:00" · "오후 2시" · "18시 30분". 오전·오후 없이 1~6시로 적은 것은 근무 시간의 오후로 읽는다("5시까지" 는 17:00) */
+function clockIn(re: RegExp, s: string): string | undefined {
+  const m = re.exec(s);
+  if (!m) return undefined;
+  const min = m[3] ?? m[4];
+  let hour = Number(m[2]);
+  if (m[1] === '오후' && hour < 12) hour += 12;
+  else if (m[1] === '오전' && hour === 12) hour = 0;
+  else if (!m[1] && min === undefined && hour >= 1 && hour <= 6) hour += 12;
+  if (hour > 24 || Number(min ?? 0) > 59 || (hour === 24 && Number(min ?? 0) > 0)) return undefined;
+  return `${pad(hour)}:${pad(Number(min ?? 0))}`;
+}
+
+/** 기한 하나: 날짜와 적혀 있으면 시각("HH:MM") */
+export interface DueHit {
+  due: string;
+  time?: string;
+}
+
+/** 글 속 "~까지"·"~10.16." 기한 전부 (시각까지) */
+export function untilHits(text: string, ref: string): DueHit[] {
+  const out: DueHit[] = [];
+  const push = (iso: string | undefined, whole: string) => {
+    if (!iso) return;
+    const time = clockIn(CLOCK_END, whole);
+    out.push(time ? { due: iso, time } : { due: iso });
+  };
   for (const src of [UNTIL_SRC, TILDE_SRC]) {
-    for (const m of text.matchAll(new RegExp(src, 'g'))) {
-      const iso = isoOf(m[1], m[2], m[3], m[4], ref, m[5] ?? m[6]);
-      if (iso) out.push(iso);
-    }
+    for (const m of text.matchAll(new RegExp(src, 'g'))) push(isoOf(m[1], m[2], m[3], m[4], ref, m[5] ?? m[6]), m[0]);
   }
   // 끝 날짜를 일만 적은 범위: 앞 날짜의 달(끝 일이 앞 일보다 작으면 다음 달은 드물어 넘긴다)
   for (const m of text.matchAll(new RegExp(DAY_END_SRC, 'g'))) {
     if (Number(m[5]) <= Number(m[4])) continue;
-    const iso = isoOf(m[1], m[2], m[3], m[5], ref, m[6] ?? m[7]);
-    if (iso) out.push(iso);
+    push(isoOf(m[1], m[2], m[3], m[5], ref, m[6] ?? m[7]), m[0]);
   }
   return out;
+}
+
+/** 글 속 "~까지"·"~10.16." 기한 전부 */
+export function untilDates(text: string, ref: string): string[] {
+  return untilHits(text, ref).map((h) => h.due);
 }
 
 /** 끝 날짜를 일만 적은 범위 "10월 19일부터 23일까지" · "10. 19.(월) ~ 23.(금)까지": 1~4묶음 앞 날짜, 5묶음 끝 일, 6·7묶음 요일.
@@ -155,22 +186,26 @@ export function stripUntil(text: string): string {
 /** 상대 쪽 일정을 뜻하는 기한 앞말. 이행·검수·사용은 넣지 않는다: 감사 처분요구·시정의 "이행기한"은 받은 기관이 할 일이다 */
 const THEIR_SCHEDULE = /^(?:납품|납기|준공|착공|완공|계약|공사|하자|보증|유효|만료)/;
 
-/** 기한 칸 한 줄 — "제출기한: 날짜" · "신청기간: 날짜~날짜" · "설문조사: ~날짜". label 은 앞말(제출·납부…, 없으면 빈 문자열) */
-export function labeledDue(line: string, ref: string): { label: string; due: string } | undefined {
+/** 기한 칸 한 줄 — "제출기한: 날짜" · "신청기간: 날짜~날짜" · "설문조사: ~날짜". label 은 앞말(제출·납부…, 없으면 빈 문자열), 날짜 뒤에 시각이 있으면 time */
+export function labeledDue(line: string, ref: string): { label: string; due: string; time?: string } | undefined {
+  const hit = (label: string, due: string, m: RegExpExecArray) => {
+    const time = clockIn(CLOCK_HEAD, line.slice(m.index + m[0].length));
+    return time ? { label, due, time } : { label, due };
+  };
   const p = new RegExp(PERIOD_SRC).exec(line);
   if (p) {
     const due = isoOf(p[2], p[3], p[4], p[5], ref, p[6] ?? p[7]);
-    if (due) return { label: p[1], due };
+    if (due) return hit(p[1], due, p);
   }
   const m = new RegExp(LABEL_SRC).exec(line);
   // 납품·준공·계약 기한처럼 상대(업체·사업자) 일정은 우리가 할 일의 기한이 아니다 (조달청 공문의 "납품기한: 2028.09.30" 이 받은 공문 기한으로 붙었다)
   if (m && THEIR_SCHEDULE.test(m[1])) return undefined;
   if (m) {
     const due = isoOf(m[2], m[3], m[4], m[5], ref, m[6] ?? m[7]);
-    return due ? { label: m[1], due } : undefined;
+    return due ? hit(m[1], due, m) : undefined;
   }
   const t = new RegExp(TILDE_LABEL_SRC).exec(line);
   // "운영기간: ~12. 31." · "일시: ~" 같은 기간·일시 줄은 기한이 아니다
   const due = t && !/(?:기\s?간|일\s?시|일\s?정|시\s?간)$/.test(t[1]) ? isoOf(t[2], t[3], t[4], t[5], ref, t[6] ?? t[7]) : undefined;
-  return t && due ? { label: t[1], due } : undefined;
+  return t && due ? hit(t[1], due, t) : undefined;
 }

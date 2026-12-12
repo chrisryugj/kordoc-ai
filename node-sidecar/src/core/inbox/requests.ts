@@ -4,11 +4,13 @@
  *   → "참가 신청서와 선수 명단을 공문으로 제출" (기한 2026-10-23)
  */
 
-import { dateAtStart, labeledDue, stripUntil, untilDates } from './dates.js';
+import { dateAtStart, labeledDue, stripUntil, untilHits } from './dates.js';
 
 export interface Found {
   text: string;
   due?: string;
+  /** 기한 시각 "HH:MM" (적혀 있을 때만) */
+  time?: string;
   /** 문서 안 줄 번호·항목(1. 2. …) 번호 — 따로 적힌 기한을 가까운 요청에 붙일 때 */
   line: number;
   item: number;
@@ -17,6 +19,7 @@ export interface Found {
 export interface Deadline {
   label: string;
   due: string;
+  time?: string;
   line: number;
   item: number;
 }
@@ -182,26 +185,31 @@ export function looseDeadlines(lines: string[], ref: string, title?: string): De
   lines.forEach((l, i) => {
     if (l.startsWith('|')) return;
     const d = labeledDue(l, ref);
-    if (d) out.push({ label: `${d.label} 기한`.trim(), due: d.due, line: i, item: items[i] });
+    if (d) out.push({ label: `${d.label} 기한`.trim(), due: d.due, ...(d.time ? { time: d.time } : {}), line: i, item: items[i] });
   });
-  const t = title ? untilDates(title, ref)[0] : undefined;
-  if (title && t) out.push({ label: stripUntil(title).replace(/[\s(]*\)?\s*$/, '').trim() || title, due: t, line: 0, item: 0 });
+  const t = title ? untilHits(title, ref)[0] : undefined;
+  if (title && t) out.push({ label: stripUntil(title).replace(/[\s(]*\)?\s*$/, '').trim() || title, ...t, line: 0, item: 0 });
   return out;
 }
 
 /** 따로 적힌 기한을 기한 없는 요청에 붙인다(같은 항목 안 앞쪽 → 같은 항목 → 가장 가까운 것). 붙일 곳이 없으면 기한만으로 한 줄.
  *  결과: 기한 있는 것 먼저(이른 순), 그다음 문서 순서 */
-export function mergeDeadlines(found: Found[], deadlines: Deadline[]): Array<{ text: string; due?: string }> {
+export function mergeDeadlines(found: Found[], deadlines: Deadline[]): Array<{ text: string; due?: string; due_time?: string }> {
   const reqs = found.filter((f) => f.text).map((f) => ({ ...f }));
   const nearest = (list: Found[], line: number) => [...list].sort((a, b) => Math.abs(a.line - line) - Math.abs(b.line - line))[0];
   for (const d of [...deadlines].sort((a, b) => a.line - b.line)) {
-    if (reqs.some((r) => r.due === d.due)) continue;
+    const same = reqs.find((r) => r.due === d.due);
+    if (same) {
+      // 같은 날 기한이 이미 붙었으면 따로 적힌 시각만 보탠다 ("…10. 23.까지 제출" + "제출기한: 10. 23. 18:00")
+      if (!same.time && d.time) same.time = d.time;
+      continue;
+    }
     const open = reqs.filter((r) => !r.due);
     const target = nearest(open.filter((r) => r.item === d.item && r.line <= d.line), d.line)
       ?? nearest(open.filter((r) => r.item === d.item), d.line)
       ?? nearest(open, d.line);
-    if (target) target.due = d.due;
-    else reqs.push({ text: d.label, due: d.due, line: d.line, item: d.item });
+    if (target) Object.assign(target, { due: d.due }, d.time ? { time: d.time } : {});
+    else reqs.push({ text: d.label, due: d.due, ...(d.time ? { time: d.time } : {}), line: d.line, item: d.item });
   }
   // 같은 글·같은 기한만 겹친 것으로 본다. 글만 보면 "제출기한" 줄이 여럿일 때 먼저 나온 하나만 남아 가장 이른 기한이 사라진다
   const seen = new Set<string>();
@@ -209,5 +217,5 @@ export function mergeDeadlines(found: Found[], deadlines: Deadline[]): Array<{ t
   return reqs
     .filter((r) => !seen.has(keyOf(r)) && Boolean(seen.add(keyOf(r))))
     .sort((a, b) => (a.due && b.due ? a.due.localeCompare(b.due) || a.line - b.line : a.due ? -1 : b.due ? 1 : a.line - b.line))
-    .map((r) => (r.due ? { text: r.text, due: r.due } : { text: r.text }));
+    .map((r) => (r.due ? { text: r.text, due: r.due, ...(r.time ? { due_time: r.time } : {}) } : { text: r.text }));
 }

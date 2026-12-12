@@ -123,7 +123,8 @@ function shape(x: Stored): Stored {
   const o: Record<string, unknown> = { ...x };
   for (const k of TEXT_KEYS) if (k in o && typeof o[k] !== 'string') delete o[k];
   const requests = Array.isArray(x.requests)
-    ? x.requests.filter((r) => r && typeof r.text === 'string').map((r) => (typeof r.due === 'string' ? { text: r.text, due: r.due } : { text: r.text }))
+    ? x.requests.filter((r) => r && typeof r.text === 'string')
+      .map((r) => (typeof r.due === 'string' ? { text: r.text, due: r.due, ...(typeof r.due_time === 'string' ? { due_time: r.due_time } : {}) } : { text: r.text }))
     : [];
   return {
     ...(o as unknown as Stored), requests, status: x.status === 'done' ? 'done' : 'todo',

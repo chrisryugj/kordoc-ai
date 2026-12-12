@@ -208,7 +208,7 @@ export const WORK_TOOLS: WorkTool[] = [
       const scan = await d('scan_paths', { paths: list(a.paths) });
       if (!scan.files.length) return { output: `paths 에서 읽을 문서를 찾지 못했습니다${scan.skipped ? `(없는 경로·다루지 않는 형식 ${scan.skipped}개)` : ''}. 받은 공문 파일(HWP·HWPX·PDF)이나 그 파일이 든 폴더의 절대 경로를 주세요.`, summary: '읽을 문서 없음', isError: true };
       const r = await d('inbox_add', { paths: scan.files.map((f) => f.path) });
-      const lines = r.items.map((i) => `- ${i.name}: ${i.sender ?? '보낸 곳 모름'} ${i.doc_number ?? ''} 「${i.title ?? ''}」 기한 ${i.due ?? '없음'}\n${i.requests.map((q) => `  · ${q.text}${q.due ? ` (기한 ${q.due})` : ''}`).join('\n')}`);
+      const lines = r.items.map((i) => `- ${i.name}: ${i.sender ?? '보낸 곳 모름'} ${i.doc_number ?? ''} 「${i.title ?? ''}」 기한 ${i.due ?? '없음'}\n${i.requests.map((q) => `  · ${q.text}${q.due ? ` (기한 ${q.due}${q.due_time ? ` ${q.due_time}` : ''})` : ''}`).join('\n')}`);
       const fail = r.failed.map((f) => `- 실패 ${f.path}: ${f.error}`);
       const more = scan.truncated ? [`(${TOO_MANY_FILES})`] : [];
       return { output: [...lines, ...fail, ...more].join('\n'), summary: `받은 공문 ${r.items.length}건 읽음${r.failed.length ? `, ${r.failed.length}건 못 읽음` : ''}`, ...(r.items.length ? {} : { isError: true }) };

@@ -17,7 +17,7 @@ import { errorText, rpc } from "../../lib/rpc";
 import { pickFiles } from "../../lib/native";
 import { baseName, dirName, num, stem, timeAgo } from "../../lib/format";
 import type { RecoveryEntry, UsageReport } from "../../lib/contract";
-import { daysLeft, dueBadge, dueText, sortItems, type InboxItem } from "../inbox/dday";
+import { daysLeft, dueBadge, dueTimeOf, dueWithTime, sortItems, type InboxItem } from "../inbox/dday";
 import { useToday } from "../inbox/useToday";
 import { InboxBrokenNote, type InboxBroken } from "../inbox/BrokenNote";
 import { unitCounts, unitText } from "../impact/units";
@@ -129,7 +129,7 @@ function DueSoon({ active }: { active: boolean }) {
               <span className="kd-badge kd-num" data-tone={b.tone}>{b.label}</span>
               <span className="kd-row-main">
                 <span className="kd-row-title block">{it.title || stem(it.name)}</span>
-                <span className="kd-row-desc block">{[it.sender, `${dueText(it.due!, today)}까지`].filter(Boolean).join(" · ")}</span>
+                <span className="kd-row-desc block">{[it.sender, `${dueWithTime(it.due!, dueTimeOf(it), today)}까지`].filter(Boolean).join(" · ")}</span>
               </span>
             </button>
           );

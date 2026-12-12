@@ -40,6 +40,16 @@ export function urgentCount(items: InboxItem[], today = todayIso()): number {
   return items.filter((it) => it.status === "todo" && it.due && daysLeft(it.due, today) <= 1).length;
 }
 
+/** 공문 기한(due)과 같은 날 요청에 적힌 시각 "HH:MM" (없으면 undefined) */
+export function dueTimeOf(it: InboxItem): string | undefined {
+  return it.due ? it.requests.find((r) => r.due === it.due && r.due_time)?.due_time : undefined;
+}
+
+/** "10. 23.(금)" + 시각이 있으면 " 14:00" */
+export function dueWithTime(due: string, time: string | undefined, today = todayIso()): string {
+  return time ? `${dueText(due, today)} ${time}` : dueText(due, today);
+}
+
 /** 뽑은 기한 (요청 기한 중 가장 이른 것). 화면 기한이 이것과 다르면 사람이 고친 것 */
 export function autoDue(it: InboxItem): string | undefined {
   return it.requests.map((r) => r.due).filter((d): d is string => Boolean(d)).sort()[0];

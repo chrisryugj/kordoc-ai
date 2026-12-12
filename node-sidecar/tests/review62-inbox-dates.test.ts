@@ -32,3 +32,25 @@ describe('M1 시행일 없는 공문의 연도 없는 기한', () => {
     expect(guess('2026-11-20', 1, 5)).toBe('2027-01-05');
   });
 });
+
+describe('M2 기한 시각을 요청에 남긴다', () => {
+  it.each([
+    ['2026. 10. 23.(금) 14:00까지 회신하여 주시기 바랍니다.', '14:00'],
+    ['2026. 10. 23.(금) 오전 10시까지 제출하여 주시기 바랍니다.', '10:00'],
+    ['2026. 10. 23.(금) 오후 2시 30분까지 제출하여 주시기 바랍니다.', '14:30'],
+    ['10. 23. 18시까지 제출하여 주시기 바랍니다.', '18:00'],
+  ])('%s → %s', (body, time) => {
+    const r = extractInbox(letter(body), '2026-10-20');
+    expect(r.requests[0]).toMatchObject({ due: '2026-10-23', due_time: time });
+    expect(r.requests[0].text).not.toMatch(/\d시|:\d/);
+  });
+
+  it('시각이 없으면 due_time 도 없다', () => {
+    expect(extractInbox(letter('자료를 10. 23.까지 제출하여 주시기 바랍니다.'), '2026-10-20').requests[0]).toEqual({ text: '자료를 제출', due: '2026-10-23' });
+  });
+
+  it('기한 줄의 시각', () => {
+    const r = extractInbox(letter('자료를 제출하여 주시기 바랍니다.\n가. 제출기한: 2026. 10. 23.(금) 18:00'), '2026-10-20');
+    expect(r.requests[0]).toMatchObject({ due: '2026-10-23', due_time: '18:00' });
+  });
+});

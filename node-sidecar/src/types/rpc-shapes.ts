@@ -258,8 +258,8 @@ export interface InboxItem {
   /** 시행일 YYYY-MM-DD */
   sent_date?: string;
   title?: string;
-  /** 요청 문장과 그 기한(YYYY-MM-DD) */
-  requests: Array<{ text: string; due?: string }>;
+  /** 요청 문장과 그 기한(YYYY-MM-DD), 공문에 적힌 기한 시각(HH:MM) */
+  requests: Array<{ text: string; due?: string; due_time?: string }>;
   /** 가장 이른 기한 YYYY-MM-DD — 사람이 고친 값이 우선 */
   due?: string;
   status: 'todo' | 'done';

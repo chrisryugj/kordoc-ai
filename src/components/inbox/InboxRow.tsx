@@ -13,7 +13,7 @@ import { ConfirmRemove } from "../ui/ConfirmRemove";
 import { ErrorLine, Working } from "../common/Status";
 import { LawResults } from "../workbench/tools/LawResults";
 import { useReply } from "../workbench/reply";
-import { autoDue, dueBadge, dueText, dueToSave, type InboxItem } from "./dday";
+import { autoDue, dueBadge, dueText, dueTimeOf, dueToSave, dueWithTime, type InboxItem } from "./dday";
 
 export type InboxPatch = { status?: "todo" | "done"; due?: string | null; note?: string };
 
@@ -65,7 +65,7 @@ export function InboxRow({ item, open, today, onToggle, onUpdate, onRemove }: Pr
           {item.due ? (
             <span className="kd-inbox-due">
               {badge && <span className="kd-badge kd-num" data-tone={badge.tone}>{badge.label}</span>}
-              <span className="kd-small kd-num kd-muted">{dueText(item.due, today)}</span>
+              <span className="kd-small kd-num kd-muted">{dueWithTime(item.due, dueTimeOf(item), today)}</span>
             </span>
           ) : <span className="kd-small kd-muted">기한 없음</span>}
         </td>
@@ -152,7 +152,7 @@ function InboxDetail({ item, today, done, onUpdate, onRemove, onReply, replyLabe
             {item.requests.map((r, i) => (
               <li key={i}>
                 <span>{r.text}</span>
-                {r.due && <span className="kd-small kd-muted kd-num"> ({dueText(r.due, today)}까지)</span>}
+                {r.due && <span className="kd-small kd-muted kd-num"> ({dueWithTime(r.due, r.due_time, today)}까지)</span>}
               </li>
             ))}
           </ol>
