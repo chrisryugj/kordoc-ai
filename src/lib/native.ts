@@ -63,14 +63,16 @@ export async function pickSavePath(defaultPath: string, filters?: FileFilter[]):
 }
 
 /** 창이 가려져 있을 때만 시스템 알림 (보이는 동안은 화면 안 알림으로 충분) */
-export async function notifySystem(title: string, body: string) {
-  if (!isTauri) return;
+/** 보냈으면 true (창을 보고 있거나 권한이 없거나 실패하면 false: 하루 한 번 알림이 못 보낸 날을 보낸 날로 적지 않게) */
+export async function notifySystem(title: string, body: string): Promise<boolean> {
+  if (!isTauri) return false;
   try {
-    if (await getCurrentWindow().isFocused()) return;
-    if (!(await isPermissionGranted())) return;
+    if (await getCurrentWindow().isFocused()) return false;
+    if (!(await isPermissionGranted())) return false;
     sendNotification({ title, body });
+    return true;
   } catch {
-    /* 알림 실패는 무시 */
+    return false; /* 알림 실패는 무시 */
   }
 }
 
