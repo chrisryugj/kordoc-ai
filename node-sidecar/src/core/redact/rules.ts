@@ -135,16 +135,26 @@ export function countRead(markdown: string, rules: readonly RedactRule[], keep: 
   return joined === markdown ? count(markdown) : Math.max(count(markdown), count(joined));
 }
 
+/** 칸을 이어 본 줄에서 쓰는 규칙: 번호 규칙만(주소·전자우편·이름은 칸을 이어도 번호를 만들지 않고, 주소 규칙이 가장 비싸다) */
+/** 이어 붙여 한 번에 검사하는 표 줄 사이 (숫자·기호가 아닌 글자: 번호가 줄을 넘어 이어지지 않는다) */
+const ROW_SEP = '\n가\n';
+const rowRules = (opts: Opts) => (opts.rules ?? DEFAULT_REDACT_RULES).filter((r) => r !== 'address' && r !== 'email' && r !== 'name');
+
 /** 표 줄의 칸을 이어 본 글에서만 걸리는 곳: 칸에 나눠 적은 주민번호·전화번호(| 900101 | - | 1234567 |). kordoc 은 칸마다 보아 못 잡는다.
  *  index·length 는 마크다운 자리, masked 는 칸 사이 | 와 빈칸은 그대로 두고 번호 글자만 가린 모양(같은 길이) */
 export function splitCellHits(markdown: string, opts: Opts = {}): RedactHit[] {
   const maskChar = opts.maskChar || '●';
   const out: RedactHit[] = [];
+  type Row = { at0: number; line: string; pos: number[]; tight: ReturnType<typeof tighten>; off: number };
+  const rows: Row[] = [];
   let start = 0;
+  let off = 0;
   for (const line of markdown.split('\n')) {
     const at0 = start;
     start += line.length + 1;
     if (!/^\s*\|.*\|\s*$/.test(line) || /^\s*\|[\s:|-]+\|\s*$/.test(line)) continue;
+    // 칸 사이를 넘는 번호는 숫자가 든 칸이 둘 넘을 때만 생긴다
+    if ((line.match(/\|[^|]*\d/g)?.length ?? 0) < 2) continue;
     // 칸 경계 | 와 둘레 빈칸을 빈칸 하나로 접은 글 ("010 1234 5678"). pos 는 접은 글 → 줄 안 자리
     let flat = '';
     const pos: number[] = [];
@@ -155,16 +165,28 @@ export function splitCellHits(markdown: string, opts: Opts = {}): RedactHit[] {
       pos.push(i);
     }
     const tight = tighten(flat);
+    rows.push({ at0, line, pos, tight, off });
+    off += tight.text.length + ROW_SEP.length;
+  }
+  if (!rows.length) return out;
+  // 줄들을 한 글로 이어 규칙 검사는 한 번만 (줄마다 kordoc 를 부르니 HTML 표 명부에서 가림 시간의 4할이었다).
+  // 줄 사이에 숫자가 아닌 글자를 끼워 번호가 줄을 넘어 이어지지 않게 하고, 그래도 넘는 것은 버린다
+  const joined = rows.map((r) => r.tight.text).join(ROW_SEP);
+  // 주민번호·전화번호만: 통계 표의 "-"(빈 값) 칸을 이어 보면 숫자 칸이 계좌번호 꼴(110-3456-7890)이 되어 가려졌다
+  for (const g of redactText(joined, { ...opts, rules: rowRules(opts), maskChar }).hits.filter((x) => x.rule === 'rrn' || x.rule === 'phone')) {
+    let lo = 0;
+    let hi = rows.length;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (rows[mid].off <= g.index) lo = mid; else hi = mid; }
+    const { at0, line, pos, tight, off: base } = rows[lo];
+    const h = { ...g, index: g.index - base };
+    if (h.index < 0 || h.index + h.length > tight.text.length) continue;
     const at = (k: number) => pos[tight.at[k]];
-    // 주민번호·전화번호만: 통계 표의 "-"(빈 값) 칸을 이어 보면 숫자 칸이 계좌번호 꼴(110-3456-7890)이 되어 가려졌다
-    for (const h of redactText(tight.text, { ...opts, maskChar }).hits.filter((x) => x.rule === 'rrn' || x.rule === 'phone')) {
-      const from = at(h.index);
-      const to = at(h.index + h.length - 1) + 1;
-      if (!line.slice(from, to).includes('|')) continue; // 한 칸 안이면 보통 가리기가 이미 본다
-      const chars = line.slice(from, to).split('');
-      for (let k = 0; k < h.length; k++) if (h.masked[k] !== tight.text[h.index + k]) chars[at(h.index + k) - from] = maskChar;
-      out.push({ rule: h.rule, index: at0 + from, length: to - from, masked: chars.join('') });
-    }
+    const from = at(h.index);
+    const to = at(h.index + h.length - 1) + 1;
+    if (!line.slice(from, to).includes('|')) continue; // 한 칸 안이면 보통 가리기가 이미 본다
+    const chars = line.slice(from, to).split('');
+    for (let k = 0; k < h.length; k++) if (h.masked[k] !== tight.text[h.index + k]) chars[at(h.index + k) - from] = maskChar;
+    out.push({ rule: h.rule, index: at0 + from, length: to - from, masked: chars.join('') });
   }
   return out;
 }
@@ -216,7 +238,16 @@ function rowHits(text: string, cells: Array<{ index: number; text: string }>, op
 type HtmlCell = { index: number; text: string; head: string };
 /** HTML 표(<table>)의 줄마다 칸: 글 안 자리·칸 글·그 열의 첫 줄 칸 글(머리). kordoc 은 칸을 합친 표를 HTML 로 낸다.
  *  합친 칸(colspan·rowspan)은 열 자리를 맞춰 머리를 찾는다. 안쪽 표를 품은 칸은 글 없는 칸으로 두고 안쪽 표를 따로 본다 */
+let lastRows: { text: string; rows: HtmlCell[][] } | null = null;
 function htmlRows(text: string): HtmlCell[][] {
+  // 한 번 가릴 때 같은 글을 세 번 읽는다(전화·카드 열 머리, 칸에 나눠 적은 번호, 갈린 줄 붙여 보기): 마지막 글 하나만 기억한다
+  if (lastRows?.text === text) return lastRows.rows;
+  const rows = readHtmlRows(text);
+  lastRows = { text, rows };
+  return rows;
+}
+
+function readHtmlRows(text: string): HtmlCell[][] {
   const rows: HtmlCell[][] = [];
   if (!/<t[dhr]\b/i.test(text)) return rows;
   type Table = { heads: string[]; headed: boolean; spans: number[]; row: HtmlCell[] | null; col: number };
@@ -270,6 +301,13 @@ function htmlRows(text: string): HtmlCell[][] {
 function htmlRowHits(text: string, opts: Opts): RedactHit[] {
   return htmlRows(text).filter((r) => r.length > 1).flatMap((r) => {
     const labelled = r.some((c) => RRN_LABEL.test(c.text) || RRN_LABEL.test(c.head));
+    // 아래 받는 조건(주민: 이름표·줄표, 전화: 0·+ 로 시작)에 들 수 없는 줄은 규칙 검사를 하지 않는다: 엑셀 통계 표는 줄마다 숫자 칸이라
+    // 줄마다 kordoc 를 불러 63차 HTML 표 규칙이 실문서 가림 시간을 16.2초에서 22.9초로 늘렸다
+    // 칸을 넘는 번호의 앞 칸은 번호 앞부분으로 끝나고(주민 앞 6자리, 전화 0·+ 로 시작한 숫자) 주민 뒤 칸은 7자리로 시작한다
+    const plain = r.map((c) => c.text.replace(/<[^>]*>/g, ' ').trim());
+    const rrnPair = plain.some((t) => /\d{6}[\s-]*$/.test(t)) && plain.some((t) => /^[\s-]*\d{7}/.test(t));
+    const phoneHead = plain.some((t) => /(?<!\d)(?:\+\d|0\d)[\d\s-]*$/.test(t));
+    if (!(rrnPair && (labelled || plain.some((t) => t.includes('-')))) && !phoneHead) return [];
     return rowHits(text, r, opts, (rule, raw) => (rule === 'rrn' ? labelled || raw.includes('-') : rule !== 'phone' || /^[0+]/.test(raw)));
   });
 }
