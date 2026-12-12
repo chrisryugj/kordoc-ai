@@ -1,15 +1,19 @@
 /** 62차 리뷰 화면: 서식 채우기
  *  H1 화면은 정확히 같은 이름만 묶고 엔진은 띄어쓰기를 지운 이름으로 찾아, "성 명" 값이 앞 줄 "성명" 칸에 들어갔다.
- *     띄어쓰기만 다른 칸은 묶어 "넣지 않음"으로 알리고, 보내는 값에는 칸 목록 자리(places)를 같이 넘긴다 */
+ *     띄어쓰기만 다른 칸은 묶어 "넣지 않음"으로 알리고, 보내는 값에는 칸 목록 자리(places)를 같이 넘긴다
+ *  M  다른 칸 이름이 적힌 칸이라 넣지 않은 값(label_cells)을 알린다
+ *  H2 "[ ] 책임 [ ] 참여" 꼴 체크 칸을 선택지로 읽어 고른 상자만 바꾼 칸 글 전체를 보낸다
+ *  L  Esc 로 닫기를 물으면 초점이 "버리고 닫기"로 · 미리보기 칸 이름을 키보드로 눌러 입력 칸으로 */
 import { hasDom } from "../../test/dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+const SVG = vi.hoisted(() => ({ text: "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>" }));
 vi.mock("../../lib/kordoc-preview", () => ({
   KordocPreview: class {
     async open() { return { pageCount: 1 }; }
-    async render() { return { text: async () => "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>" }; }
+    async render() { return { text: async () => SVG.text }; }
     dispose() {}
   },
 }));
@@ -101,6 +105,23 @@ describe.skipIf(!hasDom)("62차 L 저장 안 한 값이 있을 때 Esc 로 닫�
     await act(async () => { keep.click(); await new Promise((r) => setTimeout(r, 50)); });
     expect(document.activeElement).toBe(input);
     rects.mockRestore();
+  });
+});
+
+describe.skipIf(!hasDom)("62차 L 미리보기 칸 이름을 키보드로", () => {
+  it("입력 칸이 있는 칸 이름마다 한 글자만 Tab 차례에 두고, Enter 로 그 입력 칸에 간다", async () => {
+    SVG.text = `<svg xmlns="http://www.w3.org/2000/svg"><text x="10" y="20" font-size="10" textLength="18">주소</text><text x="10" y="40" font-size="10" textLength="18">주소</text></svg>`;
+    schema = { ...schema, fields: [{ label: "주소", value: "", type: "text", empty: true, row: 1, col: 0, table: 0 }] };
+    await open();
+    for (let i = 0; i < 10 && !document.querySelector("text[data-kd-label]"); i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    const stops = [...document.querySelectorAll<SVGTextElement>('text[data-kd-label][tabindex="0"]')];
+    // 옛 코드: 칸 이름 글자에 Tab 차례가 없었다
+    expect(stops.length).toBe(1);
+    expect(stops[0].getAttribute("role")).toBe("button");
+    act(() => stops[0].focus());
+    await act(async () => { stops[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(document.activeElement).toBe(document.querySelector('input[data-kd-field="주소"]'));
+    SVG.text = "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
   });
 });
 

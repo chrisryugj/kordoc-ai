@@ -28,6 +28,7 @@ import { dirName, joinPath } from "../../lib/format";
 import { pickSavePath } from "../../lib/native";
 import { choicesOf, hasBracketBox, marksOf, toggleChoice } from "./choices";
 import { clashGroups, placesByLabel, type Place } from "./places";
+import { usePreviewLabelKeys } from "./preview-keys";
 import { errorText, isAbort } from "../../lib/rpc";
 
 // ── 사이드카 응답 타입 (node-sidecar/src/core/fill과 동기) ──
@@ -306,16 +307,15 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     rect.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [focusedLabel, svg]);
 
-  // ── 역방향 점프: 미리보기 라벨 클릭 → 폼 필드 포커스 ──
-  const handlePreviewClick = useCallback((e: React.MouseEvent) => {
-    const target = (e.target as Element).closest?.("[data-kd-label]");
-    const label = target?.getAttribute("data-kd-label");
+  // ── 역방향 점프: 미리보기 라벨 클릭(키보드는 Enter·Space) → 폼 필드 포커스 ──
+  const jumpToField = useCallback((label: string) => {
     if (!label) return;
     setFocusedLabel(label);
-    const input = document.querySelector<HTMLElement>(`[data-kd-field="${CSS.escape(label)}"]`);
+    const input = [...document.querySelectorAll<HTMLElement>("[data-kd-field]")].find((el) => el.getAttribute("data-kd-field") === label);
     input?.focus();
     input?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, []);
+  const previewKeys = usePreviewLabelKeys(previewRef, [svg, shownFields], jumpToField, setFocusedLabel);
 
   /** 값을 고친 횟수 — 저장이 끝났을 때 저장을 시작한 뒤 또 고쳤는지 본다 */
   const edits = useRef(0);
@@ -759,7 +759,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                 <ChevronRight size={15} />
               </button>
             </div>
-            <div ref={previewRef} className="flex-1 overflow-auto px-6 pb-6" onClick={handlePreviewClick}>
+            <div ref={previewRef} className="flex-1 overflow-auto px-6 pb-6" {...previewKeys}>
               {renderError ? (
                 <p className="kd-small text-center mt-8" style={{ color: "var(--color-error)" }}>{renderError}</p>
               ) : svg ? (
