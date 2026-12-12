@@ -63,7 +63,8 @@ function sheetName(name: string, used: Set<string>): string {
 }
 
 function sheetXml(s: Sheet): string {
-  const cols = Math.max(0, ...s.rows.map((r) => r.length));
+  // 펼쳐 넘기면(Math.max(...)) 약 12.5만 줄 넘는 시트에서 RangeError
+  const cols = s.rows.reduce((m, r) => Math.max(m, r.length), 0);
   const widths = Array.from({ length: cols }, (_, c) => Math.min(60, Math.max(8, ...s.rows.slice(0, 500).map((r) => textWidth(r[c] ?? '') + 2))));
   const colsXml = cols ? `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>` : '';
   const view = s.header && s.rows.length > 1

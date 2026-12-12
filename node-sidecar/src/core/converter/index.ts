@@ -80,7 +80,8 @@ export function textAsMarkdown(text: string): string {
 function csvBlocks(text: string): IRBlock[] {
   const grid = parseCsv(text).filter((r) => r.some((c) => c.trim()));
   if (!grid.length) return [];
-  const cols = Math.max(...grid.map((r) => r.length));
+  // 펼쳐 넘기면(Math.max(...)) 약 12.5만 줄 넘는 CSV 에서 RangeError
+  const cols = grid.reduce((m, r) => Math.max(m, r.length), 0);
   const cells = grid.map((r) => Array.from({ length: cols }, (_, i) => ({ text: r[i] ?? '', colSpan: 1, rowSpan: 1 })));
   return [{ type: 'table', table: { rows: grid.length, cols, cells, hasHeader: grid.length > 1 } }];
 }

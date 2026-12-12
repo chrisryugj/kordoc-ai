@@ -92,7 +92,7 @@ export async function tablesExtract(
     signal?.throwIfAborted();
   }
   // "5-"(끝까지)는 표가 나온 가장 뒤 쪽까지
-  const pages = new Set(parsePageSpec(p.pages, Math.max(0, ...found.map((t) => t.page ?? 0)) || undefined));
+  const pages = new Set(parsePageSpec(p.pages, found.reduce((m, t) => Math.max(m, t.page ?? 0), 0) || undefined));
   const picked = found
     .map((t, i) => ({ ...t, index: i, kind: (t.kind && KIND[t.kind]) || 'uncertain' }))
     // 쪽을 적었으면 그 쪽만: 적은 쪽이 표가 나온 쪽보다 뒤라 목록이 비어도 "제한 없음"으로 읽지 않는다
@@ -119,7 +119,8 @@ export async function tablesExtract(
         if (n) rows.push([]);
         rows.push([`[${title(t, n)}]`]);
       }
-      rows.push(...tableGrid(t.table));
+      // 펼쳐 넣으면(push(...)) 약 12.5만 줄 넘는 표에서 RangeError
+      for (const row of tableGrid(t.table)) rows.push(row);
     });
     data = toCsv(rows);
   } else {

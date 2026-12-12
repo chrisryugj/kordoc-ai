@@ -36,7 +36,8 @@ export function unreadablePages(doc: PDFDocument): Set<number> {
       } else if (o instanceof PDFInvalidObject) { bad.add(i); return; }
       else if (o instanceof PDFStream) stack.push(o.dict);
       else if (o instanceof PDFDict) { for (const [k, v] of o.entries()) if (!skip.has(k)) stack.push(v); }
-      else if (o instanceof PDFArray) stack.push(...o.asArray());
+      // 펼쳐 넣으면(push(...)) 칸이 약 12.5만 개 넘는 배열에서 RangeError
+      else if (o instanceof PDFArray) for (const v of o.asArray()) stack.push(v);
     }
   });
   return bad;
@@ -89,7 +90,7 @@ export function pruneForeignPages(doc: PDFDocument): number {
       if (v) stack.push(v);
     } else if (o instanceof PDFStream) stack.push(o.dict);
     else if (o instanceof PDFDict) for (const [, v] of o.entries()) stack.push(v);
-    else if (o instanceof PDFArray) stack.push(...o.asArray());
+    else if (o instanceof PDFArray) for (const v of o.asArray()) stack.push(v);
   }
   let dropped = 0;
   for (const [ref] of ctx.enumerateIndirectObjects()) {

@@ -333,7 +333,7 @@ function mergeXlsxStyles(
   // ── numFmts ──
   const mergedNumFmts = [...base.numFmts];
   const numFmtRemap = new Map<number, number>();
-  let nextCustomNumFmtId = Math.max(164, ...base.numFmts.map(n => n.id + 1));
+  let nextCustomNumFmtId = base.numFmts.reduce((m, n) => Math.max(m, n.id + 1), 164);
 
   for (const dnf of donor.numFmts) {
     if (dnf.id < 164) {

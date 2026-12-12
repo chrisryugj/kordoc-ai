@@ -730,7 +730,7 @@ export async function concatDocx(
       }
       const ignorable = new Set(`${root.getAttribute('mc:Ignorable') ?? ''} ${from.getAttribute('mc:Ignorable') ?? ''}`.split(/\s+/).filter((x) => x && root.hasAttribute(`xmlns:${x}`)));
       if (ignorable.size && root.hasAttribute('xmlns:mc')) root.setAttribute('mc:Ignorable', [...ignorable].join(' '));
-      additionalRels.push(...mine);
+      for (const rel of mine) additionalRels.push(rel);
       const name = basename(files[i]);
       if (notes) warnings.push(`${name}: 각주·미주·메모 ${notes}개는 합본으로 옮기지 못했습니다. 본문은 그대로입니다.`);
       if (headers) warnings.push(`${name}: 머리글·바닥글은 옮기지 않았습니다. 합본은 첫 문서의 머리글·바닥글을 씁니다.`);
