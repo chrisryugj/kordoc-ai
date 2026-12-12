@@ -295,12 +295,15 @@ export async function mailMerge(
   // 양식에 남은 앞 사람의 개인정보 칸은 빈칸으로 (planMerge clears)
   const clear = Object.fromEntries(plan.fields.filter((f) => f.clears).map((f) => [f.name, ' ']));
 
-  // 폴더는 첫 장을 만들 때 만든다 (하나도 못 만들면 빈 폴더를 남기지 않는다)
-  const dir = p.output_dir ?? uniquePath(join(outputDir({ source: p.data_path }), safeFileName(`${t.name}_${stemOf(p.data_path)}`)));
+  // 폴더는 첫 장을 만들 때 만든다 (하나도 못 만들면 빈 폴더를 남기지 않는다).
+  // 저장 위치를 골랐어도 그 아래 하위 폴더에: 명부 수백 장이 고른 폴더에 바로 쏟아져 다른 파일과 섞였다(64차)
+  const parent = p.output_dir ?? outputDir({ source: p.data_path });
+  const dir = uniquePath(join(parent, safeFileName(`${t.name}_${stemOf(p.data_path)}`)));
   const outputs: string[] = [];
   const failed: Array<{ row: number; seq: number; error: string }> = [];
   const rejected = new Set<string>();
   const dirExisted = existsSync(dir);
+  const parentExisted = existsSync(parent);
   try {
     for (const [i, r] of rows.entries()) {
       signal.throwIfAborted();
@@ -333,8 +336,17 @@ export async function mailMerge(
   } catch (err) {
     // 멈추면 이번에 만든 문서와 (비었으면) 폴더를 지운다: 응답이 오지 않아 화면은 0개로 알고, 다시 하면 이름에 (2) 가 붙은 문서가 섞였다
     // 원래 있던 폴더는 비어도 남긴다. 이번에 만든 폴더만 비었을 때 지운다
-    if (signal.aborted) await dropPartial(outputs, dirExisted ? '' : dir);
+    if (signal.aborted) {
+      await dropPartial(outputs, dirExisted ? '' : dir);
+      // 고른 저장 위치도 이번에 만들었고 비었으면 지운다
+      if (!parentExisted) await dropPartial([], parent);
+    }
     throw err;
+  }
+  // 한 장도 못 만들었으면 이번에 만든 빈 하위 폴더(와 저장 위치)를 남기지 않는다
+  if (!outputs.length) {
+    await dropPartial([], dirExisted ? '' : dir);
+    if (!parentExisted) await dropPartial([], parent);
   }
   return { outputs, failed, output_dir: outputs.length ? dir : '', rejected: [...rejected] };
 }
