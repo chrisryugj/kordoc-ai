@@ -114,6 +114,15 @@ pub fn listen(lock: Lock, on_args: impl Fn(Vec<String>, String) + Send + 'static
     }
 }
 
+/// 실행 인자가 kordoc:// 주소 하나뿐이면 그 주소. 맥의 deep-link 플러그인은 실행 인자를 보지 않아(운영체제가 넘기는 주소만 받는다)
+/// 실행 파일을 주소와 함께 직접 띄우면 그 주소가 버려졌다. Windows 플러그인과 같은 규칙: 실행 파일 뒤 인자가 꼭 하나이고 그것이 주소일 때만
+pub fn cli_url(args: &[String]) -> Option<String> {
+    match args {
+        [_, one] => tauri::Url::parse(one).ok().filter(|u| u.scheme() == "kordoc").map(|_| one.clone()),
+        _ => None,
+    }
+}
+
 /// 앱을 끌 때 쥔 소켓 파일을 지운다
 pub fn release(path: &Path) {
     let _ = std::fs::remove_file(path);
@@ -165,6 +174,46 @@ mod tests {
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), (args, "/작업".to_string()));
         release(&path);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn only_a_lone_kordoc_address_is_taken_as_an_address() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(cli_url(&a(&["kordoc-ai", "kordoc://convert?path=/a.hwp"])), Some("kordoc://convert?path=/a.hwp".to_string()));
+        // 스킴은 대소문자를 가리지 않는다
+        assert_eq!(cli_url(&a(&["kordoc-ai", "KORDOC://open"])), Some("KORDOC://open".to_string()));
+        assert_eq!(cli_url(&a(&["kordoc-ai", "/문서/보고.hwpx"])), None);
+        assert_eq!(cli_url(&a(&["kordoc-ai", "https://example.com"])), None);
+        // 주소 뒤에 다른 인자가 붙으면 주소로 보지 않는다 (Windows 플러그인과 같다)
+        assert_eq!(cli_url(&a(&["kordoc-ai", "kordoc://open", "/a.hwp"])), None);
+        assert_eq!(cli_url(&a(&["kordoc-ai"])), None);
+    }
+
+    #[test]
+    fn a_socket_it_may_not_open_is_skipped_for_the_next_spot() {
+        // 다른 사용자(sudo 로 띄운 앱 등)가 쥔 소켓처럼 이을 권한이 없으면 그쪽에 인자를 넘기지 않고 다음 자리에서 켠다
+        let dir = tmp_dir("perm");
+        let a = dir.join("a.sock");
+        let b = dir.join("b.sock");
+        let _other = UnixListener::bind(&a).unwrap();
+        std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let Some(Start::First(lock)) = claim_first(&[a.clone(), b.clone()], "/", &[]) else { panic!("다음 자리에서 켜지 못했다") };
+        assert_eq!(lock.path(), b.as_path());
+        // 그 뒤 실행은 같은 길로 다음 자리의 앞 실행에 넘긴다
+        assert!(matches!(claim_first(&[a, b], "/", &[]), Some(Start::Forwarded)));
+    }
+
+    #[test]
+    fn an_unwritable_folder_falls_back_to_the_next_spot() {
+        let dir = tmp_dir("ro");
+        let ro = dir.join("ro");
+        std::fs::create_dir_all(&ro).unwrap();
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let b = dir.join("b.sock");
+        let got = claim_first(&[ro.join("s.sock"), b.clone()], "/", &[]);
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let Some(Start::First(lock)) = got else { panic!("다음 자리에서 켜지 못했다") };
+        assert_eq!(lock.path(), b.as_path());
     }
 
     #[test]

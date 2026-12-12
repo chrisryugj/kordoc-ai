@@ -341,7 +341,16 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let Some(lock) = mac_lock {
                 let h = handle.clone();
-                mac_single::listen(lock, move |args, cwd| second_instance(&h, args, cwd));
+                mac_single::listen(lock, move |args, cwd| {
+                    tracing::info!("한 번만 켜기: 뒤 실행이 넘긴 인자 {}개 {:?}", args.len().saturating_sub(1), args.get(1..).unwrap_or_default());
+                    // 맥 deep-link 플러그인은 실행 인자의 주소를 보지 않는다: 주소 하나만 준 실행이면 여기서 돌린다
+                    // (second_instance 는 주소가 든 인자를 플러그인 몫으로 보고 건너뛴다)
+                    if let Some(url) = mac_single::cli_url(&args) {
+                        tracing::info!("deep-link 뒤 실행: {}", url);
+                        route_url(&h, &url);
+                    }
+                    second_instance(&h, args, cwd)
+                });
             }
 
             // 붙여 넣은 글·그림의 임시 파일 가운데 오래된 것을 치운다
@@ -372,6 +381,9 @@ pub fn run() {
             // 그 알림은 사라지고 get_current 에만 남는다 → 여기서 꺼낸다 (구독 뒤에 온 것은 여기서 비어 있어 두 번 돌지 않는다. 파일은 Opened 가 맡는다)
             let first_urls: Vec<String> =
                 app.deep_link().get_current().ok().flatten().unwrap_or_default().iter().filter(|u| u.scheme() == "kordoc").map(|u| u.to_string()).collect();
+            // 맥에서 실행 파일을 주소 하나와 함께 직접 띄운 첫 실행: 플러그인이 실행 인자를 보지 않아 get_current 가 비어 있다
+            #[cfg(target_os = "macos")]
+            let first_urls = if first_urls.is_empty() { mac_single::cli_url(&args).into_iter().collect() } else { first_urls };
             let quick_start = first.as_deref().map(shell::is_quick).unwrap_or(false)
                 || (!first_urls.is_empty() && first_urls.iter().all(|u| shell::routed_action(u).map(|(a, _)| shell::is_quick(&a)).unwrap_or(false)));
             // 문서 카드(우클릭 "KorDoc AI에게 맡기기…"·"최종본 찾기")로 켜졌으면 본창은 띄우지 않고 작은 창만
