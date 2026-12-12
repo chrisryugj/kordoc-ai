@@ -248,7 +248,8 @@ pub fn run() {
     let context = tauri::generate_context!();
     #[cfg(windows)]
     let startup = windows_startup::lock(&context.config().identifier)
-        .expect("KorDoc AI의 Windows 시작 잠금을 열 수 없습니다");
+        .map_err(|e| eprintln!("KorDoc AI 시작 잠금을 {}초 안에 쥐지 못해 잠금 없이 켭니다: {e}", windows_startup::STARTUP_WAIT_MS / 1000))
+        .ok();
     let manager = SidecarManager::new();
     let mgr_for_setup = Arc::clone(&manager);
     let mgr_for_exit = Arc::clone(&manager);
@@ -577,6 +578,20 @@ mod tests {
         assert!(lib.contains("mac_single::claim_first(") && lib.contains("mac_single::listen("), "macOS 에서 실행 파일을 직접 두 번 띄우면 앱이 둘 뜬다");
         let toml = include_str!("../Cargo.toml");
         assert!(toml.contains("tauri-plugin-single-instance = { version = \"=2.5.5\""), "듣기가 작업 스레드를 막던 2.4.0 으로 돌아가지 않게");
+    }
+
+    #[test]
+    fn windows_startup_lock_has_a_time_limit() {
+        // 64차 W1: 시작 잠금을 끝없이(INFINITE) 기다려, 앞 실행이 켜다 멈추면 뒤 실행(우클릭·파일 열기)이 보이지 않는 채 영영 남았다.
+        // 시간 상한을 두고, 못 쥐면 앱을 죽이지 않고 잠금 없이 켠다 (single-instance 플러그인이 넘기기를 맡는다)
+        let src = include_str!("windows_startup.rs");
+        let body = &src[..src.find("#[cfg(test)]").expect("시험")];
+        assert!(!body.contains("INFINITE"), "시작 잠금이 끝없이 기다린다");
+        assert!(body.contains("STARTUP_WAIT_MS"));
+        let lib = include_str!("lib.rs").replace("\r\n", "\n");
+        let at = lib.find("windows_startup::lock(").expect("시작 잠금");
+        let call = &lib[at..at + lib[at..].find(";\n").unwrap()];
+        assert!(!call.contains(".expect("), "시작 잠금을 못 쥐면 앱이 죽는다: {call}");
     }
 
     #[test]

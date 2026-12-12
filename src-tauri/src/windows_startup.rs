@@ -1,14 +1,18 @@
 use std::{io, ptr};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT},
-    System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject, INFINITE},
+    System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject},
 };
+
+/// 시작 잠금을 기다리는 상한. 앞 실행이 켜다 멈추면(웹뷰 초기화가 끝나지 않음 등) 끝없이 기다려 뒤 실행이 보이지 않는 채 남았다
+pub(crate) const STARTUP_WAIT_MS: u32 = 30_000;
 
 /// Explorer는 선택한 파일마다 앱을 시작한다. Tauri의 Windows 단일 인스턴스 플러그인은
 /// 첫 프로세스가 자체 뮤텍스를 만든 뒤 메시지 수신 창을 만들기 전에 둘째가 들어오면
 /// 둘째도 앱을 켠다. 별도 잠금으로 플러그인의 초기화 구간을 한 프로세스씩 통과시킨다.
+/// 상한 안에 못 쥐면 TimedOut: 부르는 쪽은 잠금 없이 켠다(플러그인이 앞 실행 창을 찾아 넘기거나 스스로 켠다)
 pub(crate) fn lock(app_id: &str) -> io::Result<StartupLock> {
-    StartupLock::acquire(&format!(r"Local\{app_id}-startup"), INFINITE)
+    StartupLock::acquire(&format!(r"Local\{app_id}-startup"), STARTUP_WAIT_MS)
 }
 
 pub(crate) struct StartupLock(HANDLE);
