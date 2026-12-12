@@ -215,7 +215,7 @@ export function jsonRowHits(text: string, opts: Opts = {}): RedactHit[] {
   const out: RedactHit[] = [];
   for (const arr of text.matchAll(/\[\s*"[^"\\\n]*"(?:\s*,\s*"[^"\\\n]*")+\s*\]/g)) {
     const cells = [...arr[0].matchAll(/"([^"]*)"/g)].map((cell) => ({ index: arr.index! + cell.index! + 1, text: cell[1] }));
-    out.push(...rowHits(text, cells, opts));
+    for (const h of rowHits(text, cells, opts)) out.push(h);
   }
   return out;
 }
@@ -507,7 +507,7 @@ function oddDigitHits(source: string, opts: Opts): RedactHit[] {
   for (const line of source.split('\n')) {
     const at0 = start;
     start += line.length + 1;
-    if (foldable(line)) out.push(...oddLineHits(line, opts).map((h) => ({ ...h, index: h.index + at0 })));
+    if (foldable(line)) for (const h of oddLineHits(line, opts)) out.push({ ...h, index: h.index + at0 });
   }
   return out;
 }
@@ -660,7 +660,8 @@ export function redactForCloud(text: string, opts: Opts = {}): ReturnType<typeof
   const rows = notOverlapping([...jsonRowHits(source, o), ...htmlRowHits(source, o)], base.hits);
   const more = [...rows, ...notOverlapping(cloudExtraHits(source, o), [...base.hits, ...rows])];
   // 다른 모양 숫자로 쓴 번호 (아라비아·수학·동그라미 숫자, 숫자 옆 키릴 О)
-  more.push(...notOverlapping(oddDigitHits(source, o), [...base.hits, ...more]));
+  // 펼쳐 넘기지 않는다: 걸린 곳이 12만 곳쯤을 넘으면 인자 한도로 영어 스택 넘침이었다(64차, CSV 글 보기와 같은 꼴)
+  for (const h of notOverlapping(oddDigitHits(source, o), [...base.hits, ...more])) more.push(h);
   if (!more.length) return { ...base, source };
   return { ...base, text: applyHits(base.text, more), hits: [...base.hits, ...more].sort((a, b) => a.index - b.index), source };
 }
