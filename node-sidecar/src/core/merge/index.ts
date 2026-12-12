@@ -125,8 +125,14 @@ export async function splitHangul(p: { path: string; output_dir: string; mode?: 
   sendProgress({ current: 0, total: 2, message: `${basename(p.path)} 읽는 중` });
   let bytes: Uint8Array = new Uint8Array(await readFile(p.path));
   if (!bytes.length) throw new Error(`${basename(p.path)}: ${EMPTY}`);
-  if (ext === '.hwp') bytes = await hwpToHwpx(bytes, signal);
-  else await checkHwpx(bytes);
+  if (ext === '.hwp') {
+    // 합치기처럼 쪽 수를 먼저 잰다: 안 재면 아주 큰 HWP 도 rhwp 로 통째로 바꾸다 엔진 메모리를 다 썼다
+    const big = await tooBigForRhwp(bytes);
+    if (big) throw new Error(`문서가 너무 커서(약 ${big}쪽) HWP 로는 나누지 못합니다. 한글에서 HWPX로 저장한 뒤 나누세요.`);
+    bytes = await hwpToHwpx(bytes, signal);
+    // 바꾼 HWPX 도 HWPX 나누기와 같은 검사(구조·풀린 크기 상한·암호)를 거친다
+    await checkHwpx(bytes);
+  } else await checkHwpx(bytes);
   signal.throwIfAborted();
   sendProgress({ current: 1, total: 2, message: '서식 그대로 나누는 중' });
   const r = await splitHwpx(bytes, p.mode ?? 'auto', signal);
