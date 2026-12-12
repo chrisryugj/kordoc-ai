@@ -16,7 +16,7 @@ import { useCreate } from "./session";
 import { AiOffNote } from "./AiOffNote";
 import { createAgentBridge } from "../../lib/hwp-agent/bridge";
 import { createHwpSkill, type OrgSource } from "../../lib/hwp-agent/tools";
-import { runAgent, stoppedText, type AgentEvent } from "../../lib/hwp-agent/loop";
+import { runAgent, SHOWN_STEPS, stoppedText, type AgentEvent } from "../../lib/hwp-agent/loop";
 
 interface Entry {
   role: "user" | "assistant";
@@ -184,7 +184,9 @@ export function AgentChat() {
             {e.scope && <p className="kd-small kd-muted">고른 곳이 든 문단: "{e.scope}"</p>}
             {e.tools && e.tools.length > 0 && (
               <ul className="flex flex-col gap-0.5">
-                {e.tools.map((t, k) => <li key={k} className="kd-small" style={{ color: t.isError ? "var(--color-warning)" : "var(--color-text-muted)" }}>{t.isError ? "· 못 함: " : "· "}{t.summary}</li>)}
+                {/* 최근 줄만 그리고 앞은 접는다 (작업 AI 활동 줄과 같게) */}
+                {e.tools.length > SHOWN_STEPS && <li className="kd-small kd-muted">· 앞 {e.tools.length - SHOWN_STEPS}줄 접음</li>}
+                {e.tools.slice(-SHOWN_STEPS).map((t, k) => <li key={k} className="kd-small" style={{ color: t.isError ? "var(--color-warning)" : "var(--color-text-muted)" }}>{t.isError ? "· 못 함: " : "· "}{t.summary}</li>)}
               </ul>
             )}
             {e.text ? <p className="kd-text kd-pre" style={e.error ? { color: "var(--color-error)" } : undefined}>{e.text}</p> : (busy && i === chat.length - 1 ? <p className="kd-small kd-muted">생각하는 중</p> : null)}

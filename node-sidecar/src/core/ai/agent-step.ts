@@ -194,8 +194,11 @@ const looksLikeJson = (text: string) => /\{\s*"(say|calls)"/.test(text);
 
 /** 편집기 AI 한 차례 답 글자 상한 */
 const AGENT_ANSWER_CHARS = 240_000;
+/** 한 차례에 실행할 도구 호출 상한. 넘는 호출은 하지 않고 dropped 로 센다(화면 루프가 "나눠 부르라"는 결과로 알린다).
+ *  상한이 없어 한 차례 3,000개가 그대로 실행되고 대화가 3,000번 저장됐다 */
+export const AGENT_MAX_CALLS = 25;
 
-export async function agentStep(p: { system: string; tools: AgentToolDef[]; events: AgentEvent[] }, signal: AbortSignal): Promise<{ text: string; calls: AgentCall[]; redacted: number }> {
+export async function agentStep(p: { system: string; tools: AgentToolDef[]; events: AgentEvent[] }, signal: AbortSignal): Promise<{ text: string; calls: AgentCall[]; redacted: number; dropped?: number }> {
   const system = systemText(p.system, p.tools);
   // 맥락 크기를 못 알아내면(공급자 설정 오류 등) 줄이지 않고 보낸다: 오류는 ask 가 제대로 알린다
   const room = await contextCharBudget({ signal }).catch(() => Infinity);
@@ -235,7 +238,9 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
     : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unmask(x, writes, writes && (WRITES.has(k) || (keep && !LOCATES.has(k))))])) : v;
   const byName = new Map(p.tools.map((t) => [t.name, t]));
   // calls 를 배열 대신 호출 하나(객체)로 준 답도 받는다: 말없이 버리면 "바꾸겠습니다"만 하고 고친 것 없이 끝났다
-  const rawCalls = Array.isArray(reply.calls) ? reply.calls : reply.calls && typeof reply.calls === 'object' ? [reply.calls] : [];
+  const allCalls = Array.isArray(reply.calls) ? reply.calls : reply.calls && typeof reply.calls === 'object' ? [reply.calls] : [];
+  const rawCalls = allCalls.slice(0, AGENT_MAX_CALLS);
+  const dropped = allCalls.length - rawCalls.length;
   const calls: AgentCall[] = rawCalls.map((c, i) => {
     const call = (c ?? {}) as { tool?: unknown; args?: unknown };
     const name = String(call.tool ?? '');
@@ -251,5 +256,5 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
     }
     return { id, name, input };
   });
-  return { text: typeof reply.say === 'string' ? r.restore(reply.say) : '', calls, redacted: r.redacted };
+  return { text: typeof reply.say === 'string' ? r.restore(reply.say) : '', calls, redacted: r.redacted, ...(dropped ? { dropped } : {}) };
 }

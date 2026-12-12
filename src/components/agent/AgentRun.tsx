@@ -9,6 +9,7 @@ import { useApp } from "../../state/app";
 import { errorText, invokeCmd, rpc } from "../../lib/rpc";
 import { baseName, dirName, formatOf } from "../../lib/format";
 import type { AgentTurn } from "../../hooks/useWorkAgent";
+import { SHOWN_STEPS } from "../../lib/hwp-agent/loop";
 import { Button } from "../ui/Button";
 import { FormatBadge } from "../common/FormatBadge";
 import { useFileMenu } from "../common/file-menu";
@@ -118,6 +119,7 @@ export function AgentRun({ turns, onSend, busy }: { turns: AgentTurn[]; onSend: 
       {turns.map((t, i) => {
         const last = i === turns.length - 1;
         const next = last && t.state === "done" && !busy ? nextOf(t.files) : [];
+        const folded = Math.max(0, t.steps.length - SHOWN_STEPS);
         return (
           <section key={i} className="kd-job" aria-label={`요청 ${i + 1}`}>
             <div className="kd-job-req">
@@ -128,8 +130,10 @@ export function AgentRun({ turns, onSend, busy }: { turns: AgentTurn[]; onSend: 
             </div>
             {(t.steps.length > 0 || t.state === "running") && (
               <ol className="kd-tl">
-                {t.steps.map((s, k) => (
-                  <li key={k} className="kd-tl-item" data-err={s.isError}>{iconOf(s.tool)}{s.isError ? "못 함: " : ""}{s.summary}</li>
+                {/* 최근 줄만 그리고 앞은 접는다: 한 요청에 수백 줄이 쌓이면 줄마다 다시 그렸다 */}
+                {folded > 0 && <li className="kd-tl-item">앞 {folded}줄 접음</li>}
+                {t.steps.slice(folded).map((s, k) => (
+                  <li key={folded + k} className="kd-tl-item" data-err={s.isError}>{iconOf(s.tool)}{s.isError ? "못 함: " : ""}{s.summary}</li>
                 ))}
                 {t.state === "running" && <li className="kd-tl-item" data-live="true"><Loader2 size={15} className="kd-spin" />{t.steps.length ? "다음 일을 고르는 중" : "요청을 읽는 중"}</li>}
               </ol>

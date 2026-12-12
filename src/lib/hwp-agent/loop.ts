@@ -79,7 +79,12 @@ export interface RunHooks {
   onText(text: string): void;
   /** 도구 하나를 실행했다 (활동 줄) */
   onTool(t: { name: string; summary: string; isError: boolean }): void;
+  /** 한 차례의 도구를 다 돌렸다 (대화 저장은 여기서 한 번: 도구마다 저장하면 한 차례 3,000개에 3,000번 썼다) */
+  onStepEnd?(): void;
 }
+
+/** 활동 줄은 최근 이만큼만 그리고 앞은 접는다 (한 요청에 수백 줄이 쌓일 수 있다) */
+export const SHOWN_STEPS = 30;
 
 /** cut: 일을 다 하지 못하고 루프가 끊었다 (되풀이·연속 실패·차례 상한). 부른 쪽이 "끝남"으로 그리지 않게 */
 export interface RunResult { text: string; redacted: number; cut?: boolean }
@@ -116,7 +121,7 @@ export async function runAgent(opts: {
       if (signal.aborted) throw new DOMException("멈췄습니다", "AbortError");
       const firstTool = step === -1 ? prepared?.firstTool : undefined;
       const turn = firstTool
-        ? { text: "", calls: [{ ...firstTool, inputError: undefined }], redacted: 0 }
+        ? { text: "", calls: [{ ...firstTool, inputError: undefined }], redacted: 0, dropped: 0 }
         : await rpc("ai_agent_step", { system: skill.systemPrompt, tools: skill.tools, events: wireEvents(events) }, { signal });
       redacted += turn.redacted;
       events.push({ role: "assistant", text: turn.text, calls: turn.calls.map(({ id, name, input }) => ({ id, name, input })) });
@@ -219,7 +224,14 @@ export async function runAgent(opts: {
         results.push({ id: call.id, name: call.name, output: out.output, ...(out.isError ? { isError: true } : {}) });
         hooks.onTool({ name: call.name, summary: out.summary, isError: !!out.isError });
       }
+      // 엔진이 한 차례 상한을 넘은 호출을 뺐다: 모델에는 나눠 부르라고, 활동 줄에는 한 줄로
+      if (turn.dropped) {
+        const all = turn.calls.length + turn.dropped;
+        results.push({ id: "dropped", name: "too_many_calls", output: `이 차례에 도구를 ${all}개 불러 앞 ${turn.calls.length}개만 했습니다. 나머지 ${turn.dropped}개는 하지 않았습니다. 남은 일이 있으면 다음 차례부터 ${turn.calls.length}개 안으로 나눠 부르세요.`, isError: true });
+        hooks.onTool({ name: "too_many_calls", summary: `한 번에 ${all}개를 불러 ${turn.dropped}개는 하지 않음`, isError: true });
+      }
       events.push({ role: "tool", results });
+      hooks.onStepEnd?.();
       if (firstTool) {
         if (results[0]?.isError) return stop("첨부 문서를 읽지 못했습니다. 위에 나온 파일 오류를 확인한 뒤 다시 보내세요.");
         continue;

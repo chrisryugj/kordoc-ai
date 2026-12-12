@@ -235,7 +235,7 @@ export interface RpcMethods {
       | { role: 'assistant'; text: string; calls: Array<{ id: string; name: string; input: Record<string, unknown> }> }
       | { role: 'tool'; results: Array<{ id: string; name: string; output: string; isError?: boolean }> }
     >;
-  }, { text: string; calls: Array<{ id: string; name: string; input: Record<string, unknown>; inputError?: string }>; redacted: number }];
+  }, { text: string; calls: Array<{ id: string; name: string; input: Record<string, unknown>; inputError?: string }>; redacted: number; /** 한 차례 호출 상한(25개)을 넘어 하지 않은 호출 수 */ dropped?: number }];
   /** 서식대로 새로 쓰기 — 견본·양식의 서식은 두고 내용만 AI 가 지시·참고 문서대로 (kordoc 서식 베끼기 + 공문서 게이트). HWP 견본은 HWPX 로 낸다 */
   ai_template_write: [{ path: string; instruction: string; references?: string[]; output_path?: string }, {
     output_path: string; applied: number; skipped: string[]; redacted: number; converted: boolean;

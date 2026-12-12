@@ -180,7 +180,9 @@ export function useWorkAgent({ from, notify }: { from?: "card"; notify?: (messag
         signal: ac.signal,
         hooks: {
           onText: (s) => patch((t) => ({ ...t, text: s })),
-          onTool: (s) => patch((t) => ({ ...t, steps: [...t.steps, { tool: s.name, summary: s.summary, isError: s.isError }] }), true),
+          // 저장은 차례 끝에 한 번 (도구마다 대화 전체를 저장하면 한 차례 3,000개에 3,000번 썼다)
+          onTool: (s) => patch((t) => ({ ...t, steps: [...t.steps, { tool: s.name, summary: s.summary, isError: s.isError }] })),
+          onStepEnd: () => persist(l),
         },
       });
       const note = r.redacted ? `\n\n(외부 AI로 보내기 전에 개인정보 ${r.redacted}건을 가렸습니다.)` : "";
