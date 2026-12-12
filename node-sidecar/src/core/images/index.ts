@@ -13,10 +13,14 @@ import { sendProgress } from '../../infra/progress.js';
 import { errorText } from '../errors.js';
 import { atomicWriteFile } from '../files/io.js';
 import { outputDir, outputFile, stemOf } from '../output/index.js';
+import { MAX_PIXELS } from '../render/pdfium.js';
 
 /** 한글 문서에 넣을 때 긴 변 상한(px)과 JPEG 품질 */
 const HWPX_EDGE = 2000;
 const HWPX_QUALITY = 85;
+/** 그림을 한글로: 한 문서에 넣는 장수·그림 합 상한. 상한이 없어 사진 60장에 89MB 문서·43초였다(첨부 한도를 넘고 열기도 무겁다) */
+export const MAX_HWPX_IMAGES = 50;
+export const MAX_HWPX_BYTES = 100 * 1024 * 1024;
 /** 용량 줄이기 기본값: 화면·메일·문서 첨부에 충분한 크기 */
 export const SHRINK_EDGE = 1920;
 export const SHRINK_QUALITY = 80;
@@ -36,18 +40,62 @@ async function writeClaimed(path: string, data: Uint8Array): Promise<void> {
   }
 }
 
-type Out = { data: Buffer; ext: 'jpg' | 'png' | 'webp'; width: number; height: number };
+type Out = { data: Buffer; ext: 'jpg' | 'png' | 'webp'; width: number; height: number; resized: boolean };
+
+/** 한 장의 화소 상한 (sharp 가 받는 limitInputPixels 기본값). 넘으면 sharp 는 영어 오류("Input image exceeds pixel limit") */
+const tooManyPixels = (w: number, h: number) =>
+  `그림이 너무 큽니다(가로 ${w.toLocaleString('ko-KR')} × 세로 ${h.toLocaleString('ko-KR')} 화소, 약 ${(MAX_PIXELS / 1e8).toFixed(1)}억 화소까지). 그림 프로그램에서 크기를 줄여 저장한 뒤 넣으세요.`;
+
+/** 압축 없는 BMP(그림판 저장본: 1·4·8·24·32비트) → 날 화소(RGB). sharp 는 BMP 를 읽지 못해 받아 놓고 늘 실패했다. 다른 BMP(RLE 압축 등)는 null */
+export function decodeBmp(buf: Buffer): { data: Buffer; width: number; height: number } | null {
+  if (buf.length < 54 || buf.toString('latin1', 0, 2) !== 'BM') return null;
+  const off = buf.readUInt32LE(10);
+  const pal = 14 + buf.readUInt32LE(14);
+  const w = buf.readInt32LE(18);
+  const hRaw = buf.readInt32LE(22);
+  const h = Math.abs(hRaw);
+  const bpp = buf.readUInt16LE(28);
+  const comp = buf.readUInt32LE(30);
+  // 32비트 BITFIELDS 는 보통 꼴(빨강·초록·파랑 자리 그대로)만
+  const plainMasks = comp === 3 && bpp === 32 && buf.length >= 66 && buf.readUInt32LE(54) === 0xff0000 && buf.readUInt32LE(58) === 0xff00 && buf.readUInt32LE(62) === 0xff;
+  if (w <= 0 || !h || ![1, 4, 8, 24, 32].includes(bpp) || !(comp === 0 || plainMasks)) return null;
+  if (w * h > MAX_PIXELS) throw new Error(tooManyPixels(w, h));
+  const stride = Math.ceil((w * bpp) / 32) * 4;
+  if (off + stride * h > buf.length) return null;
+  const out = Buffer.alloc(w * h * 3);
+  for (let y = 0; y < h; y++) {
+    // 높이가 양수면 아래 줄부터 적혀 있다
+    const row = off + (hRaw < 0 ? y : h - 1 - y) * stride;
+    for (let x = 0; x < w; x++) {
+      let p: number;
+      if (bpp >= 24) p = row + x * (bpp / 8);
+      else {
+        const bit = x * bpp;
+        p = pal + ((buf[row + (bit >> 3)] >> (8 - bpp - (bit & 7))) & ((1 << bpp) - 1)) * 4;
+      }
+      const o = (y * w + x) * 3;
+      out[o] = buf[p + 2] ?? 0;
+      out[o + 1] = buf[p + 1] ?? 0;
+      out[o + 2] = buf[p] ?? 0;
+    }
+  }
+  return { data: out, width: w, height: h };
+}
 
 /** 방향대로 세우고 줄여 다시 쓴다. keep: 원래 형식을 지킨다(크기 줄이기), 아니면 JPEG(투명하면 PNG) */
 async function encode(buf: Buffer, size: { edge?: number; scale?: number }, quality: number, keep: string | null, palette = false): Promise<Out> {
   const sharp = await sharpOf();
-  const meta = await sharp(buf, { failOn: 'none' }).metadata();
+  const bmp = decodeBmp(buf);
+  const open = () => (bmp ? sharp(bmp.data, { raw: { width: bmp.width, height: bmp.height, channels: 3 } }) : sharp(buf, { failOn: 'none' }));
+  // 크기는 상한 없이 머리만 읽는다 (상한을 걸면 머리 읽기부터 영어 오류)
+  const meta = bmp ? await open().metadata() : await sharp(buf, { failOn: 'none', limitInputPixels: false }).metadata();
   // EXIF 5~8 은 가로세로가 바뀐 사진
   const turned = (meta.orientation ?? 1) >= 5;
   const w0 = (turned ? meta.height : meta.width) ?? 0;
   const h0 = (turned ? meta.width : meta.height) ?? 0;
   if (!w0 || !h0) throw new Error('그림 크기를 읽지 못했습니다. 깨진 그림인지 열어 확인하세요.');
-  let img = sharp(buf, { failOn: 'none' }).rotate();
+  if (w0 * h0 > MAX_PIXELS) throw new Error(tooManyPixels(w0, h0));
+  let img = open().rotate();
   if (size.scale && size.scale < 100) {
     img = img.resize({ width: Math.max(1, Math.round((w0 * size.scale) / 100)) });
   } else if (size.edge) {
@@ -58,7 +106,7 @@ async function encode(buf: Buffer, size: { edge?: number; scale?: number }, qual
     : fmt === 'webp' ? img.webp({ quality })
     : img.flatten({ background: '#ffffff' }).jpeg({ quality, mozjpeg: true });
   const { data, info } = await out.toBuffer({ resolveWithObject: true });
-  return { data, ext: fmt, width: info.width, height: info.height };
+  return { data, ext: fmt, width: info.width, height: info.height, resized: info.width !== w0 || info.height !== h0 };
 }
 
 const keepFormat = (path: string): string | null => {
@@ -72,6 +120,8 @@ export async function imagesToHwpx(
   signal: AbortSignal,
 ): Promise<{ output_path: string; count: number; failed: BatchItemResult[] }> {
   if (!p.paths.length) throw new Error('합칠 그림을 하나 이상 고르세요.');
+  if (p.paths.length > MAX_HWPX_IMAGES) throw new Error(`그림은 한 문서에 ${MAX_HWPX_IMAGES}장까지 넣습니다(고른 그림 ${p.paths.length}장). 그림을 나눠 두세 문서로 만드세요.`);
+  let bytes = 0;
   const images: Record<string, Uint8Array> = {};
   const parts: string[] = [];
   const failed: BatchItemResult[] = [];
@@ -81,10 +131,13 @@ export async function imagesToHwpx(
     try {
       const o = await encode(await readFile(path), { edge: HWPX_EDGE }, HWPX_QUALITY, null);
       const key = `kd-img-${i + 1}.${o.ext}`;
+      // 넣을 그림 합으로 본다: 투명한 그림은 PNG 그대로라 장당 수 MB 다
+      bytes += o.data.length;
+      if (bytes > MAX_HWPX_BYTES) throw Object.assign(new Error(`넣을 그림이 ${MAX_HWPX_BYTES / 1048576}MB를 넘어(${i + 1}번째 그림까지) 문서를 만들지 않았습니다. 그림을 나눠 두세 문서로 만들거나 그림 용량을 줄인 뒤 넣으세요.`), { tooBig: true });
       images[key] = o.data;
       parts.push(`![${mdText(stemOf(path))}](${key})`, mdText(stemOf(path)));
     } catch (err) {
-      if (signal.aborted) throw err;
+      if (signal.aborted || (err as { tooBig?: boolean }).tooBig) throw err;
       failed.push({ path, ok: false, error: errorText(err) });
     }
   }
@@ -125,8 +178,12 @@ export async function imageResizeBatch(
       const o = await encode(buf, { edge, scale }, quality, keepFormat(path), shrink);
       if (shrink && o.data.length >= buf.length) {
         results.push({ path, ok: true, note: `이미 작아 줄일 것 없음 (${kb(buf.length)})` });
+      } else if (!shrink && !o.resized && keepFormat(path)) {
+        // 긴 변이 이미 그보다 짧아 크기가 그대로면 같은 그림을 "_1920px" 이름으로 하나 더 만들지 않는다
+        results.push({ path, ok: true, note: `이미 ${tag} 이하라 크기를 그대로 두었습니다 (${o.width}×${o.height})` });
       } else {
-        const out = outputFile({ output_dir: p.output_dir, source: path, name: `${stemOf(path)}_${tag}.${o.ext}`, claim: true });
+        // 크기는 실제로 바꿨을 때만 이름에 붙인다 (형식만 바뀐 BMP·GIF·TIFF 는 원래 이름에 새 확장자)
+        const out = outputFile({ output_dir: p.output_dir, source: path, name: `${stemOf(path)}${shrink || o.resized ? `_${tag}` : ''}.${o.ext}`, claim: true });
         await writeClaimed(out, o.data);
         results.push({ path, ok: true, output_path: out, note: `${kb(buf.length)} → ${kb(o.data.length)}, ${o.width}×${o.height}` });
       }
