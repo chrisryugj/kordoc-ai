@@ -12,7 +12,8 @@ import { ask, getProvider } from '../../infra/llm/index.js';
 import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import { outputFile, stemOf } from '../output/index.js';
-import { cleanMessage } from '../errors.js';
+import { DAMAGED, IMAGE_DAMAGED, parseFailure } from '../errors.js';
+import { formatOf } from '../files/format.js';
 import { assertPageSpec, kordocPages } from '../render/index.js';
 import { gatedOcr } from './models.js';
 
@@ -75,7 +76,11 @@ export async function ocr(params: OcrParams, signal: AbortSignal): Promise<OcrRe
   signal.throwIfAborted();
 
   if (!result.success) {
-    return { success: false, output_path: '', markdown: '', engine, error: cleanMessage(result.error) };
+    // 다른 읽기와 같은 오류 문장 길로: kordoc 문장만 다듬으면 할 일이 없었다("PDF 파일을 읽을 수 없습니다", "빈 버퍼이거나 …").
+    // 읽을 수 있는 확장자인데 내용을 못 알아보면 형식 안내가 아니라 손상 안내(converter parseDoc 과 같다)
+    const fmt = formatOf(input_path);
+    const error = result.code === 'UNSUPPORTED_FORMAT' && fmt !== 'unknown' ? (fmt === 'image' ? IMAGE_DAMAGED : DAMAGED) : parseFailure(result).message;
+    return { success: false, output_path: '', markdown: '', engine, error };
   }
   // 화면에서 읽어 보기만 할 때(save: false)는 파일을 만들지 않는다 (누를 때마다 원본 옆에 .md 가 말없이 생기지 않게)
   const outputPath = params.save === false ? '' : outputFile({ output_path: params.output_path, source: input_path, name: `${stemOf(input_path)}.md` });
