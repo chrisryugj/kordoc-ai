@@ -1,6 +1,6 @@
 /** 가. 내 기관 정보 — 서식 칸 자동 채움·공문 머리와 끝·결재란·도장에 쓴다 */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, ImagePlus, Plus, Save, X } from "lucide-react";
 import type { Settings } from "../../lib/contract";
 import { useApp } from "../../state/app";
@@ -16,9 +16,11 @@ import { lockProps, useLocked } from "./PolicyLock";
 import { Advanced, UnsavedBadge, useDirtyMark } from "./dirty";
 import { ReceiptTemplate } from "./ReceiptTemplate";
 import { Note } from "../common/Status";
-import { parseExtraHoliday } from "../../../node-sidecar/src/core/inbox/holidays";
+import { MAX_HOLIDAY_LINE, parseExtraHoliday } from "../../../node-sidecar/src/core/inbox/holidays";
 
 type Org = Settings["org"];
+/** 더 쉬는 날 줄 수 상한 (엔진 설정 목록 상한과 같다: 넘으면 저장이 거절된다) */
+const MAX_HOLIDAYS = 100;
 
 export function ApprovalLine({ value, onChange, disabled }: { value: string[]; onChange: (v: string[]) => void; disabled?: boolean }) {
   const [add, setAdd] = useState("");
@@ -84,6 +86,8 @@ export function OrgSection() {
   const lk = useLocked();
   const lp = (label: string, k: keyof Org) => lockProps(label, lk(`org.${k}`));
   const [saving, setSaving] = useState(false);
+  const dayId = useId();
+  const dayIds = { box: `${dayId}-box`, hint: `${dayId}-hint`, warn: `${dayId}-warn` };
   // 저장된 내 기관 정보가 바뀔 때만 입력을 맞춘다 (다른 구획을 저장해도 여기 고치던 것은 남는다)
   const savedOrg = JSON.stringify(settings!.org);
   useEffect(() => { setOrg(JSON.parse(savedOrg) as Org); }, [savedOrg]);
@@ -112,14 +116,27 @@ export function OrgSection() {
   // 받은 공문 기한 셈에 더 뺄 쉬는 날 (관공서 공휴일·대체공휴일은 앱이 계산한다). 한 줄에 하나, 고치는 동안 빈 줄도 둔다.
   // 손으로 고친 settings.json 의 글자 아닌 항목도 글로 보인다
   const days = (Array.isArray(org.holidays) ? org.holidays : []).map(String);
+  // 칸 이름·안내·틀린 줄 알림을 글 칸에 잇는다: 예전엔 aria-label 만 있어 화면 읽기 프로그램이 안내와 틀린 줄 알림을 읽지 않았다(64차)
+  const holidayLines = days.map((l, i) => ({ l: l.trim(), n: i + 1 })).filter((x) => x.l);
+  const wrongDays = holidayLines.filter((x) => !parseExtraHoliday(x.l));
+  const tooMany = holidayLines.length > MAX_HOLIDAYS;
   const holidays = (
-    <Field label={lp("더 쉬는 날", "holidays").label} hint="선거일·임시공휴일처럼 앱이 계산하지 못하는 날을 한 줄에 하나씩 적습니다. 예: 2026-06-03 지방선거. 받은 공문 기한의 근무일 셈에서 뺍니다">
-      <textarea className="kd-textarea" rows={3} style={{ maxWidth: 320 }} value={days.join("\n")} disabled={lk("org.holidays")}
-        aria-label="더 쉬는 날 (한 줄에 하나)" placeholder="2026-06-03 지방선거"
+    <Field label={lp("더 쉬는 날", "holidays").label} htmlFor={dayIds.box}>
+      <textarea id={dayIds.box} className="kd-textarea" rows={3} style={{ maxWidth: 320 }} value={days.join("\n")} disabled={lk("org.holidays")}
+        aria-describedby={[dayIds.hint, wrongDays.length || tooMany ? dayIds.warn : ""].filter(Boolean).join(" ")}
+        aria-invalid={wrongDays.length > 0 || tooMany} placeholder="2026-06-03 지방선거"
         onChange={(e) => set("holidays", e.target.value.split("\n"))}
         onBlur={() => set("holidays", days.map((l) => l.trim()).filter(Boolean))} />
-      {days.some((l) => l.trim() && !parseExtraHoliday(l)) && (
-        <Note tone="warn">날짜는 2026-06-03처럼 연-월-일로 줄 맨 앞에 적으세요. 이 꼴이 아니거나 없는 날짜인 줄은 셈에서 뺍니다.</Note>
+      <p className="kd-field-hint" id={dayIds.hint}>
+        선거일·임시공휴일처럼 앱이 계산하지 못하는 날을 한 줄에 하나씩 적습니다({MAX_HOLIDAYS}줄까지). 예: 2026-06-03 지방선거. 받은 공문 기한의 근무일 셈에서 뺍니다
+      </p>
+      {(wrongDays.length > 0 || tooMany) && (
+        <div id={dayIds.warn}>
+          <Note tone="warn">
+            {tooMany && `${MAX_HOLIDAYS}줄까지 넣을 수 있습니다(지금 ${holidayLines.length}줄). 줄인 뒤 저장하세요. `}
+            {wrongDays.length > 0 && `${wrongDays.slice(0, 3).map((x) => `${x.n}번째 줄(${x.l.length > 30 ? `${x.l.slice(0, 30)}…` : x.l})`).join(", ")}${wrongDays.length > 3 ? ` 외 ${wrongDays.length - 3}줄` : ""}은 날짜로 읽지 못해 셈에서 뺍니다. 날짜는 2026-06-03처럼 연-월-일로 줄 맨 앞에 적고, 한 줄은 ${MAX_HOLIDAY_LINE}자까지입니다.`}
+          </Note>
+        </div>
       )}
     </Field>
   );
