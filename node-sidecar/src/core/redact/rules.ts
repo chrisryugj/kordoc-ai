@@ -182,30 +182,104 @@ export function redactMarkdownCells(markdown: string, opts: Opts = {}): ReturnTy
 export function jsonRowHits(text: string, opts: Opts = {}): RedactHit[] {
   const out: RedactHit[] = [];
   for (const arr of text.matchAll(/\[\s*"[^"\\\n]*"(?:\s*,\s*"[^"\\\n]*")+\s*\]/g)) {
-    // 가짜 표 줄 "| a | b |" 와 그 글자마다의 text 자리 (칸 경계는 -1)
-    let line = '|';
-    const map: number[] = [-1];
-    for (const cell of arr[0].matchAll(/"([^"]*)"/g)) {
-      const at = arr.index! + cell.index! + 1;
-      line += ' '; map.push(-1);
-      for (let k = 0; k < cell[1].length; k++) { line += cell[1][k]; map.push(at + k); }
-      line += ' |'; map.push(-1, -1);
-    }
-    for (const h of splitCellHits(line, opts)) {
-      const idx: number[] = [];
-      for (let k = h.index; k < h.index + h.length; k++) if (map[k] >= 0 && h.masked[k - h.index] !== line[k]) idx.push(map[k]);
-      if (!idx.length) continue;
-      const from = idx[0], to = idx[idx.length - 1] + 1;
-      const chars = text.slice(from, to).split('');
-      for (const i of idx) chars[i - from] = opts.maskChar || '●';
-      out.push({ rule: h.rule, index: from, length: to - from, masked: chars.join('') });
-    }
+    const cells = [...arr[0].matchAll(/"([^"]*)"/g)].map((cell) => ({ index: arr.index! + cell.index! + 1, text: cell[1] }));
+    out.push(...rowHits(text, cells, opts));
   }
   return out;
 }
 
-/** 마크다운 표(머리 줄 + 나눔 줄 + 칸 줄)의 칸마다 자리(글 안)·칸 글·그 열의 머리 칸 글 */
+/** 한 줄의 칸들(글 안 자리·칸 글)을 표 줄처럼 이어 보아 칸에 나눠 적은 번호 (자리는 text 기준, 번호 글자만 가림).
+ *  keep: 이어 본 줄(raw)의 걸린 글로 받을지 정한다 */
+function rowHits(text: string, cells: Array<{ index: number; text: string }>, opts: Opts, keep?: (rule: string, raw: string) => boolean): RedactHit[] {
+  const out: RedactHit[] = [];
+  // 가짜 표 줄 "| a | b |" 와 그 글자마다의 text 자리 (칸 경계는 -1)
+  let line = '|';
+  const map: number[] = [-1];
+  for (const cell of cells) {
+    line += ' '; map.push(-1);
+    for (let k = 0; k < cell.text.length; k++) { line += cell.text[k]; map.push(cell.index + k); }
+    line += ' |'; map.push(-1, -1);
+  }
+  for (const h of splitCellHits(line, opts)) {
+    if (keep && !keep(h.rule, line.slice(h.index, h.index + h.length))) continue;
+    const idx: number[] = [];
+    for (let k = h.index; k < h.index + h.length; k++) if (map[k] >= 0 && h.masked[k - h.index] !== line[k]) idx.push(map[k]);
+    if (!idx.length) continue;
+    const from = idx[0], to = idx[idx.length - 1] + 1;
+    const chars = text.slice(from, to).split('');
+    for (const i of idx) chars[i - from] = opts.maskChar || '●';
+    out.push({ rule: h.rule, index: from, length: to - from, masked: chars.join('') });
+  }
+  return out;
+}
+
+type HtmlCell = { index: number; text: string; head: string };
+/** HTML 표(<table>)의 줄마다 칸: 글 안 자리·칸 글·그 열의 첫 줄 칸 글(머리). kordoc 은 칸을 합친 표를 HTML 로 낸다.
+ *  합친 칸(colspan·rowspan)은 열 자리를 맞춰 머리를 찾는다. 안쪽 표를 품은 칸은 글 없는 칸으로 두고 안쪽 표를 따로 본다 */
+function htmlRows(text: string): HtmlCell[][] {
+  const rows: HtmlCell[][] = [];
+  if (!/<t[dhr]\b/i.test(text)) return rows;
+  type Table = { heads: string[]; headed: boolean; spans: number[]; row: HtmlCell[] | null; col: number };
+  const stack: Table[] = [];
+  const endRow = (t: Table) => {
+    if (!t.row) return;
+    for (let k = 0; k < t.spans.length; k++) if (t.spans[k] > 0) t.spans[k]--;
+    if (t.row.length) rows.push(t.row);
+    t.row = null;
+    t.headed = true;
+  };
+  const close = /<\/t[dh]\s*>|<table\b/gi;
+  for (const m of text.matchAll(/<(\/?)(table|tr|td|th)\b([^>]*)>/gi)) {
+    const tag = m[2].toLowerCase();
+    const t = stack.at(-1);
+    if (tag === 'table') {
+      if (!m[1]) { stack.push({ heads: [], headed: false, spans: [], row: null, col: 0 }); continue; }
+      if (t) endRow(t);
+      stack.pop();
+    } else if (tag === 'tr') {
+      if (!t) continue;
+      endRow(t);
+      if (!m[1]) { t.row = []; t.col = 0; }
+    } else if (!m[1] && t?.row) {
+      while ((t.spans[t.col] ?? 0) > 0) t.col++;
+      const span = Math.min(64, Math.max(1, Number(/colspan\s*=\s*"?(\d+)/i.exec(m[3])?.[1] ?? 1)));
+      const down = Math.max(1, Number(/rowspan\s*=\s*"?(\d+)/i.exec(m[3])?.[1] ?? 1));
+      const index = m.index + m[0].length;
+      close.lastIndex = index;
+      const end = close.exec(text);
+      // 칸 글은 닫는 태그까지. 안쪽 표가 먼저 열리면 글 없는 칸
+      const cellText = end && end[0].startsWith('</') ? text.slice(index, end.index) : '';
+      t.row.push({ index, text: cellText, head: t.headed ? t.heads[t.col] ?? '' : '' });
+      for (let k = 0; k < span; k++) {
+        t.spans[t.col + k] = down;
+        if (!t.headed) t.heads[t.col + k] = cellText;
+      }
+      t.col += span;
+    }
+  }
+  for (const t of stack) endRow(t);
+  return rows;
+}
+
+/** HTML 표 줄의 칸에 나눠 적은 번호 (<td>010</td><td>1234</td><td>5678</td>). 마크다운 표 줄은 splitCellHits 가 본다.
+ *  통계 표(엑셀)는 숫자 칸이 이어져 번호 꼴이 된다(실문서: "971011 | 1107155" 가 주민번호로, "1572 | -2064" 가 대표번호로 41곳·3곳):
+ *  주민번호는 칸 사이에 줄표가 있거나 그 줄·머리에 "주민"이 있을 때만, 전화는 0·+ 로 시작할 때만 */
+function htmlRowHits(text: string, opts: Opts): RedactHit[] {
+  return htmlRows(text).filter((r) => r.length > 1).flatMap((r) => {
+    const labelled = r.some((c) => RRN_LABEL.test(c.text) || RRN_LABEL.test(c.head));
+    return rowHits(text, r, opts, (rule, raw) => (rule === 'rrn' ? labelled || raw.includes('-') : rule !== 'phone' || /^[0+]/.test(raw)));
+  });
+}
+
+/** 마크다운 표(머리 줄 + 나눔 줄 + 칸 줄)와 HTML 표의 칸마다 자리(글 안)·칸 글·그 열의 머리 칸 글 (자리 순) */
 function tableCells(markdown: string): Array<{ index: number; text: string; head: string }> {
+  // 칸을 합친 표는 kordoc 이 HTML 로 낸다: 연락처 열의 앞 0 빠진 번호가 그 표에서만 가려지지 않았다
+  const html = htmlRows(markdown).flat();
+  const pipe = pipeCells(markdown);
+  return html.length ? [...pipe, ...html].sort((a, b) => a.index - b.index) : pipe;
+}
+
+function pipeCells(markdown: string): Array<{ index: number; text: string; head: string }> {
   const out: Array<{ index: number; text: string; head: string }> = [];
   const lines = markdown.split('\n');
   const isRow = (l: string) => /^\s*\|.*\|\s*$/.test(l);
@@ -403,7 +477,7 @@ function joinBreaks(text: string, opts: Opts): string {
 /** 폭 없는 글자: 폭 없는 빈칸·이음·끊음, 낱말 잇기, 바이트 순서 표지, 줄 나눔 권고 붙임표, 방향 표지 */
 const INVISIBLE = /[­᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
 
-/** 외부 AI 로 보낼 글 가리기 — 문서 가리기·결재 전 점검과 같은 범위: 칸에 나눠 적은 번호(마크다운 표·JSON 칸 배열)와
+/** 외부 AI 로 보낼 글 가리기 — 문서 가리기·결재 전 점검과 같은 범위: 칸에 나눠 적은 번호(마크다운·HTML 표, JSON 칸 배열)와
  *  줄바꿈(칸 안 <br>, JSON 의 \n, 강제 줄바꿈)으로 갈린 번호·전자우편·주소, 전화 열의 앞 0 빠진 숫자, 이름표 달린 카드번호까지.
  *  갈린 곳은 가릴 것이 걸칠 때만 붙인 글로 보낸다(되돌리기 대응표도 같은 글로 만든다) */
 export function redactForCloud(text: string, opts: Opts = {}): ReturnType<typeof kordocMarkdown> & { source: string } {
@@ -412,7 +486,8 @@ export function redactForCloud(text: string, opts: Opts = {}): ReturnType<typeof
   // 보낼 글·되돌리기 대응표(source)·걸린 자리가 모두 뺀 글 기준이라 자리가 어긋나지 않는다(보이지 않는 글자라 뜻은 그대로)
   const source = joinBreaks(text.replace(INVISIBLE, ''), o);
   const base = redactMarkdownCells(source, o);
-  const rows = notOverlapping(jsonRowHits(source, o), base.hits);
+  // 칸에 나눠 적은 번호: JSON 칸 배열과 HTML 표 줄 (마크다운 표 줄은 redactMarkdownCells 가 본다)
+  const rows = notOverlapping([...jsonRowHits(source, o), ...htmlRowHits(source, o)], base.hits);
   const more = [...rows, ...notOverlapping(cloudExtraHits(source, o), [...base.hits, ...rows])];
   if (!more.length) return { ...base, source };
   return { ...base, text: applyHits(base.text, more), hits: [...base.hits, ...more].sort((a, b) => a.index - b.index), source };
