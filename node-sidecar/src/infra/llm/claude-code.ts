@@ -13,7 +13,7 @@ import { assertProgramEgress, assertStillOnline } from '../net-guard.js';
 import { SubscriptionError, type FailKind } from './subscription/errors.js';
 import { requireSubscription, rethrowLoginLost } from './subscription/login.js';
 import { findProgram, removeDir, runProgram, workDir, type Program, type SpawnFn } from './subscription/program.js';
-import type { ChatMessage, ChatRequest, LlmProvider } from './types.js';
+import { aiTimeoutMs, type ChatMessage, type ChatRequest, type LlmProvider } from './types.js';
 
 export interface ClaudeCodeConfig { model: string; cli_path: string }
 
@@ -191,6 +191,7 @@ async function ask(program: Program, cfg: ClaudeCodeConfig, req: ChatRequest, ti
 const findClaude = (cfg: ClaudeCodeConfig) => () => findProgram('claude-code', { configured: cfg.cli_path });
 
 export function createClaudeCodeProvider(cfg: ClaudeCodeConfig, timeoutMs: number, deps: SubscriptionDeps = {}): LlmProvider {
+  timeoutMs = aiTimeoutMs(timeoutMs);
   return {
     id: 'claude-code',
     isCloud: true,

@@ -6,12 +6,13 @@
 
 import Anthropic from '@anthropic-ai/sdk';
 import { assertAllowed } from '../net-guard.js';
-import { httpError, type ChatRequest, type LlmProvider } from './types.js';
+import { aiTimeoutMs, httpError, type ChatRequest, type LlmProvider } from './types.js';
 
 const FALLBACK_MODELS = new Set(['claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5']);
 type ImageMime = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
 
 export function createAnthropicProvider(cfg: { api_key: string; model: string }, timeoutMs: number): LlmProvider {
+  timeoutMs = aiTimeoutMs(timeoutMs);
   const model = cfg.model || 'claude-opus-5-5';
   return {
     id: 'anthropic',

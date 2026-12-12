@@ -35,7 +35,7 @@ import { subscriptionSystemText, MODEL_NAME, SUBSCRIPTION_CONTEXT_TOKENS, type C
 import { SubscriptionError, type FailKind } from './subscription/errors.js';
 import { loginLost, requireSubscription, type Login } from './subscription/login.js';
 import { findProgram, removeDir, runProgram, workDir, type Program, type SpawnFn } from './subscription/program.js';
-import type { ChatMessage, ChatRequest, LlmProvider } from './types.js';
+import { aiTimeoutMs, type ChatMessage, type ChatRequest, type LlmProvider } from './types.js';
 
 export interface GeminiCliConfig { model: string; cli_path: string }
 
@@ -272,6 +272,7 @@ async function ask(program: Program, cfg: GeminiCliConfig, req: ChatRequest, tim
 }
 
 export function createGeminiCliProvider(cfg: GeminiCliConfig, timeoutMs: number, deps: SubscriptionDeps = {}): LlmProvider {
+  timeoutMs = aiTimeoutMs(timeoutMs);
   return {
     id: 'gemini-cli',
     isCloud: true,

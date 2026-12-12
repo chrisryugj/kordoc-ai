@@ -1,5 +1,8 @@
 /** AI 공급자 공통 인터페이스 */
 
+import { DEFAULT_SETTINGS } from '../config.js';
+import { checkValue } from '../policy.js';
+
 export interface ChatImage {
   mime: string;
   base64: string;
@@ -121,6 +124,13 @@ export async function httpError(res: Response, who: string): Promise<Error> {
     return new Error(`${who}: 문서가 이 모델이 한 번에 읽을 수 있는 양보다 깁니다. 문서를 나눠 넣거나 쪽 범위를 줄이고, 아니면 설정 › AI 연결에서 더 긴 글을 읽는 모델을 고르세요.`);
   }
   return new Error(`${who}: 오류 ${res.status} ${body}`);
+}
+
+/** AI 시간 상한(ms)을 부르는 쪽에서도 거른다: 설정 쪽과 같은 범위(policy checkValue 'ai.timeout_ms', 0.1초~60분 정수)가 아니면 기본값(180초).
+ *  설정을 거치지 않고 넘어온 0·음수·NaN 이면 응답 멈춤 타이머가 바로 울리고, 1e10 같은 큰 값은 setTimeout 상한(약 24.8일)을 넘어 1ms 로
+ *  울려 모든 AI 가 곧바로 "응답하지 않습니다"로 실패했다 */
+export function aiTimeoutMs(v: unknown): number {
+  return typeof v === 'number' && !('why' in checkValue('ai.timeout_ms', v)) ? v : DEFAULT_SETTINGS.ai.timeout_ms;
 }
 
 /** 잠깐 붐벼서 온 거절을 다시 보낼 때 기다리는 시간(ms). 시험은 짧게 바꿔 쓴다 */

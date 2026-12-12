@@ -11,7 +11,7 @@
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { assertAllowed, isFakeLoopback, isPrivateAddress } from '../net-guard.js';
-import { createThinkFilter, httpError, readCapped, sendRetrying, sseData, type ChatRequest, type LlmProvider } from './types.js';
+import { aiTimeoutMs, createThinkFilter, httpError, readCapped, sendRetrying, sseData, type ChatRequest, type LlmProvider } from './types.js';
 
 /** 흐름(SSE)으로도 JSON 답으로도 읽지 못한 응답 */
 const NOT_STREAM = (type: string) => `AI 서버의 응답 형식(${type.split(';')[0].trim() || '형식 없음'})을 읽지 못했습니다. 흐름(stream) 응답을 지원하는 OpenAI 호환 서버인지, 설정 › AI 연결의 주소 끝이 /v1 인지 확인하세요.`;
@@ -145,6 +145,7 @@ async function otherContext(base: string, origin: string, model: string, headers
 export const isOllamaCloudModel = (model?: string): boolean => !!model && /(?:^|[:-])cloud$/i.test(model.trim());
 
 export function createOpenAiProvider(cfg: OpenAiConfig, timeoutMs: number): LlmProvider {
+  timeoutMs = aiTimeoutMs(timeoutMs);
   const base = trimBase(cfg.base_url);
   const parsed = (() => { try { return new URL(base); } catch { return null; } })();
   const origin = parsed?.origin ?? base;

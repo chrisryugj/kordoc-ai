@@ -5,11 +5,12 @@
  */
 
 import { assertAllowed } from '../net-guard.js';
-import { httpError, sendRetrying, sseData, type ChatRequest, type LlmProvider } from './types.js';
+import { aiTimeoutMs, httpError, sendRetrying, sseData, type ChatRequest, type LlmProvider } from './types.js';
 
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
 export function createGeminiProvider(cfg: { api_key: string; model: string }, timeoutMs: number): LlmProvider {
+  timeoutMs = aiTimeoutMs(timeoutMs);
   const model = cfg.model || 'gemini-3.8-flash';
   return {
     id: 'gemini',

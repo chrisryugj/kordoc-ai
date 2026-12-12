@@ -19,7 +19,7 @@ import { SUBSCRIPTION_CONTEXT_TOKENS, MODEL_NAME, type CliModel, type Subscripti
 import { abortError, SubscriptionError, type FailKind } from './subscription/errors.js';
 import { requireSubscription, rethrowLoginLost } from './subscription/login.js';
 import { findProgram, removeDir, runProgram, workDir, type Program } from './subscription/program.js';
-import type { ChatMessage, ChatRequest, LlmProvider } from './types.js';
+import { aiTimeoutMs, type ChatMessage, type ChatRequest, type LlmProvider } from './types.js';
 
 export interface CodexConfig { model: string; cli_path: string }
 
@@ -220,6 +220,7 @@ async function ask(program: Program, cfg: CodexConfig, req: ChatRequest, timeout
 }
 
 export function createCodexProvider(cfg: CodexConfig, timeoutMs: number, deps: SubscriptionDeps = {}): LlmProvider {
+  timeoutMs = aiTimeoutMs(timeoutMs);
   return {
     id: 'codex',
     isCloud: true,
