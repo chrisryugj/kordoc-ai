@@ -48,7 +48,8 @@ describe.skipIf(!hasDom)("기관이 고정한 AI 연결", () => {
   it("설정 화면은 틀린 값 대신 가장 조이는 값으로 고정했다고 알린다", () => {
     if (hasDom) Element.prototype.scrollTo = () => {};
     const text = show(<SettingsScreen active />);
-    expect(text).toContain("가장 조이는 값(AI 끔·폐쇄망 모드 켬 등)으로 고정했고");
+    // 64차: 실제로 고정한 칸만 적는다
+    expect(text).toContain("가장 조이는 값(AI 끔)으로 고정했고");
     expect(text).toContain("정보화 담당자에게 알려 정책 파일을 고치게 하세요");
     expect(text).toContain('locked.ai.provider: 모르는 값 "embeded"');
   });

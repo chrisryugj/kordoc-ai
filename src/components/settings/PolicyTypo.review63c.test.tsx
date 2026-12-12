@@ -51,7 +51,21 @@ describe.skipIf(!hasDom)("기관 배포 설정의 모르는 키", () => {
     app.settings.policy.problems = ['locked.ai.provder: 없는 항목. "ai.provider" 칸과 철자가 가까워 그 칸으로 보고 가장 조이는 값(AI 끔)으로 고정함'];
     app.settings.policy.failsafe = ["ai.provider"];
     const text = show();
-    expect(text).toContain("가장 조이는 값(AI 끔·폐쇄망 모드 켬 등)으로 고정했고");
+    expect(text).toContain("가장 조이는 값(AI 끔)으로 고정했고");
     expect(text).toContain("locked.ai.provder");
+  });
+
+  it("64차: 안내는 실제로 고정한 칸만 적는다", () => {
+    app.settings.policy.problems = ['locked.privacy.ofline: 없는 항목. "privacy.offline" 칸과 철자가 가까워 그 칸으로 보고 가장 조이는 값(폐쇄망 모드 켬)으로 고정함'];
+    app.settings.policy.failsafe = ["privacy.offline"];
+    let text = show();
+    expect(text).toContain("가장 조이는 값(폐쇄망 모드 켬)으로 고정했고");
+    expect(text).not.toContain("AI 끔");
+    act(() => root?.unmount());
+    document.body.innerHTML = "";
+    app.settings.policy.problems = ['Locked: 없는 항목. "locked" 와 철자가 가까워 고정 묶음으로 보고 가장 조이는 값으로 고정함'];
+    app.settings.policy.failsafe = ["ai.provider", "privacy.offline", "ai.allow_subscription", "ai.redact_before_cloud"];
+    text = show();
+    expect(text).toContain("가장 조이는 값(AI 끔·폐쇄망 모드 켬·구독 계정 연결 막음·보내기 전 가리기 켬)으로 고정했고");
   });
 });

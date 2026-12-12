@@ -18,6 +18,7 @@ import { askQuit, useAsk } from "../ui/useAsk";
 import { onQuitGuard } from "../../lib/quit";
 import { DirtyContext, type DirtyEntry } from "./dirty";
 import { INDEX, sectionMark } from "./marks";
+import { failsafeText } from "./policy-text";
 import { errorText, rpc } from "../../lib/rpc";
 
 export function SettingsScreen({ active }: { active: boolean }) {
@@ -192,7 +193,7 @@ export function SettingsScreen({ active }: { active: boolean }) {
             {settings?.policy?.problems?.length ? (
               <Note tone="warn">
                 {`기관 배포 설정의 값 ${settings.policy.problems.length}개는 틀려서 쓰지 않았습니다. ${settings.policy.failsafe?.length
-                  ? "AI 연결·폐쇄망 모드처럼 기관이 막으려던 칸은 틀린 값 대신 가장 조이는 값(AI 끔·폐쇄망 모드 켬 등)으로 고정했고, 나머지 칸은 이 PC의 값이나 기본값으로 둡니다."
+                  ? `기관이 막으려던 칸은 틀린 값 대신 가장 조이는 값(${failsafeText(settings.policy.failsafe)})으로 고정했고, 나머지 칸은 이 PC의 값이나 기본값으로 둡니다.`
                   : "그 칸은 이 PC의 값이나 기본값으로 둡니다."} 아래 내용을 정보화 담당자에게 알려 정책 파일을 고치게 하세요.`}
                 <ul className="kd-small mt-1">
                   {settings.policy.problems.slice(0, 8).map((p) => <li key={p} className="kd-path">{p}</li>)}
