@@ -26,7 +26,7 @@ const writeUser = (u: unknown) => writeFileSync(join(data, 'settings.json'), JSO
 const writePolicy = (p: string | object) => writeFileSync(policyPath, typeof p === 'string' ? p : JSON.stringify(p));
 
 describe('M13 ai.timeout_ms 범위', () => {
-  it.each([0, -1, 1e10, 2.5, 4999])('settings.json 의 %s 는 기본값(180000)으로', (v) => {
+  it.each([0, -1, 1e10, 2.5, 99])('settings.json 의 %s 는 기본값(180000)으로', (v) => {
     writeUser({ ai: { timeout_ms: v } });
     reload();
     expect(getSettings().ai.timeout_ms).toBe(180_000);
@@ -45,7 +45,7 @@ describe('M13 ai.timeout_ms 범위', () => {
     const s = getSettings();
     expect(s.ai.timeout_ms).toBe(180_000);
     expect(s.policy?.locked).not.toContain('ai.timeout_ms');
-    expect(s.policy?.problems?.join('\n')).toMatch(/locked\.ai\.timeout_ms: 5초~60분/);
+    expect(s.policy?.problems?.join('\n')).toMatch(/locked\.ai\.timeout_ms: 0\.1초~60분/);
   });
 
   it('화면이 범위 밖 값을 저장해도 굳히지 않는다', async () => {
