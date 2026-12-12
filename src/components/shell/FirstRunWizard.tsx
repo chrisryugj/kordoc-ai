@@ -39,8 +39,10 @@ export function FirstRunWizard() {
   const [addMenu, setAddMenu] = useState(true);
   useEffect(() => { invokeCmd<{ supported: boolean; installed: boolean; kind: string } | null>("shell_menu_status").then(setMenu).catch(() => setMenu(null)); }, []);
   const offerMenu = !!menu?.supported && !menu.installed;
-  // 기관 AI 서버 칸에 기본값(이 PC 주소 127.0.0.1)이 미리 들어 있으면 기관 주소로 잘못 읽혔다 → 이 PC 주소면 비워 둔다
-  const [baseUrl, setBaseUrl] = useState(/^https?:\/\/(?:127\.0\.0\.1|localhost)[:/]/i.test(settings!.ai.openai.base_url) ? "" : settings!.ai.openai.base_url);
+  const lk = useLocked();
+  // 기관 AI 서버 칸에 기본값(이 PC 주소 127.0.0.1)이 미리 들어 있으면 기관 주소로 잘못 읽혔다 → 이 PC 주소면 비워 둔다.
+  // 기관이 그 주소를 고정했으면(이 PC 의 중계 프로그램 등) 비우지 않는다: 잠긴 빈칸만 보여 무엇으로 정했는지 알 수 없었다
+  const [baseUrl, setBaseUrl] = useState(!lk("ai.openai.base_url") && /^https?:\/\/(?:127\.0\.0\.1|localhost)[:/]/i.test(settings!.ai.openai.base_url) ? "" : settings!.ai.openai.base_url);
   const [model, setModel] = useState(settings!.ai.openai.model);
   const [localUrl, setLocalUrl] = useState(settings!.ai.local.base_url);
   const [localModel, setLocalModel] = useState(settings!.ai.local.model);
@@ -90,7 +92,6 @@ export function FirstRunWizard() {
   const [saveFailed, setSaveFailed] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
   const startRef = useRef<HTMLButtonElement>(null);
-  const lk = useLocked();
   const lp = (label: string, path: string) => lockProps(label, lk(path));
   const pinned = lk("ai.provider");
   const group = groupOf(route);
