@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import sharp from 'sharp';
-import { parseReceipt, type ReceiptLine } from '../src/core/receipt/parse.js';
+import { dateIn, parseReceipt, type ReceiptLine } from '../src/core/receipt/parse.js';
 import { receiptRead } from '../src/core/receipt/read.js';
 import { ocrModelsReady } from '../src/core/system/index.js';
 import { scratchEnv, RECEIPTS } from './review46-env.js';
@@ -89,4 +89,22 @@ describe('M7 뒤집힌 스캔 쪽', () => {
     expect(r.receipts[1].error).toMatch(/^2쪽: 날짜·사업자번호·합계를 하나도 읽지 못했습니다\. 영수증이 뒤집혔거나/);
     expect(r.receipts[1].fields).toEqual({});
   }, 60_000);
+});
+
+describe('L 합계 0원·두 자리 연도 날짜', () => {
+  it('합계 0원(전액 포인트)은 합계 0, 포인트 금액이 아니다 (사람이 보게 0.8 아래)', () => {
+    for (const rows of [[['합계', '0'], ['포인트사용', '4,500']], ['합계 0원', '포인트사용 4,500']] as Array<Array<string | string[]>>) {
+      const t = parseReceipt(L('가온카페', '2026-11-04', ...rows)).fields.total;
+      expect(t?.value).toBe('0');
+      expect(t!.confidence).toBeLessThan(0.8);
+    }
+    // 합계가 따로 있으면 그것 (0원 줄은 후보일 뿐)
+    expect(parseReceipt(L('가온카페', ['면세합계', '0'], ['합계', '4,500'])).fields.total?.value).toBe('4500');
+  });
+
+  it('"26년 11월 04일" 을 2026-11-04 로', () => {
+    expect(dateIn('26년 11월 04일')).toBe('2026-11-04');
+    expect(dateIn('거래일시 26년 1월 5일 13:22')).toBe('2026-01-05');
+    expect(dateIn('2026년 11월 4일')).toBe('2026-11-04');
+  });
 });

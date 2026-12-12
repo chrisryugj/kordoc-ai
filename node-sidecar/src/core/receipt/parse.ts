@@ -129,6 +129,11 @@ export function dateIn(text: string): string | null {
     const d = okDate(2000 + Number(m[1]), Number(m[2]), Number(m[3]));
     if (d) return d;
   }
+  // "26년 11월 04일" (두 자리 연도를 글자로)
+  for (const m of text.matchAll(/(?<!\d)(\d{2})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일/g)) {
+    const d = okDate(2000 + Number(m[1]), Number(m[2]), Number(m[3]));
+    if (d) return d;
+  }
   return null;
 }
 
@@ -244,11 +249,17 @@ function findVendor(lines: ReceiptLine[]): ReceiptValue | undefined {
 /** paid: 낸 금액으로 맞을 수 있는 값(결제 수단 금액의 합, 거스름돈이 있으면 합 − 거스름돈). 없으면 빈 배열 */
 function findTotal(lines: ReceiptLine[], hints: number[], paid: number[] = []): ReceiptValue | undefined {
   const cands: Array<{ tier: number; amount: number; line: ReceiptLine; i: number; shaky: boolean }> = [];
+  let zero: ReceiptLine | undefined;
   lines.forEach((line, i) => {
     const h = head(line).replace(TAX_INCLUDED, '');
     if (NOT_TOTAL.test(h)) return;
     const tier = TOTAL_TIERS.findIndex((re) => re.test(h));
     if (tier < 0) return;
+    // 금액 자리에 0 만 있는 이름표 줄("합계 | 0" · "합계 0원")은 0원 합계 후보로만 (아래 줄 금액을 가져오지 않는다)
+    if (/^\s*[₩￦\\]?\s*0+\s*원?\s*$/.test(line.cells.length > 1 ? line.cells.slice(1).join(' ') : line.text.replace(/^[^\d]*/, ''))) {
+      zero ??= line;
+      return;
+    }
     // 값이 같은 줄에 없으면(칸 머리 줄) 바로 아래 줄의 같은 자리
     let amount = lastAmount(line, 1);
     let src = line;
@@ -264,6 +275,9 @@ function findTotal(lines: ReceiptLine[], hints: number[], paid: number[] = []): 
     }
     if (amount !== undefined && amount !== 0) cands.push({ tier, amount, line: src, i, shaky });
   });
+  // 합계 이름표에 0원만 적혔으면(전액 포인트·쿠폰 결제) 합계는 0원: 이름표 없는 가장 큰 금액(포인트 사용 4,500)을 합계로 골랐다.
+  // 드문 일이라 사람이 보게 낮은 믿음으로
+  if (!cands.length && zero) return val('0', 0.7, zero);
   if (cands.length) {
     // 나눠 낸 영수증(현금 15,000 + 카드 30,000)은 결제 합이 합계다: 등급만 보면 "승인금액 30,000"(카드 몫)이 "합계금액 45,000"을 이겼다.
     // 그 밖에는 결제 금액·공급가액+부가세·품목 합과 맞는 후보를 먼저(같은 등급 "합계"가 할인 전·뒤 둘이면 앞 것을 골랐다)

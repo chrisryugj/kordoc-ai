@@ -20,6 +20,7 @@ import { askQuit, useAsk } from "../ui/useAsk";
 import { onQuitGuard } from "../../lib/quit";
 import { Note, SavedFile } from "../common/Status";
 import { caretAfterDigits, digitsBefore } from "./caret";
+import { twinGroups } from "./twins";
 
 /** 화면에서 고치는 칸 */
 const EDIT = ["date", "vendor", "brn", "purpose", "amount", "payment", "note"] as const;
@@ -208,19 +209,8 @@ export function ReceiptEditor({ receipts, aiUsed = false, warnings = [], autoCop
   };
 
   const lowCount = lines.reduce((n, l) => n + Object.values(l.low).filter(Boolean).length, 0);
-  // 같은 구매를 두 번 넣은 것 같은 줄 (카드 전표와 간이영수증, 같은 영수증 사진 두 장): 일자·금액·승인번호(없으면 사업자번호)가 같다.
-  // 그대로 두면 지출조서 합계에 두 번 들어갔다
-  const twins = useMemo(() => {
-    const seen = new Map<string, number[]>();
-    rows.forEach((r, i) => {
-      const id = (r.approval || r.brn).replace(/\D/g, "");
-      const amount = r.amount.replace(/\D/g, "");
-      if (!r.date || !amount || !id) return;
-      const k = `${r.date}|${amount}|${id}`;
-      seen.set(k, [...(seen.get(k) ?? []), i + 1]);
-    });
-    return [...seen.values()].filter((g) => g.length > 1);
-  }, [rows]);
+  // 같은 구매를 두 번 넣은 것 같은 줄 (twins.ts)
+  const twins = useMemo(() => twinGroups(rows), [rows]);
 
   return (
     <div className="kd-receipt">
