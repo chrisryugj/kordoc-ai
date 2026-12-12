@@ -59,4 +59,13 @@ describe('63차 나란히 보기: 낱말만 넣은 바뀜·빈 문서', () => {
     const back = await compareVisual({ old_path: p.new_path, new_path: p.old_path });
     expect(back.changes[0]).toMatchObject({ old_page: 1, new_page: 1 });
   });
+
+  it('빈 한글 문서와 견주면 "스캔한 PDF" 안내 대신 빈 쪽을 그대로 놓는다', async () => {
+    const { work } = setupEnv();
+    const v = await compareVisual({ old_path: await file(work, 'empty', ' '), new_path: await file(work, 'full', paras(base)) });
+    expect(v.old_why).toBeUndefined();
+    expect(v.old?.pages.length).toBe(1);
+    expect(v.old?.marks).toEqual([]);
+    expect(v.new?.marks.length).toBeGreaterThan(0);
+  });
 });

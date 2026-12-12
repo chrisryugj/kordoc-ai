@@ -20,7 +20,7 @@ import { blockText, compareRows, diffFiles, imageChanged, INLINE_LINK, wordDiff 
 export interface Glyph { c: string; p: number; x: number; y: number; w: number; h: number }
 /** 쪽 위 그림 하나 (글자와 같은 단위). seq: 쪽 SVG 에서 이 그림 앞에 나온 글자 수 (어느 글자 뒤의 그림인가) */
 export interface ImageBox { p: number; x: number; y: number; w: number; h: number; seq: number }
-interface Layout { pages: Array<{ width: number; height: number }>; glyphs: Glyph[]; images?: ImageBox[] }
+interface Layout { pages: Array<{ width: number; height: number }>; glyphs: Glyph[]; images?: ImageBox[]; pdf?: boolean }
 
 const SPACE = /\s/;
 const ENTITY: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
@@ -202,7 +202,7 @@ async function pdfLayout(bytes: Uint8Array, signal?: AbortSignal): Promise<Layou
   } finally {
     doc.destroy();
   }
-  return { pages, glyphs };
+  return { pages, glyphs, pdf: true };
 }
 
 /** 쪽 모양이 있는 형식만 (화면이 쪽을 그리는 형식과 같다). 없으면 그 까닭 */
@@ -391,7 +391,11 @@ function gapMark(after: number, glyphs: Glyph[], pages: Layout['pages'], change:
 function sideOf(layout: Layout | string, units: Array<Unit | null>, diffs: BlockDiff[], side: 'old' | 'new'): VisualSide | { why: string } {
   if (typeof layout === 'string') return { why: layout };
   // 글자층이 없는 PDF(스캔본)는 쪽은 그려도 칠할 자리를 못 찾는다
-  if (!layout.glyphs.length) return { why: '글자 정보가 없는 문서(스캔한 PDF 등)라 바뀐 곳을 쪽 위에 칠할 수 없습니다. 대조표로 보세요.' };
+  if (!layout.glyphs.length) {
+    // 글이 하나도 없는 빈 한글 문서는 칠할 글자가 없을 뿐 쪽은 그대로 보인다 ("스캔한 PDF" 안내가 나왔다)
+    if (!layout.pdf && units.every((u) => !u?.chars.length)) return { pages: layout.pages, marks: [] };
+    return { why: '글자 정보가 없는 문서(스캔한 PDF 등)라 바뀐 곳을 쪽 위에 칠할 수 없습니다. 대조표로 보세요.' };
+  }
   const { hit, after: starts, first, insAt } = alignSide(units, layout.glyphs);
   const own = side === 'old' ? 'del' : 'add';
   const marks = marksOf(hit, layout.glyphs, layout.pages, own);
