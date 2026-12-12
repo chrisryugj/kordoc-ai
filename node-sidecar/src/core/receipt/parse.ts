@@ -469,10 +469,45 @@ export function looksRefund(lines: readonly string[], totalLine = ''): boolean {
   return /(?<![\dA-Za-z-−–])(?:[-−–△▽](?=[₩￦\\]?\d)|(?<![\d개건명매장]\s+)[-−–△▽]\s*)[₩￦\\]?\s*\d{1,3}(?:[,.]?\d{3})*(?!\d)\s*원?\s*$/.test(totalLine.trim());
 }
 
+/** 한 사진(쪽)에 영수증이 두 장 넘게 든 것 같은가. 아래 넷 가운데 둘 이상이면 그렇다고 본다(하나만으로는 한 장 영수증에도 있다:
+ *  세금계산서의 공급자·공급받는자 번호, 할인 전·뒤 합계, 교환 기한 날짜).
+ *  사업자번호(카드사·결제대행 줄 빼고)가 둘 넘게 다름 · 같은 합계 이름표가 다른 금액으로 둘 넘게 · 거래 날짜가 둘 넘게 다름 ·
+ *  결제 줄 금액이 둘 넘고 저마다 다른 합계와 같음. 두 장을 한 장으로 읽으면 다른 장 금액이 말없이 빠진다 */
+export function twoReceipts(lines: ReceiptLine[]): boolean {
+  const brns = new Set<string>();
+  const dates = new Set<string>();
+  const tiers = new Map<number, Set<number>>();
+  const pays: number[] = [];
+  lines.forEach((line, i) => {
+    if (!BRN_AWAY.test(line.text) && !(i > 0 && BRN_AWAY.test(lines[i - 1].text)) && !/받는\s*자/.test(line.text)) {
+      for (const m of line.text.matchAll(/(?<!\d)(\d{3})\s*[-–.]\s*(\d{2})\s*[-–.]\s*(\d{5})(?!\d)/g)) brns.add(m[1] + m[2] + m[3]);
+    }
+    // 나란한 두 장은 OCR 이 한 줄로 읽는다: 낱말마다 본다
+    if (!/기한|까지|유효|만료/.test(line.text)) for (const w of [line.text, ...line.text.split(/\s+/)]) { const d = dateIn(w); if (d) dates.add(d); }
+    const h = head(line).replace(TAX_INCLUDED, '');
+    const tier = NOT_TOTAL.test(h) ? -1 : TOTAL_TIERS.findIndex((re) => re.test(h));
+    const a = tier >= 0 ? lastAmount(line, 1) : undefined;
+    if (a) tiers.set(tier, (tiers.get(tier) ?? new Set()).add(a));
+    if (/^(신용카드|체크카드|카드결제|카드|현금(?!영수증)|현금결제|계좌이체)/.test(head(line))) {
+      const p = lastAmount(line, 1);
+      if (p) pays.push(p);
+    }
+  });
+  const totals = new Set([...tiers.values()].flatMap((s) => [...s]));
+  const signals = [
+    brns.size >= 2,
+    [...tiers.values()].some((s) => s.size >= 2),
+    dates.size >= 2,
+    pays.length >= 2 && new Set(pays).size === pays.length && pays.every((p) => totals.has(p)),
+  ];
+  return signals.filter(Boolean).length >= 2;
+}
+
 /** 외화 표시나 소수점 둘째 자리 금액 */
 const FOREIGN = /USD|US\$|\$|€|EUR|¥|JPY|CNY|元|(?<![\d.])\d{1,3}(?:,\d{3})*\.\d{2}(?!\d)/;
 
-export function parseReceipt(raw: ReceiptLine[]): { fields: ReceiptFields; items: ReceiptItem[] } {
+/** multiple: 영수증이 두 장 넘게 든 것 같다(twoReceipts). 그때 합계·날짜·가게 이름은 사람이 보게 0.8 아래로 */
+export function parseReceipt(raw: ReceiptLine[]): { fields: ReceiptFields; items: ReceiptItem[]; multiple?: boolean } {
   // 카드번호는 처음부터 가린 줄로 (근거 줄에 남지 않게)
   const lines = maskCardLines(raw);
   const items = findItems(lines);
@@ -511,5 +546,10 @@ export function parseReceipt(raw: ReceiptLine[]): { fields: ReceiptFields; items
   set('payment', pay.payment);
   set('card', pay.card);
   set('approval', findApproval(lines));
-  return { fields, items };
+  if (!twoReceipts(lines)) return { fields, items };
+  for (const k of ['total', 'date', 'vendor'] as const) {
+    const v = fields[k];
+    if (v) fields[k] = { ...v, confidence: Math.min(v.confidence, 0.7) };
+  }
+  return { fields, items, multiple: true };
 }

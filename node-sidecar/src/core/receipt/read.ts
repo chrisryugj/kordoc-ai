@@ -25,11 +25,13 @@ const MAX_PAGES = 30;
 /** OCR 모델 없이 글자층 없는 PDF 쪽을 읽었을 때 */
 const NEEDS_OCR_MODEL = '글자층이 없는 스캔 PDF라 글자 읽기(OCR) 모델이 있어야 읽습니다. 설정 › 엔진과 모델에서 모델을 넣은 뒤 다시 하세요.';
 
-function fromLines(path: string, raw: ReceiptLine[], via: 'text' | 'ocr', page?: number, emptyError = '글자를 찾지 못했습니다. 영수증이 잘 보이게 다시 찍거나 스캔하세요.'): ReceiptRead {
+function fromLines(path: string, raw: ReceiptLine[], via: 'text' | 'ocr', page?: number, emptyError = '글자를 찾지 못했습니다. 영수증이 잘 보이게 다시 찍거나 스캔하세요.', warn?: (message: string) => void): ReceiptRead {
   // 화면·AI 로 가는 읽은 줄도 카드번호는 앞 네 자리만
   const lines = maskCardLines(raw);
-  const { fields, items } = parseReceipt(lines);
+  const { fields, items, multiple } = parseReceipt(lines);
   const ok = lines.length > 0;
+  // 두 장을 한 장으로 읽으면 다른 장 금액이 지출조서에서 말없이 빠진다
+  if (ok && multiple) warn?.(`${basename(path)}${page ? ` ${page}쪽` : ''}: 영수증이 두 장 넘게 한 번에 찍힌 것 같습니다. 한 장으로 읽어 다른 영수증 금액은 빠졌으니 영수증을 한 장씩 찍거나 스캔해 다시 넣으세요.`);
   return {
     path, ...(page ? { page } : {}), ok, via, fields, items, purpose: purposeOf(items), lines: lines.map((l) => l.text),
     ...(ok ? {} : { error: emptyError }),
@@ -99,8 +101,8 @@ export async function readOne(path: string, signal?: AbortSignal, warn?: (messag
   };
   if (!pages) {
     const ocr = [...ocrPages.values()];
-    if (ocr.length && !ocr[0].regionsOnly) return flagged([fromLines(path, ocr.flatMap((p) => linesFromOcr(p)), 'ocr')]);
-    return flagged([fromLines(path, linesFromMarkdown(r.markdown), ocr.length ? 'ocr' : 'text', undefined, emptyError)]);
+    if (ocr.length && !ocr[0].regionsOnly) return flagged([fromLines(path, ocr.flatMap((p) => linesFromOcr(p)), 'ocr', undefined, undefined, warn)]);
+    return flagged([fromLines(path, linesFromMarkdown(r.markdown), ocr.length ? 'ocr' : 'text', undefined, emptyError, warn)]);
   }
   // 여러 쪽 PDF: 쪽마다 영수증 한 장 (빈 쪽은 건너뜀)
   const out: ReceiptRead[] = [];
@@ -108,7 +110,7 @@ export async function readOne(path: string, signal?: AbortSignal, warn?: (messag
   for (const p of pages) {
     const o = ocrPages.get(p.pageNumber);
     const lines = o && !o.regionsOnly ? linesFromOcr(o) : linesFromMarkdown(p.markdown);
-    if (lines.length) out.push(fromLines(path, lines, o ? 'ocr' : 'text', p.pageNumber));
+    if (lines.length) out.push(fromLines(path, lines, o ? 'ocr' : 'text', p.pageNumber, undefined, warn));
     // 빈 쪽(양면 스캔의 뒷면: OCR 이 글줄을 하나도 못 찾았고 그림 자리 글 말고 글이 없음)은 말없이 넘긴다. 모델이 없으면(OCR 안 함) 빈 쪽인지 몰라 알린다
     else if (o ? o.lines.length > 0 || linesFromMarkdown(p.markdown).length > 0 : p.markdown.trim()) unread.push(p.pageNumber);
   }
