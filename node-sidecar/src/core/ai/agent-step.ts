@@ -49,6 +49,18 @@ export function systemText(system: string, tools: AgentToolDef[]): string {
 
 const CUT_NOTE = '\n…(문서 문맥이 길어 여기까지만 실었습니다. 나머지는 read_document·list_fields 로 읽으세요)';
 
+/** 지난 도구 호출의 인자 요약: 짧은 값은 그대로, 긴 값은 무엇이 몇 개였는지만 ("cells": "(400개, 길어서 줄임)").
+ *  글을 앞에서 잘라 싣지 않는다: 번호 가운데서 잘리면 가리기 규칙에 안 걸려 원문이 나갔다 */
+const ARG_CHARS = 200;
+function briefArgs(input: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(input ?? {}).map(([k, v]) => {
+    if (JSON.stringify(v ?? null).length <= ARG_CHARS) return [k, v];
+    if (Array.isArray(v)) return [k, `(${v.length}개, 길어서 줄임)`];
+    if (typeof v === 'string') return [k, `(글 ${v.length}자, 길어서 줄임)`];
+    return [k, '(값이 길어서 줄임)'];
+  }));
+}
+
 /** 대화를 모델 맥락(글자 수 budget)에 맞춘다. 로컬 모델은 맥락이 짧아(8K 토큰이면 만 자 안팎) 문서를 두어 번 읽으면 넘치는데,
  *  넘치면 서버가 앞부분(지시문·도구 목록)을 조용히 잘라 답 형식이 깨진다. 도구 결과 한 건의 상한을 맥락에 맞춰 줄이고,
  *  그래도 넘치면 오래된 도구 결과부터 내용을 걷어 낸다 (가장 최근 결과는 모델이 지금 보고 답해야 하니 둔다) */
@@ -60,6 +72,12 @@ export function fitMessages(events: AgentEvent[], budget: number): ChatMessage[]
   for (const i of tools.slice(0, -1)) {
     if (size() <= budget) break;
     msgs[i] = { role: 'user', content: '도구 결과: (앞서 받은 결과는 길어서 뺐습니다. 다시 필요하면 도구를 다시 부르세요)' };
+  }
+  // 그래도 넘치면 모델이 보낸 도구 호출의 긴 인자를 요약한다(오래된 차례부터): 칸 채우기 400칸(26,741자)이 그대로 실려 맥락을 넘겼다
+  for (const [i, e] of events.entries()) {
+    if (size() <= budget) break;
+    if (e.role !== 'assistant') continue;
+    msgs[i] = { role: 'assistant', content: JSON.stringify({ say: e.text, calls: e.calls.map((c) => ({ tool: c.name, args: briefArgs(c.input) })) }) };
   }
   // 그래도 넘치면 요청에 붙인 문서 문맥을 줄인다(요청 글은 그대로): 문맥만으로 창을 넘으면 서버가 지시문을 잘라 답 형식이 깨졌다
   for (const [i, e] of events.entries()) {
