@@ -1,7 +1,8 @@
 /** 개인정보 가림 (redact·redact_batch)
  *
  * HWPX·HWP 는 kordoc CLI `redact --json` — 본문·표·머리말·각주·미리보기·문서 정보까지 같은 길이로 가리고
- * 가린 뒤 다시 검사(잔존)한다. 남길 것(keep: 기관 대표번호·담당 공무원 이름 등)은 가린 사본에서 되살린다.
+ * 가린 뒤 다시 검사(잔존)한다. 남길 것(keep: 기관 대표번호·담당 공무원 이름 등)은 엔진에 넘겨(--keep) 처음부터 가리지 않는다.
+ * --keep 을 모르는 옛 kordoc 이면 가린 사본에서 되살린다.
  * PDF·스캔·그림은 쪽 그림에 검은 상자를 칠한 새 PDF(글자층 없음, ./pdf.ts). 워드·엑셀 등은 원본을 건드리지 않고 가린 Markdown(.md).
  * 결과·로그에는 원본 개인정보를 싣지 않는다 — samples 는 가려진 문자열, 파일 이름 속 개인정보도 가린다.
  */
@@ -9,6 +10,7 @@
 import { copyFile, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import * as kordocLib from 'kordoc';
 import { DEFAULT_REDACT_RULES, parse, type RedactHit } from 'kordoc';
 import type { BatchItemResult, RedactResult, RedactRule } from '../../types/rpc-contract.js';
 import { getSettings } from '../../infra/config.js';
@@ -77,7 +79,14 @@ interface CliReport {
   /** 엔진이 검사·가리기를 못 한 것들의 안내 (삽입 그림·삽입 개체·문서 이력·미리보기 그림) */
   warnings?: string[];
   output: string | null;
+  /** --keep 을 받은 엔진: 걸렸지만 남길 글이라 가리지 않은 본문 자리 수 (옛 엔진은 없다) */
+  kept?: number;
 }
+
+/** kordoc CLI 가 redact --keep 을 아는가: 같은 판의 라이브러리가 남길 글 비교(redactKeepMatcher)를 내보내면 안다.
+ *  그래도 CLI 가 "unknown option" 으로 거절하면 그때부터 예전 길로 간다 */
+let cliKeeps: boolean = 'redactKeepMatcher' in kordocLib;
+const unknownKeep = (r: CliResult) => r.code !== 0 && /unknown option '--keep/.test(r.stderr);
 
 /** 엔진 안내에서 "가렸다고 말하면 안 되는 것"을 센다: 삽입 개체(OLE·EMF)·문서 이력·지우지 못한 미리보기 그림.
  *  이것을 버리면 가리지 못한 것이 있는데 "못 본 곳 0"으로 나간다. 삽입 그림(pictures)은 수만 돌려준다:
@@ -301,8 +310,8 @@ interface FinishIn {
   path: string; format: 'hwp' | 'hwpx'; rules: readonly RedactRule[]; maskChar: string; keep?: string[]; dryRun: boolean;
   /** 사본 이름을 가리려고 원본 글(기본 읽기)이 필요한가 */
   names: boolean; work?: string;
-  /** 찾은 곳 목록(미리보기 겹침 뺀 것)·기본 출력의 걸린 자리·남은 곳 수·사본 */
-  cli: { listed: CliHit[]; marks: CliMark[]; residual: number; output: string | null };
+  /** 찾은 곳 목록(미리보기 겹침 뺀 것)·기본 출력의 걸린 자리·남은 곳 수·사본. kept: 엔진이 남길 글을 받아 가리지 않은 곳 수(되살리기 없음) */
+  cli: { listed: CliHit[]; marks: CliMark[]; residual: number; output: string | null; kept?: number };
 }
 /** 작업자를 띄운 뒤 port 로 넘기는 것: CLI 로 서식 그대로 읽어 둔, 기본 출력과 같다고 확인된 원본 글 (없으면 손질이 필요할 때 읽는다).
  *  tried: CLI 로 읽어 맞춰 봤는데 같다고 확인되지 않았다 (틀 표 문서 등: 손질이 맞춰 보려고 다시 읽지 않는다) */
@@ -342,7 +351,8 @@ async function finishHangul(d: FinishIn, stage: (message: string) => void, next:
   let outText: string | undefined;
   /** 남길 글을 되살려 사본 글이 엔진이 가린 글과 달라졌다 (그 뒤 주소 찾기는 사본을 읽는다) */
   let restoredCopy = false;
-  if (d.keep?.length) {
+  if (d.cli.kept !== undefined) keptCount = d.cli.kept;
+  else if (d.keep?.length) {
     stage('남길 글 되살리는 중');
     // 되살리기 패치는 keep 출력으로 (틀 표 문서에서 기본 출력은 엔진이 거부). 원본·사본을 같은 출력으로 맞춘다.
     // 같은 가린 모양을 남의 글도 가졌는지는 엔진이 가릴 곳을 찾은 기본 출력에서도 본다
@@ -465,9 +475,21 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
   const dropWork = () => (workDir ? rm(workDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => undefined) : undefined);
   let outPath: string | undefined;
   const args = ['redact', p.path, '--json', '--silent', `--rules=${rules.join(',')}`, `--mask-char=${maskChar}`, ...(work ? [`--output=${work}`] : ['--dry-run'])];
+  // 남길 글은 엔진이 처음부터 가리지 않게 넘긴다(--keep). 예전에는 다 가린 사본을 다시 읽고 남길 글을 되살려 패치했다(1만 5천 줄 명부에서
+  // 원본·사본 읽기와 패치로 CLI 를 세 번 더 띄웠다). 옛 kordoc 은 --keep 을 몰라 바로 끝나므로 그때는 예전 길로 간다
+  let keepArgs = p.keep?.length && cliKeeps ? p.keep.map((k) => `--keep=${k}`) : [];
   let report: CliReport;
   try {
-    report = parseCliJson<CliReport>(await runKordocCli(args, { signal }), '개인정보를 가리지 못했습니다.');
+    // 가리기 자식은 V8 을 메모리 아끼는 쪽으로 띄운다: 1만 5천 줄 명부에서 자식 최고 RSS 880 → 620MB(시간 +0.6초).
+    // 엔진·자식 트리 최고가 1GB 를 넘나들었다
+    const nodeArgs = ['--optimize-for-size'];
+    let r = await runKordocCli([...args, ...keepArgs], { signal, nodeArgs });
+    if (keepArgs.length && unknownKeep(r)) {
+      cliKeeps = false;
+      keepArgs = [];
+      r = await runKordocCli(args, { signal, nodeArgs });
+    }
+    report = parseCliJson<CliReport>(r, '개인정보를 가리지 못했습니다.');
   } catch (err) {
     await dropWork();
     throw err;
@@ -485,7 +507,9 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
   const marks = report.hits.flatMap((h): CliMark[] => (typeof h.index === 'number' && typeof h.length === 'number' ? [{ index: h.index, length: h.length, masked: h.masked }] : []));
   report.hits = [];
   report.fileHits = [];
-  const job: FinishIn = { path: p.path, format, rules, maskChar, keep: p.keep, dryRun: !!p.dry_run, names: !p.output_path, work, cli: { listed, marks, residual: report.residual.length, output: report.output } };
+  // 엔진이 남길 글을 받아 처리했으면(--keep) 되살리기를 건너뛴다
+  const engineKept = keepArgs.length && cliKeeps && typeof report.kept === 'number' ? report.kept : undefined;
+  const job: FinishIn = { path: p.path, format, rules, maskChar, keep: p.keep, dryRun: !!p.dry_run, names: !p.output_path, work, cli: { listed, marks, residual: report.residual.length, output: report.output, ...(engineKept !== undefined ? { kept: engineKept } : {}) } };
   const finish = runJob<FinishOut>('redact-finish', job, { signal, onMessage: (m: string | { cli: string[] }) => {
     // 멈춘 뒤에도 끝낸 작업자가 앞서 보낸 메시지가 도착한다: 여기서 던지면 처리 안 된 오류로 엔진이 꺼진다
     if (signal?.aborted) return;
@@ -495,7 +519,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
   } });
   finish.result.catch(() => undefined); // 아래 읽기가 멈춤으로 끝나도 처리 안 된 거절로 남지 않게 (기다리는 곳은 아래)
   // 남길 것·주소 규칙·사본 이름 가리기는 원본 글을 쓴다 → 작업자가 뜨는 동안 CLI 로 읽어 넘긴다. 못 읽거나 확인되지 않으면 손질이 예전처럼 읽고 그 오류를 알린다
-  const read = marks.length && (p.keep?.length || rules.includes('address') || (!p.output_path && !p.dry_run))
+  const read = marks.length && ((p.keep?.length && engineKept === undefined) || rules.includes('address') || (!p.output_path && !p.dry_run))
     ? await readKeepByCli(p.path, marks, maskChar, signal).catch((err: unknown) => { if (signal?.aborted) throw err; return undefined; })
     : undefined;
   finish.next({ ...(typeof read === 'string' ? { keepText: read } : {}), tried: read === null } satisfies FinishPre);

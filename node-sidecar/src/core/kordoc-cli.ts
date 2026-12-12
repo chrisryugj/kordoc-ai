@@ -31,7 +31,8 @@ export interface CliResult {
   stderr: string;
 }
 
-export function runKordocCli(args: string[], opts: { input?: string; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<CliResult> {
+/** nodeArgs: 자식 Node 에 줄 V8·Node 옵션 (CLI 스크립트 앞에 놓는다) */
+export function runKordocCli(args: string[], opts: { input?: string; signal?: AbortSignal; timeoutMs?: number; nodeArgs?: string[] } = {}): Promise<CliResult> {
   opts.signal?.throwIfAborted();
   // 표준 출력은 파이프가 아니라 임시 파일로 받는다: 자식이 큰 JSON 을 쓰고 바로 process.exit 하면 파이프(비동기 쓰기)로는 64KB 에서
   // 잘려(맥) 표기법 위반이 많은 문서의 결재 전 점검이 깨진 JSON 으로 실패했다. 파일 쓰기는 동기라 다 쓴 뒤 끝난다
@@ -40,7 +41,7 @@ export function runKordocCli(args: string[], opts: { input?: string; signal?: Ab
   const fd = openSync(outFile, 'w');
   const cleanup = () => { try { closeSync(fd); } catch { /* 이미 닫음 */ } rmSync(dir, { recursive: true, force: true }); };
   return new Promise<CliResult>((resolve, reject) => {
-    const child = spawn(process.execPath, [kordocCliPath(), ...args], {
+    const child = spawn(process.execPath, [...(opts.nodeArgs ?? []), kordocCliPath(), ...args], {
       stdio: ['pipe', fd, 'pipe'],
       windowsHide: true,
       env: process.env,
