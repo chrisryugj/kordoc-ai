@@ -15,6 +15,47 @@ pub(crate) fn lock(app_id: &str) -> io::Result<StartupLock> {
     StartupLock::acquire(&format!(r"Local\{app_id}-startup"), STARTUP_WAIT_MS)
 }
 
+/// 앞 실행이 있으면 플러그인보다 먼저 같은 창(`<id>-sic`/`<id>-siw`)에 플러그인 2.5.5 와 같은 꼴(작업 폴더·인자를 NUL 로 잇기,
+/// dwData 1543)로 인자를 보낸다. 플러그인은 10초 한 번만 보내 앞 실행이 바쁘면 인자를 버렸다: 받을 때까지 다시 보낸다(single_forward).
+/// 앞 실행이 없거나 기다리는 사이 끝났으면 NoInstance (이 실행이 켜진다)
+pub(crate) fn forward_to_running(app_id: &str) -> crate::single_forward::Outcome {
+    use crate::single_forward::{run, GIVE_UP, SEND_TIMEOUT_MS};
+    use windows_sys::Win32::{
+        System::{DataExchange::COPYDATASTRUCT, Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE}},
+        UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, SendMessageTimeoutW, SMTO_NORMAL, WM_COPYDATA},
+    };
+    let wide = |s: String| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (mutex, class, window) = (wide(format!("{app_id}-sim")), wide(format!("{app_id}-sic")), wide(format!("{app_id}-siw")));
+    let mut data = std::env::current_dir().unwrap_or_default().to_string_lossy().into_owned();
+    for arg in std::env::args_os() {
+        data.push('\0');
+        data.push_str(&arg.to_string_lossy());
+    }
+    let alive = || {
+        let h = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, mutex.as_ptr()) };
+        if h.is_null() {
+            return false;
+        }
+        unsafe { CloseHandle(h) };
+        true
+    };
+    let find = || {
+        let h = unsafe { FindWindowW(class.as_ptr(), window.as_ptr()) };
+        (!h.is_null()).then_some(h as isize)
+    };
+    let send = |hwnd: isize| {
+        let hwnd = hwnd as windows_sys::Win32::Foundation::HWND;
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid != 0 {
+            unsafe { AllowSetForegroundWindow(pid) };
+        }
+        let cds = COPYDATASTRUCT { dwData: 1543, cbData: data.len() as u32, lpData: data.as_ptr() as *mut _ };
+        unsafe { SendMessageTimeoutW(hwnd, WM_COPYDATA, 0, &cds as *const _ as isize, SMTO_NORMAL, SEND_TIMEOUT_MS, ptr::null_mut()) != 0 }
+    };
+    run(GIVE_UP, alive, find, send, std::thread::sleep, std::time::Instant::now)
+}
+
 pub(crate) struct StartupLock(HANDLE);
 
 impl StartupLock {
