@@ -282,7 +282,7 @@ pub fn run() {
         }
     };
     #[cfg(target_os = "macos")]
-    let mac_socket = mac_lock.as_ref().map(|l| l.path().to_path_buf());
+    let mac_socket = mac_lock.as_ref().map(|l| l.bound());
     let app = builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())

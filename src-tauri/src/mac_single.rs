@@ -6,24 +6,82 @@
 //! Finder·Dock·kordoc:// 로 여는 것은 운영체제가 켜진 앱에 넘겨서 이 길을 타지 않는다.
 
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::net::Shutdown;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// 소켓 경로 한도 (sun_path 104바이트, 끝 NUL 몫을 둔다)
 const MAX_PATH: usize = 100;
 
+/// 뒤 실행이 앞 실행의 받았음(ack)을 기다리는 시간. 앞 실행은 창을 띄운 뒤에야 듣기 시작해(켜는 데 몇 초) 그사이 넘긴 글은
+/// 커널 버퍼에서 기다린다. 버퍼(8KB)보다 긴 인자는 쓰기부터 기다린다: 예전 5초 상한이면 그 사이에 끊겨 반쪽 인자가 넘어가고
+/// 뒤 실행은 다음 자리에서 처음 실행으로 켜졌다(앱 둘)
+const FORWARD_WAIT: Duration = Duration::from_secs(30);
+/// 앞 실행은 이보다 오래된 넘김은 버린다: 뒤 실행이 기다리다 포기하고 스스로 켠 뒤에 같은 인자를 또 열지 않게
+const STALE_MS: u128 = (FORWARD_WAIT.as_millis()) - 2_000;
+/// 넘기는 글 머리 (받았음을 돌려받는 꼴). 머리 없는 글은 옛 판 뒤 실행 것
+const HEAD: &str = "KS1 ";
+
 /// 먼저 켜진 실행이 쥔 소켓
 pub struct Lock {
     listener: UnixListener,
-    path: PathBuf,
+    bound: Bound,
 }
 
 impl Lock {
+    #[cfg(test)]
     pub fn path(&self) -> &Path {
-        &self.path
+        &self.bound.path
     }
+    /// 끌 때 지울 소켓 (이 실행이 만든 파일인지 알아볼 표지와 함께)
+    pub fn bound(&self) -> Bound {
+        self.bound.clone()
+    }
+}
+
+/// 이 실행이 bind 한 소켓 파일: 경로와 장치·inode. 끌 때 그 자리 파일이 이것일 때만 지운다
+#[derive(Clone, Debug)]
+pub struct Bound {
+    path: PathBuf,
+    dev: u64,
+    ino: u64,
+}
+
+/// 소켓 자리마다 잠금 파일(<소켓>.lock)을 flock 으로 쥔다: 지우기·bind 를 한 실행씩. 꺼진 뒤 두 실행이 동시에 켜지면
+/// 둘 다 남은 소켓을 지우고 bind 해 앞 실행의 소켓이 뒤 실행 것에 덮였다. 못 만들면(쓸 수 없는 폴더) 잠금 없이 (bind 도 실패한다)
+fn spot_lock(path: &Path) -> Option<std::fs::File> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(PathBuf::from(name)).ok()?;
+    f.lock().ok()?;
+    Some(f)
+}
+
+fn now_ms() -> u128 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+}
+
+/// 앞 실행에 넘기고 받았음을 기다린다. 받았다는 답이 와야 넘긴 것으로 본다
+fn forward(mut s: UnixStream, cwd: &str, args: &[String]) -> std::io::Result<()> {
+    let body = encode(cwd, args);
+    s.set_write_timeout(Some(FORWARD_WAIT))?;
+    s.set_read_timeout(Some(FORWARD_WAIT))?;
+    s.write_all(format!("{HEAD}{} {}\n{body}", now_ms(), body.len()).as_bytes())?;
+    s.shutdown(Shutdown::Write)?;
+    let mut ack = [0u8; 1];
+    s.read_exact(&mut ack)?;
+    if ack[0] == b'k' { Ok(()) } else { Err(ErrorKind::InvalidData.into()) }
+}
+
+/// 받은 글 → (작업 폴더, 인자). 머리가 있으면 길이가 맞고 오래되지 않은 것만(반쪽·포기한 넘김은 버린다), 받았으면 ack 를 돌려준다
+fn accept_payload(buf: &str, now: u128) -> Option<(bool, (String, Vec<String>))> {
+    let Some(rest) = buf.strip_prefix(HEAD) else { return Some((false, decode(buf))) };
+    let (head, body) = rest.split_once('\n')?;
+    let (sent, len) = head.split_once(' ')?;
+    let (sent, len) = (sent.parse::<u128>().ok()?, len.parse::<usize>().ok()?);
+    (body.len() == len && now.saturating_sub(sent) < STALE_MS).then(|| (true, decode(body)))
 }
 
 pub enum Start {
@@ -61,20 +119,30 @@ pub fn claim(path: &Path, cwd: &str, args: &[String]) -> Option<Start> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    // 지우기·bind 는 잠금 안에서 (넘기기는 잠금 밖에서: 앞 실행이 듣기 시작할 때까지 기다릴 수 있다)
+    let guard = spot_lock(path);
     let bind = || {
-        UnixListener::bind(path).map(|listener| {
+        UnixListener::bind(path).and_then(|listener| {
             let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-            Start::First(Lock { listener, path: path.to_path_buf() })
+            let m = std::fs::metadata(path)?;
+            Ok(Start::First(Lock { listener, bound: Bound { path: path.to_path_buf(), dev: m.dev(), ino: m.ino() } }))
         })
     };
     match bind() {
         Ok(first) => Some(first),
         Err(e) if e.kind() == ErrorKind::AddrInUse => match UnixStream::connect(path) {
-            Ok(mut s) => {
-                let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
-                s.write_all(encode(cwd, args).as_bytes()).ok().map(|_| Start::Forwarded)
+            Ok(s) => {
+                drop(guard);
+                match forward(s, cwd, args) {
+                    Ok(()) => Some(Start::Forwarded),
+                    Err(e) => {
+                        // 앞 실행이 받지 못했다(멈춤): 반쪽 글은 앞 실행이 버리니 다음 자리에서 켠다
+                        tracing::warn!("한 번만 켜기: 앞 실행이 {}초 안에 받지 않아 다음 자리로 켭니다: {e}", FORWARD_WAIT.as_secs());
+                        None
+                    }
+                }
             }
-            // 꺼진 실행이 남긴 소켓 파일: 지우고 다시 쥔다
+            // 꺼진 실행이 남긴 소켓 파일: 지우고 다시 쥔다 (잠금 안이라 다른 실행이 막 만든 소켓을 지우지 않는다)
             Err(e) if matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::NotFound) => {
                 let _ = std::fs::remove_file(path);
                 bind().ok()
@@ -104,7 +172,14 @@ pub fn listen(lock: Lock, on_args: impl Fn(Vec<String>, String) + Send + 'static
             let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
             let mut buf = String::new();
             if s.read_to_string(&mut buf).is_ok() {
-                let (cwd, args) = decode(&buf);
+                // 반쪽(뒤 실행이 쓰다 끊김)·뒤 실행이 포기한 오래된 넘김은 버린다. 받았음은 인자를 돌리기 전에 알린다
+                let Some((ack, (cwd, args))) = accept_payload(&buf, now_ms()) else {
+                    tracing::warn!("한 번만 켜기: 덜 오거나 오래된 넘김을 버립니다 ({}바이트)", buf.len());
+                    continue;
+                };
+                if ack && s.write_all(b"k").is_err() {
+                    continue;
+                }
                 on_args(args, cwd);
             }
         }
@@ -123,9 +198,13 @@ pub fn cli_url(args: &[String]) -> Option<String> {
     }
 }
 
-/// 앱을 끌 때 쥔 소켓 파일을 지운다
-pub fn release(path: &Path) {
-    let _ = std::fs::remove_file(path);
+/// 앱을 끌 때 쥔 소켓 파일을 지운다. 그 자리 파일이 이 실행이 bind 한 것(장치·inode)일 때만: 이 실행의 듣기가 먼저 닫혀
+/// 뒤 실행이 남은 소켓으로 보고 새로 만들었으면 그 소켓을 지워 다음 실행이 앱을 또 켰다
+pub fn release(b: &Bound) {
+    let _guard = spot_lock(&b.path);
+    if std::fs::metadata(&b.path).is_ok_and(|m| m.dev() == b.dev && m.ino() == b.ino) {
+        let _ = std::fs::remove_file(&b.path);
+    }
 }
 
 #[cfg(test)]
@@ -167,12 +246,13 @@ mod tests {
         let Some(Start::First(lock)) = claim(&path, "/a", &[]) else { panic!("처음 실행이 소켓을 쥐지 못했다") };
         // 이 사용자만 읽고 쓰는 소켓
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        let bound = lock.bound();
         let (tx, rx) = mpsc::channel();
         listen(lock, move |args, cwd| tx.send((args, cwd)).unwrap());
         let args = vec!["kordoc-ai".to_string(), "/문서/보고.hwpx".into()];
         assert!(matches!(claim(&path, "/작업", &args), Some(Start::Forwarded)));
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), (args, "/작업".to_string()));
-        release(&path);
+        release(&bound);
         assert!(!path.exists());
     }
 
@@ -199,7 +279,8 @@ mod tests {
         std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o000)).unwrap();
         let Some(Start::First(lock)) = claim_first(&[a.clone(), b.clone()], "/", &[]) else { panic!("다음 자리에서 켜지 못했다") };
         assert_eq!(lock.path(), b.as_path());
-        // 그 뒤 실행은 같은 길로 다음 자리의 앞 실행에 넘긴다
+        // 그 뒤 실행은 같은 길로 다음 자리의 앞 실행에 넘긴다 (앞 실행이 받았다고 답해야 넘긴 것)
+        listen(lock, |_, _| {});
         assert!(matches!(claim_first(&[a, b], "/", &[]), Some(Start::Forwarded)));
     }
 
@@ -223,5 +304,91 @@ mod tests {
         drop(UnixListener::bind(&path).unwrap());
         assert!(path.exists());
         assert!(matches!(claim(&path, "/a", &[]), Some(Start::First(_))));
+    }
+
+    #[test]
+    fn release_keeps_a_socket_a_later_launch_made() {
+        // 64차: 앞 실행의 듣기가 먼저 닫혀 뒤 실행이 남은 소켓으로 보고 새로 만들었는데, 앞 실행이 끝나며 그 소켓을 지웠다
+        let path = tmp_dir("release").join("s.sock");
+        let Some(Start::First(old)) = claim(&path, "/a", &[]) else { panic!() };
+        let old_bound = old.bound();
+        drop(old);
+        let Some(Start::First(later)) = claim(&path, "/b", &[]) else { panic!("뒤 실행이 남은 소켓을 쥐지 못했다") };
+        release(&old_bound);
+        assert!(path.exists(), "앞 실행이 뒤 실행의 소켓을 지웠다");
+        release(&later.bound());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn simultaneous_launches_after_a_crash_start_one_app() {
+        // 64차: 꺼진 뒤 남은 소켓을 두 실행이 동시에 지우고 bind 해 앱이 둘 켜졌다 (앞 실행의 소켓 파일이 뒤 실행 것에 덮임)
+        for round in 0..5 {
+            let path = tmp_dir(&format!("race{round}")).join("s.sock");
+            drop(UnixListener::bind(&path).unwrap());
+            let n = 12;
+            let gate = std::sync::Arc::new(std::sync::Barrier::new(n));
+            let (tx, rx) = mpsc::channel();
+            let firsts: Vec<_> = (0..n)
+                .map(|i| {
+                    let (gate, path, tx) = (gate.clone(), path.clone(), tx.clone());
+                    std::thread::spawn(move || {
+                        gate.wait();
+                        match claim(&path, "/", &[format!("{i}")]) {
+                            Some(Start::First(lock)) => {
+                                let bound = lock.bound();
+                                listen(lock, move |args, _| { let _ = tx.send(args); });
+                                Some(bound)
+                            }
+                            Some(Start::Forwarded) => None,
+                            None => panic!("넘기지도 켜지도 못했다"),
+                        }
+                    })
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .filter_map(|t| t.join().unwrap())
+                .collect();
+            assert_eq!(firsts.len(), 1, "{round}번째: 처음 실행이 {}개", firsts.len());
+            let got: Vec<_> = (0..n - 1).map(|_| rx.recv_timeout(Duration::from_secs(5)).expect("넘긴 인자가 오지 않았다")).collect();
+            assert_eq!(got.len(), n - 1);
+            // 남은 소켓은 처음 실행 것
+            let m = std::fs::metadata(&path).unwrap();
+            assert_eq!((m.dev(), m.ino()), (firsts[0].dev, firsts[0].ino));
+        }
+    }
+
+    #[test]
+    fn long_args_wait_for_a_first_launch_that_is_still_starting() {
+        // 64차: 앞 실행은 창을 띄운 뒤에야 듣는다. 8KB 버퍼보다 긴 인자는 쓰기가 기다리는데 쓰기마다 5초 상한이라 켜는 데 10초 넘게
+        // 걸리면 끊겨 반쪽 인자가 넘어가고, 뒤 실행은 다음 자리에서 처음 실행으로 켜졌다(앱 둘)
+        let dir = tmp_dir("slow");
+        let a = dir.join("a.sock");
+        let b = dir.join("b.sock");
+        let Some(Start::First(lock)) = claim(&a, "/", &[]) else { panic!() };
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(11_000));
+            listen(lock, move |args, cwd| { let _ = tx.send((args, cwd)); });
+        });
+        let args: Vec<String> = std::iter::once("kordoc-ai".to_string()).chain((0..400).map(|i| format!("/문서/긴 폴더 이름/보고서_{i:04}_가온시 행정 개선 과제.hwpx"))).collect();
+        assert!(args.join("\0").len() > 16_000);
+        assert!(matches!(claim_first(&[a, b.clone()], "/작업", &args), Some(Start::Forwarded)), "앞 실행에 넘기지 못했다");
+        assert!(!b.exists(), "다음 자리에서 처음 실행으로 켜졌다");
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), (args, "/작업".to_string()));
+    }
+
+    #[test]
+    fn half_or_given_up_forwards_are_dropped() {
+        let body = encode("/작업", &["kordoc-ai".to_string(), "/a.hwpx".into()]);
+        let now = 1_000_000u128;
+        let ok = format!("{HEAD}{now} {}\n{body}", body.len());
+        assert_eq!(accept_payload(&ok, now + 10).map(|(ack, (cwd, _))| (ack, cwd)), Some((true, "/작업".to_string())));
+        // 반쪽 (쓰다 끊김)
+        assert!(accept_payload(&ok[..ok.len() - 3], now).is_none());
+        // 뒤 실행이 기다리다 포기한 뒤 (그 실행이 스스로 켜 같은 인자를 연다)
+        assert!(accept_payload(&ok, now + FORWARD_WAIT.as_millis()).is_none());
+        // 옛 판 뒤 실행(머리 없음)은 그대로 받고 답하지 않는다
+        assert_eq!(accept_payload(&body, now).map(|(ack, _)| ack), Some(false));
     }
 }
