@@ -13,7 +13,8 @@ import { posix, win32 } from 'node:path';
 import { logger } from './logger.js';
 import { winTool } from './win-tools.js';
 
-const isUncLike = (v: string) => v.startsWith('\\\\') || v.startsWith('//') || win32.normalize(v).startsWith('\\\\');
+/** 네트워크 경로(UNC) 꼴. Windows 확장 길이 경로 \\?\C:\… 는 이 PC 의 경로라 빼고(pathGuard 와 같다, 64차), \\?\UNC\… 는 네트워크 */
+const isUncLike = (v: string) => !/^[\\/]{2}\?[\\/][A-Za-z]:(?:[\\/]|$)/.test(v) && (v.startsWith('\\\\') || v.startsWith('//') || win32.normalize(v).startsWith('\\\\'));
 
 type Obj = Record<string, unknown>;
 

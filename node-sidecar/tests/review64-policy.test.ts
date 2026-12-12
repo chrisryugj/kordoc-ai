@@ -48,6 +48,14 @@ describe('맨 위 locked 이름이 틀린 기관 배포 설정', () => {
     expect(p.problems?.join('\n')).toContain('가장 조이는 값');
   });
 
+  it('W5 같은 꼴: 저장 위치를 Windows 확장 길이 경로(\\\\?\\C:\\)로 고정해도 네트워크 경로로 버리지 않는다, \\\\?\\UNC\\ 는 버린다', async () => {
+    const { loadPolicy } = await import('../src/infra/policy.js');
+    writeFileSync(policyPath, JSON.stringify({ version: 1, locked: { convert: { output_dir: '\\\\?\\D:\\결과' } } }));
+    expect(loadPolicy({ convert: { output_dir: '' } })!.locked).toEqual({ convert: { output_dir: '\\\\?\\D:\\결과' } });
+    writeFileSync(policyPath, JSON.stringify({ version: 1, locked: { convert: { output_dir: '\\\\?\\UNC\\nas01\\결과' } } }));
+    expect(loadPolicy({ convert: { output_dir: '' } })!.locked).toEqual({});
+  });
+
   it('locked 와 먼 이름(notes)은 그냥 없는 항목: 조이지 않는다', () => {
     const s = setup({ notes: '메모' }, loose);
     expect(s.privacy.offline).toBe(false);
