@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { blocksToMarkdown, diffBlocks, markdownToHwpx, parse, type BlockDiff, type DiffResult, type IRBlock } from 'kordoc';
+import { blocksToMarkdown, diffBlocks, markdownToHwpx, parse, type BlockDiff, type DiffResult, type IRBlock, type IRCell } from 'kordoc';
 import type { CompareResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
 import { registerJob, runJob } from '../../infra/worker.js';
@@ -35,14 +35,53 @@ const plain = (t: string) => t
 /** 칸 속 가운뎃점과 칸 경계를 구분한다. 병합 범위는 첫 칸에 표시한다.
  *  before(옛 표)를 주면 칸 안 그림 바이트가 달라진 칸의 그림 표지를 "[그림 바뀜]"으로 (사진만 바꾼 칸이 양쪽 같은 글로 나왔다) */
 function tableText(t: NonNullable<IRBlock['table']>, before?: IRBlock['table']): string {
+  const was = before ? alignRows(before.cells, t.cells) : [];
   return t.cells.map((row, r) => row.map((c, k) => {
     const merge = c.rowSpan > 1 || c.colSpan > 1 ? '[병합 ' + c.rowSpan + '행 ' + c.colSpan + '열] ' : '';
     const sig = before ? cellImages(c.blocks) : '';
-    const swapped = !!before && sig !== cellImages(before.cells[r]?.[k]?.blocks);
+    // 줄을 맞춘 옛 줄의 같은 칸과 견준다. 새로 넣은 줄(맞는 옛 줄 없음)의 그림은 바뀐 것이 아니다
+    const old = was[r];
+    const swapped = !!before && old !== undefined && sig !== cellImages(before.cells[old]?.[k]?.blocks);
     let text = plain(c.text.replace(IMAGE_MARK, swapped ? '[그림 바뀜]' : '[그림]')).replace(/\s*\n\s*/g, ' ');
     if (swapped && sig && !text.includes('[그림 바뀜]')) text = (text ? text + ' ' : '') + '[그림 바뀜]';
     return merge + (text.includes('│') ? '「' + text + '」' : text);
   }).join(' │ ')).join('\n');
+}
+
+/** 줄 맞추기 표의 크기 상한(옛 줄 수 × 새 줄 수): 넘으면 같은 차례 줄끼리 */
+const MAX_ALIGN_CELLS = 4_000_000;
+
+/** 새 표의 줄마다 맞는 옛 표 줄 번호(없으면 undefined). 칸 글(그림 표지는 이름 없이)이 같은 줄을 차례대로 맞추고(LCS),
+ *  맞춘 줄 사이에 남은 줄 수가 양쪽 같으면 그 줄끼리 짝짓는다(글과 사진을 같이 고친 줄).
+ *  예전엔 같은 차례 줄끼리 견줘 그림 칸 위에 줄 하나를 넣으면 아래 그림 칸이 모두 "[그림 바뀜]"이었다(64차) */
+function alignRows(a: IRCell[][], b: IRCell[][]): Array<number | undefined> {
+  if (a.length * b.length > MAX_ALIGN_CELLS) return b.map((_, i) => (i < a.length ? i : undefined));
+  const key = (row: IRCell[]) => row.map((c) => normalized(plain((c?.text ?? '').replace(IMAGE_MARK, '[그림]')))).join('\u0001');
+  const ka = a.map(key);
+  const kb = b.map(key);
+  const n = ka.length;
+  const m = kb.length;
+  // 뒤에서부터 LCS 길이 표 (한 줄 배열로)
+  const L = new Uint32Array((n + 1) * (m + 1));
+  const at = (i: number, j: number) => i * (m + 1) + j;
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+    L[at(i, j)] = ka[i] === kb[j] ? L[at(i + 1, j + 1)] + 1 : Math.max(L[at(i + 1, j)], L[at(i, j + 1)]);
+  }
+  const out: Array<number | undefined> = new Array(m).fill(undefined);
+  const pairs: Array<[number, number]> = [];
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (ka[i] === kb[j]) { pairs.push([i, j]); i++; j++; } else if (L[at(i + 1, j)] >= L[at(i, j + 1)]) i++; else j++;
+  }
+  pairs.push([n, m]);
+  let pi = 0;
+  let pj = 0;
+  for (const [i, j] of pairs) {
+    if (i - pi === j - pj) for (let d = 0; d < i - pi; d++) out[pj + d] = pi + d;
+    if (i < n) out[j] = i;
+    pi = i + 1;
+    pj = j + 1;
+  }
+  return out;
 }
 
 /** 나란히 보기와 파일 대조표에 같은 글을 쓴다. before 는 바뀐 표의 옛 블록(칸 안 그림이 바뀐 칸 표시용) */
