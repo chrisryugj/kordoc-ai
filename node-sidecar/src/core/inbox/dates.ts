@@ -62,9 +62,13 @@ const DAY_MS = 86_400_000;
 /** 기준일이 시행일이 아니라 공문을 넣은 날(오늘)이라는 표지: 연도 없는 날짜가 기준일 앞뒤 어느 쪽에도 올 수 있다 */
 export const aroundDay = (iso: string) => `${iso}~`;
 
+/** 넣은 날 기준일 때 지난 날짜로 볼 창(일). 받은 공문의 기한은 거의 앞으로 올 날이다: 늦게 넣은 공문의 지난 기한만 이 안에 든다 */
+const PAST_WINDOW = 60;
+
 /** 연도 없는 날짜의 해 — 기준 해로 두되 기준일보다 반년(183일) 넘게 앞이면 다음 해.
- *  기준일이 넣은 날(aroundDay)이면 반년 넘게 뒤인 날짜는 지난해 (시행일을 못 읽은 공문을 1월 3일에 넣으면 "12. 30.까지" 를 그해 12월로 잡아
- *  지난 기한이 D-361 로 보였다). 시행일이 기준이면 기한은 시행일 뒤에 오니 그대로 둔다.
+ *  기준일이 넣은 날(aroundDay)이면 지난 쪽은 60일 창만 본다: 그보다 앞이면 다음 해, 앞으로 305일 넘게 뒤면 지난해
+ *  (1월 3일에 넣은 "12. 30.까지" 는 지난해 12월. 앞뒤 반년으로 가르면 6월 20일에 넣은 "12. 31.까지" 가 지난해가 되어 "171일 지남"으로 보였다).
+ *  시행일이 기준이면 기한은 시행일 뒤에 오니 그대로 둔다.
  *  요일이 있으면 그 해가 요일과 맞는지 보고, 안 맞으면 기준일 앞뒤 한 해에서 요일이 맞는 가까운 해 */
 function guessYear(month: number, day: number, refRaw: string, wday?: string): number {
   const around = refRaw.endsWith('~');
@@ -72,7 +76,9 @@ function guessYear(month: number, day: number, refRaw: string, wday?: string): n
   const refYear = Number(ref.slice(0, 4));
   const refT = Date.UTC(refYear, Number(ref.slice(5, 7)) - 1, Number(ref.slice(8, 10)));
   const at = (y: number) => Date.UTC(y, month - 1, day);
-  const year = refT - at(refYear) > 183 * DAY_MS ? refYear + 1 : around && at(refYear) - refT > 183 * DAY_MS ? refYear - 1 : refYear;
+  const year = around
+    ? refT - at(refYear) > PAST_WINDOW * DAY_MS ? refYear + 1 : at(refYear) - refT > (365 - PAST_WINDOW) * DAY_MS ? refYear - 1 : refYear
+    : refT - at(refYear) > 183 * DAY_MS ? refYear + 1 : refYear;
   if (!wday) return year;
   const fits = (y: number) => {
     const dt = new Date(at(y));
