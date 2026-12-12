@@ -57,6 +57,15 @@ export function workdaysLeft(due: string, today = todayIso(), off: OffDays = NO_
   return k;
 }
 
+/** 기한이 쉬는 날이면 화면에 글로 보일 실제 처리 기한 ("공휴일(기독탄신일)이라 12. 24.(목)까지 처리"). 근무일 기한·지난 기한은 없음.
+ *  말풍선(배지 data-tip)에만 두면 마우스를 올려야 보이고 키보드·화면 읽기로는 닿지 않았다 */
+export function dueShift(due: string, today = todayIso(), off: OffDays = NO_OFF): string | undefined {
+  if (daysLeft(due, today) < 0) return undefined;
+  const work = workDue(due, off);
+  if (work === due) return undefined;
+  return `${weekend(dayNo(due)) ? "주말" : `공휴일(${off.get(due)})`}이라 ${dueText(work, today)}까지 처리`;
+}
+
 /** 기한 배지: 지남·오늘(쉬는 날 기한이면 앞 근무일부터)은 빨강, 3근무일 안이면 주황, 그 밖은 보통 (색만이 아니라 글자로도 남은 날을 적는다).
  *  tip: 쉬는 날 기한이면 언제까지 처리해야 하는지 */
 export function dueBadge(due: string, today = todayIso(), off: OffDays = NO_OFF): { label: string; tone?: "err" | "warn"; tip?: string } {

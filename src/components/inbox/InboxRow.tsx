@@ -13,7 +13,7 @@ import { ConfirmRemove } from "../ui/ConfirmRemove";
 import { ErrorLine, Working } from "../common/Status";
 import { LawResults } from "../workbench/tools/LawResults";
 import { useReply } from "../workbench/reply";
-import { autoDue, dueBadge, dueText, dueTimeOf, dueToSave, dueWithTime, type InboxItem, type OffDays } from "./dday";
+import { autoDue, dueBadge, dueShift, dueText, dueTimeOf, dueToSave, dueWithTime, type InboxItem, type OffDays } from "./dday";
 
 export type InboxPatch = { status?: "todo" | "done"; due?: string | null; note?: string };
 
@@ -36,6 +36,8 @@ export const InboxRow = memo(function InboxRow({ item, open, today, off, onToggl
   const onRemove = () => removeItem(item);
   const done = item.status === "done";
   const badge = item.due && !done ? dueBadge(item.due, today, off) : null;
+  // 쉬는 날 기한의 실제 처리 기한은 글로 (말풍선에만 있었다)
+  const shift = item.due && !done ? dueShift(item.due, today, off) : undefined;
   const first = item.requests[0];
   const more = item.requests.length - 1;
   const title = item.title || stem(item.name);
@@ -73,6 +75,7 @@ export const InboxRow = memo(function InboxRow({ item, open, today, off, onToggl
             <span className="kd-inbox-due">
               {badge && <span className="kd-badge kd-num" data-tone={badge.tone} data-tip={badge.tip}>{badge.label}</span>}
               <span className="kd-small kd-num kd-muted">{dueWithTime(item.due, dueTimeOf(item), today)}</span>
+              {shift && <span className="kd-small kd-num">{shift}</span>}
             </span>
           ) : <span className="kd-small kd-muted">기한 없음</span>}
         </td>

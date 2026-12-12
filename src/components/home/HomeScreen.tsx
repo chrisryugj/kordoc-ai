@@ -18,7 +18,7 @@ import { errorText, rpc } from "../../lib/rpc";
 import { pickFiles } from "../../lib/native";
 import { baseName, dirName, num, stem, timeAgo } from "../../lib/format";
 import type { RecoveryEntry, UsageReport } from "../../lib/contract";
-import { daysLeft, dueBadge, dueTimeOf, dueWithTime, isSoon, offDaysOf, sortItems, type InboxItem, type OffDays } from "../inbox/dday";
+import { daysLeft, dueBadge, dueShift, dueTimeOf, dueWithTime, isSoon, offDaysOf, sortItems, type InboxItem, type OffDays } from "../inbox/dday";
 import { useToday } from "../inbox/useToday";
 import { InboxBrokenNote, type InboxBroken } from "../inbox/BrokenNote";
 import { unitCounts, unitText } from "../impact/units";
@@ -135,13 +135,15 @@ function DueSoon({ active }: { active: boolean }) {
       {soon.length > 0 && <div className="kd-rows">
         {soon.map((it) => {
           const b = dueBadge(it.due!, today, off);
+          const shift = dueShift(it.due!, today, off);
           return (
             <button key={it.id} type="button" className="kd-row" onClick={() => openDocs([it.path])}
               onContextMenu={(e) => menu.open(e, it.path, { before: [{ label: "접수함에서 보기", icon: <CalendarClock size={14} />, onClick: () => go("inbox") }] })}>
               <span className="kd-badge kd-num" data-tone={b.tone} data-tip={b.tip}>{b.label}</span>
               <span className="kd-row-main">
                 <span className="kd-row-title block">{it.title || stem(it.name)}</span>
-                <span className="kd-row-desc block">{[it.sender, `${dueWithTime(it.due!, dueTimeOf(it), today)}까지`].filter(Boolean).join(" · ")}</span>
+                {/* 쉬는 날 기한이면 실제 처리 기한을 글로 (배지 말풍선에만 있었다) */}
+                <span className="kd-row-desc block">{[it.sender, `${dueWithTime(it.due!, dueTimeOf(it), today)}${shift ? ` 기한, ${shift}` : "까지"}`].filter(Boolean).join(" · ")}</span>
               </span>
             </button>
           );
