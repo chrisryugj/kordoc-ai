@@ -124,6 +124,22 @@ function applyBatch(env: RunEnv, results: BatchItemResult[]) {
 /** 실패나 확인할 것이 섞였다: 결과 카드를 초록 완료로 보이지 않게 */
 const batchWarn = (results: BatchItemResult[]) => results.some((r) => !r.ok || !!r.warnings?.length);
 
+/** 그림 크기·용량: 이미 목표 크기 이하라 새 파일을 만들지 않은 그림(결과 파일 없음)은 "그대로 둠"으로 따로 센다.
+ *  전에는 모두 그대로여도 "N개 완료"와 원본 폴더를 저장 위치로 보였다. 저장 위치는 실제로 쓴 파일이 있을 때만 */
+const imageRow = (r: BatchItemResult): RowState => (r.ok && !r.output_path && !r.warnings?.length ? { status: "wait", note: r.note } : batchRow(r));
+
+function imageOutcome(env: RunEnv, results: BatchItemResult[], dir: string, shrink: boolean): Extract<Outcome, { kind: "files" }> {
+  for (const r of results) env.setRow(r.path, imageRow(r));
+  const made = results.filter((r) => r.ok && r.output_path).length;
+  const kept = results.filter((r) => r.ok && !r.output_path).length;
+  const fail = results.length - made - kept;
+  const why = shrink ? "이미 작아" : "이미 목표 크기 이하라";
+  const message = !kept ? applyBatch(env, results)
+    : !made && !fail ? `${shrink ? "줄일" : "바꿀"} 그림이 없습니다(${kept > 1 ? `${kept}개 모두 ` : ""}${why} 그대로 두었습니다)`
+    : `${made}개 ${shrink ? "줄임" : "바꿈"}, ${kept}개는 ${why} 그대로 둠${fail ? `, ${fail}개 실패` : ""}`;
+  return { kind: "files", message, ...(made ? { dir } : {}), warn: batchWarn(results) };
+}
+
 /** 파일마다 차례로 — 하나가 실패해도 다음으로. 저장한 폴더(고른 곳, 없으면 첫 결과가 놓인 곳)도 돌려준다 */
 async function eachFile(env: RunEnv, work: (f: FileEntry, step: { signal: AbortSignal; onProgress: (p: Progress) => void }) => Promise<{ output?: string; note?: string; empty?: boolean; warn?: boolean }>) {
   let ok = 0;
@@ -276,8 +292,8 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
     case "imgresize": {
       startRows(env);
       const size = task === "imgshrink" ? { shrink: true } : opts.imgBy === "scale" ? { scale: opts.imgScale } : { max_edge: opts.imgEdge };
-      const r = await rpc("image_resize_batch", { paths, ...size, ...outDirOf(opts) }, live(env, batchRow));
-      return { kind: "files", message: applyBatch(env, r.results), dir: r.output_dir, warn: batchWarn(r.results) };
+      const r = await rpc("image_resize_batch", { paths, ...size, ...outDirOf(opts) }, live(env, imageRow));
+      return imageOutcome(env, r.results, r.output_dir, task === "imgshrink");
     }
     case "imghwpx": {
       paths.forEach((p) => env.setRow(p, { status: "run" }));
