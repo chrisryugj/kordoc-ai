@@ -95,13 +95,14 @@ export function amountsIn(text: string): number[] {
 /** 줄의 마지막 금액 (쉼표 있는 꼴을 먼저, 없으면 1~9자리 숫자) */
 function lastAmount(line: ReceiptLine, from = 0): number | undefined {
   // 이름표와 값이 한 조각("합계 18,000")이면 이름표·괄호 말("(VAT포함)"·"(1건)")을 뺀 뒤 글
-  // OCR 이 천 단위 쉼표 뒤에 빈칸을 넣은 "12, 000" 은 붙인다 (안 붙이면 합계가 12)
+  // OCR 이 천 단위 쉼표 뒤에 빈칸을 넣은 "12, 000" 은 붙인다 (안 붙이면 합계가 12). 앞 숫자는 lookbehind 로 보고 먹지 않는다:
+  // 먹으면 "1, 234, 567" 의 둘째 쉼표 앞 숫자가 이미 쓰여 "1,234, 567" 로 남아 1,234원(믿음 0.92)이 됐다
   // 칸이 여럿이어도 괄호 말("(부가세 1,090원 포함)" 칸)은 뺀다: 남기면 그 안의 부가세를 합계로 읽었다. 괄호 밖에 숫자가 없으면 그대로
   const cells = line.cells.slice(from).join(' ');
   const bare = cells.replace(/\([^)]*\)/g, ' ');
   const text = (from > 0 && line.cells.length <= from
     ? line.text.replace(/\([^)]*\)/g, ' ').replace(/^[^\d]*/, '')
-    : /\d/.test(bare) ? bare : cells).replace(/(\d),\s+(\d{3})(?!\d)/g, '$1,$2');
+    : /\d/.test(bare) ? bare : cells).replace(/(?<=\d),\s+(?=\d{3}(?!\d))/g, ',');
   // 앞에 찍힌 빼기 표시("-45,000"·"△12,000", 취소·반품 전표)는 지킨다: 부호를 버려 지출 합계에 그만큼 더해졌다
   const withComma = [...text.matchAll(/(?<![\d,.])(?:(?<![\d\w])([-−△▲])\s?)?(\d{1,3}(?:[,.]\d{3})+)(?!\d)/g)].map((m) => (m[1] ? -1 : 1) * Number(m[2].replace(/[,.]/g, '')));
   if (withComma.length) return withComma[withComma.length - 1];
@@ -340,7 +341,7 @@ function findPayment(lines: ReceiptLine[]): { payment?: ReceiptValue; card?: Rec
     // "현금영수증 승인번호 123456789"·"현금영수증 식별번호 ****1234" 는 낸 금액이 아니다 (번호를 낸 금액으로 세어 맞게 읽은 합계가 노란 칸이 됐다)
     if (/^(신용카드|체크카드|카드결제|카드|현금(?!영수증)|현금결제|계좌이체)/.test(head(line))) {
       const a = lastAmount(line, 1);
-      if (a && (/\d{1,3}(?:,\d{3})+/.test(line.text) || a < 100_000)) paid.push(a);
+      if (a && (/\d{1,3}(?:,\s*\d{3})+/.test(line.text) || a < 100_000)) paid.push(a);
     }
     if (!payment && /신용카드|체크카드|카드결제|카드번호|카드종류|신용승인|^카드/.test(s)) payment = val('카드', 0.92, line);
   }
