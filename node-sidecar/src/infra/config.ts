@@ -158,19 +158,28 @@ function sealedForFile(o: Obj): Obj {
 }
 
 /** 목록 칸의 항목 꼴 (설정 경로 → 검사). 결재선은 직위 글자, 지출조서 칸 대응은 머리 칸·넣을 값 글자 */
+/** 목록 항목 글의 상한(직위·쉬는 날 한 줄·머리 칸 이름) */
+const MAX_ITEM_TEXT = 200;
+const itemText = (x: unknown) => typeof x === 'string' && x.length <= MAX_ITEM_TEXT;
 const ITEM_OK: Record<string, (x: unknown) => boolean> = {
-  'org.approval_line': (x) => typeof x === 'string',
-  'receipt.columns': (x) => isObj(x) && typeof x.header === 'string' && typeof x.field === 'string',
+  'org.approval_line': itemText,
+  // 더 쉬는 날("2026-12-24 기관 휴무" 줄): 빠져 있어 글자 아닌 항목·1MB 한 줄도 그대로 들어갔다(64차)
+  'org.holidays': itemText,
+  'receipt.columns': (x) => isObj(x) && itemText(x.header) && itemText(x.field),
 };
+/** 저장 오류 문장에 쓰는 목록 칸 이름 */
+const LIST_NAME: Record<string, string> = { 'org.approval_line': '결재선', 'org.holidays': '더 쉬는 날', 'receipt.columns': '지출조서 칸 대응' };
 const KIND: Record<string, string> = { string: '글자', number: '숫자', boolean: 'true·false' };
-/** 설정 한 칸 글의 상한(경로·주소·이름 모두 이 안이다)과 목록 칸(결재선·지출조서 칸 대응)의 항목 수 상한 */
+/** 설정 한 칸 글의 상한(경로·주소·이름 모두 이 안이다)과 목록 칸(결재선·지출조서 칸 대응·더 쉬는 날)의 항목 수 상한 */
 const MAX_TEXT = 4_096;
 const MAX_ITEMS = 100;
 
 /** 기본값과 꼴이 다른 값은 버린다 (그 자리는 기본값으로). 묶음({ }) 자리에 묶음이 아닌 값, 목록 자리에 목록이 아니거나 항목 꼴이 틀린 값,
  *  글자·숫자·참거짓 칸에 다른 타입. 손으로 고친 settings.json 의 "openai": null 하나로 get_settings 가 TypeError 를 내 설정 화면이 열리지 않았고,
- *  결재선을 글자로 적거나 문서번호 앞부분이 null 이면 서식 칸 채우기·기안문 결문이 TypeError 로 실패했다 */
-function dropBadShapes(o: Obj, shape: Obj, at = ''): Obj {
+ *  결재선을 글자로 적거나 문서번호 앞부분이 null 이면 서식 칸 채우기·기안문 결문이 TypeError 로 실패했다.
+ *  tooBig: 저장 요청을 볼 때 받는다. 상한을 넘거나 항목 꼴이 틀린 목록·긴 글은 버리지 않고 여기에 사람이 읽을 문장을 적는다
+ *  (예전엔 "더 쉬는 날" 101줄 저장이 성공 응답인데 목록째 버려져 앞 1줄만 남았다, 64차) */
+function dropBadShapes(o: Obj, shape: Obj, at = '', tooBig?: string[]): Obj {
   const out: Obj = {};
   // 기본값이 빈 묶음인 자리는 자유 키 맵(impact.baselines: 일 종류 → 분)
   const free = !!at && !Object.keys(shape).length;
@@ -188,15 +197,23 @@ function dropBadShapes(o: Obj, shape: Obj, at = ''): Obj {
       if (typeof v === 'number' && Number.isFinite(v)) keep(v);
       else bad('숫자가');
     } else if (isObj(d)) {
-      if (isObj(v)) out[k] = dropBadShapes(v, d, `${path}.`);
+      if (isObj(v)) out[k] = dropBadShapes(v, d, `${path}.`, tooBig);
       else bad('{ } 묶음이');
     } else if (Array.isArray(d)) {
-      if (Array.isArray(v) && v.length > MAX_ITEMS) bad(`${MAX_ITEMS}개 아래의 목록이`);
-      else if (Array.isArray(v) && v.every(ITEM_OK[path] ?? (() => true))) out[k] = v;
-      else bad('맞는 꼴의 목록이');
+      const name = LIST_NAME[path] ?? path;
+      if (Array.isArray(v) && v.length > MAX_ITEMS) {
+        bad(`${MAX_ITEMS}개까지의 목록이`);
+        tooBig?.push(`${name}은(는) ${MAX_ITEMS}개까지 넣을 수 있습니다(지금 ${v.length.toLocaleString('en-US')}개). 줄여서 다시 저장하세요.`);
+      } else if (Array.isArray(v) && v.every(ITEM_OK[path] ?? (() => true))) out[k] = v;
+      else {
+        bad('맞는 꼴의 목록이');
+        const at = Array.isArray(v) ? v.findIndex((x) => !(ITEM_OK[path] ?? (() => true))(x)) : -1;
+        if (at >= 0) tooBig?.push(`${name}의 ${at + 1}번째 항목이 글자가 아니거나 ${MAX_ITEM_TEXT}자를 넘습니다. 고쳐서 다시 저장하세요.`);
+      }
     } else if (typeof v === 'string' && v.length > MAX_TEXT) {
       // 손으로 고친 settings.json 의 아주 큰 값(주소 2MB·결재선 2만 칸)에 설정 화면이 4.8초 멈추고 DOM 이 30만 개였다
       bad(`${MAX_TEXT.toLocaleString('en-US')}자 아래의 글이`);
+      tooBig?.push(`${path} 칸 글이 ${MAX_TEXT.toLocaleString('en-US')}자를 넘습니다(지금 ${v.length.toLocaleString('en-US')}자). 줄여서 다시 저장하세요.`);
     } else if (d !== undefined && typeof v !== typeof d) {
       // 폐쇄망 모드 자리의 틀린 값은 켬으로 둔다(조이는 쪽): 손으로 "true" 처럼 적은 사람의 폐쇄망 모드가 풀리지 않게
       if (path === 'privacy.offline') { out[k] = true; bad(`${KIND.boolean}가`, '폐쇄망 모드를 켭니다'); }
@@ -577,7 +594,10 @@ async function applyUpdate(patch: Record<string, unknown>, by: SaveBy): Promise<
   dropMaskedSecrets(sanitized);
   dropAdminOnly(sanitized);
   // 화면·RPC 가 보낸 값도 같은 모양 검사 ({ ai: { openai: null } } 을 저장하면 다음 읽기부터 설정 화면이 안 열렸다)
-  const clean = dropBadShapes(sanitized, DEFAULT_SETTINGS as unknown as Obj);
+  // 상한을 넘은 값은 말없이 버리지 않고 저장을 막는다(버리면 성공 응답인데 그 칸이 비거나 앞 값으로 남았다)
+  const tooBig: string[] = [];
+  const clean = dropBadShapes(sanitized, DEFAULT_SETTINGS as unknown as Obj, '', tooBig);
+  if (tooBig.length) throw new Error(`설정을 저장하지 않았습니다. ${tooBig.slice(0, 3).join(' ')}${tooBig.length > 3 ? ` 외 ${tooBig.length - 3}건.` : ''}`);
   for (const k of Object.keys(sanitized)) if (k in clean) sanitized[k] = clean[k]; else delete sanitized[k];
   // AI 서버 주소를 바꾸면서 키는 새로 넣지 않았으면(가린 키가 돌아와 버려짐) 옛 키를 지운다: 남기면 옛 키가 새 주소로 나갔다
   const norm = (u: unknown) => String(u ?? '').trim().replace(/\/+$/, '');
