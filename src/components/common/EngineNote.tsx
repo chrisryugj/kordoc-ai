@@ -8,6 +8,14 @@ import { useApp } from "../../state/app";
 /** 엔진 오류 문장이 이미 "문서 엔진…"으로 시작하면 앞머리를 또 붙이지 않는다 */
 export const engineErrorText = (error: string) => (error.startsWith("문서 엔진") ? error : `문서 엔진이 멈췄습니다${error ? `: ${error}` : "."}`);
 
+/** 안내 상자의 글 전체: 까닭 끝에 마침표를 맞추고, 까닭에 할 일("…하세요")이 이미 있으면 할 일을 또 붙이지 않는다
+ *  ("멈췄습니다 다시 켜도"처럼 마침표가 빠지거나, 엔진 쪽 문장의 "다시 설치하세요"가 두 번 나왔다) */
+export function engineNoteText(error: string): string {
+  const why = engineErrorText(error.trim());
+  if (why.includes("하세요")) return why;
+  return `${/[.?!]$/.test(why) ? why : `${why}.`} 다시 켜도 안 되면 앱을 끝냈다 다시 켜고, 계속되면 앱을 다시 설치하세요.`;
+}
+
 /** starting: 켜는 중일 때 보일 한 줄 (없으면 아무것도 안 보인다). 준비됐으면 아무것도 안 보인다 */
 export function EngineNote({ starting }: { starting?: string }) {
   const { ready, engine } = useApp();
@@ -16,7 +24,7 @@ export function EngineNote({ starting }: { starting?: string }) {
     return (
       <Note tone="err">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span>{engineErrorText(engine.error)} 다시 켜도 안 되면 앱을 끝냈다 다시 켜고, 계속되면 앱을 다시 설치하세요.</span>
+          <span>{engineNoteText(engine.error)}</span>
           <Button size="sm" variant="secondary" onClick={engine.restart}>다시 켜기</Button>
         </div>
       </Note>
