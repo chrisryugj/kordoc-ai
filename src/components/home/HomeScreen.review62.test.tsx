@@ -3,7 +3,7 @@
 import { hasDom } from "../../test/dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { todayIso } from "../inbox/dday";
 
 const app = { openDocs: () => {}, startBatch: () => {}, startCreate: () => {}, go: () => {}, askAbout: () => {}, recent: [], uiMode: "full", ready: true, settings: null, toast: vi.fn() };
@@ -21,7 +21,9 @@ vi.mock("../../lib/rpc", () => ({
 const { HomeScreen } = await import("./HomeScreen");
 
 let root: Root | null = null;
-afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ""; });
+// 날짜는 수요일(2026-12-09)로 둔다: 기한이 가까운지는 근무일로 세어 요일에 따라 달라진다
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(2026, 11, 9, 10)); });
+afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ""; vi.useRealTimers(); });
 
 const render = async () => {
   root = createRoot(document.body.appendChild(document.createElement("div")));

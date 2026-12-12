@@ -69,7 +69,7 @@ export const InboxRow = memo(function InboxRow({ item, open, today, onToggle: to
         <td>
           {item.due ? (
             <span className="kd-inbox-due">
-              {badge && <span className="kd-badge kd-num" data-tone={badge.tone}>{badge.label}</span>}
+              {badge && <span className="kd-badge kd-num" data-tone={badge.tone} data-tip={badge.tip}>{badge.label}</span>}
               <span className="kd-small kd-num kd-muted">{dueWithTime(item.due, dueTimeOf(item), today)}</span>
             </span>
           ) : <span className="kd-small kd-muted">기한 없음</span>}

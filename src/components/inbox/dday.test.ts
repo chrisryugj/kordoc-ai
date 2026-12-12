@@ -1,7 +1,43 @@
 /** 접수함 기한 칸 — 달력의 "삭제"로 비운 기한도 저장한다 */
 
 import { describe, it, expect } from "vitest";
-import { dueToSave } from "./dday";
+import { dueBadge, dueToSave, urgentCount, workDue, workdaysLeft, type InboxItem } from "./dday";
+
+/** 62차 리뷰 L: 주말에 끝나는 기한이 마지막 근무일(금요일)에 급한 공문으로 안 잡혔고, 급함 기준이 배지 7일·요약 3일·탐색 배지 1일로 갈렸다 */
+describe("주말 기한과 급함 기준 하나", () => {
+  const item = (due: string) => ({ id: due, path: `/x/${due}.hwpx`, name: "a", added_at: "", status: "todo", requests: [], due }) as InboxItem;
+  const fri = "2026-12-11";
+
+  it("주말 기한은 앞 금요일까지", () => {
+    expect(workDue("2026-12-13")).toBe("2026-12-11");
+    expect(workDue("2026-12-12")).toBe("2026-12-11");
+    expect(workDue("2026-12-14")).toBe("2026-12-14");
+  });
+
+  it("금요일에 일요일·월요일 기한은 급한 공문 (남은 근무일 0·1)", () => {
+    expect(workdaysLeft("2026-12-13", fri)).toBe(0);
+    expect(workdaysLeft("2026-12-14", fri)).toBe(1);
+    expect(urgentCount([item("2026-12-13")], fri)).toBe(1);
+    expect(urgentCount([item("2026-12-14")], fri)).toBe(1);
+    expect(dueBadge("2026-12-13", fri)).toEqual({ label: "D-2", tone: "err", tip: "기한이 주말이라 앞 근무일 12. 11.(금)까지 처리해야 합니다" });
+  });
+
+  it("토요일에 본 일요일 기한도 빨강, 다음 주 월요일에 보면 지남", () => {
+    expect(dueBadge("2026-12-13", "2026-12-12").tone).toBe("err");
+    expect(dueBadge("2026-12-13", "2026-12-14")).toEqual({ label: "1일 지남", tone: "err" });
+  });
+
+  it("배지 주황·탐색 배지는 같은 기준(3근무일): 수요일에 다음 주 월요일은 급함, 화요일은 아님", () => {
+    const wed = "2026-12-09";
+    expect(workdaysLeft("2026-12-14", wed)).toBe(3);
+    expect(dueBadge("2026-12-14", wed).tone).toBe("warn");
+    expect(urgentCount([item("2026-12-14")], wed)).toBe(1);
+    expect(dueBadge("2026-12-15", wed).tone).toBeUndefined();
+    expect(urgentCount([item("2026-12-15")], wed)).toBe(0);
+    // 몇 주 뒤도 근무일로 센다
+    expect(workdaysLeft("2027-01-08", wed)).toBe(22);
+  });
+});
 
 describe("dueToSave", () => {
   it("달력의 삭제로 비우면 기한 지우기로 저장한다", () => {

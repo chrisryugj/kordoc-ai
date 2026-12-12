@@ -20,12 +20,46 @@ export function daysLeft(due: string, today = todayIso()): number {
   return Math.round(dayNo(due) - dayNo(today));
 }
 
-/** 기한 배지: 지남·오늘은 빨강, 7일 안이면 주황, 그 밖은 보통 (색만이 아니라 글자로도 남은 날을 적는다) */
-export function dueBadge(due: string, today = todayIso()): { label: string; tone?: "err" | "warn" } {
+/** 기한이 가깝다고 보는 남은 근무일 수. 배지 색·요약·탐색 배지와 알림·홈 기한 공문이 모두 이것 하나로 가른다
+ *  (예전엔 배지 7일·요약 3일·탐색 배지 1일로 갈려 같은 공문이 곳마다 급하기도 하고 아니기도 했다) */
+export const SOON_WORKDAYS = 3;
+
+/** 토·일 (공휴일 자료는 앱에 없어 주말만 본다) */
+const weekend = (day: number) => [0, 6].includes(((day % 7) + 11) % 7);
+
+/** 기한이 주말이면 그 앞 금요일: 주말 기한 공문은 금요일까지 처리한다 */
+export function workDue(due: string): string {
+  let day = dayNo(due);
+  while (weekend(day)) day--;
+  return new Date(day * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** 오늘 뒤로 기한(주말이면 앞 금요일)까지 남은 근무일 수: 0 이면 오늘이 마지막 근무일. 기한이 지났으면 지난 날 수(음수) */
+export function workdaysLeft(due: string, today = todayIso()): number {
+  const n = daysLeft(due, today);
+  if (n < 0) return n;
+  const from = dayNo(today);
+  const span = Math.max(0, Math.round(dayNo(workDue(due)) - from));
+  let k = Math.floor(span / 7) * 5;
+  for (let d = from + Math.floor(span / 7) * 7 + 1; d <= from + span; d++) if (!weekend(d)) k++;
+  return k;
+}
+
+/** 기한 배지: 지남·오늘(주말 기한이면 앞 금요일부터)은 빨강, 3근무일 안이면 주황, 그 밖은 보통 (색만이 아니라 글자로도 남은 날을 적는다).
+ *  tip: 주말 기한이면 언제까지 처리해야 하는지 */
+export function dueBadge(due: string, today = todayIso()): { label: string; tone?: "err" | "warn"; tip?: string } {
   const n = daysLeft(due, today);
   if (n < 0) return { label: `${-n}일 지남`, tone: "err" };
-  if (n === 0) return { label: "오늘", tone: "err" };
-  return { label: `D-${n}`, tone: n <= 7 ? "warn" : undefined };
+  const work = workDue(due);
+  const tip = work !== due ? `기한이 주말이라 앞 근무일 ${dueText(work, today)}까지 처리해야 합니다` : undefined;
+  const w = workdaysLeft(due, today);
+  const tone = w === 0 ? "err" : w <= SOON_WORKDAYS ? "warn" : undefined;
+  return { label: n === 0 ? "오늘" : `D-${n}`, ...(tone ? { tone } : {}), ...(tip ? { tip } : {}) };
+}
+
+/** 할 일 가운데 기한이 가까운가: 지났거나 3근무일 안 (주말 기한은 앞 금요일 기준) */
+export function isSoon(it: InboxItem, today = todayIso()): boolean {
+  return it.status === "todo" && !!it.due && workdaysLeft(it.due, today) <= SOON_WORKDAYS;
 }
 
 /** 2026-10-23 → "10. 23.(금)" (올해가 아니면 연도까지) */
@@ -35,9 +69,9 @@ export function dueText(due: string, today = todayIso()): string {
   return `${y !== Number(today.slice(0, 4)) ? `${y}. ` : ""}${m}. ${d}.(${wd})`;
 }
 
-/** 할 일 가운데 기한이 지났거나 오늘·내일인 것 — 탐색 배지와 알림에 쓴다 */
+/** 할 일 가운데 기한이 지났거나 3근무일 안인 것 — 탐색 배지와 알림에 쓴다 */
 export function urgentCount(items: InboxItem[], today = todayIso()): number {
-  return items.filter((it) => it.status === "todo" && it.due && daysLeft(it.due, today) <= 1).length;
+  return items.filter((it) => isSoon(it, today)).length;
 }
 
 /** 공문 기한(due)과 같은 날 요청에 적힌 시각 "HH:MM" (없으면 undefined) */

@@ -17,13 +17,10 @@ import { errorText, rpc } from "../../lib/rpc";
 import { pickFiles } from "../../lib/native";
 import { baseName, dirName, num, stem, timeAgo } from "../../lib/format";
 import type { RecoveryEntry, UsageReport } from "../../lib/contract";
-import { daysLeft, dueBadge, dueTimeOf, dueWithTime, sortItems, type InboxItem } from "../inbox/dday";
+import { daysLeft, dueBadge, dueTimeOf, dueWithTime, isSoon, sortItems, type InboxItem } from "../inbox/dday";
 import { useToday } from "../inbox/useToday";
 import { InboxBrokenNote, type InboxBroken } from "../inbox/BrokenNote";
 import { unitCounts, unitText } from "../impact/units";
-
-/** 기한 임박: 할 일 가운데 기한이 지났거나 7일 안인 것 */
-const SOON_DAYS = 7;
 
 function ImpactLine({ active }: { active: boolean }) {
   const { ready, go } = useApp();
@@ -119,7 +116,8 @@ function DueSoon({ active }: { active: boolean }) {
   };
   const today = useToday();
   const todo = items.filter((it) => it.status === "todo" && it.due);
-  const upcoming = todo.filter((it) => { const n = daysLeft(it.due!, today); return n >= 0 && n <= SOON_DAYS; });
+  // 기한이 가까운 것: 접수함 배지·탐색 배지와 같은 기준(3근무일, 주말 기한은 앞 금요일)
+  const upcoming = todo.filter((it) => daysLeft(it.due!, today) >= 0 && isSoon(it, today));
   const overdue = todo.filter((it) => daysLeft(it.due!, today) < 0).length;
   const soon = upcoming.slice(0, 3);
   const note = broken && <InboxBrokenNote broken={broken} onDismiss={() => void dismissBroken()} />;
@@ -138,7 +136,7 @@ function DueSoon({ active }: { active: boolean }) {
           return (
             <button key={it.id} type="button" className="kd-row" onClick={() => openDocs([it.path])}
               onContextMenu={(e) => menu.open(e, it.path, { before: [{ label: "접수함에서 보기", icon: <CalendarClock size={14} />, onClick: () => go("inbox") }] })}>
-              <span className="kd-badge kd-num" data-tone={b.tone}>{b.label}</span>
+              <span className="kd-badge kd-num" data-tone={b.tone} data-tip={b.tip}>{b.label}</span>
               <span className="kd-row-main">
                 <span className="kd-row-title block">{it.title || stem(it.name)}</span>
                 <span className="kd-row-desc block">{[it.sender, `${dueWithTime(it.due!, dueTimeOf(it), today)}까지`].filter(Boolean).join(" · ")}</span>

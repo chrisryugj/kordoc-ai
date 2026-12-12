@@ -12,7 +12,7 @@ import { ScreenHeader } from "../shell/ScreenHeader";
 import { Button } from "../ui/Button";
 import { Seg } from "../common/Field";
 import { Empty, ErrorLine, Note, SavedFile, Working } from "../common/Status";
-import { daysLeft, sortItems, urgentCount, type InboxItem } from "./dday";
+import { SOON_WORKDAYS, sortItems, urgentCount, workdaysLeft, type InboxItem } from "./dday";
 import { useToday } from "./useToday";
 import { InboxRow, type InboxPatch } from "./InboxRow";
 import { InboxBrokenNote, type InboxBroken } from "./BrokenNote";
@@ -143,10 +143,11 @@ export function InboxScreen({ active }: { active: boolean }) {
   const counts = useMemo(() => {
     const list = items ?? [];
     const todo = list.filter((x) => x.status === "todo");
-    const left = todo.filter((x) => x.due).map((x) => daysLeft(x.due!, today));
+    // 오늘: 기한이 오늘이거나 주말 기한의 마지막 근무일. 곧: 3근무일 안 (배지·탐색 배지와 같은 기준)
+    const left = todo.filter((x) => x.due).map((x) => workdaysLeft(x.due!, today));
     return {
       todo: todo.length, done: list.length - todo.length, all: list.length,
-      over: left.filter((n) => n < 0).length, today: left.filter((n) => n === 0).length, soon: left.filter((n) => n > 0 && n <= 3).length,
+      over: left.filter((n) => n < 0).length, today: left.filter((n) => n === 0).length, soon: left.filter((n) => n > 0 && n <= SOON_WORKDAYS).length,
     };
   }, [items, today]);
   const shown = useMemo(() => (items ?? []).filter((x) => filter === "all" || x.status === filter), [items, filter]);
@@ -166,7 +167,7 @@ export function InboxScreen({ active }: { active: boolean }) {
     // 키보드로 누른 사람이 새로 보인 첫 줄부터 이어 가게: 단추는 표 아래로 밀려난다
     requestAnimationFrame(() => tbody.current?.querySelectorAll<HTMLElement>(".kd-inbox-row .kd-inbox-toggle")[first]?.focus());
   };
-  const summary = [counts.over && `기한 지남 ${num(counts.over)}건`, counts.today && `오늘 ${num(counts.today)}건`, counts.soon && `3일 안 ${num(counts.soon)}건`].filter(Boolean).join(" · ");
+  const summary = [counts.over && `기한 지남 ${num(counts.over)}건`, counts.today && `오늘 처리 ${num(counts.today)}건`, counts.soon && `근무일 ${SOON_WORKDAYS}일 안 ${num(counts.soon)}건`].filter(Boolean).join(" · ");
 
   return (
     <div className="kd-screen" hidden={!active}>
