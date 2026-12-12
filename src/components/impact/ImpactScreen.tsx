@@ -3,7 +3,7 @@
  * 기준 시간은 기관 실정에 맞게 바꾸고(impact.baselines), 기관 보고용 HWPX 로 저장한다.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, FileDown, RotateCcw, Save } from "lucide-react";
 import type { UsageReport } from "../../lib/contract";
 import { useApp } from "../../state/app";
@@ -17,6 +17,7 @@ import { Modal } from "../ui/Modal";
 import { Seg } from "../common/Field";
 import { ErrorLine, Note, SavedFile, Working } from "../common/Status";
 import { BASELINE_MAX, editedBaselines, keepEdits } from "./baselines";
+import { PolicyLock, useLocked } from "../settings/PolicyLock";
 import { UsageBrokenNote } from "./BrokenNote";
 import { unitText } from "./units";
 
@@ -39,7 +40,9 @@ export function ImpactScreen({ active }: { active: boolean }) {
   /** 고친 기준 시간만 (안 고친 칸은 집계 값을 보인다). 다시 읽어도(다른 화면 다녀옴·기간 바꿈) 고친 것은 남는다 */
   const [base, setBase] = useState<Record<string, string>>({});
   const exp = useTask<string>();
-  const baseOf = (i: UsageReport["items"][number]) => base[i.key] ?? String(i.baseline_min);
+  const locked = useLocked();
+  // 고정된 칸은 친 값이 남아 있어도(고정 전에 친 것) 집계 값을 보인다
+  const baseOf = (i: UsageReport["items"][number]) => (locked(`impact.baselines.${i.key}`) ? String(i.baseline_min) : base[i.key] ?? String(i.baseline_min));
 
   /** 늦게 온 앞 기간의 집계가 새 기간을 덮지 않게 */
   const loadSeq = useRef(0);
@@ -60,12 +63,12 @@ export function ImpactScreen({ active }: { active: boolean }) {
   }, [range]);
   useEffect(() => { if (active && ready) void load(); }, [active, ready, load]);
 
-  const changed = useMemo(() => report?.items.some((i) => base[i.key] != null && base[i.key] !== String(i.baseline_min)) ?? false, [report, base]);
+  const changed = report?.items.some((i) => baseOf(i) !== String(i.baseline_min)) ?? false;
 
   /** 저장을 막은 이유 (비운 칸·숫자가 아닌 칸) */
   const [baseError, setBaseError] = useState("");
   const saveBase = async () => {
-    const r = editedBaselines(report?.items ?? [], base);
+    const r = editedBaselines((report?.items ?? []).filter((i) => !locked(`impact.baselines.${i.key}`)), base);
     if ("bad" in r) {
       setBaseError(r.bad.empty
         ? `${r.bad.label}의 기준 시간 칸이 비어 있습니다. 한 건에 걸리는 분을 적은 뒤 저장하세요.`
@@ -138,7 +141,10 @@ export function ImpactScreen({ active }: { active: boolean }) {
                       <td className="text-right kd-num">{num(i.count)}{i.unit}</td>
                       <td className="text-right">
                         <span className="inline-flex items-center gap-1.5">
+                          {/* 기관이 고정한 기준 시간은 고칠 수 없다: 고쳐 저장하면 "저장했습니다" 뒤 값이 되돌아갔다 */}
+                          {locked(`impact.baselines.${i.key}`) && <PolicyLock />}
                           <input className="kd-input kd-num text-right" style={{ width: 72, height: 30 }} inputMode="numeric" value={baseOf(i)} aria-label={`${i.label} 한 건 기준 분`} data-base={i.key}
+                            disabled={locked(`impact.baselines.${i.key}`)}
                             onChange={(e) => { setBaseError(""); setBase((b) => ({ ...b, [i.key]: e.target.value.replace(/\D/g, "") })); }} />
                           <span className="kd-small kd-muted">분</span>
                         </span>
