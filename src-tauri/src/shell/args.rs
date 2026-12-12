@@ -79,7 +79,8 @@ pub fn parse_args(args: &[String], base: &std::path::Path) -> Option<(String, Ve
         return Some((rest[1].clone(), rest[2..].iter().map(|s| absolutize(base, &unquote_root(s))).collect()));
     }
     // 주소(kordoc://…)로 켜진 실행은 그 주소 하나만 다룬다. 주소 속 `|` 나 따옴표로 갈라져 나온 나머지 토큰을 파일로 보면
-    // 링크 하나로 임의 파일이 "앱에서 열기"로 뜬다 (single-instance 플러그인은 인자를 `|` 로 이어 보내고 다시 `|` 로 자른다)
+    // 링크 하나로 임의 파일이 "앱에서 열기"로 뜬다 (single-instance 플러그인 2.5.5 는 작업 폴더와 인자를 NUL 로 이어 보내고 NUL 로 자른다.
+    // 옛 판 플러그인의 둘째 실행이 보낸 것만 `|` 로 이어 와 `|` 가 든 인자가 갈린다)
     // (스킴은 대소문자를 가리지 않는다: "KORDOC://…" 도 같은 주소다)
     if rest.iter().any(|a| a.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("kordoc:"))) {
         return None;
@@ -347,5 +348,16 @@ mod tests {
         assert!(is_quick("pagenum") && is_quick("xlsxmerge") && is_quick("inbox") && is_quick("join") && is_quick("split"));
         assert!(is_quick("pdfsplit") && is_quick("shrink") && !is_quick("pdfwork") && !is_quick("open") && !is_quick("evil"));
         assert_eq!(parse_action_url("kordoc://pdfwork?path=%2Fa.pdf"), Some(("pdfwork".into(), "/a.pdf".into())));
+    }
+
+    #[test]
+    fn separator_comment_matches_pinned_single_instance_plugin() {
+        // 64차: 주석이 옛 판 구분자(`|`)를 지금 것처럼 적었다. 2.5.5 는 NUL(WMCOPYDATA 1543), `|`(1542)는 옛 판 둘째 실행 것만.
+        // 플러그인 판을 바꾸면 이 주석도 다시 맞춰 본다
+        let toml = include_str!("../../Cargo.toml");
+        assert!(toml.contains("tauri-plugin-single-instance = { version = \"=2.5.5\""), "플러그인 판이 바뀌었다: 아래 주석의 구분자를 다시 확인할 것");
+        let src = include_str!("args.rs");
+        assert!(src.contains("single-instance 플러그인 2.5.5 는 작업 폴더와 인자를 NUL 로 이어 보내고"));
+        assert!(!src.contains(concat!("인자를 `|` 로 이어 보내고 ", "다시 `|` 로 자른다)")));
     }
 }
