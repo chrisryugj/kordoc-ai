@@ -50,6 +50,8 @@ export interface Settings {
     seal_image: string;
     /** 문서번호 앞부분 (예: 총무과-) */
     doc_number_prefix: string;
+    /** 받은 공문 기한 셈에서 더 뺄 쉬는 날: 선거일·임시공휴일처럼 계산할 수 없는 날. 한 줄에 "2026-06-03" 또는 "2026-06-03 지방선거" */
+    holidays: string[];
   };
   convert: {
     output_dir: string;

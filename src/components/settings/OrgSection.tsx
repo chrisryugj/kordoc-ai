@@ -15,6 +15,8 @@ import { Field, Section, SelectField, TextField } from "../common/Field";
 import { lockProps, useLocked } from "./PolicyLock";
 import { Advanced, UnsavedBadge, useDirtyMark } from "./dirty";
 import { ReceiptTemplate } from "./ReceiptTemplate";
+import { Note } from "../common/Status";
+import { parseExtraHoliday } from "../../../node-sidecar/src/core/inbox/holidays";
 
 type Org = Settings["org"];
 
@@ -107,6 +109,21 @@ export function OrgSection() {
     </Field>
   );
 
+  // 받은 공문 기한 셈에 더 뺄 쉬는 날 (관공서 공휴일·대체공휴일은 앱이 계산한다). 한 줄에 하나, 고치는 동안 빈 줄도 둔다.
+  // 손으로 고친 settings.json 의 글자 아닌 항목도 글로 보인다
+  const days = (Array.isArray(org.holidays) ? org.holidays : []).map(String);
+  const holidays = (
+    <Field label={lp("더 쉬는 날", "holidays").label} hint="선거일·임시공휴일처럼 앱이 계산하지 못하는 날을 한 줄에 하나씩 적습니다. 예: 2026-06-03 지방선거. 받은 공문 기한의 근무일 셈에서 뺍니다">
+      <textarea className="kd-textarea" rows={3} style={{ maxWidth: 320 }} value={days.join("\n")} disabled={lk("org.holidays")}
+        aria-label="더 쉬는 날 (한 줄에 하나)" placeholder="2026-06-03 지방선거"
+        onChange={(e) => set("holidays", e.target.value.split("\n"))}
+        onBlur={() => set("holidays", days.map((l) => l.trim()).filter(Boolean))} />
+      {days.some((l) => l.trim() && !parseExtraHoliday(l)) && (
+        <Note tone="warn">날짜는 2026-06-03처럼 연-월-일로 줄 맨 앞에 적으세요. 이 꼴이 아니거나 없는 날짜인 줄은 셈에서 뺍니다.</Note>
+      )}
+    </Field>
+  );
+
   return (
     <Section id="set-org" mark={mark} title="내 기관 정보" sub="서식의 기관명·부서·담당자·전화 칸과 공문 머리·끝, 결재란, 도장에 자동으로 들어갑니다. 이 PC에만 저장됩니다."
       aside={<>{dirty && <UnsavedBadge />}<Button onClick={() => void save()} disabled={!dirty || saving}><Save size={14} /> {saving ? "저장하는 중" : "저장"}</Button></>}>
@@ -124,6 +141,7 @@ export function OrgSection() {
       </div>
       <div className="mt-5 grid gap-6" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
         {!easy && approval}
+        {!easy && holidays}
         <Field label={lp("관인·서명 그림 (PNG)", "seal_image").label} hint="배경이 투명한 PNG가 깔끔합니다">
           <div className="flex items-center gap-3">
             <SealPreview path={org.seal_image} />
@@ -142,6 +160,7 @@ export function OrgSection() {
         <Advanced title="더 넣을 정보">
           <div className="kd-fieldgrid">{fax}{homepage}{address}{docNo}</div>
           {approval}
+          {holidays}
         </Advanced>
       )}
       <ReceiptTemplate />

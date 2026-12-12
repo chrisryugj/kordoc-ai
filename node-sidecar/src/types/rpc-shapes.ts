@@ -266,6 +266,13 @@ export interface InboxItem {
   note?: string;
 }
 
+/** 근무일 셈에서 빼는 쉬는 날 (inbox_list holidays): 관공서 공휴일·대체공휴일과 설정 org.holidays 의 기관 휴일 */
+export interface InboxHoliday {
+  /** YYYY-MM-DD */
+  date: string;
+  name: string;
+}
+
 /** 받은 공문 목록 파일(inbox.json)이 깨져 옆으로 옮기고 새로 시작했다 (inbox_list). file 은 옮겨 둔 파일, at 은 틀린 곳(줄·칸),
  *  empty 는 빈 파일(되살릴 내용 없음). 안내 닫기(inbox_dismiss_broken)까지 남는다 */
 export interface InboxBroken {

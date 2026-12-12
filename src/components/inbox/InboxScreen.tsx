@@ -13,7 +13,7 @@ import { Button } from "../ui/Button";
 import { Seg } from "../common/Field";
 import { Empty, ErrorLine, Note, SavedFile, Working } from "../common/Status";
 import { EngineNote } from "../common/EngineNote";
-import { SOON_WORKDAYS, sortItems, urgentCount, workdaysLeft, type InboxItem } from "./dday";
+import { SOON_WORKDAYS, offDaysOf, sortItems, urgentCount, workdaysLeft, type InboxItem, type OffDays } from "./dday";
 import { useToday } from "./useToday";
 import { InboxRow, type InboxPatch } from "./InboxRow";
 import { InboxBrokenNote, type InboxBroken } from "./BrokenNote";
@@ -32,6 +32,8 @@ export function InboxScreen({ active }: { active: boolean }) {
   const [items, setItems] = useState<InboxItem[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [broken, setBroken] = useState<InboxBroken | null>(null);
+  /** 근무일 셈에서 뺄 공휴일 (엔진이 목록과 함께 준다) */
+  const [off, setOff] = useState<OffDays>(() => new Map());
   const [filter, setFilterState] = useState<Filter>(() => readPref<Filter>("kordoc-inbox-filter", "todo"));
   const [openId, setOpenId] = useState<string | null>(null);
   const [failed, setFailed] = useState<Failed>([]);
@@ -46,6 +48,11 @@ export function InboxScreen({ active }: { active: boolean }) {
       const r = await rpc("inbox_list", {});
       setItems(sortItems(r.items));
       setBroken(r.broken ?? null);
+      setOff((prev) => {
+        const next = offDaysOf(r.holidays);
+        // 같은 목록이면 그대로 둔다: 바뀌면 모든 줄(memo)을 다시 그린다
+        return [...next].join() === [...prev].join() ? prev : next;
+      });
       setLoadError("");
     } catch (e) {
       setLoadError(`목록을 읽지 못했습니다: ${errorText(e)}`);
@@ -71,9 +78,9 @@ export function InboxScreen({ active }: { active: boolean }) {
   }, [ready, load]);
   useEffect(() => {
     if (!items) return;
-    const n = urgentCount(items, today);
+    const n = urgentCount(items, today, off);
     setBadge("inbox", n ? String(n) : undefined);
-  }, [items, today, setBadge]);
+  }, [items, today, off, setBadge]);
 
   // 읽는 중에 또 넣으면 새 작업이 앞 작업을 끊는다(useTask) → 받지 않고 알린다
   const busyRef = useRef(false);
@@ -144,13 +151,13 @@ export function InboxScreen({ active }: { active: boolean }) {
   const counts = useMemo(() => {
     const list = items ?? [];
     const todo = list.filter((x) => x.status === "todo");
-    // 오늘: 기한이 오늘이거나 주말 기한의 마지막 근무일. 곧: 3근무일 안 (배지·탐색 배지와 같은 기준)
-    const left = todo.filter((x) => x.due).map((x) => workdaysLeft(x.due!, today));
+    // 오늘: 기한이 오늘이거나 쉬는 날(주말·공휴일) 기한의 마지막 근무일. 곧: 3근무일 안 (배지·탐색 배지와 같은 기준)
+    const left = todo.filter((x) => x.due).map((x) => workdaysLeft(x.due!, today, off));
     return {
       todo: todo.length, done: list.length - todo.length, all: list.length,
       over: left.filter((n) => n < 0).length, today: left.filter((n) => n === 0).length, soon: left.filter((n) => n > 0 && n <= SOON_WORKDAYS).length,
     };
-  }, [items, today]);
+  }, [items, today, off]);
   const shown = useMemo(() => (items ?? []).filter((x) => filter === "all" || x.status === filter), [items, filter]);
   // 한 번에 PAGE 줄만 그리고 "더 보기"로 늘린다 (3,000줄을 다 그리면 요소 7만 8천 개·264ms). 보기를 바꾸면 처음부터
   const [limit, setLimit] = useState(PAGE);
@@ -241,7 +248,7 @@ export function InboxScreen({ active }: { active: boolean }) {
                   </thead>
                   <tbody ref={tbody}>
                     {visible.map((it) => (
-                      <InboxRow key={it.id} item={it} today={today} open={openId === it.id} onToggle={onToggle} onUpdate={onUpdate} onRemove={onRemove} />
+                      <InboxRow key={it.id} item={it} today={today} off={off} open={openId === it.id} onToggle={onToggle} onUpdate={onUpdate} onRemove={onRemove} />
                     ))}
                   </tbody>
                 </table>

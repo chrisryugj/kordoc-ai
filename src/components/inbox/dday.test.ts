@@ -1,7 +1,7 @@
 /** 접수함 기한 칸 — 달력의 "삭제"로 비운 기한도 저장한다 */
 
 import { describe, it, expect } from "vitest";
-import { dueBadge, dueToSave, urgentCount, workDue, workdaysLeft, type InboxItem } from "./dday";
+import { dueBadge, dueToSave, offDaysOf, urgentCount, workDue, workdaysLeft, type InboxItem } from "./dday";
 
 /** 62차 리뷰 L: 주말에 끝나는 기한이 마지막 근무일(금요일)에 급한 공문으로 안 잡혔고, 급함 기준이 배지 7일·요약 3일·탐색 배지 1일로 갈렸다 */
 describe("주말 기한과 급함 기준 하나", () => {
@@ -36,6 +36,42 @@ describe("주말 기한과 급함 기준 하나", () => {
     expect(urgentCount([item("2026-12-15")], wed)).toBe(0);
     // 몇 주 뒤도 근무일로 센다
     expect(workdaysLeft("2027-01-08", wed)).toBe(22);
+  });
+});
+
+/** 63차: 공휴일이 빠져 설 연휴 다음날 기한이 연휴 앞 금요일에 "4근무일"(급하지 않음)으로 보였고, 공휴일 기한의 앞 근무일을 알리지 않았다.
+ *  엔진 inbox_list 의 holidays(관공서 공휴일·대체공휴일·기관 휴일)로 센다 */
+describe("공휴일을 뺀 근무일", () => {
+  const item = (due: string) => ({ id: due, path: `/x/${due}.hwpx`, name: "a", added_at: "", status: "todo", requests: [], due }) as InboxItem;
+  // 2026 설 연휴(2.16~18)와 기관이 더한 지방선거일(6.3)
+  const off = offDaysOf([
+    { date: "2026-02-16", name: "설날 전날" }, { date: "2026-02-17", name: "설날" }, { date: "2026-02-18", name: "설날 다음날" },
+    { date: "2026-06-03", name: "지방선거" },
+  ]);
+  const fri = "2026-02-13";
+
+  it("설 연휴 다음날(목) 기한은 연휴 앞 금요일에 1근무일 남음: 급한 공문", () => {
+    expect(workdaysLeft("2026-02-19", fri, off)).toBe(1);
+    expect(dueBadge("2026-02-19", fri, off).tone).toBe("warn");
+    // 다음 주 월요일(2.23)도 3근무일, 화요일(2.24)은 4근무일
+    expect(urgentCount([item("2026-02-19"), item("2026-02-23"), item("2026-02-24")], fri, off)).toBe(2);
+  });
+
+  it("공휴일 기한은 앞 근무일까지, 까닭과 날짜를 알린다", () => {
+    expect(workDue("2026-02-17", off)).toBe("2026-02-13");
+    expect(dueBadge("2026-02-17", fri, off)).toEqual({ label: "D-4", tone: "err", tip: "기한이 공휴일(설날)이라 앞 근무일 2. 13.(금)까지 처리해야 합니다" });
+    // 주말과 이어진 연휴: 일요일 기한도 연휴 앞 금요일까지
+    expect(workDue("2026-02-15", off)).toBe("2026-02-13");
+  });
+
+  it("기관이 더한 날(선거일)도 뺀다", () => {
+    expect(workdaysLeft("2026-06-04", "2026-06-01", off)).toBe(2);
+    expect(workDue("2026-06-03", off)).toBe("2026-06-02");
+  });
+
+  it("공휴일을 모르면(목록 없음) 예전처럼 주말만", () => {
+    expect(workdaysLeft("2026-02-19", fri)).toBe(4);
+    expect(workDue("2026-02-17")).toBe("2026-02-17");
   });
 });
 

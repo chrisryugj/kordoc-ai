@@ -13,7 +13,7 @@ import { ConfirmRemove } from "../ui/ConfirmRemove";
 import { ErrorLine, Working } from "../common/Status";
 import { LawResults } from "../workbench/tools/LawResults";
 import { useReply } from "../workbench/reply";
-import { autoDue, dueBadge, dueText, dueTimeOf, dueToSave, dueWithTime, type InboxItem } from "./dday";
+import { autoDue, dueBadge, dueText, dueTimeOf, dueToSave, dueWithTime, type InboxItem, type OffDays } from "./dday";
 
 export type InboxPatch = { status?: "todo" | "done"; due?: string | null; note?: string };
 
@@ -23,17 +23,19 @@ interface Props {
   item: InboxItem;
   open: boolean;
   today: string;
+  /** 근무일 셈에서 뺄 공휴일 */
+  off?: OffDays;
   onToggle: (id: string) => void;
   onUpdate: (id: string, patch: InboxPatch) => void;
   onRemove: (item: InboxItem) => void;
 }
 
-export const InboxRow = memo(function InboxRow({ item, open, today, onToggle: toggleId, onUpdate: updateId, onRemove: removeItem }: Props) {
+export const InboxRow = memo(function InboxRow({ item, open, today, off, onToggle: toggleId, onUpdate: updateId, onRemove: removeItem }: Props) {
   const onToggle = () => toggleId(item.id);
   const onUpdate = (patch: InboxPatch) => updateId(item.id, patch);
   const onRemove = () => removeItem(item);
   const done = item.status === "done";
-  const badge = item.due && !done ? dueBadge(item.due, today) : null;
+  const badge = item.due && !done ? dueBadge(item.due, today, off) : null;
   const first = item.requests[0];
   const more = item.requests.length - 1;
   const title = item.title || stem(item.name);

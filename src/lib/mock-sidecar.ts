@@ -7,6 +7,7 @@ import type { DeepPartial, DocFormat, DocInfo, PagePreview, RpcMethod, RpcParams
 import type { Notify } from "./rpc";
 import { baseName, dirName, formatOf, joinPath, stem } from "./format";
 import { layoutPages, markdownBlocks, pageDataUrl } from "./mock-pages";
+import { holidaysBetween } from "../../node-sidecar/src/core/inbox/holidays";
 import {
   CHAT_ANSWER, COMPARE_ROWS, DOCS_DIR, DRAFT_MD, GONGMUN_META, LLM_CATALOG, SAMPLE_FILES, SUMMARY_TEXT,
   TEMPLATES, docBlocks, fakeLint, hashOf, sampleMarkdown,
@@ -75,7 +76,7 @@ const settings: Settings = {
   org: {
     name: "가온시", dept: "총무과", position: "주무관", person: "김민지", phone: "000-123-4567", fax: "000-123-4599",
     email: "minji@gaon.example", address: "가온시 한빛로 100", homepage: "www.gaon.example",
-    approval_line: ["담당", "팀장", "과장"], agency: "", seal_image: "", doc_number_prefix: "총무과-",
+    approval_line: ["담당", "팀장", "과장"], agency: "", seal_image: "", doc_number_prefix: "총무과-", holidays: [],
   },
   convert: { output_dir: "", ocr: "auto" },
   general: { log_level: "info" },
@@ -204,7 +205,7 @@ const handlers: Handlers = {
   open_file: () => true,
   reveal_file: () => true,
   // 받은 공문·법령 확인 (미리보기용 목 — 실제 동작은 엔진)
-  inbox_list: () => ({ items: mockInbox }),
+  inbox_list: () => { const y = new Date().getFullYear(); return { items: mockInbox, holidays: holidaysBetween(y - 1, y + 2) }; },
   inbox_add: async (p) => {
     await wait(300);
     const added = p.paths.map((path, i) => ({

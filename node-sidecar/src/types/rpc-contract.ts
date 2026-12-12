@@ -21,7 +21,7 @@ import type {
   FileEntry, PagePreview, LintFinding, RedactRule, ChatMessage, Citation,
   BatchItemResult, DeepPartial, SystemInfo, McpEnv, PdfShrinkLevel, PdfWorkSource,
   PdfComposePage, PdfComposeParams, PdfComposeResult, PdfShrinkResult, RecoveryEntry, DocInfo,
-  ConvertParams, ConvertResult, CompareResult, CompareVisualResult, InboxItem, InboxBroken, FileNote,
+  ConvertParams, ConvertResult, CompareResult, CompareVisualResult, InboxItem, InboxBroken, InboxHoliday, FileNote,
   MergeFilesResult, CollectGatherParams, CollectGatherResult, LawCheckResult, TablesResult, GongmunMeta,
   GenerateParams, RedactResult, PrecheckResult, PageFitResult, AiStatus, LocalModelServer,
   SubscriptionStatus, LlmCatalogItem, ReviewIssue, MailMergePlan, TemplateEntry, TemplateAnalysis,
@@ -159,8 +159,9 @@ export interface RpcMethods {
   /** 받은 공문을 읽어 보낸 곳·문서번호·제목·요청 사항·기한을 뽑아 목록에 넣는다 (AI 없이, 같은 파일은 다시 읽어 갱신).
    *  added: 새로 생긴 줄 수 (다시 넣어 갱신했거나 같은 공문이라 있는 줄을 그대로 둔 것은 빼고, 효과 집계가 센다) */
   inbox_add: [{ paths: string[] }, { items: InboxItem[]; failed: Array<{ path: string; error: string }>; added: number }];
-  /** broken: 목록 파일이 깨져 옆으로 옮기고 새로 시작했다 (화면이 되살리기를 안내한다) */
-  inbox_list: [Record<string, never>, { items: InboxItem[]; broken?: InboxBroken }];
+  /** broken: 목록 파일이 깨져 옆으로 옮기고 새로 시작했다 (화면이 되살리기를 안내한다).
+   *  holidays: 근무일 셈에서 뺄 쉬는 날(지난해~두 해 뒤 관공서 공휴일·대체공휴일 + 설정 org.holidays) */
+  inbox_list: [Record<string, never>, { items: InboxItem[]; broken?: InboxBroken; holidays: InboxHoliday[] }];
   /** 깨진 목록 안내 닫기 (되살리지 않고 이대로 씀). 닫은 것이 없으면 false */
   inbox_dismiss_broken: [Record<string, never>, boolean];
   /** 사람이 고친 기한·상태·메모 (due null 이면 뽑은 기한으로 되돌림) */

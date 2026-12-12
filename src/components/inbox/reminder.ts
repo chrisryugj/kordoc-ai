@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { useApp } from "../../state/app";
 import { rpc } from "../../lib/rpc";
 import { notifySystem } from "../../lib/native";
-import { todayIso, urgentCount } from "./dday";
+import { offDaysOf, todayIso, urgentCount } from "./dday";
 
 const NOTIFIED_KEY = "kordoc-inbox-notified";
 const CHECK_EVERY = 30 * 60_000;
@@ -27,11 +27,11 @@ export function useInboxReminder(): void {
     /** 알림을 보내는 중 (30분 확인과 공문 넣기 알림이 겹쳐 두 번 보내지 않게) */
     let sending = false;
     const check = async () => {
-      let items;
-      try { items = (await rpc("inbox_list", {})).items; } catch { return; /* 다음 확인 때 다시 */ }
+      let list;
+      try { list = await rpc("inbox_list", {}); } catch { return; /* 다음 확인 때 다시 */ }
       if (!alive) return;
       const today = todayIso();
-      const n = urgentCount(items, today);
+      const n = urgentCount(list.items, today, offDaysOf(list.holidays));
       setBadge("inbox", n ? String(n) : undefined);
       // 창을 보고 있으면 배지로 충분하다. 가려져 있을 때 하루 한 번만 알린다
       // 보낸 뒤에만 그날 보냄으로 적는다: 먼저 적으면 못 보낸 날(권한 없음·창이 앞에 있음·실패)은 그날 다시 보내지 않았다

@@ -10,8 +10,8 @@ import { existsSync } from 'node:fs';
 import { mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { IRBlock } from 'kordoc';
-import type { InboxBroken, InboxItem } from '../../types/rpc-contract.js';
-import { dataDir } from '../../infra/config.js';
+import type { InboxBroken, InboxHoliday, InboxItem } from '../../types/rpc-contract.js';
+import { dataDir, getSettings } from '../../infra/config.js';
 import { brokenMark, writeListFile } from '../../infra/list-file.js';
 import { logger } from '../../infra/logger.js';
 import { sendProgress } from '../../infra/progress.js';
@@ -21,6 +21,7 @@ import { formatOf } from '../files/format.js';
 import { ocrModelsReady } from '../system/index.js';
 import { isIsoDate, todayIso } from './dates.js';
 import { extractInbox } from './extract.js';
+import { holidaysBetween } from './holidays.js';
 
 /** manual_due: 사람이 고친 기한 ('' 은 "기한 없음"으로 정함). 화면에는 due 하나로 나간다. fp: 읽은 글의 지문(문서번호 없는 공문끼리 견줌) */
 type Stored = InboxItem & { manual_due?: string; fp?: string };
@@ -351,9 +352,12 @@ export async function inboxAdd(paths: string[], signal?: AbortSignal): Promise<{
 }
 
 /** broken: 목록 파일이 깨져 옆으로 옮기고 새로 시작했다 (화면이 되살리기를 안내하고, 안내 닫기는 inboxDismissBroken) */
-export async function inboxList(): Promise<{ items: InboxItem[]; broken?: InboxBroken }> {
+export async function inboxList(): Promise<{ items: InboxItem[]; broken?: InboxBroken; holidays: InboxHoliday[] }> {
   const { items, broken } = await serial(load);
-  return { items: items.sort(order).map(view), ...(broken ? { broken } : {}) };
+  // 근무일 셈의 쉬는 날: 화면이 기한 배지·급한 공문 수를 이것으로 센다 (주말만 보면 설·추석 연휴 앞의 기한이 급하지 않게 보였다)
+  const year = Number(todayIso().slice(0, 4));
+  const holidays = holidaysBetween(year - 1, year + 2, getSettings().org.holidays ?? []);
+  return { items: items.sort(order).map(view), ...(broken ? { broken } : {}), holidays };
 }
 
 /** 깨진 목록 안내 닫기 (되살리지 않고 이대로 씀): 표지 없이 다시 쓴다. 옮겨 둔 깨진 파일은 그대로 둔다 */

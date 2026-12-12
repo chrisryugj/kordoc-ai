@@ -18,7 +18,7 @@ import { errorText, rpc } from "../../lib/rpc";
 import { pickFiles } from "../../lib/native";
 import { baseName, dirName, num, stem, timeAgo } from "../../lib/format";
 import type { RecoveryEntry, UsageReport } from "../../lib/contract";
-import { daysLeft, dueBadge, dueTimeOf, dueWithTime, isSoon, sortItems, type InboxItem } from "../inbox/dday";
+import { daysLeft, dueBadge, dueTimeOf, dueWithTime, isSoon, offDaysOf, sortItems, type InboxItem, type OffDays } from "../inbox/dday";
 import { useToday } from "../inbox/useToday";
 import { InboxBrokenNote, type InboxBroken } from "../inbox/BrokenNote";
 import { unitCounts, unitText } from "../impact/units";
@@ -95,8 +95,9 @@ function DueSoon({ active }: { active: boolean }) {
   const menu = useFileMenu();
   const [items, setItems] = useState<InboxItem[]>([]);
   const [broken, setBroken] = useState<InboxBroken | null>(null);
+  const [off, setOff] = useState<OffDays>(() => new Map());
   const load = useCallback(() => {
-    rpc("inbox_list", {}).then((r) => { setItems(sortItems(r.items)); setBroken(r.broken ?? null); }).catch(() => setItems([]));
+    rpc("inbox_list", {}).then((r) => { setItems(sortItems(r.items)); setBroken(r.broken ?? null); setOff(offDaysOf(r.holidays)); }).catch(() => setItems([]));
   }, []);
   useEffect(() => {
     if (ready && active) load();
@@ -117,8 +118,8 @@ function DueSoon({ active }: { active: boolean }) {
   };
   const today = useToday();
   const todo = items.filter((it) => it.status === "todo" && it.due);
-  // 기한이 가까운 것: 접수함 배지·탐색 배지와 같은 기준(3근무일, 주말 기한은 앞 금요일)
-  const upcoming = todo.filter((it) => daysLeft(it.due!, today) >= 0 && isSoon(it, today));
+  // 기한이 가까운 것: 접수함 배지·탐색 배지와 같은 기준(3근무일, 주말·공휴일 기한은 앞 근무일)
+  const upcoming = todo.filter((it) => daysLeft(it.due!, today) >= 0 && isSoon(it, today, off));
   const overdue = todo.filter((it) => daysLeft(it.due!, today) < 0).length;
   const soon = upcoming.slice(0, 3);
   const note = broken && <InboxBrokenNote broken={broken} onDismiss={() => void dismissBroken()} />;
@@ -133,7 +134,7 @@ function DueSoon({ active }: { active: boolean }) {
       </div>
       {soon.length > 0 && <div className="kd-rows">
         {soon.map((it) => {
-          const b = dueBadge(it.due!, today);
+          const b = dueBadge(it.due!, today, off);
           return (
             <button key={it.id} type="button" className="kd-row" onClick={() => openDocs([it.path])}
               onContextMenu={(e) => menu.open(e, it.path, { before: [{ label: "접수함에서 보기", icon: <CalendarClock size={14} />, onClick: () => go("inbox") }] })}>
