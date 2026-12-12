@@ -42,9 +42,10 @@ describe.skipIf(!hasCorpus('licbyl'))('63차 선택지 칸', () => {
     const name = '외국인 국제항공운송사업';
     const same = s.fields.filter((f) => f.label === name);
     expect(same.length).toBe(2);
+    // 같은 물음 두 칸: 두 자리를 다 보낸다(64차부터 자리를 받으면 그 자리 칸만 바꾼다)
     const r = await call('form_fill', {
       input_path: path, values: { [name]: '[√] 휴업 [ ] 폐업' }, dry_run: true,
-      places: { [name]: [{ row: same[0].row, col: same[0].col, table: same[0].table }] },
+      places: { [name]: same.map((f) => ({ row: f.row, col: f.col, table: f.table })) },
     });
     expect(r.rejected).toEqual([]);
     expect(r.filled.map((f: any) => f.target)).toEqual([{ table: 0, row: 1, col: 11 }, { table: 0, row: 13, col: 6 }]);

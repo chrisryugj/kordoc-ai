@@ -70,6 +70,8 @@ interface FormFillRes {
   elsewhere?: Array<{ key: string; label: string }>;
   /** 칸 목록과 다른 줄의 칸에 들어가 넣지 않은 이름 */
   misplaced?: string[];
+  /** 선택지 칸을 고른 자리 칸에만 넣고 같은 이름의 다른 칸은 그대로 둔 이름 */
+  same_elsewhere?: string[];
   /** 넣을 칸에 다른 칸 이름(label)이 적혀 있어 넣지 않은 이름(key) */
   label_cells?: Array<{ key: string; label: string }>;
   output_path: string;
@@ -723,6 +725,11 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                   {(fillResult.rejected?.length ?? 0) > 0 && (
                     <p className="kd-small" style={{ color: "var(--color-warning)" }}>
                       같은 이름 칸이 여러 곳에 있어 넣지 않았습니다: {fillResult.rejected!.join(", ")}. 다른 칸을 덮지 않으려는 것이니 편집기에서 직접 넣으세요.
+                    </p>
+                  )}
+                  {(fillResult.same_elsewhere?.length ?? 0) > 0 && (
+                    <p className="kd-small" style={{ color: "var(--color-warning)" }}>
+                      같은 이름 칸이 여러 곳에 있어 고른 칸에만 넣었습니다: {fillResult.same_elsewhere!.join(", ")}. 다른 칸(다른 사람 줄 등)도 고르려면 편집기에서 직접 고르세요.
                     </p>
                   )}
                   {fillResult.output_path && (

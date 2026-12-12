@@ -166,14 +166,18 @@ export function toPlaces(x: unknown): FillPlaces | undefined {
 /** 값이 들어간 표 칸이 칸 목록 자리의 줄(과 표)인가 */
 const onPlace = (t: FillTarget, at: FillPlace[]) => at.some((p) => p.row === t.row && (p.table === undefined || p.table === t.table));
 
-/** 선택지 칸 값(칸 목록 기존 값에서 □·[ ] 상자만 바꾼 칸 글)은 그 칸의 상자 글자만 바꾼다(cells.ts). filled 는 kordoc 채우기 결과 꼴 */
-async function fillChoices(src: ArrayBuffer, values: Record<string, string>): Promise<{ buffer: ArrayBuffer; filled: Filled[] }> {
-  if (!Object.values(values).some(hasBox)) return { buffer: src, filled: [] };
+/** 선택지 칸 값(칸 목록 기존 값에서 □·[ ] 상자만 바꾼 칸 글)은 그 칸의 상자 글자만 바꾼다(cells.ts). filled 는 kordoc 채우기 결과 꼴.
+ *  elsewhere: places 자리 칸만 바꾸고 같은 이름의 다른 칸은 그대로 둔 이름 */
+async function fillChoices(src: ArrayBuffer, values: Record<string, string>, places?: FillPlaces): Promise<{ buffer: ArrayBuffer; filled: Filled[]; elsewhere: string[] }> {
+  if (!Object.values(values).some(hasBox)) return { buffer: src, filled: [], elsewhere: [] };
   const before = await readBack(src);
-  const { buffer, written } = await writeChoiceCells(src, choiceCells(values, before.fields, before.tables), before.blocks);
+  const { cells, elsewhere } = choiceCells(values, before.fields, before.tables, places);
+  const { buffer, written } = await writeChoiceCells(src, cells, before.blocks);
+  // 넣지 못한 선택지는 kordoc 채우기로 넘어가 그 길의 알림(같은 이름 칸이 여러 곳 등)을 받는다
   return {
     buffer,
     filled: written.map((c) => ({ label: c.name, key: normLabel(c.name), value: c.text, row: c.row, col: c.col, target: { table: c.table, row: c.row, col: c.col } })),
+    elsewhere: elsewhere.filter((n) => written.some((c) => c.name === n)),
   };
 }
 
@@ -326,6 +330,8 @@ export interface FormFillRpcResult {
   misplaced?: string[];
   /** 넣을 칸에 다른 칸 이름(label)이 적혀 있어 넣지 않은 이름(key) */
   label_cells?: Array<{ key: string; label: string }>;
+  /** 선택지 칸을 칸 목록 자리(places) 칸에만 넣고, 같은 이름·같은 선택지 글의 다른 칸(다른 사람 줄)은 그대로 둔 이름 */
+  same_elsewhere?: string[];
   output_path: string;
   /** 재파싱 검증: 채움 전→후 diff에서 modified 수 (changes ≥ filled 수 미만이면 정상 범위) */
   verification: { reparse_ok: boolean; changed_blocks: number };
@@ -352,7 +358,7 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   // 같은 이름이 여러 곳에 있는 칸은 넣지 않고 알린다 (대표자 칸에 다른 사람 값이 들어가는 일을 막는다)
   const src = toArrayBuffer(buffer);
   // 선택지 칸(□·[ ] 상자만 바꾼 칸 글)은 칸 목록 자리 칸의 상자 글자만 바꾸고, 못 바꾼 것과 나머지는 kordoc 채우기로
-  const choices = await fillChoices(src, values);
+  const choices = await fillChoices(src, values, places);
   const rest = Object.fromEntries(Object.entries(values).filter(([k]) => !choices.filled.some((f) => f.label === k)));
   const placed = await fillPlaced(choices.buffer, rest, places);
   const { elsewhere, misplaced, labelCells } = placed;
@@ -430,6 +436,7 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
     ...(elsewhere.length ? { elsewhere } : {}),
     ...(misplaced.length ? { misplaced } : {}),
     ...(labelCells.length ? { label_cells: labelCells } : {}),
+    ...(choices.elsewhere.length ? { same_elsewhere: choices.elsewhere } : {}),
     rejected: fill.rejected,
     output_path: outPath,
     verification,

@@ -51,13 +51,21 @@ export interface ChoiceCell { name: string; table: number; row: number; col: num
 /** 보낸 값 가운데 선택지 칸 값(칸 목록에서 그 이름 칸의 기존 값과 상자만 다른 글)과 그 칸 자리.
  *  자리는 칸 목록 자리 줄의 그 열부터 오른쪽으로 같은 선택지 글인 첫 칸(머리 줄 아래 값 칸이면 같은 열).
  *  같은 이름·같은 선택지 글의 칸이 여러 곳이면(서식 제목과 끝 문장에 되풀이한 "[ ] 휴업 [ ] 폐업") 그 칸 모두: 같은 물음이라 같은 답이다.
- *  예전엔 앞 칸 하나만 보아, 앞 칸이 다른 글이면 선택지 칸이 아니라고 넘겼고 kordoc 채우기는 같은 이름 칸이 둘이라 넣지 않았다 */
-export function choiceCells(values: Record<string, string>, fields: Array<FormFieldSchema & { table?: number }>, tables: string[][][]): ChoiceCell[] {
+ *  예전엔 앞 칸 하나만 보아, 앞 칸이 다른 글이면 선택지 칸이 아니라고 넘겼고 kordoc 채우기는 같은 이름 칸이 둘이라 넣지 않았다.
+ *  places(칸 목록 자리)를 받은 이름은 그 자리 칸만: 같은 이름이 다른 사람 줄에도 있으면(청구인 1·2·3 의 "문자 수신 여부") 같은 물음이 아니다.
+ *  자리 밖의 같은 칸은 바꾸지 않고 이름을 elsewhere 로 돌려준다(64차: 청구인 1 만 골랐는데 세 칸이 체크됐다) */
+export function choiceCells(values: Record<string, string>, fields: Array<FormFieldSchema & { table?: number }>, tables: string[][][],
+  places?: Record<string, Array<{ row: number; col: number; table?: number }>>): { cells: ChoiceCell[]; elsewhere: string[] } {
   const out: ChoiceCell[] = [];
+  const elsewhere: string[] = [];
   for (const [name, v] of Object.entries(values)) {
     if (!BOX.test(v)) continue;
     const seen = new Set<string>();
-    for (const f of fields.filter((x) => x.label === name && x.table !== undefined && BOX.test(x.value) && unboxed(x.value) === unboxed(v))) {
+    const all = fields.filter((x) => x.label === name && x.table !== undefined && BOX.test(x.value) && unboxed(x.value) === unboxed(v));
+    const at = places?.[name];
+    const placed = at?.length ? all.filter((x) => at.some((p) => p.row === x.row && p.col === x.col && (p.table === undefined || p.table === x.table))) : all;
+    if (placed.length && placed.length < all.length) elsewhere.push(name);
+    for (const f of placed) {
       const row = tables[f.table!]?.[f.row] ?? [];
       const col = row.findIndex((t, c) => c >= f.col && unboxed(t) === unboxed(f.value));
       const at = `${f.table}:${f.row}:${col}`;
@@ -66,7 +74,7 @@ export function choiceCells(values: Record<string, string>, fields: Array<FormFi
       out.push({ name, table: f.table!, row: f.row, col, marks: marksOf(v), was: row[col] });
     }
   }
-  return out;
+  return { cells: out, elsewhere };
 }
 
 /** 상자 비교용 글: 위첨자·아래첨자 표시(kordoc 읽기의 <sup>)를 빼고 상자를 하나로 본 글 (구역 XML 에는 첨자 표시가 없다) */
