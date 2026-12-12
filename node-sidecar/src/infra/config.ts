@@ -516,6 +516,9 @@ export function maskSecrets(settings: Readonly<Settings>): Settings {
     const k = s.ai[p].api_key;
     if (k && k.trim()) s.ai[p].api_key = k.length > 4 ? `${k.slice(0, 4)}****` : '****';
   }
+  // 기관이 고정한 법제처 아이디는 여럿이 같이 쓰는 기관 값이라 화면에 평문으로 보이지 않는다(그 PC 에서 고칠 수도 없다).
+  // 사용자가 넣은 자기 아이디는 고칠 수 있게 그대로 둔다
+  if (s.law?.oc?.trim() && s.policy?.locked.includes('law.oc')) s.law.oc = '****';
   return s;
 }
 

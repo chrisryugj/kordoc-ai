@@ -114,6 +114,21 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('M16 �
   });
 });
 
+describe('L9 기관이 고정한 법제처 아이디', () => {
+  it('화면으로 가는 설정에서 가리고, 사용자가 넣은 자기 아이디는 그대로 둔다', async () => {
+    const { maskSecrets } = await import('../src/infra/config.js');
+    writePolicy({ version: 1, locked: { law: { oc: 'gaon-shared-oc' } } });
+    writeUser({});
+    reload();
+    expect(getSettings().law.oc).toBe('gaon-shared-oc');
+    expect(maskSecrets(getSettings()).law.oc).toBe('****');
+    writePolicy({ version: 1 });
+    writeUser({ law: { oc: 'hong' } });
+    reload();
+    expect(maskSecrets(getSettings()).law.oc).toBe('hong');
+  });
+});
+
 describe('L7 효과 기준 시간', () => {
   it('음수·소수·아주 큰 기준 시간은 버리고 기본 가정치로 (설정·정책 모두)', async () => {
     writeUser({ impact: { baselines: { convert: -30, lint: 1e300, fill: 2.5, draft: 45 } } });
