@@ -47,6 +47,8 @@ const s = (v: unknown): string => (typeof v === 'string' ? v : '');
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x !== '') : []);
 const PRESETS = Object.keys(PRESET_LABEL);
 const won = (n: number) => n.toLocaleString('ko-KR');
+/** 명부로 여러 장 만들기에서 장수를 확인받지 않고 만드는 상한 */
+const MERGE_ASK = 20;
 
 /** 글을 max 자 안에서 자른다: 줄 끝에서 (앞 절반 안에 줄 끝이 없으면 글자에서) */
 function cutText(text: string, max: number): string {
@@ -310,8 +312,19 @@ export const WORK_TOOLS: WorkTool[] = [
   {
     name: 'mail_merge',
     description: '명부(엑셀·CSV) 한 줄마다 서식 한 장씩 채운 문서를 만듭니다. 명부에 없는 칸은 내 기관 정보로.',
-    inputSchema: obj({ template_path: path, data_path: path, name_column: { type: 'string', description: '파일 이름에 쓸 열 (선택)' } }, ['template_path', 'data_path']),
+    inputSchema: obj({
+      template_path: path, data_path: path, name_column: { type: 'string', description: '파일 이름에 쓸 열 (선택)' },
+      count: { type: 'number', description: `만들 장수(명부 줄 수). ${MERGE_ASK}장을 넘으면 먼저 사용자에게 장수를 확인받고 그 수를 넣습니다` },
+    }, ['template_path', 'data_path']),
     async run(a, d) {
+      // 장수를 묻지 않고 명부 수천 줄을 그대로 수천 장으로 만들었다(64차): 많으면 장수를 확인받은 뒤에만
+      const plan = await d('mail_merge_plan', { template_path: s(a.template_path), data_path: s(a.data_path) });
+      if (plan.rows > MERGE_ASK && a.count !== plan.rows) {
+        return {
+          output: `명부에 ${plan.rows.toLocaleString('en-US')}줄이 있어 문서 ${plan.rows.toLocaleString('en-US')}장을 만들게 됩니다. 사용자에게 이 장수로 만들지 확인받은 뒤 count 에 ${plan.rows} 를 넣어 다시 부르세요. 일부만 만들려면 명부를 나눠 주세요.`,
+          summary: `장수 확인 필요(${plan.rows}장)`,
+        };
+      }
       const r = await d('mail_merge', { template_path: s(a.template_path), data_path: s(a.data_path), ...(s(a.name_column) ? { name_column: s(a.name_column) } : {}) });
       const fail = r.failed.map((f) => `- ${f.seq}번째(명부 ${f.row}행) 실패: ${f.error}`).join('\n');
       return { output: `만든 문서 ${r.outputs.length}개 (폴더 ${r.output_dir})${fail ? `\n${fail}` : ''}${r.rejected?.length ? `\n넣지 않은 열: ${r.rejected.join(', ')}` : ''}`, summary: `문서 ${r.outputs.length}장 만듦`, files: r.outputs };
