@@ -119,6 +119,53 @@ const ChangeItem = memo(function ChangeItem({ c, k, on, goTo }: { c: VisualChang
   );
 });
 
+/** 대조표 한 줄. 낱말 차이는 줄 글이 바뀔 때만 센다: 저장·"바뀐 곳만 보기"로 다시 그릴 때마다 모든 바뀜 줄을 다시 세어
+ *  바뀐 줄 1,500개에서 처음 1,550ms, 엑셀 저장 한 번에 1,151ms 더 멈췄다 */
+const CmpRow = memo(function CmpRow({ r }: { r: Row }) {
+  const d = useMemo(() => (r.type === "modified" ? wordDiff(r.old, r.new) : null), [r]);
+  return (
+    <tr data-type={r.type}>
+      <td><span className="kd-badge" data-tone={TYPE[r.type].tone || undefined}>{TYPE[r.type].label}</span></td>
+      <td className="kd-cmp-old">{d ? d.old.map(([t, ch], k) => (ch ? <del key={k}>{t}</del> : t)) : r.old || <span className="kd-muted">(없음)</span>}</td>
+      <td className="kd-cmp-new">{d ? d.next.map(([t, ch], k) => (ch ? <ins key={k}>{t}</ins> : t)) : r.new || <span className="kd-muted">(삭제)</span>}</td>
+    </tr>
+  );
+});
+
+/** 대조표는 이만큼씩 그린다 (끝 줄이 보이면 다음 몫) */
+const TABLE_STEP = 200;
+
+/** 대조표: 앞 몫만 그리고 끝에 닿으면(또는 단추로) 더 그린다. 줄이 수천 개면 한꺼번에 그리는 것만으로 멈췄다 */
+function CmpTable({ rows }: { rows: Array<{ r: Row; i: number }> }) {
+  const [limit, setLimit] = useState(TABLE_STEP);
+  useEffect(() => setLimit(TABLE_STEP), [rows]);
+  const more = useRef<HTMLTableRowElement>(null);
+  const left = rows.length - limit;
+  useEffect(() => {
+    const el = more.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setLimit((n) => n + TABLE_STEP); }, { rootMargin: "600px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [left > 0, limit]);
+  return (
+    <table className="kd-table kd-cmp">
+      <thead><tr><th style={{ width: 84 }}>구분</th><th>현행</th><th>개정안</th></tr></thead>
+      <tbody>
+        {rows.slice(0, limit).map(({ r, i }) => <CmpRow key={i} r={r} />)}
+        {left > 0 && (
+          <tr ref={more}>
+            <td colSpan={3} className="kd-small kd-muted">
+              {num(limit)}줄까지 보임 · 남은 {num(left)}줄{" "}
+              <button type="button" className="kd-link" onClick={() => setLimit((n) => n + TABLE_STEP)}>더 보기</button>
+            </td>
+          </tr>
+        )}
+      </tbody>
+    </table>
+  );
+}
+
 export function CompareScreen({ active }: { active: boolean }) {
   const { compareIntent, registerDrop, settings } = useApp();
   const [oldPath, setOldPath] = useState("");
@@ -208,7 +255,7 @@ export function CompareScreen({ active }: { active: boolean }) {
   const fresh = ranFor === pairKey(oldPath, newPath);
   // 다시 비교가 실패·멈춤이면 앞 결과는 지금 파일과 다를 수 있어 감춘다
   const result = !cmp.error && cmp.result?.pair === pairKey(oldPath, newPath) ? cmp.result : null;
-  const rows = useMemo(() => (result?.rows ?? []).filter((r) => !onlyChanged || r.type !== "unchanged"), [result, onlyChanged]);
+  const rows = useMemo(() => (result?.rows ?? []).map((r, i) => ({ r, i })).filter(({ r }) => !onlyChanged || r.type !== "unchanged"), [result, onlyChanged]);
   const st = result?.stats;
   /** 바뀐 곳이 하나도 없다 (같은 파일을 두 번 넣었거나 내용이 같다) */
   const same = !!st && st.modified + st.added + st.removed === 0;
@@ -359,21 +406,7 @@ export function CompareScreen({ active }: { active: boolean }) {
               ) : (
                 <>
                   <Check label="바뀐 곳만 보기" checked={onlyChanged} onChange={setOnlyChanged} />
-                  <table className="kd-table kd-cmp">
-                    <thead><tr><th style={{ width: 84 }}>구분</th><th>현행</th><th>개정안</th></tr></thead>
-                    <tbody>
-                      {rows.map((r, i) => {
-                        const d = r.type === "modified" ? wordDiff(r.old, r.new) : null;
-                        return (
-                          <tr key={i} data-type={r.type}>
-                            <td><span className="kd-badge" data-tone={TYPE[r.type].tone || undefined}>{TYPE[r.type].label}</span></td>
-                            <td className="kd-cmp-old">{d ? d.old.map(([t, ch], k) => (ch ? <del key={k}>{t}</del> : t)) : r.old || <span className="kd-muted">(없음)</span>}</td>
-                            <td className="kd-cmp-new">{d ? d.next.map(([t, ch], k) => (ch ? <ins key={k}>{t}</ins> : t)) : r.new || <span className="kd-muted">(삭제)</span>}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                  <CmpTable rows={rows} />
                 </>
               )}
             </section>
