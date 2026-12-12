@@ -41,12 +41,19 @@ export interface LlmProvider {
   contextTokens?(signal?: AbortSignal): Promise<number | undefined>;
 }
 
+/** 응답 한 줄(SSE)·JSON 답 한 덩이의 글자 상한. 편집기 AI 답 상한(24만 자)을 \u 꼴로 늘려 써도 들어가는 크기.
+ *  줄바꿈 없는 20MB 한 줄을 끝없이 모아 엔진이 1GB 넘게 썼다 */
+export const LINE_CHARS = 4_000_000;
+const LINE_TOO_LONG = 'AI 서버가 줄바꿈 없이 너무 긴 응답을 보내 받기를 멈췄습니다. 설정 › AI 연결의 주소가 OpenAI 호환 API 인지 확인하거나 다른 모델로 다시 시도하세요.';
+
 /** fetch 응답 본문을 SSE `data:` 줄 단위로 */
 export async function* sseData(res: Response, signal: AbortSignal): AsyncGenerator<string> {
   if (!res.body) return;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = '';
+  /** buf 에서 줄바꿈을 이미 찾아 본 자리 (새로 온 글만 훑는다) */
+  let seen = 0;
   try {
     while (true) {
       signal.throwIfAborted();
@@ -54,14 +61,40 @@ export async function* sseData(res: Response, signal: AbortSignal): AsyncGenerat
       if (done) break;
       buf += decoder.decode(value, { stream: true });
       let nl: number;
-      while ((nl = buf.indexOf('\n')) >= 0) {
+      while ((nl = buf.indexOf('\n', seen)) >= 0) {
         const line = buf.slice(0, nl).replace(/\r$/, '');
         buf = buf.slice(nl + 1);
+        seen = 0;
         if (line.startsWith('data:')) yield line.slice(5).trim();
       }
+      seen = buf.length;
+      if (buf.length > LINE_CHARS) throw new Error(LINE_TOO_LONG);
     }
     if (buf.startsWith('data:')) yield buf.slice(5).trim();
   } finally {
+    // 다 읽지 않고 멈추면 남은 본문을 버린다 (연결을 쥔 채 두지 않게)
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
+/** 응답 본문 전체를 글로 (LINE_CHARS 까지) */
+export async function readCapped(res: Response, signal: AbortSignal): Promise<string> {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let out = '';
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      if (done) break;
+      out += decoder.decode(value, { stream: true });
+      if (out.length > LINE_CHARS) throw new Error(LINE_TOO_LONG);
+    }
+    return out + decoder.decode();
+  } finally {
+    await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }
