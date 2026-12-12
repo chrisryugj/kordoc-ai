@@ -89,17 +89,26 @@ function Recovered({ active }: { active: boolean }) {
   );
 }
 
-/** 접수함에서 기한이 다가온 공문 셋까지 (없으면 자리도 없다). 받은 공문 목록 파일이 깨졌으면 접수함과 같은 안내를 맨 위에
- *  (기한 공문이 비어 보이는 까닭: 홈만 보는 사람은 받은 공문이 말없이 사라진 것으로 봤다) */
+/** 접수함에서 기한이 오늘·앞으로 7일 안인 공문 셋까지, 넘으면 "외 n건". 기한이 지난 공문은 한 줄("기한 지남 n건")로 접수함에 보낸다
+ *  (지난 공문을 기한 순으로 앞에 두면 몇 달 지난 공문이 세 자리를 다 차지해 오늘 기한 공문이 안 보였다). 둘 다 없으면 자리도 없다.
+ *  받은 공문 목록 파일이 깨졌으면 접수함과 같은 안내를 맨 위에 (기한 공문이 비어 보이는 까닭: 홈만 보는 사람은 받은 공문이 말없이 사라진 것으로 봤다) */
 function DueSoon({ active }: { active: boolean }) {
   const { ready, go, openDocs, toast } = useApp();
   const menu = useFileMenu();
   const [items, setItems] = useState<InboxItem[]>([]);
   const [broken, setBroken] = useState<InboxBroken | null>(null);
+  const load = useCallback(() => {
+    rpc("inbox_list", {}).then((r) => { setItems(sortItems(r.items)); setBroken(r.broken ?? null); }).catch(() => setItems([]));
+  }, []);
+  useEffect(() => {
+    if (ready && active) load();
+  }, [ready, active, load]);
+  // 홈을 보는 동안 밖(탐색기 우클릭 "받은 공문 접수하기")에서 넣은 공문도 바로 (접수함 화면과 같게)
   useEffect(() => {
     if (!ready || !active) return;
-    rpc("inbox_list", {}).then((r) => { setItems(sortItems(r.items)); setBroken(r.broken ?? null); }).catch(() => setItems([]));
-  }, [ready, active]);
+    window.addEventListener("kordoc:inbox", load);
+    return () => window.removeEventListener("kordoc:inbox", load);
+  }, [ready, active, load]);
   const dismissBroken = async () => {
     try {
       await rpc("inbox_dismiss_broken", {});
@@ -109,9 +118,12 @@ function DueSoon({ active }: { active: boolean }) {
     }
   };
   const today = useToday();
-  const soon = items.filter((it) => it.status === "todo" && it.due && daysLeft(it.due, today) <= SOON_DAYS).slice(0, 3);
+  const todo = items.filter((it) => it.status === "todo" && it.due);
+  const upcoming = todo.filter((it) => { const n = daysLeft(it.due!, today); return n >= 0 && n <= SOON_DAYS; });
+  const overdue = todo.filter((it) => daysLeft(it.due!, today) < 0).length;
+  const soon = upcoming.slice(0, 3);
   const note = broken && <InboxBrokenNote broken={broken} onDismiss={() => void dismissBroken()} />;
-  if (!soon.length) return note || null;
+  if (!soon.length && !overdue) return note || null;
   return (
     <>
     {note}
@@ -120,7 +132,7 @@ function DueSoon({ active }: { active: boolean }) {
         <h2 id="due-t" className="kd-h2 flex items-center gap-2"><CalendarClock size={16} className="kd-muted" /> 기한이 다가온 공문</h2>
         <button type="button" className="kd-link kd-small" onClick={() => go("inbox")}>접수함 전체 보기</button>
       </div>
-      <div className="kd-rows">
+      {soon.length > 0 && <div className="kd-rows">
         {soon.map((it) => {
           const b = dueBadge(it.due!, today);
           return (
@@ -134,7 +146,13 @@ function DueSoon({ active }: { active: boolean }) {
             </button>
           );
         })}
-      </div>
+      </div>}
+      {(upcoming.length > soon.length || overdue > 0) && (
+        <p className="flex flex-wrap gap-x-4">
+          {upcoming.length > soon.length && <button type="button" className="kd-link kd-small" onClick={() => go("inbox")}>외 {num(upcoming.length - soon.length)}건 더 보기</button>}
+          {overdue > 0 && <button type="button" className="kd-link kd-small" onClick={() => go("inbox")}>기한 지남 {num(overdue)}건 (접수함에서 보기)</button>}
+        </p>
+      )}
     </section>
     </>
   );
