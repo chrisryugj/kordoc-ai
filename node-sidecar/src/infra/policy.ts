@@ -302,8 +302,44 @@ export const FAILSAFE: Readonly<Record<string, readonly [unknown, string]>> = {
   'ai.redact_before_cloud': [true, '보내기 전 가리기 켬'],
 };
 
+/** 고정(locked)의 구획이 { } 묶음이 아닐 때 대신 고정하는 칸: 묶음째 버리면 그 구획의 보안 칸이 모두 풀렸다 */
+const SECTION_FAILSAFE: Readonly<Record<string, string>> = { ai: 'ai.provider', privacy: 'privacy.offline' };
+
+/** 두 글의 편집 거리(대소문자 무시, 넣기·빼기·바꾸기·이웃 두 글자 맞바꾸기를 한 번으로) */
+export function editDistance(a: string, b: string): number {
+  const s = a.toLowerCase();
+  const t = b.toLowerCase();
+  const d: number[][] = Array.from({ length: s.length + 1 }, (_, i) => [i, ...Array<number>(t.length).fill(0)]);
+  for (let j = 1; j <= t.length; j++) d[0][j] = j;
+  for (let i = 1; i <= s.length; i++) {
+    for (let j = 1; j <= t.length; j++) {
+      const cost = s[i - 1] === t[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && s[i - 1] === t[j - 2] && s[i - 2] === t[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+  }
+  return d[s.length][t.length];
+}
+
+/** 고정(locked) 아래 모르는 키가 철자를 틀린 보안 칸인가: 설정 자리("ai.provder")가 FAILSAFE 칸과 편집 거리 2 이내이거나,
+ *  구획 없이 바로 적은 키("offline")가 그 칸 이름과 2 이내. 값이 묶음이면 안의 키마다 본다("privcy": { "offline": … }) */
+function typoSlots(set: string, v: unknown): string[] {
+  if (isObj(v)) return [...new Set(Object.entries(v).flatMap(([k, x]) => typoSlots(`${set}.${k}`, x)))];
+  return Object.keys(FAILSAFE).filter((slot) => editDistance(set, slot) <= 2 || (!set.includes('.') && editDistance(set, slot.slice(slot.indexOf('.') + 1)) <= 2));
+}
+
+/** 고정한 칸들에 가장 조이는 값을 넣는다 (철자 틀린 키가 바른 키보다 뒤에 와도, 바른 키가 함께 있어도 조이는 값이 이기게) */
+function applyFailsafe(locked: Obj, slots: readonly string[]): void {
+  for (const slot of slots) {
+    const [section, key] = slot.split('.');
+    const sec = isObj(locked[section]) ? (locked[section] as Obj) : (locked[section] = {});
+    sec[key] = FAILSAFE[slot][0];
+  }
+}
+
 /** shape(기본 설정)와 같은 자리·같은 타입인 값만 남긴다. 정해진 값·범위도 본다(checkValue).
- *  고정(locked) 쪽의 FAILSAFE 칸은 틀린 값 대신 가장 조이는 값으로 두고 그 칸을 pinned 에 적는다 */
+ *  고정(locked) 쪽의 FAILSAFE 칸은 틀린 값 대신 가장 조이는 값으로 두고 그 칸을 pinned 에 적는다.
+ *  고정 쪽의 철자 틀린 키(typoSlots)·묶음이 아닌 구획(SECTION_FAILSAFE)은 pinned 에만 적고, 값은 다 고른 뒤 applyFailsafe 가 넣는다 */
 function pick(raw: Obj, shape: Obj, at: string, drop: (path: string, why: string) => void, pinned: string[] = []): Obj {
   const out: Obj = {};
   const free = Object.keys(shape).length === 0; // 자유 키 맵 — 지금은 impact.baselines(일 종류 → 분)뿐
@@ -326,9 +362,18 @@ function pick(raw: Obj, shape: Obj, at: string, drop: (path: string, why: string
     else if (free) {
       if (typeof v === 'number') put(k, path, v);
       else drop(path, '숫자가 아님');
-    } else if (!Object.hasOwn(shape, k)) drop(path, '없는 항목');
-    else if (isObj(shape[k])) {
-      if (!isObj(v)) { drop(path, '{ } 묶음이 아님'); continue; }
+    } else if (!Object.hasOwn(shape, k)) {
+      const slots = path.startsWith('locked.') ? typoSlots(setting(path), v) : [];
+      if (!slots.length) { drop(path, '없는 항목(철자를 확인하세요)'); continue; }
+      pinned.push(...slots);
+      drop(path, `없는 항목. ${slots.map((s) => `"${s}"`).join('·')} 칸과 철자가 가까워 그 칸으로 보고 가장 조이는 값(${slots.map((s) => FAILSAFE[s][1]).join('·')})으로 고정함`);
+    } else if (isObj(shape[k])) {
+      if (!isObj(v)) {
+        const slot = path.startsWith('locked.') ? SECTION_FAILSAFE[setting(path)] : undefined;
+        if (slot) pinned.push(slot);
+        drop(path, slot ? `{ } 묶음이 아님. 대신 가장 조이는 값(${FAILSAFE[slot][1]})으로 고정함` : '{ } 묶음이 아님');
+        continue;
+      }
       const sub = pick(v, shape[k] as Obj, path, drop, pinned);
       if (Object.keys(sub).length) out[k] = sub;
     } else if (Array.isArray(shape[k])) {
@@ -434,7 +479,9 @@ function readPolicy(source: string, shape: Obj, cachedOnly: boolean): Policy {
   const notice = typeof raw.notice === 'string' && raw.notice.trim() ? raw.notice.trim() : undefined;
   const defaults = part('defaults');
   const locked = part('locked');
+  const pins = [...new Set(failsafe)];
+  applyFailsafe(locked, pins);
   const lockedPaths = leafPaths(locked);
   logger.info(`[policy] 기관 배포 설정 적용: ${source} (기본값 ${leafPaths(defaults).length}개, 고정 ${lockedPaths.length}개)`);
-  return { source, notice, defaults, locked, lockedPaths, ...(problems.length ? { problems } : {}), ...(failsafe.length ? { failsafe } : {}) };
+  return { source, notice, defaults, locked, lockedPaths, ...(problems.length ? { problems } : {}), ...(pins.length ? { failsafe: pins } : {}) };
 }
