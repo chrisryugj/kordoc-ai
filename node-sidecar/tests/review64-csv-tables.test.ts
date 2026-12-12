@@ -23,7 +23,7 @@ describe('표 뽑기: CSV', () => {
   it('쉼표 UTF-8, 따옴표 안 쉼표·줄바꿈 → 엑셀 한 시트, 자료표 미리보기', async () => {
     const src = put('명부.csv', '﻿성명,부서,메모\r\n홍길동,총무과,"1층, 민원실"\r\n김철수,재무과,"여러 줄\n메모"\r\n');
     const r = await tablesExtract({ path: src, format: 'xlsx', only_data: true, output_path: join(dir, '명부_표.xlsx') });
-    expect(r.tables).toEqual([{ index: 0, kind: 'data', rows: 3, cols: 3, preview: [['성명', '부서', '메모'], ['홍길동', '총무과', '1층, 민원실'], ['김철수', '재무과', '여러 줄\n메모']] }]);
+    expect(r.tables).toEqual([{ index: 1, kind: 'data', rows: 3, cols: 3, preview: [['성명', '부서', '메모'], ['홍길동', '총무과', '1층, 민원실'], ['김철수', '재무과', '여러 줄\n메모']] }]);
     const xml = await sheet1(r.output_path!);
     expect(xml).toContain('1층, 민원실');
     expect(xml).toContain('여러 줄\n메모');

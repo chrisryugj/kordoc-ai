@@ -132,7 +132,7 @@ export async function tablesExtract(
   // "5-"(끝까지)는 표가 나온 가장 뒤 쪽까지
   const pages = new Set(parsePageSpec(p.pages, found.reduce((m, t) => Math.max(m, t.page ?? 0), 0) || undefined));
   const picked = found
-    .map((t, i) => ({ ...t, index: i, kind: (t.kind && KIND[t.kind]) || 'uncertain' }))
+    .map((t) => ({ ...t, kind: (t.kind && KIND[t.kind]) || 'uncertain' }))
     // 쪽을 적었으면 그 쪽만: 적은 쪽이 표가 나온 쪽보다 뒤라 목록이 비어도 "제한 없음"으로 읽지 않는다
     .filter((t) => (csv || !p.pages?.trim() || pages.has(t.page)) && (!p.only_data || t.kind === 'data'));
   if (!picked.length) {
@@ -169,8 +169,9 @@ export async function tablesExtract(
   sendProgress({ current: 2, total: 2, message: `표 ${picked.length}개 저장함` });
 
   return {
-    tables: picked.map((t) => ({
-      index: t.index,
+    // 번호는 저장한 파일의 시트·제목 번호(표1·"## 표 1")와 같게 1부터. 걸러지기 전 0부터의 순번이라 첫 표가 "표 0" 이었다
+    tables: picked.map((t, n) => ({
+      index: n + 1,
       page: t.page || undefined,
       kind: t.kind,
       rows: t.table.rows,
