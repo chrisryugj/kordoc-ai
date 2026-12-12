@@ -11,7 +11,7 @@
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import {
-  parse, extractFormSchema, fillHwpx, fillWithUniqueGuard, patchHwpxBlocks, openHwpxDocument, compare, diffBlocks,
+  parse, extractFormSchema, fillHwpx, fillWithUniqueGuard, patchHwpxBlocks, openHwpxDocument, compare, diffBlocks, isLabelCell,
   type FormFieldSchema, type BlockEdit, type DiffResult,
   type IRBlock,
 } from 'kordoc';
@@ -171,13 +171,21 @@ export function toPlaces(x: unknown): FillPlaces | undefined {
 /** 값이 들어간 표 칸이 칸 목록 자리의 줄(과 표)인가 */
 const onPlace = (t: FillTarget, at: FillPlace[]) => at.some((p) => p.row === t.row && (p.table === undefined || p.table === t.table));
 
+/** "년 월 일" 같은 날짜 자리 글: 칸 찾기가 이름으로 잡기도 하지만 값을 넣을 자리다 */
+const DATE_SLOT = /^\d*년\d*월\d*일$/;
+
 /** 양식 채우기 자리 막이: fillChecked 로 채운 뒤 값이 들어간 표 칸을 보고, 넣지 않을 이름을 빼고 다시 채운다.
- *  places(칸 목록의 표·행)를 받은 이름이 다른 줄 칸에 들어갔으면 misplaced: kordoc 은 띄어쓰기를 지운 이름으로 칸을 찾아
- *  신고인 줄의 "성 명" 값이 사망자 줄 "성명" 칸에, 경력 줄 "구 분" 값이 교육 줄 "구분" 칸에 들어갔는데 다시 읽어 확인함으로 나왔다 */
+ *  - places(칸 목록의 표·행)를 받은 이름이 다른 줄 칸에 들어갔으면 misplaced: kordoc 은 띄어쓰기를 지운 이름으로 칸을 찾아
+ *    신고인 줄의 "성 명" 값이 사망자 줄 "성명" 칸에, 경력 줄 "구 분" 값이 교육 줄 "구분" 칸에 들어갔는데 다시 읽어 확인함으로 나왔다
+ *  - 넣을 칸에 원래 있던 글이 다른 칸 이름이면 labelCells: 칸 찾기가 옆 칸 이름을 기존 값으로 잡아("연락처" 기존 값 "국적")
+ *    값이 그 이름 칸을 지웠다(법령 서식 249개에서 134칸) */
 async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, places?: FillPlaces) {
   const byKey = new Map(Object.keys(values).map((l) => [normLabel(l), l]));
   const sent = { ...values };
   const misplaced: string[] = [];
+  const labelCells: Array<{ key: string; label: string }> = [];
+  let before: Awaited<ReturnType<typeof readBack>> | null = null;
+  let labels = new Set<string>();
   let checked = await fillChecked(src, sent);
   for (let round = 0; round < 5; round++) {
     let dropped = false;
@@ -189,12 +197,25 @@ async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, plac
         misplaced.push(name);
         delete sent[name];
         dropped = true;
+        continue;
+      }
+      if (!before) {
+        before = await readBack(src);
+        // 칸 이름과, 칸 찾기가 옆 칸 이름을 기존 값으로 잡은 글("연락처" 기존 값 "국적": "국적"은 칸 목록에 이름으로 없다)
+        labels = new Set(before.fields.flatMap((x) => [normLabel(x.label), ...(isLabelCell(x.value) ? [normLabel(x.value)] : [])]));
+      }
+      const raw = before.tables[f.target.table]?.[f.target.row]?.[f.target.col] ?? '';
+      const was = normLabel(raw);
+      if (was && was !== f.key && was !== normLabel(f.label) && labels.has(was) && !DATE_SLOT.test(was)) {
+        labelCells.push({ key: name, label: raw.replace(/\s+/g, ' ').trim() });
+        delete sent[name];
+        dropped = true;
       }
     }
     if (!dropped) break;
     checked = await fillChecked(src, sent);
   }
-  return { ...checked, misplaced };
+  return { ...checked, misplaced, labelCells };
 }
 
 /** 칸마다 표 번호(채우기 결과 target 과 같은 차례). 칸 찾기를 표마다 따로 돌려 전체 칸 목록과 차례대로 맞춘다
@@ -285,6 +306,8 @@ export interface FormFillRpcResult {
   elsewhere?: Array<{ key: string; label: string }>;
   /** 칸 목록(places)과 다른 줄의 칸에 들어가 넣지 않은 이름 */
   misplaced?: string[];
+  /** 넣을 칸에 다른 칸 이름(label)이 적혀 있어 넣지 않은 이름(key) */
+  label_cells?: Array<{ key: string; label: string }>;
   output_path: string;
   /** 재파싱 검증: 채움 전→후 diff에서 modified 수 (changes ≥ filled 수 미만이면 정상 범위) */
   verification: { reparse_ok: boolean; changed_blocks: number };
@@ -310,7 +333,7 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   sendProgress({ current: 1, total: 3, message: '원본 서식 그대로 값을 채우는 중' });
   // 같은 이름이 여러 곳에 있는 칸은 넣지 않고 알린다 (대표자 칸에 다른 사람 값이 들어가는 일을 막는다)
   const src = toArrayBuffer(buffer);
-  const { fill, elsewhere, misplaced } = await fillPlaced(src, values, places);
+  const { fill, elsewhere, misplaced, labelCells } = await fillPlaced(src, values, places);
   // 예전 판으로 만든 양식에는 version.xml 이 없다 → 채운 문서에는 넣어 둔다
   const filledBuf = Buffer.from(await withVersionXml(new Uint8Array(fill.buffer)));
   // 새 값으로 다시 부른 미리보기가 앞 것을 멈춘다: 다시 읽기(두 번 파싱) 전에 본다
@@ -383,6 +406,7 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
     ...(overwritten.length ? { overwritten } : {}),
     ...(elsewhere.length ? { elsewhere } : {}),
     ...(misplaced.length ? { misplaced } : {}),
+    ...(labelCells.length ? { label_cells: labelCells } : {}),
     rejected: fill.rejected,
     output_path: outPath,
     verification,

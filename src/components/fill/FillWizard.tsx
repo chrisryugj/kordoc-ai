@@ -69,6 +69,8 @@ interface FormFillRes {
   elsewhere?: Array<{ key: string; label: string }>;
   /** 칸 목록과 다른 줄의 칸에 들어가 넣지 않은 이름 */
   misplaced?: string[];
+  /** 넣을 칸에 다른 칸 이름(label)이 적혀 있어 넣지 않은 이름(key) */
+  label_cells?: Array<{ key: string; label: string }>;
   output_path: string;
   verification: { reparse_ok: boolean; changed_blocks: number };
   doc_b64?: string;
@@ -109,7 +111,7 @@ function colLetter(c: number): string {
 const norm = (s: string) => s.replace(/[\s:：()（）·*※★]/g, "");
 
 /** 다시 읽어 확인했고 모든 값이 제 이름 칸에 들어갔다 (이름이 다른 칸에 넣은 값, 다른 줄이라 넣지 않은 값이 있으면 "다시 읽어 확인함"을 붙이지 않는다) */
-const verified = (r: FormFillRes) => r.verification.reparse_ok && !r.elsewhere?.length && !r.misplaced?.length;
+const verified = (r: FormFillRes) => r.verification.reparse_ok && !r.elsewhere?.length && !r.misplaced?.length && !r.label_cells?.length;
 
 /** 값이 들어간 곳을 사람 말로 — 표 칸은 1부터 */
 function placeText(f: FormFillRes["filled"][number]): string {
@@ -459,7 +461,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         // 저장하는 사이(경로 고른 뒤 채우기·다시 읽기 1~2초) 또 고친 값은 파일에 없다: 저장 전으로 남겨 닫을 때 묻게 한다
         if (edits.current === startedAt) setUnsaved(false);
         setAskClose(false);
-        showToast(`저장했습니다${res.output_path ? ` (${res.output_path.split(/[\\/]/).pop()})` : ""}: 칸 ${res.filled.length}개 채움${verified(res) ? " · 다시 읽어 확인함" : res.elsewhere?.length ? " · 이름이 다른 칸에 넣은 값은 자리를 확인하세요" : res.misplaced?.length ? " · 넣지 않은 값이 있습니다" : ""}`, "success");
+        showToast(`저장했습니다${res.output_path ? ` (${res.output_path.split(/[\\/]/).pop()})` : ""}: 칸 ${res.filled.length}개 채움${verified(res) ? " · 다시 읽어 확인함" : res.elsewhere?.length ? " · 이름이 다른 칸에 넣은 값은 자리를 확인하세요" : res.misplaced?.length || res.label_cells?.length ? " · 넣지 않은 값이 있습니다" : ""}`, "success");
       }
     } catch (e) {
       showToast(`저장하지 못했습니다: ${errorText(e)}`, "error");
@@ -680,6 +682,11 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                   {(fillResult.misplaced?.length ?? 0) > 0 && (
                     <p className="kd-small" style={{ color: "var(--color-warning)" }}>
                       칸 목록과 다른 줄의 칸에 들어가려 해 넣지 않았습니다: {fillResult.misplaced!.join(", ")}. 편집기에서 직접 넣으세요.
+                    </p>
+                  )}
+                  {(fillResult.label_cells?.length ?? 0) > 0 && (
+                    <p className="kd-small" style={{ color: "var(--color-warning)" }}>
+                      넣을 칸에 다른 칸 이름이 적혀 있어 넣지 않았습니다(넣으면 그 이름이 지워집니다): {fillResult.label_cells!.map((c) => `${c.key} → "${c.label}" 칸`).join(", ")}. 편집기에서 직접 넣으세요.
                     </p>
                   )}
                   {(fillResult.elsewhere?.length ?? 0) > 0 && (

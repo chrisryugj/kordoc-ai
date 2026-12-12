@@ -63,10 +63,15 @@ describe('H1 띄어쓰기만 다른 칸 이름: 칸 목록 자리와 다른 표�
   }, 60_000);
 
   it('places 를 주지 않으면(서식함·명부) 예전처럼 넣는다', async () => {
-    const p = await form('신고서2.hwpx', TWO_TABLES);
+    const p = await form('신고서2.hwpx', TWO_TABLES.replace('홍길동', ''));
     const r = await call('form_fill', { input_path: p, values: { '성 명': '신고인이름' }, dry_run: true });
     expect(r.misplaced).toBeUndefined();
     expect(r.filled.length).toBe(1);
+  }, 60_000);
+
+  it.skipIf(!hasCorpus('licbyl'))('사망(경위)신고서 실서식: 표 번호까지 칸 목록과 같다', async () => {
+    const fields = (await call('form_schema', { input_path: licbyl('14271745') })).fields as Field[];
+    expect(fields.find((f) => f.label === '성 명')?.table).toBe(0);
   }, 60_000);
 
   const DEATH = '14271745';
@@ -90,5 +95,39 @@ describe('H1 띄어쓰기만 다른 칸 이름: 칸 목록 자리와 다른 표�
     const r = await call('form_fill', { input_path: p, values: { '구 분': '경력구분' }, places: placesOf(fields, '구 분'), dry_run: true });
     expect(r.filled.every((f: { target?: { row: number } }) => f.target?.row === 24)).toBe(true);
     if (!r.filled.length) expect(r.misplaced).toEqual(['구 분']);
+  }, 60_000);
+});
+
+describe('M 넣을 칸에 다른 칸 이름이 있으면 넣지 않는다', () => {
+  it('합성 서식: "연락처"(기존 값 "국적") 값이 "국적" 이름 칸을 지우지 않고 label_cells 로 알린다', async () => {
+    const p = await form('연락처.hwpx', '| 성명 | | 생년월일 | |\n| --- | --- | --- | --- |\n| 연락처 | 국적 | | |\n');
+    const fields = (await call('form_schema', { input_path: p })).fields as Array<Field & { value: string }>;
+    expect(fields.find((f) => f.label === '연락처')?.value).toBe('국적');
+    const r = await call('form_fill', { input_path: p, values: { 연락처: '010-1234-5678' }, places: placesOf(fields, '연락처'), dry_run: true });
+    // 옛 코드: "국적" 칸이 "010-1234-5678" 로 바뀌고 다시 읽어 확인함
+    expect(r.label_cells).toEqual([{ key: '연락처', label: '국적' }]);
+    expect(r.filled).toEqual([]);
+    const all = (await cellsOf(r.doc_b64)).flat(2).join('|');
+    expect(all).toContain('국적');
+    expect(all).not.toContain('010-1234-5678');
+    // 다른 값은 그대로 넣는다
+    const ok = await call('form_fill', { input_path: p, values: { 성명: '홍길동', 연락처: '010-1234-5678' }, dry_run: true });
+    expect(ok.filled.map((f: { label: string }) => f.label)).toEqual(['성명']);
+    expect(ok.label_cells).toEqual([{ key: '연락처', label: '국적' }]);
+  }, 60_000);
+
+  it('"년 월 일" 날짜 자리는 칸 이름이 아니라 값 자리라 넣는다', async () => {
+    const p = await form('날짜.hwpx', '| 등록일 | 년 월 일 | 사무소 등록번호 | |\n| --- | --- | --- | --- |\n| 비고 | | | |\n');
+    const r = await call('form_fill', { input_path: p, values: { 등록일: '2026. 12. 12.' }, dry_run: true });
+    expect(r.label_cells).toBeUndefined();
+  }, 60_000);
+
+  it.skipIf(!hasCorpus('licbyl'))('책임기술자 신청서: "연락처" 값이 "국적" 칸 이름을 지우지 않는다', async () => {
+    const p = licbyl('18380135');
+    const fields = (await call('form_schema', { input_path: p })).fields as Field[];
+    const r = await call('form_fill', { input_path: p, values: { 연락처: '010-1234-5678' }, places: placesOf(fields, '연락처'), dry_run: true });
+    expect(r.filled).toEqual([]);
+    expect(r.label_cells?.[0]?.key).toBe('연락처');
+    expect((await cellsOf(r.doc_b64))[0][6].join('|')).toContain('국적');
   }, 60_000);
 });

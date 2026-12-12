@@ -72,3 +72,16 @@ describe.skipIf(!hasDom)("62차 H1 띄어쓰기만 다른 칸 이름", () => {
     expect(text).toContain("칸 목록과 다른 줄의 칸에 들어가려 해 넣지 않았습니다: 주 소");
   });
 });
+
+describe.skipIf(!hasDom)("62차 M 넣을 칸에 다른 칸 이름", () => {
+  it("다른 칸 이름이 적힌 칸이라 넣지 않은 값을 알리고 \"다시 읽어 확인함\"을 붙이지 않는다", async () => {
+    fillRes = { success: true, filled: [], unmatched: [], output_path: "", verification, label_cells: [{ key: "주 소", label: "국적" }] };
+    await open();
+    type(document.querySelector<HTMLInputElement>('input[data-kd-field="주 소"]')!, "가온시 중앙로 1");
+    await act(async () => { await new Promise((r) => setTimeout(r, 900)); });
+    const text = document.body.textContent ?? "";
+    expect(text).not.toContain("다시 읽어 확인함");
+    expect(text).toContain("넣을 칸에 다른 칸 이름이 적혀 있어 넣지 않았습니다");
+    expect(text).toContain("주 소 → \"국적\" 칸");
+  });
+});
