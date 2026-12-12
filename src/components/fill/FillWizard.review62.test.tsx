@@ -19,7 +19,7 @@ vi.mock("../../lib/native", () => ({ pickSavePath: async () => null }));
 const { FillWizard } = await import("./FillWizard");
 
 // 사망(경위)신고서처럼 사망자 줄 "성명"과 신고인 줄 "성 명"
-const schema = {
+let schema: { fields: Array<Record<string, unknown>> } & Record<string, unknown> = {
   success: true, fillable: true, confidence: 1, doc_b64: "AA==",
   fields: [
     { label: "성명", value: "", type: "text", empty: true, row: 5, col: 1, table: 0 },
@@ -83,5 +83,23 @@ describe.skipIf(!hasDom)("62차 M 넣을 칸에 다른 칸 이름", () => {
     expect(text).not.toContain("다시 읽어 확인함");
     expect(text).toContain("넣을 칸에 다른 칸 이름이 적혀 있어 넣지 않았습니다");
     expect(text).toContain("주 소 → \"국적\" 칸");
+  });
+});
+
+describe.skipIf(!hasDom)("62차 H2 \"[ ] 책임 [ ] 참여\" 꼴 체크 칸", () => {
+  it("선택지마다 체크를 두고, 고른 상자만 [√] 로 바꾼 칸 글 전체를 보낸다(\"☑\" 하나가 아니라)", async () => {
+    schema = { ...schema, fields: [
+      { label: "정기안전점검", value: "[ ] 책임 [ ] 참여", type: "checkbox", empty: false, row: 29, col: 2, table: 0 },
+      { label: "심사결과", value: "[ ] 적합", type: "checkbox", empty: false, row: 8, col: 0, table: 0 },
+    ] };
+    fillRes = { success: true, filled: [], unmatched: [], output_path: "", verification };
+    await open();
+    const boxes = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(boxes.map((b) => b.closest("label")?.textContent?.trim())).toEqual(["책임", "참여", "적합"]);
+    act(() => boxes[1].click());
+    act(() => boxes[2].click());
+    await act(async () => { await new Promise((r) => setTimeout(r, 900)); });
+    const call = sidecarCall.mock.calls.find((c) => c[0] === "form_fill") as unknown as [string, Record<string, unknown>];
+    expect(call[1].values).toEqual({ 정기안전점검: "[ ] 책임 [√] 참여", 심사결과: "[√] 적합" });
   });
 });

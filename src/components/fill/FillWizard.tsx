@@ -26,7 +26,7 @@ import { annotateLabels, annotateValues } from "../../lib/svg-annotate";
 import type { ImportedFile } from "../../types/pipeline";
 import { dirName, joinPath } from "../../lib/format";
 import { pickSavePath } from "../../lib/native";
-import { choicesOf, marksOf, toggleChoice } from "./choices";
+import { choicesOf, hasBracketBox, marksOf, toggleChoice } from "./choices";
 import { clashGroups, placesByLabel, type Place } from "./places";
 import { errorText, isAbort } from "../../lib/rpc";
 
@@ -576,9 +576,9 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                       )}
                     </label>
 
-                    {f.type === "checkbox" && choicesOf(f.value).length >= 2 ? (
-                      // "□예 □아니오" 처럼 선택지가 여럿인 칸: 선택지마다 체크를 두고, 고른 것만 ☑ 로 바꾼 칸 글 전체를 보낸다
-                      // (체크 하나로 "☑" 만 보내 칸에 선택지 글이 지워지고 "☑" 하나만 남았다)
+                    {f.type === "checkbox" && (choicesOf(f.value).length >= 2 || hasBracketBox(f.value)) ? (
+                      // "□예 □아니오"·"[ ] 책임 [ ] 참여" 처럼 상자가 든 칸: 선택지마다 체크를 두고, 고른 상자만 바꾼 칸 글 전체를 보낸다
+                      // (체크 하나로 "☑" 만 보내 칸에 선택지 글이 지워지고 "☑" 하나만 남았다. 엔진은 그 칸의 상자 글자만 바꾼다)
                       <div className="kd-small flex flex-wrap items-center gap-3 px-3 py-2 rounded-md" style={{ minHeight: 36, backgroundColor: "var(--color-bg-secondary)", border: "1px solid var(--color-border)", color: "var(--color-text-primary)" }}>
                         {choicesOf(f.value).map((label, i) => {
                           const cur = values[f.label] || f.value;

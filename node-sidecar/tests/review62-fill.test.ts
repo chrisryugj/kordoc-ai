@@ -1,11 +1,14 @@
 /** 62차 리뷰: 서식 채우기
  *  H1 띄어쓰기만 다른 두 칸("성 명"·"성명"): kordoc 은 띄어쓰기를 지운 이름으로 칸을 찾아 뒤 줄 칸 값이 앞 줄 칸에 들어갔는데 "다시 읽어 확인함".
- *     칸 목록 자리(places)를 같이 받아 다른 줄에 들어가면 넣지 않고 misplaced 로 알린다 */
+ *     칸 목록 자리(places)를 같이 받아 다른 줄에 들어가면 넣지 않고 misplaced 로 알린다
+ *  M  넣을 칸에 원래 있던 글이 다른 칸 이름("연락처" 기존 값 "국적")이면 넣지 않고 label_cells 로 알린다
+ *  H2 "[ ] 책임 [ ] 참여" 꼴 선택지 칸: 칸을 못 찾거나 칸 글이 통째로 바뀌었다. 칸 목록 자리 칸의 상자 글자만 바꾼다 */
 
 import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { copyFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { markdownToHwpx, parse } from 'kordoc';
+import JSZip from 'jszip';
 import { call, corpus, hasCorpus, setupEnv } from './doc-helpers.js';
 
 vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof import('../src/infra/progress.js')>()), sendProgress: vi.fn(), sendNotification: vi.fn() }));
@@ -129,5 +132,54 @@ describe('M 넣을 칸에 다른 칸 이름이 있으면 넣지 않는다', () =
     expect(r.filled).toEqual([]);
     expect(r.label_cells?.[0]?.key).toBe('연락처');
     expect((await cellsOf(r.doc_b64))[0][6].join('|')).toContain('국적');
+  }, 60_000);
+});
+
+describe('H2 "[ ] 책임 [ ] 참여" 꼴 선택지 칸: 고른 상자만 바꾼다', () => {
+  /** 화면(choices.ts toggleChoice)이 보내는 값: i 번째 상자만 [√] */
+  const pick = (v: string, i: number) => { let k = -1; return v.replace(/\[[^\S\n]*\]/g, (b) => (++k === i ? '[√]' : b)); };
+
+  it('합성 서식: 선택지 글은 두고 고른 상자만 [√], 다른 칸은 그대로', async () => {
+    const p = await form('구분.hwpx', '| 구분 | [ ] 책임 [ ] 참여 |\n| --- | --- |\n| 성명 | |\n');
+    const fields = (await call('form_schema', { input_path: p })).fields as Array<Field & { value: string; type: string }>;
+    const f = fields.find((x) => x.label === '구분')!;
+    expect(f.type).toBe('checkbox');
+    const r = await call('form_fill', { input_path: p, values: { 구분: pick(f.value, 1), 성명: '홍길동' }, places: placesOf(fields, '구분', '성명'), dry_run: true });
+    expect(r.unmatched).toEqual([]);
+    const hit = r.filled.find((x: { label: string }) => x.label === '구분');
+    expect(hit.target).toMatchObject({ table: 0, row: f.row });
+    const cell = (await cellsOf(r.doc_b64))[hit.target.table][hit.target.row][hit.target.col];
+    expect(cell).toBe('[]책임[√]참여');
+    expect(r.filled.map((x: { label: string }) => x.label).sort()).toEqual(['구분', '성명']);
+  }, 60_000);
+
+  const SUPERVISE = '17659045';
+  const ENGINEER = '18380135';
+  it.skipIf(!hasCorpus('licbyl'))('감리원 배치확인서 "용역구분": 칸 글이 "☑" 하나로 바뀌지 않고 띄어쓰기·문단도 그대로', async () => {
+    const p = licbyl(SUPERVISE);
+    const fields = (await call('form_schema', { input_path: p })).fields as Array<Field & { value: string }>;
+    const f = fields.find((x) => x.label === '용역구분' && /\[\s*\]/.test(x.value))!;
+    const r = await call('form_fill', { input_path: p, values: { 용역구분: pick(f.value, 1) }, places: placesOf(fields, '용역구분'), dry_run: true });
+    const hit = r.filled[0];
+    const after = (await cellsOf(r.doc_b64))[hit.target.table][hit.target.row][hit.target.col];
+    // 옛 화면은 "☑" 를 보내 칸 글이 "☑" 하나가 됐고, 칸 글 전체를 보내도 kordoc 이 문단을 한 줄로 합쳤다
+    expect(after).toContain('[√]통합감리');
+    expect(after).toContain('[]단독감리');
+    // 칸 XML 은 상자 글자만 바뀐다(원래 띄어쓰기·문단 그대로)
+    const xml = await (await JSZip.loadAsync(Buffer.from(r.doc_b64, 'base64'))).file('Contents/section0.xml')!.async('string');
+    expect(xml).toContain('<hp:t> [  ]단독감리     [√]통합감리    [  ]연차감리</hp:t>');
+  }, 60_000);
+
+  it.skipIf(!hasCorpus('licbyl'))('책임기술자 신청서 "정기안전점검": 칸을 못 찾지 않고 제 줄 칸에 넣는다', async () => {
+    const p = licbyl(ENGINEER);
+    const fields = (await call('form_schema', { input_path: p })).fields as Array<Field & { value: string }>;
+    const f = fields.find((x) => x.label === '정기안전점검')!;
+    const r = await call('form_fill', { input_path: p, values: { 정기안전점검: pick(f.value, 0) }, places: placesOf(fields, '정기안전점검'), dry_run: true });
+    // 옛 코드: unmatched ["정기안전점검"]
+    expect(r.unmatched).toEqual([]);
+    expect(r.filled[0].target).toMatchObject({ table: 0, row: 29, col: 6 });
+    const t = (await cellsOf(r.doc_b64))[0];
+    expect(t[29][6]).toBe('[√]책임[]참여');
+    expect(t[29][24]).toBe('[]책임[]참여');
   }, 60_000);
 });

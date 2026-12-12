@@ -11,7 +11,7 @@
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import {
-  parse, extractFormSchema, fillHwpx, fillWithUniqueGuard, patchHwpxBlocks, openHwpxDocument, compare, diffBlocks, isLabelCell,
+  parse, extractFormSchema, fillHwpx, fillWithUniqueGuard, patchHwpxBlocks, compare, diffBlocks, isLabelCell,
   type FormFieldSchema, type BlockEdit, type DiffResult,
   type IRBlock,
 } from 'kordoc';
@@ -22,6 +22,7 @@ import { withVersionXml } from '../merge/hwpx-merge.js';
 import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import { errorText, toUserError } from '../errors.js';
+import { choiceCells, eachTable, hasBox, writeChoiceCells } from './cells.js';
 import JSZip from 'jszip';
 
 /** HWPX = ZIP 매직 (PK\x03\x04) — fillHwpx/patchBlocks가 지원하는 유일한 컨테이너 */
@@ -50,6 +51,9 @@ export function isHeaderField(label: string, value: string): boolean {
 /** 값을 넣은 곳 — 표 칸 좌표(0부터). 누름틀·표 밖 본문은 target 없음 */
 export interface FillTarget { table: number; row: number; col: number }
 
+/** 칸 목록의 칸. table: 칸이 든 표 번호(채우기 결과 target 과 같은 차례, 표 밖 본문 칸·못 맞춘 칸은 없음) */
+export type SchemaField = FormFieldSchema & { table?: number };
+
 // ── form_schema ──
 
 export interface FormSchemaParams {
@@ -61,8 +65,7 @@ export interface FormSchemaParams {
 
 export interface FormSchemaRpcResult {
   success: boolean;
-  /** table: 칸이 든 표 번호(채우기 결과 target 과 같은 차례, 표 밖 본문 칸은 없음) */
-  fields: Array<FormFieldSchema & { table?: number }>;
+  fields: SchemaField[];
   confidence: number;
   /** 채우기 지원 여부 (HWPX만 true) */
   fillable: boolean;
@@ -81,25 +84,13 @@ export const fillGuarded = (buf: ArrayBuffer, values: Parameters<typeof fillHwpx
 export const normLabel = (l: string) => l.trim().replace(/<\/?su[bp]>/g, '').replace(/[:：\s()（）·]/g, '');
 const squashed = (t: string) => t.replace(/\s+/g, '');
 
-/** 표 블록마다 문서 차례 표 번호(칸 안 표는 그 표 바로 뒤: 채우기 결과 target 의 표 번호와 같다) */
-function eachTable(blocks: IRBlock[], visit: (b: IRBlock, index: number, top: number | undefined) => void) {
-  let n = 0;
-  const walk = (list: IRBlock[], top: boolean) => {
-    list.forEach((b, i) => {
-      if (b.type !== 'table' || !b.table) return;
-      visit(b, n++, top ? i : undefined);
-      for (const row of b.table.cells) for (const c of row) if (c?.blocks?.length) walk(c.blocks, false);
-    });
-  };
-  walk(blocks, true);
-}
-
-/** 다시 읽은 표 칸 글(채우기 결과 target 의 표 번호 차례), 빈칸을 뺀 본문 글, 칸 찾기와 같은 칸 목록 */
-async function readBack(buf: ArrayBuffer): Promise<{ tables: string[][][]; text: string; fields: FormFieldSchema[] }> {
+/** 다시 읽은 표 칸 글(채우기 결과 target 의 표 번호 차례), 빈칸을 뺀 본문 글, 칸 찾기와 같은 칸 목록(표 번호 포함) */
+async function readBack(buf: ArrayBuffer): Promise<{ tables: string[][][]; text: string; fields: SchemaField[] }> {
   const r = await parse(buf, { layoutTables: 'keep', keepTrailingEmptyCols: true });
   const tables: string[][][] = [];
-  if (r.success) eachTable(r.blocks, (b) => { tables.push(b.table!.cells.map((row) => row.map((c) => c?.text ?? ''))); });
-  return { tables, text: r.success ? squashed(r.markdown) : '', fields: r.success ? extractFormSchema(r.blocks).fields : [] };
+  if (!r.success) return { tables, text: '', fields: [] };
+  eachTable(r.blocks, (b) => { tables.push(b.table!.cells.map((row) => row.map((c) => c?.text ?? ''))); });
+  return { tables, text: squashed(r.markdown), fields: withTables(r.blocks, extractFormSchema(r.blocks).fields) };
 }
 
 type Filled = Awaited<ReturnType<typeof fillGuarded>>['filled'][number];
@@ -171,6 +162,17 @@ export function toPlaces(x: unknown): FillPlaces | undefined {
 /** 값이 들어간 표 칸이 칸 목록 자리의 줄(과 표)인가 */
 const onPlace = (t: FillTarget, at: FillPlace[]) => at.some((p) => p.row === t.row && (p.table === undefined || p.table === t.table));
 
+/** 선택지 칸 값(칸 목록 기존 값에서 □·[ ] 상자만 바꾼 칸 글)은 그 칸의 상자 글자만 바꾼다(cells.ts). filled 는 kordoc 채우기 결과 꼴 */
+async function fillChoices(src: ArrayBuffer, values: Record<string, string>): Promise<{ buffer: ArrayBuffer; filled: Filled[] }> {
+  if (!Object.values(values).some(hasBox)) return { buffer: src, filled: [] };
+  const before = await readBack(src);
+  const { buffer, written } = await writeChoiceCells(src, choiceCells(values, before.fields, before.tables));
+  return {
+    buffer,
+    filled: written.map((c) => ({ label: c.name, key: normLabel(c.name), value: c.text, row: c.row, col: c.col, target: { table: c.table, row: c.row, col: c.col } })),
+  };
+}
+
 /** "년 월 일" 같은 날짜 자리 글: 칸 찾기가 이름으로 잡기도 하지만 값을 넣을 자리다 */
 const DATE_SLOT = /^\d*년\d*월\d*일$/;
 
@@ -220,7 +222,7 @@ async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, plac
 
 /** 칸마다 표 번호(채우기 결과 target 과 같은 차례). 칸 찾기를 표마다 따로 돌려 전체 칸 목록과 차례대로 맞춘다
  *  (못 맞춘 칸·표 밖 본문 칸은 없음). 표가 여럿인 서식에서 다른 표의 같은 행 칸에 들어간 값을 가린다 */
-function tablesOfFields(blocks: IRBlock[], fields: FormFieldSchema[]): Array<number | undefined> {
+function withTables(blocks: IRBlock[], fields: FormFieldSchema[]): SchemaField[] {
   const out: Array<number | undefined> = fields.map(() => undefined);
   let j = 0;
   eachTable(blocks, (b, t) => {
@@ -232,7 +234,7 @@ function tablesOfFields(blocks: IRBlock[], fields: FormFieldSchema[]): Array<num
       j = k + 1;
     }
   });
-  return out;
+  return fields.map((f, i) => (out[i] === undefined ? f : { ...f, table: out[i] }));
 }
 
 export async function formSchema(params: FormSchemaParams, signal?: AbortSignal): Promise<FormSchemaRpcResult> {
@@ -252,9 +254,7 @@ export async function formSchema(params: FormSchemaParams, signal?: AbortSignal)
   }
 
   const raw = extractFormSchema(result.blocks);
-  const tables = tablesOfFields(result.blocks, raw.fields);
-  const withTable = raw.fields.map((f, i) => (tables[i] === undefined ? f : { ...f, table: tables[i] }));
-  const schema = { ...raw, fields: withTable.filter((f) => !isHeaderField(f.label, f.value)) };
+  const schema = { ...raw, fields: withTables(result.blocks, raw.fields).filter((f) => !isHeaderField(f.label, f.value)) };
   const hwpx = isZip(buffer) && result.fileType === 'hwpx';
   if (hwpx) {
     // 끝이 잘린 HWPX(메일 첨부가 덜 받아짐)도 본문은 읽혀 칸을 찾지만, 채우기는 묶음 목록을 읽다 늘 손상 오류였다: 칸 찾기에서 같은 오류로 알린다
@@ -333,7 +333,12 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   sendProgress({ current: 1, total: 3, message: '원본 서식 그대로 값을 채우는 중' });
   // 같은 이름이 여러 곳에 있는 칸은 넣지 않고 알린다 (대표자 칸에 다른 사람 값이 들어가는 일을 막는다)
   const src = toArrayBuffer(buffer);
-  const { fill, elsewhere, misplaced, labelCells } = await fillPlaced(src, values, places);
+  // 선택지 칸(□·[ ] 상자만 바꾼 칸 글)은 칸 목록 자리 칸의 상자 글자만 바꾸고, 못 바꾼 것과 나머지는 kordoc 채우기로
+  const choices = await fillChoices(src, values);
+  const rest = Object.fromEntries(Object.entries(values).filter(([k]) => !choices.filled.some((f) => f.label === k)));
+  const placed = await fillPlaced(choices.buffer, rest, places);
+  const { elsewhere, misplaced, labelCells } = placed;
+  const fill = { ...placed.fill, filled: [...choices.filled, ...placed.fill.filled] };
   // 예전 판으로 만든 양식에는 version.xml 이 없다 → 채운 문서에는 넣어 둔다
   const filledBuf = Buffer.from(await withVersionXml(new Uint8Array(fill.buffer)));
   // 새 값으로 다시 부른 미리보기가 앞 것을 멈춘다: 다시 읽기(두 번 파싱) 전에 본다
