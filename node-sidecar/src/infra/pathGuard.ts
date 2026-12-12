@@ -32,6 +32,11 @@ export function validatePath(rawPath: string): string {
     throw new Error('경로가 비어 있습니다');
   }
 
+  // Windows 확장 길이 경로(\\?\C:\…, 긴 경로를 다루는 프로그램이 넘긴다)는 이 PC 의 경로: 앞머리를 떼고 보통 경로로 본다
+  // (시스템 폴더 검사도 그대로). \\?\UNC\… 와 그 밖의 장치 경로(\\.\…·\\?\Volume{…})는 아래에서 네트워크 경로로 막는다
+  const extended = /^[\\/]{2}\?[\\/]([A-Za-z]:(?:[\\/].*)?)$/s.exec(rawPath);
+  if (extended) rawPath = extended[1];
+
   // 슬래시를 섞은 "/\\host\\share" 도 윈도 resolve 에선 UNC 로 풀린다 → 윈도 방식 정규화와 resolve 결과로도 본다
   if (isUncPath(rawPath) || isUncPath(win32.normalize(rawPath))) {
     throw new Error(UNC_MESSAGE);
