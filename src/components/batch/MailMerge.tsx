@@ -103,6 +103,7 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
             <Note tone="err">명부 열 이름이 양식 칸과 하나도 맞지 않습니다. 명부 첫 줄을 양식 칸 이름({plan.fields.slice(0, 4).map((f) => f.name).join(", ")} 등)으로 고친 뒤 명부를 다시 고르세요.</Note>
           ) : (
             <table className="kd-table">
+              <caption className="sr-only">명부 열과 양식 칸 짝: 양식 칸마다 채울 값</caption>
               <thead><tr><th>양식 칸</th><th>채울 값</th></tr></thead>
               <tbody>
                 {used.map((f) => (
