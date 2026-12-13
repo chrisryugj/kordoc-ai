@@ -10,8 +10,11 @@ import { setupEnv } from './doc-helpers.js';
 vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof import('../src/infra/progress.js')>()), sendProgress: vi.fn() }));
 // kordoc parse 를 몇 번 부르는지(원본 바이트를 몇 번 읽는지) 센다
 const seen = vi.hoisted(() => ({ bytes: null as Buffer | null, path: '', original: 0, all: 0, cli: [] as string[][], failRead: false, shiftRead: false }));
+// 이 파일은 kordoc 이 redact --keep 을 모르는 예전 길(가린 뒤 되살리기 패치)의 읽기 수를 본다.
+// 새 kordoc(4.25.83~)은 redactKeepMatcher 를 내보내 --keep 길로 가므로 가짜 모듈에서 빼 예전 길로 고정한다
+// (--keep 길은 redact-engine-keep 시험이 본다)
 vi.mock('kordoc', async (orig) => {
-  const m = await orig<typeof import('kordoc')>();
+  const { redactKeepMatcher: _keep, ...m } = (await orig<typeof import('kordoc')>()) as typeof import('kordoc') & { redactKeepMatcher?: unknown };
   return { ...m, parse: (buf: Buffer, opts?: Parameters<typeof m.parse>[1]) => {
     seen.all++;
     if (seen.bytes && Buffer.compare(Buffer.from(buf), seen.bytes) === 0) seen.original++;
