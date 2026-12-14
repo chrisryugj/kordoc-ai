@@ -11,6 +11,7 @@ import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import { errorText } from '../errors.js';
 import { loadDoc, selectPassages, unescapeMd } from './docs.js';
+import { cellText } from './fill.js';
 import { stemOf } from '../output/index.js';
 import { resolveOutputPath } from './output.js';
 import { FIDELITY_RULES } from './prompts.js';
@@ -25,10 +26,25 @@ const SYSTEM = [
 
 const FILE_COL = '파일';
 
+/** 답에서 항목 값을 담은 객체를 꺼낸다. 배열·null·다른 이름표로 온 답은 모든 칸이 빈 줄 하나로 저장돼 "문서에 값이 없음"으로 읽혔다 → 실패로 알린다.
+ *  문서 하나 = 줄 하나(문서 수합이 차례로 짝을 맞춘다)라 여러 건으로 온 답은 펴지 않는다 */
+function answerRow(text: string, columns: string[]): Record<string, unknown> {
+  let raw = parseJsonLoose<unknown>(text);
+  if (Array.isArray(raw)) {
+    if (raw.length > 1) throw new Error(`AI가 이 문서에서 ${raw.length}건을 따로 뽑아 한 줄로 옮기지 못했습니다. 문서를 건마다 나눠 다시 뽑거나 값을 직접 옮기세요.`);
+    raw = raw[0];
+  }
+  const row = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  if (!columns.some((c) => Object.hasOwn(row, c) && cellText(row[c]) !== undefined)) {
+    throw new Error('AI 답에서 뽑을 항목의 값을 읽지 못했습니다. 다시 시도하거나 설정 › AI 연결에서 다른 모델을 고르세요.');
+  }
+  return row;
+}
+
 export async function extractTable(
   params: { paths: string[]; columns: string[]; output_path?: string },
   signal: AbortSignal,
-): Promise<{ rows: Array<Record<string, string>>; output_path: string; failed: BatchItemResult[]; partial?: string[]; masked?: string[] }> {
+): Promise<{ rows: Array<Record<string, string>>; output_path: string; failed: BatchItemResult[]; partial?: string[]; masked?: string[]; blanked?: Array<{ path: string; columns: string[] }> }> {
   const columns = [...new Set((params.columns ?? []).map((c) => String(c).trim()).filter(Boolean))];
   if (!params.paths?.length) throw new Error('표로 만들 문서를 하나 이상 고르세요.');
   if (!columns.length) throw new Error('뽑을 항목(열 이름)을 하나 이상 적으세요.');
@@ -50,6 +66,8 @@ export async function extractTable(
   const partial: string[] = [];
   /** 되돌리지 못한 가림 꼴(●)이 칸에 남은 문서 */
   const masked: string[] = [];
+  /** 글자가 아닌 값(객체)이 와서 비운 칸이 있는 문서: 빈칸이 "문서에 없음"이 아니다 */
+  const blanked: Array<{ path: string; columns: string[] }> = [];
   for (let i = 0; i < params.paths.length; i++) {
     const path = params.paths[i];
     signal.throwIfAborted();
@@ -67,11 +85,12 @@ export async function extractTable(
         signal,
         stream: false,
       });
-      const raw = parseJsonLoose<Record<string, unknown>>(r.text);
+      const raw = answerRow(r.text, columns);
       const row: Record<string, string> = columns.includes(FILE_COL) ? {} : { [FILE_COL]: doc.name };
+      const odd = columns.filter((c) => cellText(raw[c]) === undefined);
+      if (odd.length) blanked.push({ path, columns: odd });
       for (const c of columns) {
-        const v = raw[c];
-        row[c] = r.restore(unescapeMd(typeof v === 'string' ? v : v == null ? '' : String(v))).trim();
+        row[c] = r.restore(unescapeMd(cellText(raw[c], ', ') ?? '')).trim();
         if (r.unresolved?.(row[c]) && !masked.includes(path)) masked.push(path);
       }
       rows.push(row);
@@ -93,5 +112,5 @@ export async function extractTable(
   await atomicWriteFile(outPath, data);
   sendProgress({ current: params.paths.length, total: params.paths.length, message: `${rows.length}건 저장 완료` });
   const read = partial.filter((p) => !failed.some((f) => f.path === p));
-  return { rows, output_path: outPath, failed, ...(read.length ? { partial: read } : {}), ...(masked.length ? { masked } : {}) };
+  return { rows, output_path: outPath, failed, ...(read.length ? { partial: read } : {}), ...(masked.length ? { masked } : {}), ...(blanked.length ? { blanked } : {}) };
 }

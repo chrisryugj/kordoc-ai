@@ -359,8 +359,9 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
       // 길어서 일부만 읽은 문서는 줄에 밝힌다 (빈칸이 "문서에 없음"이 아니라 "보지 못함"일 수 있다)
       const partial = new Set(r.partial ?? []);
       const masked = new Set(r.masked ?? []);
-      files.filter((f) => !r.failed.some((x) => x.path === f.path)).forEach((f) => env.setRow(f.path, { status: "ok", ...(masked.has(f.path) ? { note: "● 남음: 원문에서 확인" } : partial.has(f.path) ? { note: "일부만 읽음" } : {}) }));
-      return { kind: "extract", message: `${r.rows.length}개 문서에서 뽑았습니다${partial.size ? ` (${partial.size}개는 길어서 항목과 가까운 대목만 읽음. 빈칸은 원문에서 확인하세요)` : ""}${masked.size ? ` · ${masked.size}개 문서는 가린 개인정보 일부를 되돌리지 못해 칸에 ● 가 남았습니다. 원문을 보고 고치세요` : ""}`, path: r.output_path, columns, rows: r.rows };
+      const blanked = new Map((r.blanked ?? []).map((b) => [b.path, b.columns.join(", ")]));
+      files.filter((f) => !r.failed.some((x) => x.path === f.path)).forEach((f) => env.setRow(f.path, { status: "ok", ...(blanked.has(f.path) ? { note: `비워 둠: ${blanked.get(f.path)}. 원문에서 옮기세요`, warn: true } : masked.has(f.path) ? { note: "● 남음: 원문에서 확인" } : partial.has(f.path) ? { note: "일부만 읽음" } : {}) }));
+      return { kind: "extract", message: `${r.rows.length}개 문서에서 뽑았습니다${partial.size ? ` (${partial.size}개는 길어서 항목과 가까운 대목만 읽음. 빈칸은 원문에서 확인하세요)` : ""}${masked.size ? ` · ${masked.size}개 문서는 가린 개인정보 일부를 되돌리지 못해 칸에 ● 가 남았습니다. 원문을 보고 고치세요` : ""}${blanked.size ? ` · ${blanked.size}개 문서는 AI가 글이 아닌 값을 줘 일부 칸을 비워 두었습니다. 줄에 적힌 항목을 원문에서 옮기세요` : ""}`, path: r.output_path, columns, rows: r.rows };
     }
     case "search": {
       const r = await rpc("search_files", { paths, query: opts.query.trim(), max_hits: 20 }, o);

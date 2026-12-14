@@ -659,6 +659,8 @@ function insertTableOp(doc, { after, rows }) {
   const p = parsePara(after);
   checkPara(doc, p);
   if (!Array.isArray(rows) || !rows.length || !rows.every(Array.isArray)) fail('rows 는 줄마다 칸 글 배열입니다. 예: [["항목","금액"],["인건비","100"]]');
+  // 객체를 글로 바꾸면 "[object Object]" 가 칸에 들어간다 (인자 검사는 배열 안쪽 칸까지 보지 않는다)
+  if (rows.some((r) => r.some((v) => v !== null && typeof v === 'object'))) fail('표 칸 값은 글이나 숫자로 주세요. 예: [["항목","금액"],["인건비","100"]]');
   // 줄 수부터 본다: 30만 줄을 Math.max(...) 에 펼치면 상한 확인 전에 호출 스택이 넘쳐 까닭 없는 오류로 끝났다
   if (rows.length > 200) fail('표는 1~20열, 200줄까지 넣을 수 있습니다.');
   const cols = Math.max(...rows.map((r) => r.length));

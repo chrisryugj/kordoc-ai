@@ -214,7 +214,7 @@ const empty = (): ReceiptTemplateInfo => ({ name: '', columns: [], rows: 0, tota
 async function aiColumns(headers: string[], signal: AbortSignal): Promise<Array<ReceiptColumn | ''>> {
   const system = `지출조서 표의 칸 이름마다 넣을 값을 고르세요. 고를 수 있는 값: ${FIELDS.join(', ')} (seq=연번, date=지출일자, vendor=거래처, brn=사업자등록번호, purpose=적요·품목, amount=금액, supply=공급가액, vat=부가세, payment=결제방법, approval=승인번호, owner=대표자, address=주소, note=비고). 맞는 것이 없으면 "". JSON 으로만: {"fields":["…"]} (칸 차례·개수 그대로)`;
   const { text } = await ask({ system, messages: [{ role: 'user', content: JSON.stringify({ headers }) }], json: true, signal, stream: false });
-  const out = parseJsonLoose<{ fields?: unknown[] }>(text).fields ?? [];
+  const out = parseJsonLoose<{ fields?: unknown[] } | null>(text)?.fields ?? [];
   return headers.map((_, i) => (FIELDS.includes(out[i] as ReceiptColumn) ? (out[i] as ReceiptColumn) : ''));
 }
 

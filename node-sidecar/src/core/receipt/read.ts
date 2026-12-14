@@ -187,11 +187,13 @@ async function aiPolish(list: ReceiptRead[], signal: AbortSignal): Promise<{ use
       sendProgress({ current: k + 1, total: groups.length, message: groups.length > 1 ? `AI가 적요를 정리하는 중 (${k + 1}/${groups.length})` : 'AI가 적요를 정리하는 중' });
       try {
         const res = await ask({ system: AI_SYSTEM, messages: [{ role: 'user', content: JSON.stringify({ receipts: group }) }], json: true, signal, stream: false });
-        const ans = parseJsonLoose<{ receipts?: Array<{ i?: number; purpose?: string; names?: unknown }> }>(res.text);
+        const ans = parseJsonLoose<{ receipts?: Array<{ i?: number; purpose?: string; names?: unknown } | null> } | null>(res.text);
+        // 꼴이 다른 답(null·목록이 아님)은 영어 TypeError 가 알림에 나갔다
+        if (!Array.isArray(ans?.receipts)) throw new Error('AI 답이 영수증 목록의 꼴이 아닙니다. 다시 시도하거나 설정 › AI 연결에서 다른 모델을 고르세요.');
         const mine = new Set(group.map((p) => p.i));
-        for (const a of ans.receipts ?? []) {
-          const r = typeof a.i === 'number' && mine.has(a.i) ? list[a.i] : undefined;
-          if (!r?.ok) continue;
+        for (const a of ans.receipts) {
+          const r = typeof a?.i === 'number' && mine.has(a.i) ? list[a.i] : undefined;
+          if (!a || !r?.ok) continue;
           const purpose = typeof a.purpose === 'string' ? a.purpose.trim().slice(0, 40) : '';
           if (purpose) r.purpose = { value: purpose, confidence: 0.75, source: 'AI 제안' };
           if (Array.isArray(a.names) && a.names.length === r.items.length && a.names.every((n) => typeof n === 'string' && n.trim())) {
