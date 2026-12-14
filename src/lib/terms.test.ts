@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { BANNED_TERMS } from "./terms";
+import { SOON_WORKDAYS } from "../components/inbox/dday";
 
 const ROOT = join(__dirname, "..", "components");
 /** 도움말 화면이 그대로 보이는 설명서 (51차 리뷰 UI-5: 화면에서 바꾼 이름이 여기 남아 "내 프롬프트" 등 없는 단추를 찾게 했다) */
@@ -51,6 +52,21 @@ describe("화면 말 사전", () => {
       }
     }
     expect(hits).toEqual([]);
+  });
+
+  it("설명서의 기한 기준과 README 의 화면 이름이 화면과 같다", () => {
+    // 배지·요약·홈이 근무일 3일로 바뀐 뒤에도 설명서는 "7일 안이면 주황", "오늘·내일까지인 공문 수"였다(65차)
+    const days = `${SOON_WORKDAYS}일 안`;
+    const inbox = readFileSync(join(MANUAL, "05-inbox.md"), "utf8");
+    expect(inbox).toContain(`근무일 ${days} N건`);
+    expect(inbox).toContain(`남은 근무일이 ${days}이면 주황`);
+    expect(inbox).toContain(`남은 근무일이 ${days}인 공문 수`);
+    expect(readFileSync(join(MANUAL, "01-home.md"), "utf8")).toMatch(new RegExp(`남은 근무일[^.]*${days}`));
+    // "더 쉬는 날" 칸은 설정 설명서와 기관 배포 설정 문서에도 있다
+    expect(readFileSync(join(MANUAL, "10-settings.md"), "utf8")).toContain("**더 쉬는 날**");
+    expect(readFileSync(join(MANUAL, "..", "deploy-policy.md"), "utf8")).toContain("`org.holidays`");
+    // README 는 개발 부분에 내부 말이 있어 사전 전체로는 보지 않고 옛 화면 이름만 본다
+    expect(readFileSync(join(MANUAL, "..", "..", "README.md"), "utf8")).not.toMatch(/(?<!모든 기능 )전체 화면/);
   });
 
   it("도움말 설명서(docs/manual)에도 쓰지 않는 말이 없다", () => {

@@ -10,6 +10,7 @@ import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import { loadDoc, type Passage } from '../ai/docs.js';
 import { FIDELITY_RULES } from '../ai/prompts.js';
+import { isFalseFinding } from '../gongmun/lint.js';
 
 const CATEGORY_LABELS = {
   logic: '논리 구조',
@@ -116,7 +117,8 @@ function reviewPieces(passages: Passage[], room: number): string[] {
 }
 
 export function lintFindings(text: string, parsed: boolean): LintFinding[] {
-  return lintGongmunText(text, parsed ? { parsed: true } : { document: true }).map((f) => ({
+  const lines = text.split('\n');
+  return lintGongmunText(text, parsed ? { parsed: true } : { document: true }).filter((f) => !isFalseFinding(f, lines)).map((f) => ({
     rule: f.rule,
     severity: f.severity,
     message: f.message,

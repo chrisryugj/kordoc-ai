@@ -10,8 +10,8 @@
  */
 
 import { receivedDocRef } from '../ai/prompts.js';
-import { aroundDay, dateAtStart, todayIso, UNTIL_SRC, untilDates, untilHits } from './dates.js';
-import { isChore, itemIndex, looseDeadlines, MARKER, mergeDeadlines, requestText, type Found } from './requests.js';
+import { aroundDay, dateAtStart, labeledDue, todayIso, UNTIL_SRC, untilDates, untilHits } from './dates.js';
+import { isChore, itemIndex, looseDeadlines, MARKER, mergeDeadlines, requestText, type Deadline, type Found } from './requests.js';
 
 export interface Extracted {
   sender?: string;
@@ -76,6 +76,11 @@ interface Para {
   item: number;
 }
 
+/** 기한 이름표 줄("제출기한: …"·"기한 및 제출: …") 아래 다른 이름표 줄("제출방법: …"): 항목 기호 없이 이어지면 앞 줄에 붙여 "제출기한: 제출방법: 공문" 이 요청이 됐다(65차).
+ *  기한 줄 뒤에서만 나눈다: "제출방법: 서식을 작성하여 12. 18.까지 / 전자우편: …로 제출"은 한 문장이 두 줄로 갈라진 것이다 */
+const LABELED = /^[가-힣][가-힣\s]{0,10}[:：]/;
+const DUE_PARA = /^[가-힣\s]{0,20}?(?:기\s*한|마감(?:\s*일(?:시)?)?|기일)[가-힣\s]{0,10}[:：]/;
+
 /** 줄 → 문단. 문장이 안 끝난 줄은 다음 줄과 잇는다 (한컴 문단이 "붙임과 같이 / 제출합니다."로 갈라져 나오는 경우) */
 function paragraphs(lines: string[]): Para[] {
   const items = itemIndex(lines);
@@ -84,7 +89,7 @@ function paragraphs(lines: string[]): Para[] {
   lines.forEach((line, i) => {
     if (line.startsWith('|')) { open = null; return; }
     const prev: Para | null = open;
-    if (prev && !TERMINAL.test(prev.text) && prev.text.length >= 20 && !MARKER.test(line) && !HEADER.test(line) && !HEAD_TITLE.test(line) && !HEADER.test(prev.text)) {
+    if (prev && !TERMINAL.test(prev.text) && prev.text.length >= 20 && !MARKER.test(line) && !HEADER.test(line) && !HEAD_TITLE.test(line) && !HEADER.test(prev.text) && !(LABELED.test(line) && DUE_PARA.test(prev.text.replace(MARKER, '')))) {
       prev.text += ` ${line}`;
       return;
     }
@@ -175,10 +180,19 @@ function splitByDues(s: string): string[] {
   return [...heads.map((h) => `${h} ${tail}`), last];
 }
 
+/** 기한을 지우면 이름표만 남는 줄("정산서 제출기한: 12. 18.(금)까지")의 이름("정산서 제출 기한"), 그런 줄이 아니면 undefined. 요청으로 넣으면 목록의 요청 사항이
+ *  "제출기한:" 으로 시작하고 진짜 요청에는 기한이 없어("까지"가 없는 줄은 원래 가까운 요청에 합쳤다, 65차) 따로 적힌 기한으로 돌린다 */
+const DUE_LABEL = /^([가-힣\s]{0,20}?)\s*(?:기\s*한|마감(?:\s*일(?:시)?)?|기일)\s*[:：]?$/;
+function dueLabel(s: string, ref: string): string | undefined {
+  const m = DUE_LABEL.exec(requestText(s).replace(/\([^()]*\)/g, '').trim());
+  return m && labeledDue(s, ref) ? `${m[1]} 기한`.trim() : undefined;
+}
+
 /** sent: 시행일(있을 때만). 그보다 앞선 "…까지"는 지난 일을 가리킨다 */
-function findRequests(lines: string[], ref: string, sent?: string): { found: Found[]; general: Found[] } {
+function findRequests(lines: string[], ref: string, sent?: string): { found: Found[]; general: Found[]; labeled: Deadline[] } {
   const found: Found[] = [];
   const general: Found[] = [];
+  const labeled: Deadline[] = [];
   for (const p of paragraphs(lines)) {
     if (HEADER.test(p.text)) continue;
     for (const raw of sentences(p.text).flatMap(splitByDues)) {
@@ -198,11 +212,15 @@ function findRequests(lines: string[], ref: string, sent?: string): { found: Fou
       const time = hits.find((h) => h.due === dues[0] && h.time)?.time;
       const entry = (): Found => ({ text: requestText(s), due: dues[0], ...(time ? { time } : {}), line: p.line, item: p.item });
       if (asks && (WANT.test(s) || dues.length)) found.push(entry());
-      else if (!asks && !formal && dues.length && WANT.test(s) && !/다\.?$/.test(s)) found.push(entry()); // 개조식 "~까지 … 제출"
+      else if (!asks && !formal && dues.length && WANT.test(s) && !/다\.?$/.test(s)) { // 개조식 "~까지 … 제출"
+        const label = dueLabel(s, ref);
+        if (label) labeled.push({ label, due: dues[0], ...(time ? { time } : {}), line: p.line, item: p.item });
+        else found.push(entry());
+      }
       else if (asks || formal) general.push(entry());
     }
   }
-  return { found, general };
+  return { found, general, labeled };
 }
 
 /** 앞 공문만: 본문 "끝." 뒤 첫 "시행" 줄과 그 아래 결문 줄(접수·우편·전화·공개 구분)까지. 그 뒤는 붙임(올려 보내는 윗기관 공문·내부결재 문서)이다.
@@ -225,9 +243,13 @@ export function extractInbox(markdown: string, today = todayIso()): Extracted {
   const title = titleOf(lines, head.sender);
   // 시행일을 못 읽으면 넣은 날(오늘) 앞뒤로 짐작한다 (aroundDay)
   const ref = head.sent_date ?? aroundDay(today);
-  const { found, general } = findRequests(lines, ref, head.sent_date);
+  const { found, general, labeled } = findRequests(lines, ref, head.sent_date);
   // 시행일보다 앞선 따로 적힌 날짜(표의 접수일자·신청일 등)는 지난 일이다
-  const loose = looseDeadlines(lines, ref, title).filter((d) => !head.sent_date || d.due >= head.sent_date);
-  const requests = lines.some((l) => INTERNAL.test(l)) ? [] : mergeDeadlines(found.length ? found : general, loose);
+  const ahead = (d: Deadline) => !head.sent_date || d.due >= head.sent_date;
+  // "제출기한: …까지" 줄은 문단으로 읽은 것을 쓴다: 같은 줄만 다시 읽으면 줄이 갈라진 끝 날짜·시각("12. 14.(월) / ~ 12. 18.(금) 18:00까지")을 놓친다
+  const loose = looseDeadlines(lines, ref, title).filter((d) => ahead(d) && !labeled.some((l) => l.line === d.line));
+  // 시행일 앞 기한뿐이면 그것이라도 남긴다(문장 속 "…까지"와 같은 규칙): 버리면 시행일을 늦게 찍은 공문이 "기한 없음"으로, 요청 없는 공문은 빈 줄로 들어갔다
+  const dues = loose.length || labeled.some(ahead) ? labeled.filter(ahead) : labeled;
+  const requests = lines.some((l) => INTERNAL.test(l)) ? [] : mergeDeadlines(found.length ? found : general, [...loose, ...dues]);
   return { ...head, ...(title ? { title } : {}), requests };
 }
