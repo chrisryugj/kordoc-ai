@@ -182,7 +182,7 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
     let ok = 0;
     let last = "";
     const failed: QuickResult["failed"] = [];
-    /** 보안 설정 PDF 라 쪽을 그림으로 나눴다는 알림 */
+    /** 보안 설정 PDF 라 쪽을 그림으로 나눴다·책갈피나 전자서명을 잃었다는 알림 */
     const notes: string[] = [];
     for (const f of files) {
       env.signal.throwIfAborted();

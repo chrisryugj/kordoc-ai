@@ -72,6 +72,32 @@ export function unreadablePages(doc: PDFDocument): Set<number> {
   return bad;
 }
 
+/** 쪽을 옮기거나 문서를 다시 쓰면 결과에서 잃는 것 (loadPdf onLost 가 알리고, 결과를 내는 곳이 lossNote 로 싣는다) */
+export type PdfLoss = 'bookmarks' | 'signature';
+
+/** 전자서명이 들었나: 서명 사전의 /ByteRange 는 객체 묶음에 넣지 않고 파일에 그대로 적는다 (아직 서명하지 않은 칸에는 없다) */
+export function isSigned(bytes: Uint8Array): boolean {
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let at = buf.indexOf('/ByteRange'); at >= 0; at = buf.indexOf('/ByteRange', at + 1)) {
+    if (/^\s*\[/.test(buf.toString('latin1', at + 10, at + 40))) return true;
+  }
+  return false;
+}
+
+/** 책갈피(목차)가 한 줄이라도 있나. 쪽을 옮기면 따라오지 않는다 */
+export const hasBookmarks = (doc: PDFDocument): boolean => {
+  const o = doc.catalog.lookup(PDFName.of('Outlines'));
+  return o instanceof PDFDict && !!o.get(PDFName.of('First'));
+};
+
+/** names: 여러 파일을 한 결과에 넣었을 때 해당하는 파일 이름들 */
+export function lossNote(kind: PdfLoss, names?: string[]): string {
+  const which = names?.length ? `: ${[...new Set(names)].join(', ')}` : '';
+  return kind === 'bookmarks'
+    ? `원본 PDF의 책갈피는 결과에 옮기지 않았습니다. 필요하면 PDF 프로그램에서 다시 만드세요${which || '.'}`
+    : `전자서명이 든 PDF는 결과에서 서명이 풀립니다(서명 모양이 보여도 확인되지 않습니다). 서명이 필요하면 원본을 쓰세요${which || '.'}`;
+}
+
 /** 쪽 목록에 없는 쪽 객체를 가리키는 참조를 끊고(사전 항목은 빼고 배열 칸은 null), 문서 뿌리에서 닿지 않는 객체를 버린다.
  *  버린 객체 수를 돌려준다 */
 export function pruneForeignPages(doc: PDFDocument): number {

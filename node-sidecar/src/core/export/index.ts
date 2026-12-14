@@ -5,7 +5,7 @@
  * 보안(암호) 설정 때문에 pdf-lib 이 못 여는 PDF 는 PDFium 으로 쪽을 그림으로 바꿔 합친다.
  */
 
-import { saveCopied, unreadablePages } from './pdf-safe.js';
+import { hasBookmarks, isSigned, lossNote, saveCopied, unreadablePages, type PdfLoss } from './pdf-safe.js';
 import { readFile, stat } from 'node:fs/promises';
 import { atomicWriteFile } from '../files/io.js';
 import { basename, join } from 'node:path';
@@ -160,8 +160,9 @@ function rasterWidth(doc: PDFDocument | null, i: number): number {
 
 /** pdf-lib 으로 열기 — 보안 설정 PDF 는 쪽 그림(약 150dpi JPEG)으로 다시 만든다.
  *  pages(0부터): 그 쪽만 그리고 나머지 쪽은 쪽 번호만 맞추는 빈 자리로 둔다 (한 쪽만 쓰는데 수백 쪽을 다 그리지 않게).
- *  signal: 쪽마다 취소를 본다. onSecured: 쪽 그림으로 바꿀 때 부른다 (결과에 알리게) */
-export async function loadPdf(bytes: Uint8Array, opt: { pages?: ReadonlySet<number>; signal?: AbortSignal; onSecured?: () => void; copy?: boolean } = {}): Promise<PDFDocument> {
+ *  signal: 쪽마다 취소를 본다. onSecured: 쪽 그림으로 바꿀 때 부른다 (결과에 알리게).
+ *  onLost: 결과에서 잃는 것(전자서명, copy 면 책갈피도)마다 부른다 */
+export async function loadPdf(bytes: Uint8Array, opt: { pages?: ReadonlySet<number>; signal?: AbortSignal; onSecured?: () => void; onLost?: (kind: PdfLoss) => void; copy?: boolean } = {}): Promise<PDFDocument> {
   let doc: PDFDocument | null = null;
   try {
     doc = await PDFDocument.load(bytes, { updateMetadata: false });
@@ -170,6 +171,10 @@ export async function loadPdf(bytes: Uint8Array, opt: { pages?: ReadonlySet<numb
   }
   // 쪽 나무를 펼치기 전에 본다: 순환 나무는 영어 "Maximum call stack", 같은 가지를 겹쳐 가리킨 4KB 파일은 9만 쪽으로 펼쳐졌다
   if (doc) checkPageTree(doc, tooManyPagesOutside);
+  if (opt.onLost) {
+    if (opt.copy && doc && hasBookmarks(doc)) opt.onLost('bookmarks');
+    if (isSigned(bytes)) opt.onLost('signature');
+  }
   if (doc && !opt.copy) return doc;
   // copy: 쪽을 옮겨 새 PDF 를 만든다. 그대로 옮길 수 없는 쪽은 보안 PDF 처럼 쪽 그림으로 (옮기면 글자가 깨지거나 꺼 둔 레이어가 드러난다, pdf-safe.ts).
   // 나머지 쪽은 그대로 옮긴다(글자 복사·찾기가 되게)
@@ -247,6 +252,8 @@ async function bundleInto(p: BundleParams, signal: AbortSignal): Promise<BundleR
   // 같은 알림을 파일 경로와 함께 (화면은 경로로 줄을 찾는다: 다른 폴더의 같은 이름 파일 둘이면 이름으로는 두 줄에 같이 붙었다)
   const fileNotes: Array<{ path: string; note: string }> = [];
   const secured: string[] = [];
+  /** 책갈피·전자서명을 잃은 파일 이름 (알림은 파일마다 되풀이하지 않고 한 줄에 이름을 모은다) */
+  const lost: Record<PdfLoss, string[]> = { bookmarks: [], signature: [] };
   const total = p.paths.length;
   for (const [i, path] of p.paths.entries()) {
     signal.throwIfAborted();
@@ -258,15 +265,17 @@ async function bundleInto(p: BundleParams, signal: AbortSignal): Promise<BundleR
       // 알림은 이 문서를 넣은 뒤에만 싣는다 (못 넣은 문서에 "다시 짠 PDF" 알림이 붙지 않게)
       const notes: string[] = [];
       let isSecured = false;
+      const gone: PdfLoss[] = [];
       // 문서 안 쪽 진행(PDF 만드는 중 n쪽)은 파일 단계 안에서: 파일 수는 그대로 두고 글만 덧붙는다
-      const src = await progressScope.run(step, async () => loadPdf(await docToPdf(path, signal, (w) => notes.push(w)), { signal, copy: true, onSecured: () => { isSecured = true; } }));
+      const src = await progressScope.run(step, async () => loadPdf(await docToPdf(path, signal, (w) => notes.push(w)), { signal, copy: true, onSecured: () => { isSecured = true; }, onLost: (k) => gone.push(k) }));
       markLinkTargets(src);
       const copied = await merged.copyPages(src, src.getPageIndices());
       const destinations = new Map(copied.map((pg, i) => [i, pg.ref]));
       for (const page of copied) relink(merged, page, destinations);
       for (const page of copied) merged.addPage(page);
       warnings.push(...notes.map((w) => `${basename(path)}: ${w}`));
-      fileNotes.push(...notes.map((note) => ({ path, note })));
+      fileNotes.push(...notes.map((note) => ({ path, note })), ...gone.map((k) => ({ path, note: lossNote(k) })));
+      for (const k of gone) lost[k].push(basename(path));
       if (isSecured) secured.push(basename(path));
     } catch (err) {
       if (signal.aborted) throw err;
@@ -285,13 +294,14 @@ async function bundleInto(p: BundleParams, signal: AbortSignal): Promise<BundleR
   signal.throwIfAborted();
   const outPath = await savePdf(bytes, { output_path: p.output_path, source: p.paths[0], name: `${stemOf(p.paths[0])}${p.paths.length > 1 ? `_외${p.paths.length - 1}건` : ''}_합본.pdf`, overwrite });
   if (secured.length) warnings.push(securedNote(secured));
+  for (const k of ['bookmarks', 'signature'] as const) if (lost[k].length) warnings.push(lossNote(k, lost[k]));
   return { output_path: outPath, page_count: merged.getPageCount(), failed, ...(warnings.length ? { warnings } : {}), ...(fileNotes.length ? { file_notes: fileNotes } : {}) };
 }
 
 export async function pdfStamp(p: { path: string; watermark?: string; page_numbers?: boolean; output_path?: string }, signal?: AbortSignal): Promise<{ output_path: string; warnings?: string[] }> {
   if (!p.watermark?.trim() && !p.page_numbers) throw new Error('워터마크 글자나 쪽번호 중 하나를 고르세요.');
   const warnings: string[] = [];
-  const doc = await loadPdf(await docToPdf(p.path, signal, (w) => warnings.push(w)), { signal, onSecured: () => warnings.push(securedNote([basename(p.path)])) });
+  const doc = await loadPdf(await docToPdf(p.path, signal, (w) => warnings.push(w)), { signal, onSecured: () => warnings.push(securedNote([basename(p.path)])), onLost: (k) => warnings.push(lossNote(k)) });
   await stampPdf(doc, p);
   signal?.throwIfAborted();
   const bytes = await doc.save();

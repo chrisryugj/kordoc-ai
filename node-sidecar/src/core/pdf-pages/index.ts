@@ -6,7 +6,7 @@
  */
 
 import { markLinkTargets, relink } from './links.js';
-import { saveCopied } from '../export/pdf-safe.js';
+import { lossNote, saveCopied, type PdfLoss } from '../export/pdf-safe.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync, type Stats } from 'node:fs';
 import { readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -182,18 +182,19 @@ function sources(signal: AbortSignal | undefined, pages: PdfComposePage[]) {
   }
   const docs = new Map<string, Promise<PDFDocument>>();
   const secured: string[] = [];
+  const lost = new Map<string, PdfLoss[]>();
   const open = (path: string) => {
     let d = docs.get(path);
     if (!d) {
       d = restoreWorkCopy(path, signal).then(() => readSource(path, expected.get(path))).then(async (buf) => {
         const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-        return loadPdf(bytes, { pages: need.get(path), signal, copy: true, onSecured: () => secured.push(path) });
+        return loadPdf(bytes, { pages: need.get(path), signal, copy: true, onSecured: () => secured.push(path), onLost: (k) => lost.set(path, [...(lost.get(path) ?? []), k]) });
       });
       docs.set(path, d);
     }
     return d;
   };
-  return { open, secured };
+  return { open, secured, lost };
 }
 
 const A4 = { w: 595.28, h: 841.89 };
@@ -384,14 +385,17 @@ function annotNotice(c: AnnotCount): string | undefined {
   return s.length ? `${s.join('. ')}.` : undefined;
 }
 
-/** 쓴 원본 가운데 책갈피(목차)가 있던 것: 쪽을 옮기면 책갈피는 따라오지 않아 말없이 사라졌다 → 알린다 */
-async function bookmarkNote(pages: PdfComposePage[], src: ReturnType<typeof sources>): Promise<string | undefined> {
-  let n = 0;
+/** 쓴 원본 가운데 책갈피(목차)·전자서명이 있던 것: 쪽을 옮기면 따라오지 않아 말없이 사라졌다 → 알린다 */
+async function lostNotice(pages: PdfComposePage[], src: ReturnType<typeof sources>): Promise<string | undefined> {
+  const n: Record<PdfLoss, number> = { bookmarks: 0, signature: 0 };
   for (const path of new Set(pages.flatMap((it) => ('blank' in it ? [] : [it.path])))) {
-    const doc = await src.open(path);
-    if (doc.catalog.lookupMaybe(PDFName.of('Outlines'), PDFDict)?.get(PDFName.of('First'))) n++;
+    await src.open(path);
+    for (const k of src.lost.get(path) ?? []) n[k]++;
   }
-  return n ? `원본 PDF의 책갈피는 결과에 옮기지 않았습니다(책갈피가 있던 원본 ${n}개). 책갈피가 필요하면 PDF 프로그램에서 다시 만드세요.` : undefined;
+  return [
+    n.bookmarks ? `원본 PDF의 책갈피는 결과에 옮기지 않았습니다(책갈피가 있던 원본 ${n.bookmarks}개). 책갈피가 필요하면 PDF 프로그램에서 다시 만드세요.` : '',
+    n.signature ? lossNote('signature') : '',
+  ].filter(Boolean).join(' ') || undefined;
 }
 
 export async function pdfCompose(p: PdfComposeParams, signal: AbortSignal): Promise<PdfComposeResult> {
@@ -430,7 +434,7 @@ export async function pdfCompose(p: PdfComposeParams, signal: AbortSignal): Prom
         if (fresh) created.push(path);
         signal.throwIfAborted();
         await atomicWriteFile(path, bytes);
-        const notice = [annotNotice(annots), await bookmarkNote(o.pages, src)].filter(Boolean).join(' ');
+        const notice = [annotNotice(annots), await lostNotice(o.pages, src)].filter(Boolean).join(' ');
         results.push({ output_path: path, page_count: out.getPageCount(), bytes: bytes.length, ...(notice ? { notice } : {}) });
       };
       await (p.outputs.length > 1 ? progressScope.run(step, one) : one());
