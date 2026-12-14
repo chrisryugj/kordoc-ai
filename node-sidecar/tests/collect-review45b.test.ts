@@ -59,5 +59,11 @@ describe('45차 남은 것: 문서 수합', () => {
     const text = await md(r.output_path);
     expect(text).toMatch(/가린 개인정보 ● 남음/);
     expect(text).toMatch(/일부만 읽음/);
+    // 값을 못 읽어 비운 칸이 있어도 ● 남음·일부만 읽음은 함께 적는다 (65차: 비운 칸 알림이 그 둘을 덮었다)
+    const was = extract.getMockImplementation()!;
+    extract.mockImplementation(async (q: { paths: string[]; columns: string[] }) => ({ ...(await was(q)), blanked: q.paths.map((path) => ({ path, columns: ['희망인원'] })) }));
+    const both = await md((await call('collect_gather', { paths: [a, b, c, e], roster: ['총무과', '세무과', '복지과', '민원과'], use_ai: true, output_dir: join(d, 'out2') })).output_path);
+    expect(both).toMatch(/비운 칸: 희망인원[^|]*가린 개인정보 ● 남음/);
+    expect(both).toMatch(/비운 칸: 희망인원[^|]*일부만 읽음/);
   }, 60_000);
 });
