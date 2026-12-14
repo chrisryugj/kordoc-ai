@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { choicesOf, hasBracketBox, marksOf, toggleChoice } from "./choices";
+import { choicesOf, isChoiceCell, marksOf, pickChoice, toggleChoice } from "./choices";
 
 describe("선택지 체크 칸", () => {
   it("상자 뒤 글을 선택지로", () => {
@@ -21,8 +21,7 @@ describe("62차 H2 대괄호 꼴 상자([ ] 책임 [ ] 참여)", () => {
     expect(choicesOf("[ ] 지정\n[ ] 기재사항 변경")).toEqual(["지정", "기재사항 변경"]);
     expect(marksOf("[√] 가 [V] 나 [v] 다 [○] 라 [ ] 마")).toEqual([true, true, true, true, false]);
     expect(choicesOf("[ ] 적합")).toEqual(["적합"]);
-    expect(hasBracketBox("[ ] 적합")).toBe(true);
-    expect(hasBracketBox("□ 적합")).toBe(false);
+    expect(isChoiceCell("[ ] 적합")).toBe(true);
   });
   it("상자가 글 뒤에 붙은 꼴은 상자 앞 글이 선택지", () => {
     expect(choicesOf("생태계교란 생물[ ]")).toEqual(["생태계교란 생물"]);
@@ -41,5 +40,25 @@ describe("63차 위첨자 선택지", () => {
     const v = "∘과도한 흥분 □<sup>예</sup> □<sup>아니오</sup>";
     expect(choicesOf(v)).toEqual(["예", "아니오"]);
     expect(toggleChoice(v, 1, true)).toBe("∘과도한 흥분 □<sup>예</sup> ☑<sup>아니오</sup>");
+  });
+});
+
+/** 65차: 상자가 하나뿐인 "□ 위 내용에 동의합니다" 칸에 "☑" 만 보내 동의 문구가 사라졌다 */
+describe("65차 상자 하나와 글이 든 칸", () => {
+  it("글이 있으면 선택지 칸, 상자 글자뿐이면 체크 하나", () => {
+    expect(isChoiceCell("□ 위 내용에 동의합니다")).toBe(true);
+    expect(isChoiceCell("위 내용에 동의합니다 □")).toBe(true);
+    expect(isChoiceCell("□")).toBe(false);
+    expect(isChoiceCell("")).toBe(false);
+    expect(toggleChoice("□ 위 내용에 동의합니다", 0, true)).toBe("☑ 위 내용에 동의합니다");
+  });
+  it("명부 값과 글이 같은 선택지를 고른다", () => {
+    expect(pickChoice("□ 남 □ 여", "여")).toBe("□ 남 ☑ 여");
+    expect(pickChoice("[ ] 개인 [ ] 법인", "법 인")).toBe("[ ] 개인 [√] 법인");
+    expect(pickChoice("□ 남 □ 여", "여성")).toBeNull();
+    // 앞 사람 표시가 남은 양식: 둘 다 표시된 칸("☑ 남 ☑ 여")이 되지 않게 고르지 않는다
+    expect(pickChoice("☑ 남 □ 여", "여")).toBeNull();
+    expect(pickChoice("□ 남 ☑ 여", "여")).toBe("□ 남 ☑ 여");
+    expect(pickChoice("본인 □예 □아니오 대리인 □예 □아니오", "아니오")).toBeNull();
   });
 });

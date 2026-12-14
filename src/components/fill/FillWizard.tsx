@@ -26,7 +26,7 @@ import { annotateLabels, annotateValues } from "../../lib/svg-annotate";
 import type { ImportedFile } from "../../types/pipeline";
 import { dirName, joinPath } from "../../lib/format";
 import { pickSavePath } from "../../lib/native";
-import { choicesOf, hasBracketBox, marksOf, toggleChoice } from "./choices";
+import { choicesOf, isChoiceCell, marksOf, pickChoice, toggleChoice } from "./choices";
 import { clashGroups, placesByLabel, type Place } from "./places";
 import { usePreviewLabelKeys } from "./preview-keys";
 import { errorText, isAbort } from "../../lib/rpc";
@@ -54,8 +54,13 @@ interface FormSchemaRes {
   fillable: boolean;
   fillable_reason?: string;
   doc_b64?: string;
+  /** 읽은 양식의 지문: 저장할 때 돌려보내 그새 바뀐 양식을 알아본다 */
+  stamp?: string;
   error?: string;
 }
+
+/** 엔진 form_fill 이 그새 바뀐 양식에 쓰지 않고 멈춘 오류 (FORM_CHANGED_OUTSIDE) */
+const FORM_CHANGED = /채우기 창을 연 뒤 다른 프로그램에서 고쳐 저장한 양식/;
 
 interface FormFillRes {
   success: boolean;
@@ -225,6 +230,38 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     }
   }, []);
 
+  /** 칸 목록을 읽은 양식의 지문 */
+  const stamp = useRef<string | undefined>(undefined);
+  /** 지금 출처: 칸을 다시 읽는 사이(1초쯤) 넣은 값이 저장을 누를 때의 옛 목록에 없어 사라지지 않게 */
+  const latestSources = useRef(sources);
+  latestSources.current = sources;
+  const latestValues = useRef(values);
+  latestValues.current = values;
+  /** 읽은 칸 목록을 화면에 (keep: 넣던 값을 지킨다). 돌려줌: 넣은 값이 있는데 새 목록에 없는 칸 이름 */
+  const showFields = (res: FormSchemaRes, keep: boolean) => {
+    // 같은 이름 칸이 여러 곳이면(위임인·수임인 줄의 "성명") 값 하나를 같이 쓰므로 입력 칸도 하나로 (둘이면 React 열쇠가 겹쳐 입력이 엉켰다)
+    setFields(res.fields.filter((f, i) => res.fields.findIndex((g) => g.label === f.label) === i));
+    setPlaces(placesByLabel(res.fields));
+    const clashing = clashGroups(res.fields);
+    setClash(clashing);
+    // 기존 값은 초기값 + 출처 '양식 기존 값'. 같은 이름 칸이 둘이면 입력 칸이 가리키는 앞 칸의 값만 (뒤 칸 값이 앞 칸 입력에 보였다)
+    const init: Record<string, string> = {};
+    const src: Record<string, ValueSource> = {};
+    for (const f of res.fields.filter((f, i) => res.fields.findIndex((g) => g.label === f.label) === i)) {
+      if (!f.empty && f.value.trim() && !clashing.has(f.label)) {
+        init[f.label] = f.value.trim();
+        src[f.label] = { kind: "existing" };
+      }
+    }
+    // 다시 읽기(바깥에서 고친 양식): 넣던 값은 그대로 두고 칸 목록과 양식에 있던 값만 새로
+    const mine = Object.entries(keep ? latestSources.current : {}).filter(([, s]) => s.kind !== "existing").map(([k]) => k);
+    setValues((v) => ({ ...init, ...Object.fromEntries(mine.map((k) => [k, v[k] ?? ""])) }));
+    setSources((s) => ({ ...src, ...Object.fromEntries(mine.map((k) => [k, s[k]])) }));
+    stamp.current = res.stamp;
+    originalB64.current = res.doc_b64 ?? null;
+    return mine.filter((k) => latestValues.current[k]?.trim() && !res.fields.some((f) => f.label === k));
+  };
+
   // ── 초기 로드: form_schema ──
   useEffect(() => {
     let cancelled = false;
@@ -235,23 +272,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         if (cancelled) return;
         if (!res.success) { setLoadError(`${(res.error || "양식을 읽지 못했습니다").replace(/[.\s]+$/, "")}. 한글에서 열리는지 확인하고, HWP 면 HWPX 로 저장한 뒤 다시 고르세요.`); return; }
         if (!res.fillable) { setLoadError(`${(res.fillable_reason || "채우기를 지원하지 않는 형식입니다").replace(/[.\s]+$/, "")}. 한글 편집기로 열어 직접 채우세요.`); return; }
-        // 같은 이름 칸이 여러 곳이면(위임인·수임인 줄의 "성명") 값 하나를 같이 쓰므로 입력 칸도 하나로 (둘이면 React 열쇠가 겹쳐 입력이 엉켰다)
-        setFields(res.fields.filter((f, i) => res.fields.findIndex((g) => g.label === f.label) === i));
-        setPlaces(placesByLabel(res.fields));
-        const clashing = clashGroups(res.fields);
-        setClash(clashing);
-        // 기존 값은 초기값 + 출처 '양식 기존 값'. 같은 이름 칸이 둘이면 입력 칸이 가리키는 앞 칸의 값만 (뒤 칸 값이 앞 칸 입력에 보였다)
-        const init: Record<string, string> = {};
-        const src: Record<string, ValueSource> = {};
-        for (const f of res.fields.filter((f, i) => res.fields.findIndex((g) => g.label === f.label) === i)) {
-          if (!f.empty && f.value.trim() && !clashing.has(f.label)) {
-            init[f.label] = f.value.trim();
-            src[f.label] = { kind: "existing" };
-          }
-        }
-        setValues(init);
-        setSources(src);
-        originalB64.current = res.doc_b64 ?? null;
+        showFields(res, false);
         if (res.doc_b64) await loadPreviewDoc(res.doc_b64);
       } catch (e) {
         if (!cancelled) setLoadError(errorText(e));
@@ -352,14 +373,15 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
   const { ask, dialog } = useAsk();
   useEffect(() => onQuitGuard(async () => !unsaved || askQuit(ask, "저장하지 않은 값", `${file.name}에 넣은 값을 아직 저장하지 않았습니다. 앱을 끄면 넣은 값은 사라집니다.`)), [unsaved, ask, file.name]);
 
-  /** 채울 값만 추출 (빈 문자열 제외 — 코어가 빈 값 비우기를 지원하지 않음) */
+  /** 채울 값만 추출 (빈 문자열 제외 — 코어가 빈 값 비우기를 지원하지 않음). 다시 읽은 양식에 없는 칸(places 에 없음)의 값은 보내지 않는다:
+   *  화면에 보이지 않는 "성명" 값이 이름 앞부분이 같은 다른 칸에 들어갈 수 있다 */
   const fillValues = useMemo(() => {
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(values)) {
-      if (v.trim() && sources[k]?.kind !== "existing" && !clash.has(k)) out[k] = v;
+      if (v.trim() && sources[k]?.kind !== "existing" && !clash.has(k) && places[k]) out[k] = v;
     }
     return out;
-  }, [values, sources, clash]);
+  }, [values, sources, clash, places]);
   /** 보낼 값의 칸 자리: 엔진이 칸 목록과 다른 줄 칸에 넣으면 넣지 않고 알린다 */
   const fillPlaces = useMemo(() => Object.fromEntries(Object.keys(fillValues).filter((k) => places[k]).map((k) => [k, places[k]])), [fillValues, places]);
 
@@ -382,6 +404,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       // 이름이 꼭 맞는 짝을 먼저 정하고, 앞부분만 맞는 짝은 남은 칸·남은 열끼리만. 처음 맞는 칸을 바로 잡으면
       // 성명(한자) 열이 성명 칸을 덮고 주소 열이 주소지 칸에 들어갔다. 손으로 넣은 값은 덮지 않는다
       let mapped = 0;
+      const unpicked: string[] = [];
       const first = roster.rows[0];
       const heads = roster.header.map((h) => norm(h));
       const typed = (label: string) => sources[label]?.kind === "manual" && !!values[label]?.trim();
@@ -399,13 +422,17 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       for (const [c, field] of pairs) {
         const val = first.cells[c]?.trim();
         if (!val || typed(field.label)) continue;
-        setValue(field.label, val, {
+        // 선택지 칸은 값과 같은 선택지를 고른다. 같은 것이 없으면 넣지 않고 알린다(글을 넣으면 "□ 남 □ 여" 가 지워진다)
+        const choice = field.type === "checkbox" && isChoiceCell(field.value) ? pickChoice(field.value, val) : val;
+        if (choice === null) { unpicked.push(field.label); continue; }
+        setValue(field.label, choice, {
           kind: "roster",
           detail: `${rosterName} ${colLetter(c)}${first.row}`,
         });
         mapped++;
       }
-      showToast(mapped > 0 ? `명부에서 값 ${mapped}개를 가져왔습니다` : "칸 이름과 같은 열이 없습니다", mapped > 0 ? "success" : "info");
+      const note = unpicked.length ? `명부 값과 같은 선택지가 없거나 다른 선택지가 이미 표시되어 넣지 않은 칸: ${unpicked.join(", ")}. 직접 고르세요` : "";
+      showToast(mapped > 0 ? `명부에서 값 ${mapped}개를 가져왔습니다${note ? `. ${note}` : ""}` : note || "칸 이름과 같은 열이 없습니다", mapped > 0 ? "success" : "info");
     } catch (e) {
       showToast(`명부를 가져오지 못했습니다: ${errorText(e)}`, "error");
     }
@@ -469,8 +496,27 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     previewSeq.current++; // 저장 결과가 미리보기의 주인
     previewCtrl.current?.abort(); // 돌던 미리보기가 엔진을 잡고 있지 않게
     const startedAt = edits.current;
+    const write = (expect?: string) => sidecarCall("form_fill", { input_path: file.path, values: fillValues, places: fillPlaces, output_path: target.path, overwrite: target.overwrite, ...(expect ? { expect_stamp: expect } : {}) }) as Promise<FormFillRes>;
     try {
-      const res = await sidecarCall("form_fill", { input_path: file.path, values: fillValues, places: fillPlaces, output_path: target.path, overwrite: target.overwrite }) as FormFillRes;
+      // 창을 연 사이 한글에서 같은 양식을 고쳐 저장했으면 먼저 묻는다: 신청인·대리인 구분만 맞바꾼 양식에 그대로 저장하면 값이 다른 사람 줄에 들어갔다
+      let res: FormFillRes;
+      try { res = await write(stamp.current); } catch (e) {
+        if (!FORM_CHANGED.test(errorText(e))) throw e;
+        const a = await ask({
+          title: "양식 파일이 바뀌었습니다",
+          body: <p className="kd-text" style={{ overflowWrap: "anywhere" }}>이 창을 연 뒤 다른 프로그램에서 같은 양식({file.name})을 고쳐 저장했습니다. 줄이나 칸 이름이 바뀌었으면 넣은 값이 다른 사람 칸에 들어갈 수 있습니다. 칸을 다시 확인해도 넣은 값은 그대로 남습니다.</p>,
+          choices: [{ id: "cancel", label: "취소", variant: "ghost" }, { id: "save", label: "그대로 저장", variant: "secondary" }, { id: "check", label: "칸 다시 확인" }],
+        });
+        if (a === "check") {
+          const now = await sidecarCall("form_schema", { input_path: file.path, include_doc: true }) as FormSchemaRes;
+          if (!now.success || !now.fillable) throw new Error(now.error || now.fillable_reason || "바뀐 양식을 읽지 못했습니다");
+          const gone = showFields(now, true);
+          if (now.doc_b64) await loadPreviewDoc(now.doc_b64);
+          showToast(`바뀐 양식으로 칸을 다시 읽었습니다. 미리보기에서 값이 들어간 자리를 확인한 뒤 다시 저장하세요${gone.length ? `. 바뀐 양식에 없는 칸이라 넣지 않는 값: ${gone.join(", ")}` : ""}`, "info");
+        }
+        if (a !== "save") return;
+        res = await write();
+      }
       setFillResult(res);
       shown.current = res.filled.map((f) => ({ label: f.label, value: f.value }));
       if (res.doc_b64) {
@@ -596,12 +642,13 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                       )}
                     </label>
 
-                    {f.type === "checkbox" && (choicesOf(f.value).length >= 2 || hasBracketBox(f.value)) ? (
+                    {f.type === "checkbox" && isChoiceCell(f.value) ? (
                       // "□예 □아니오"·"[ ] 책임 [ ] 참여" 처럼 상자가 든 칸: 선택지마다 체크를 두고, 고른 상자만 바꾼 칸 글 전체를 보낸다
                       // (체크 하나로 "☑" 만 보내 칸에 선택지 글이 지워지고 "☑" 하나만 남았다. 엔진은 그 칸의 상자 글자만 바꾼다)
                       <div className="kd-small flex flex-wrap items-center gap-3 px-3 py-2 rounded-md" style={{ minHeight: 36, backgroundColor: "var(--color-bg-secondary)", border: "1px solid var(--color-border)", color: "var(--color-text-primary)" }}>
                         {choicesOf(f.value).map((label, i) => {
-                          const cur = values[f.label] || f.value;
+                          // 넣은 값에 상자가 없으면(글로 들어온 값) 칸 글에서 다시 고른다: 그 글에 체크를 눌러도 아무것도 바뀌지 않았다
+                          const cur = marksOf(values[f.label] ?? "").length ? values[f.label] : f.value;
                           const marks = marksOf(cur);
                           return (
                             <label key={i} className="flex items-center gap-1.5 cursor-pointer">

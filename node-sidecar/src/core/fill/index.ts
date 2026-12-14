@@ -24,6 +24,7 @@ import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import { errorText, toUserError } from '../errors.js';
 import { choiceCells, eachTable, hasBox, writeChoiceCells } from './cells.js';
+import { asksOther, holdsPerson, isPrintedLabel, keepsLabel } from './labels.js';
 import JSZip from 'jszip';
 
 /** HWPX = ZIP 매직 (PK\x03\x04) — fillHwpx/patchBlocks가 지원하는 유일한 컨테이너 */
@@ -74,8 +75,14 @@ export interface FormSchemaRpcResult {
   fillable_reason?: string;
   /** include_doc 시 원본 문서 base64 (HWPX) */
   doc_b64?: string;
+  /** 읽은 양식의 내용 지문: 저장할 때 form_fill expect_stamp 로 돌려주면 그새 바뀐 양식을 알린다 */
+  stamp?: string;
   error?: string;
 }
+
+const stampOf = (bytes: Buffer) => createHash('sha1').update(bytes).digest('hex');
+/** 화면(FillWizard FORM_CHANGED)이 앞머리로 알아본다 */
+export const FORM_CHANGED_OUTSIDE = '채우기 창을 연 뒤 다른 프로그램에서 고쳐 저장한 양식입니다. 칸을 다시 확인한 뒤 저장하세요.';
 
 /** 같은 이름 칸 막이(fillWithUniqueGuard)를 더한 채우기. extra: 어떤 값으로도 채우지 않을 칸 이름(정규화) */
 export const fillGuarded = (buf: ArrayBuffer, values: Parameters<typeof fillHwpx>[1], extra?: Set<string>) =>
@@ -90,7 +97,7 @@ type ReadBack = { ok: boolean; tables: string[][][]; spans: number[][][]; markdo
 const readCache = new WeakMap<ArrayBuffer, Promise<ReadBack>>();
 
 /** 다시 읽은 표 칸 글(채우기 결과 target 의 표 번호 차례), 빈칸을 뺀 본문 글, 칸 찾기와 같은 칸 목록(표 번호 포함) */
-function readBack(buf: ArrayBuffer): Promise<ReadBack> {
+export function readBack(buf: ArrayBuffer): Promise<ReadBack> {
   let p = readCache.get(buf);
   if (!p) {
     p = readOnce(buf);
@@ -100,8 +107,7 @@ function readBack(buf: ArrayBuffer): Promise<ReadBack> {
 }
 /** 마지막으로 채운 원본(내용 sha1)의 읽기: 미리보기는 값을 고칠 때마다 같은 원본으로 다시 불려 그때마다 원본을 다시 읽었다 */
 let lastOriginal: { hash: string; read: Promise<ReadBack> } | null = null;
-function rememberOriginal(src: ArrayBuffer, bytes: Buffer) {
-  const hash = createHash('sha1').update(bytes).digest('hex');
+function rememberOriginal(src: ArrayBuffer, hash: string) {
   if (lastOriginal?.hash === hash) { readCache.set(src, lastOriginal.read); return; }
   const read = readBack(src);
   // 기다리는 쪽(채우기·확인)이 오류를 받는다. 여기서는 처리 안 된 거절로 남지 않게만
@@ -208,15 +214,17 @@ async function fillChoices(src: ArrayBuffer, values: Record<string, string>, pla
   };
 }
 
-/** "년 월 일" 같은 날짜 자리 글: 칸 찾기가 이름으로 잡기도 하지만 값을 넣을 자리다 */
-const DATE_SLOT = /^\d*년\d*월\d*일$/;
+/** "년 월 일"·"년 월 일 시 분"·"제   호"·"총   명" 같은 값 자리 글: 칸 찾기가 이름으로 잡기도 하지만 값을 넣을 자리다
+ *  (명부로 여러 장에도 막이를 넣으면서 송달보고서 "송달일시"·인가대장 "인가번호" 열이 빠지지 않게 넓혔다) */
+export const VALUE_SLOT = /^(?:\d*년\d*월\d*일(?:\d*시\d*분)?|제호|총[명실개건])$/;
 
 /** 양식 채우기 자리 막이: fillChecked 로 채운 뒤 값이 들어간 표 칸을 보고, 넣지 않을 이름을 빼고 다시 채운다.
  *  - places(칸 목록의 표·행)를 받은 이름이 다른 줄 칸에 들어갔으면 misplaced: kordoc 은 띄어쓰기를 지운 이름으로 칸을 찾아
  *    신고인 줄의 "성 명" 값이 사망자 줄 "성명" 칸에, 경력 줄 "구 분" 값이 교육 줄 "구분" 칸에 들어갔는데 다시 읽어 확인함으로 나왔다
  *  - 넣을 칸에 원래 있던 글이 다른 칸 이름이고 채우면 그 이름이 지워지면 labelCells: 칸 찾기가 옆 칸 이름을 기존 값으로 잡아
- *    ("연락처" 기존 값 "국적") 값이 그 이름 칸을 지웠다(법령 서식 249개에서 134칸) */
-async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, places?: FillPlaces, signal?: AbortSignal) {
+ *    ("연락처" 기존 값 "국적") 값이 그 이름 칸을 지웠다(법령 서식 249개에서 134칸).
+ *  서식함·AI 칸 채우기(template_fill)와 명부로 여러 장(planMerge)도 places 없이 이것으로 채운다 */
+export async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, places?: FillPlaces, signal?: AbortSignal) {
   const byKey = new Map(Object.keys(values).map((l) => [normLabel(l), l]));
   const sent = { ...values };
   const misplaced: string[] = [];
@@ -224,6 +232,9 @@ async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, plac
   let before: Awaited<ReturnType<typeof readBack>> | null = null;
   let labels = new Set<string>();
   let valueLabels = new Set<string>();
+  // 값이 든 문서(작년 신청서)를 양식으로 쓴 명부·서식 채우기: "성명 | 이가람"·"직위 | 과장" 의 값도 이름 꼴이라 빈 양식과 같이 보면 그 열이 다 빠진다
+  // (앞 사람 값을 넣은 서식 39개에서 91열 중 17열). 사람 값이 있는 문서면 확실한 이름표(isPrintedLabel)만 막는다
+  let used = false;
   let checked = await fillChecked(src, sent, signal);
   for (let round = 0; round < 5; round++) {
     signal?.throwIfAborted();
@@ -244,21 +255,27 @@ async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, plac
         labels = new Set(before.fields.map((x) => normLabel(x.label)));
         // 칸 찾기가 옆 칸 이름을 기존 값으로 잡은 글("연락처" 기존 값 "국적": "국적"은 칸 목록에 이름으로 없다)
         valueLabels = new Set(before.fields.filter((x) => isLabelCell(x.value)).map((x) => normLabel(x.value)));
+        used = !places && before.fields.some((x) => holdsPerson(x.label, x.value));
       }
       const { table: t, row: r, col: c } = f.target;
       const raw = before.tables[t]?.[r]?.[c] ?? '';
       const was = normLabel(raw);
-      if (!was || was === f.key || was === normLabel(f.label) || DATE_SLOT.test(was)) continue;
+      if (!was || was === f.key || was === normLabel(f.label) || (VALUE_SLOT.test(was) && raw.trim() !== '제호')) continue; // 붙여 쓴 "제호"는 신문 등록 서식의 이름 칸
       // 기존 값으로 잡힌 이름 꼴 글은 칸 이름 자리일 때만 칸 이름으로 본다: 바로 오른쪽 칸이 비었거나("국적 | (빈칸)"),
       // 넣으려는 칸의 이름 칸이 여러 열에 걸친 글 칸이다("연락처       | 국적": 이름 뒤 빈 자리에 적는 칸). "담당자 | 이가람" 의 이름은 값이다
       const next = c + (before.spans[t]?.[r]?.[c] ?? 1);
       const beside = next < (before.tables[t]?.[r]?.length ?? 0) && !squashed(before.tables[t][r][next]);
       const own = before.fields.find((x) => x.table === t && x.row === r && normLabel(x.label) === normLabel(f.label));
       const wide = !!own && (before.spans[t]?.[own.row]?.[own.col] ?? 1) >= 3;
-      if (!labels.has(was) && !(valueLabels.has(was) && (beside || wide))) continue;
+      // 줄 끝 칸은 오른쪽이 없고 이름 칸이 두 열이면 둘 다 아니다: 글이 이름표뿐이면("전화번호 | 주민등록번호(법인의 경우 법인등록번호)") 자리와
+      // 상관없이 이름으로 본다(전화번호 값이 그 이름을 지우고 "다시 읽어 확인함"이었다). "성명 : (서명 또는 인)" 에 들어간 직위도
+      const other = asksOther(name, raw);
+      const printed = isPrintedLabel(raw);
+      if (!other && !printed && (used || (!labels.has(was) && !(valueLabels.has(was) && (beside || wide))))) continue;
       // 그 이름이 채운 뒤에도 칸에 남았으면 지운 것이 아니다("주소 | (전화번호: )" 칸에 주소를 앞에 넣는 것, "(서명 또는 인)" 앞에 이름)
       after ??= (await readBack(checked.fill.buffer)).tables;
-      if (!normLabel(after[f.target.table]?.[f.target.row]?.[f.target.col] ?? '').includes(was)) {
+      const now = after[f.target.table]?.[f.target.row]?.[f.target.col] ?? '';
+      if (other || !(printed ? keepsLabel(raw, now) : normLabel(now).includes(was))) {
         labelCells.push({ key: name, label: raw.replace(/\s+/g, ' ').trim() });
         delete sent[name];
         dropped = true;
@@ -317,6 +334,7 @@ export async function formSchema(params: FormSchemaParams, signal?: AbortSignal)
     fields: schema.fields,
     confidence: schema.confidence,
     fillable: hwpx,
+    stamp: stampOf(buffer),
     ...(hwpx ? {} : { fillable_reason: 'HWPX 양식만 채울 수 있습니다. 한컴오피스에서 HWPX로 저장한 뒤 다시 시도하세요.' }),
   };
   if (include_doc && hwpx && buffer.length <= MAX_INLINE_DOC_BYTES) {
@@ -342,6 +360,9 @@ export interface FormFillParams {
   overwrite?: boolean;
   /** 칸 목록의 자리(보낸 이름마다 그 이름 칸들의 행·열). 주면 다른 줄 칸에 들어간 값은 넣지 않고 misplaced 로 알린다 */
   places?: FillPlaces;
+  /** 칸 목록을 읽었을 때의 지문(form_schema stamp). 지금 파일이 다르면 쓰지 않고 FORM_CHANGED_OUTSIDE 로 멈춘다: 창을 연 사이 한글에서
+   *  신청인·대리인 구분만 맞바꿔 저장하면 자리(places)는 그대로라 값이 다른 사람 줄에 들어갔다 */
+  expect_stamp?: string;
 }
 
 export interface FormFillRpcResult {
@@ -381,12 +402,14 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   if (!isZip(buffer)) {
     throw new Error('HWPX 양식만 채울 수 있습니다. HWP 5.x는 HWPX로 변환한 뒤 쓰세요.');
   }
+  const stamp = stampOf(buffer);
+  if (params.expect_stamp && params.expect_stamp !== stamp) throw new Error(FORM_CHANGED_OUTSIDE);
   signal?.throwIfAborted();
 
   sendProgress({ current: 1, total: 3, message: '원본 서식 그대로 값을 채우는 중' });
   // 같은 이름이 여러 곳에 있는 칸은 넣지 않고 알린다 (대표자 칸에 다른 사람 값이 들어가는 일을 막는다)
   const src = toArrayBuffer(buffer);
-  rememberOriginal(src, buffer);
+  rememberOriginal(src, stamp);
   // 선택지 칸(□·[ ] 상자만 바꾼 칸 글)은 칸 목록 자리 칸의 상자 글자만 바꾸고, 못 바꾼 것과 나머지는 kordoc 채우기로
   const choices = await fillChoices(src, values, places, signal);
   signal?.throwIfAborted();

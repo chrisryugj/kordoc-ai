@@ -9,8 +9,9 @@
  */
 
 import JSZip from 'jszip';
-import { applySplices, parse, scanSectionXml, type FormFieldSchema, type IRBlock, type ScanCell, type ScanTable, type SpliceEdit } from 'kordoc';
+import { applySplices, buildParagraphSplices, parse, scanSectionXml, type FormFieldSchema, type IRBlock, type ScanCell, type ScanTable, type SpliceEdit } from 'kordoc';
 import { entryText } from '../files/zip-read.js';
+import { redactText } from '../redact/rules.js';
 
 /** 표 블록마다 문서 차례 표 번호(칸 안 표는 그 표 바로 뒤: 채우기 결과 target 의 표 번호와 같다)와 최상위 블록 번호 */
 export function eachTable(blocks: IRBlock[], visit: (b: IRBlock, index: number, top: number | undefined) => void) {
@@ -167,6 +168,23 @@ function boxSplices(xml: string, cell: ScanCell, marks: boolean[]): SpliceEdit[]
   return k === marks.length ? out : null;
 }
 
+async function scanSections(zip: JSZip) {
+  const names = Object.keys(zip.files).filter((n) => /^Contents\/section\d+\.xml$/i.test(n))
+    .sort((a, b) => Number(/(\d+)\.xml$/i.exec(a)![1]) - Number(/(\d+)\.xml$/i.exec(b)![1]));
+  return Promise.all(names.map(async (name, index) => {
+    const xml = (await entryText(zip, name)) ?? '';
+    return { name, index, xml, tables: scanSectionXml(xml, index).tables };
+  }));
+}
+
+async function packHwpx(zip: JSZip): Promise<ArrayBuffer> {
+  // HWPX 규칙: mimetype 은 맨 앞·압축 없음
+  const mimetype = await zip.file('mimetype')?.async('uint8array');
+  if (mimetype) zip.file('mimetype', mimetype, { compression: 'STORE' });
+  const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
 /** 선택지 칸의 상자 글자만 바꾼다. 칸 안 표에 든 선택지도: 읽은 문서와 구역 XML 의 맨 안쪽 칸을 문서 차례로 놓고, 같은 선택지 글의 칸 가운데
  *  몇 번째인지로 맞춘다. blocks 는 buf 를 칸 찾기와 같이(layoutTables keep) 읽은 것.
  *  돌려줌: 바꾼 문서와 쓴 칸(text: 바꾼 뒤 칸 글). 바꾼 뒤 다시 읽어 한 칸이라도 그 글이 아니면 아무것도 바꾸지 않는다(kordoc 채우기로 넘긴다).
@@ -177,12 +195,7 @@ export async function writeChoiceCells(buf: ArrayBuffer, cells: ChoiceCell[], bl
   if (!cells.length) return none;
   let zip: JSZip;
   try { zip = await JSZip.loadAsync(buf); } catch { return none; }
-  const names = Object.keys(zip.files).filter((n) => /^Contents\/section\d+\.xml$/i.test(n))
-    .sort((a, b) => Number(/(\d+)\.xml$/i.exec(a)![1]) - Number(/(\d+)\.xml$/i.exec(b)![1]));
-  const sections = await Promise.all(names.map(async (name, index) => {
-    const xml = (await entryText(zip, name)) ?? '';
-    return { name, index, xml, tables: scanSectionXml(xml, index).tables };
-  }));
+  const sections = await scanSections(zip);
   const ir = irLeaves(blocks);
   const xmlLeaves = scanLeaves(sections);
   const edits = new Map<number, SpliceEdit[]>();
@@ -209,11 +222,7 @@ export async function writeChoiceCells(buf: ArrayBuffer, cells: ChoiceCell[], bl
   if (planned.length !== cells.length) return none;
   if (!edits.size) return { buffer: buf, written: planned };
   for (const [i, list] of edits) zip.file(sections[i].name, applySplices(sections[i].xml, list));
-  // HWPX 규칙: mimetype 은 맨 앞·압축 없음
-  const mimetype = await zip.file('mimetype')?.async('uint8array');
-  if (mimetype) zip.file('mimetype', mimetype, { compression: 'STORE' });
-  const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } });
-  const out = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  const out = await packHwpx(zip);
   const after = await reread(out);
   if (!after) return none;
   const sq = (t: string) => t.replace(/\s+/g, '');
@@ -228,4 +237,63 @@ async function rereadTables(b: ArrayBuffer): Promise<string[][][] | null> {
   const after: string[][][] = [];
   eachTable(r.blocks, (x) => after.push(x.table!.cells.map((row) => row.map((c) => c?.text ?? ''))));
   return after;
+}
+
+/** 표 칸(eachTable 차례 표 번호·격자 행·열)과 그 칸의 지금 글 */
+export interface CellAt { table: number; row: number; col: number; was: string }
+
+/** 값이 든 문서를 양식으로 쓴 명부 채우기에서 앞 사람의 개인정보 칸을 비운다. kordoc 채우기는 이름으로 칸을 찾아 같은 이름 칸이 둘이면 넣지 않거나
+ *  앞 칸만 바꿔, 둘째 칸(보호자·동석인 줄)의 번호가 만든 문서마다 남았다 → 칸 자리로 찾아 글이 그대로인 칸만 비운다.
+ *  칸 안 이름표("전화: 010-…")가 있으면 개인정보 글자만 지운다. 글이 다른 칸(자리를 못 맞춤)은 두고, 부르는 쪽이 다시 읽어 남은 값을 알린다 */
+export async function clearCells(buf: ArrayBuffer, cells: CellAt[]): Promise<ArrayBuffer> {
+  if (!cells.length) return buf;
+  const zip = await JSZip.loadAsync(buf);
+  const sections = await scanSections(zip);
+  const tables: Array<{ section: number; table: ScanTable }> = [];
+  const walk = (section: number, list: ScanTable[], depth: number) => {
+    if (depth > 8) return;
+    for (const t of list) {
+      if (t.deleted || t.channel) continue;
+      tables.push({ section, table: t });
+      for (const row of t.rows) for (const c of row) walk(section, c.tables, depth + 1);
+    }
+  };
+  for (const s of sections) walk(s.index, s.tables, 0);
+  const squash = (t: string) => t.replace(/<\/?su[bp]>/g, '').replace(/\s+/g, '');
+  const edits = new Map<number, SpliceEdit[]>();
+  const gone: string[] = [];
+  for (const c of cells) {
+    const at = tables[c.table];
+    const cell = at?.table.cellByAnchor.get(`${c.row},${c.col}`);
+    if (!cell || cell.tables.length || cell.paragraphs.some((p) => p.inTextbox) || squash(cell.paragraphs.map((p) => p.text).join('')) !== squash(c.was)) continue;
+    const { xml } = sections[at.section];
+    const list = edits.get(at.section) ?? [];
+    const tagged = /[:：]/.test(c.was);
+    for (const p of cell.paragraphs) {
+      let left = '';
+      if (tagged) {
+        left = p.text;
+        for (const h of [...redactText(p.text).hits].reverse()) left = left.slice(0, h.index) + left.slice(h.index + h.length);
+        if (left === p.text) continue;
+      }
+      list.push(...(buildParagraphSplices(p, left, xml) ?? []));
+      // 글이 바뀐 문단의 줄 배치 캐시는 지운다(어긋난 캐시는 한글이 문서 변조로 경고한다)
+      const seg = /<((?:\w+:)?linesegarray)\b[^>]*?(?:\/>|>[\s\S]*?<\/\1>)/.exec(xml.slice(p.start, xml.indexOf('</hp:p>', p.start) + 1 || undefined));
+      if (seg) list.push({ start: p.start + seg.index, end: p.start + seg.index + seg[0].length, replacement: '' });
+    }
+    edits.set(at.section, list);
+    gone.push(c.was.trim());
+  }
+  if (!edits.size) return buf;
+  for (const [i, list] of edits) zip.file(sections[i].name, applySplices(sections[i].xml, list));
+  // 미리보기 글(탐색기·한글 열기 창)에도 앞 사람 값이 남지 않게
+  const prv = zip.file('Preview/PrvText.txt');
+  if (prv) {
+    const raw = await prv.async('nodebuffer');
+    const wide = raw.length > 1 && (raw[1] === 0 || (raw[0] === 0xff && raw[1] === 0xfe));
+    let text = raw.toString(wide ? 'utf16le' : 'utf8');
+    for (const g of gone) text = text.split(g.replace(/\s+/g, ' ')).join('');
+    zip.file('Preview/PrvText.txt', Buffer.from(text, wide ? 'utf16le' : 'utf8'));
+  }
+  return packHwpx(zip);
 }

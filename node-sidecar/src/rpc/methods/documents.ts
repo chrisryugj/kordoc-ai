@@ -185,6 +185,7 @@ export function registerDocuments(router: RpcRouter): void {
     include_doc: bool(p.include_doc),
     overwrite: bool(p.overwrite),
     places: toPlaces(p.places),
+    expect_stamp: str(p.expect_stamp),
   }, signal), { heavy: true });
   reg('patch_blocks', (p, signal) => {
     const input_path = optPath(p.input_path);

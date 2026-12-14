@@ -18,7 +18,9 @@ import { parseCsv } from '../excel/csv.js';
 import { headerNames, tableGrid, tableMerges } from '../excel/index.js';
 import { formatOf } from '../files/format.js';
 import { dropPartial, outputDir, outputFile, safeFileName, stemOf, uniquePath } from '../output/index.js';
-import { fillChecked, fillGuarded, isHeaderField, normLabel } from '../fill/index.js';
+import { clearCells, hasBox, type CellAt } from '../fill/cells.js';
+import { fillGuarded, fillPlaced, isHeaderField, normLabel, readBack, VALUE_SLOT } from '../fill/index.js';
+import { holdsPerson, isPrintedLabel } from '../fill/labels.js';
 import { orgAutofill } from './org.js';
 import { hiddenSheetNames, readSheetView } from './xlsx-view.js';
 import { GUIDE_SHEET } from '../collect/gather.js';
@@ -85,19 +87,21 @@ export async function templateFields(p: { template?: string; path?: string }): P
 
 const nonEmpty = (values: Record<string, string>) => Object.fromEntries(Object.entries(values ?? {}).filter(([, v]) => typeof v === 'string' && v.trim() !== ''));
 
-export async function templateFill(p: { template?: string; path?: string; values: Record<string, string>; output_path?: string }): Promise<{ output_path: string; filled: string[]; unmatched: string[]; rejected?: string[]; elsewhere?: Array<{ key: string; label: string }> }> {
+export async function templateFill(p: { template?: string; path?: string; values: Record<string, string>; output_path?: string }): Promise<{ output_path: string; filled: string[]; unmatched: string[]; rejected?: string[]; elsewhere?: Array<{ key: string; label: string }>; label_cells?: Array<{ key: string; label: string }> }> {
   const values = nonEmpty(p.values);
   if (!Object.keys(values).length) throw new Error('채울 값이 없습니다. 칸에 내용을 적으세요.');
   const t = await loadTemplate(p.template, p.path);
   // 사용자 서식(누름틀 없는 표 서식 포함)은 이름 같은 칸이 여러 곳일 수 있다 — 위임인·수임인 줄의 "성명" 두 칸에 같은 값이 들어갔다.
   // 그런 이름은 넣지 않고 알린다(양식 채우기·명부 채우기와 같은 막이). 내장 서식은 누름틀 이름이 계약이라 그대로.
-  // 이름이 앞부분만 같은 다른 칸의 글을 지우는 것도 양식 채우기와 같이 막는다("검침시간" 값이 "검침 시간대" 칸의 "항목 구분"을 지웠다)
-  const checked = t.source ? await fillChecked(t.buf, values) : null;
+  // 이름이 앞부분만 같은 다른 칸의 글을 지우는 것도 양식 채우기와 같이 막는다("검침시간" 값이 "검침 시간대" 칸의 "항목 구분"을 지웠다).
+  // 넣을 칸에 다른 칸 이름이 적혀 있으면("성명(법인명) | 생년월일(…)") 넣지 않고 label_cells 로 알린다(이름 칸이 사람 이름으로 바뀌고 "채움"이었다)
+  const checked = t.source ? await fillPlaced(t.buf, values) : null;
   const r = checked ? checked.fill : { ...(await fillHwpx(t.buf, values)), rejected: [] as string[] };
   // 맞는 칸이 하나도 없으면 원본과 같은 "_채움" 파일을 만들고 "빈칸 0개 채움"으로 끝났다 → 쓰지 않고 서식의 칸 이름을 알린다
   if (!r.filled.length) {
-    const names = (await templateFields({ template: p.template, path: p.path }).catch(() => ({ fields: [] }))).fields.map((f) => (t.source ? f.label || f.name : f.name)).filter(Boolean); // 내장 서식은 누름틀 이름이 채우는 열쇠
-    const why = r.rejected.length ? `같은 이름 칸이 여러 곳이라 넣지 않은 이름: ${r.rejected.join(', ')}. ` : '';
+    const names = (await templateFields({ template: p.template, path: p.path }).catch(() => ({ fields: [] }))).fields.map((f) => (t.source ? f.label || f.name : f.name)).filter((n) => n && !checked?.labelCells.some((c) => c.key === n)); // 내장 서식은 누름틀 이름이 채우는 열쇠
+    const why = (r.rejected.length ? `같은 이름 칸이 여러 곳이라 넣지 않은 이름: ${r.rejected.join(', ')}. ` : '')
+      + (checked?.labelCells.length ? `넣을 칸에 다른 칸 이름이 적혀 있어 넣지 않은 이름: ${checked.labelCells.map((c) => `${c.key}("${c.label}" 칸)`).join(', ')}. 그 칸은 편집기에서 직접 채우세요. ` : '');
     throw new Error(`서식에서 맞는 칸을 찾지 못해 채우지 않았습니다. ${why}${names.length ? `서식의 칸 이름: ${names.slice(0, 20).join(', ')}${names.length > 20 ? ' 등' : ''}. 이 이름으로 다시 넣으세요.` : '서식의 칸 이름을 확인해 다시 넣으세요.'}`);
   }
   const name = t.source ? `${t.name}_채움.hwpx` : `${safeFileName(values['제목'] ?? '', t.name)}.hwpx`;
@@ -108,6 +112,7 @@ export async function templateFill(p: { template?: string; path?: string; values
   return {
     output_path: outPath, filled: [...new Set(r.filled.map((f) => f.label))], unmatched: r.unmatched, ...(r.rejected.length ? { rejected: r.rejected } : {}),
     ...(checked?.elsewhere.length ? { elsewhere: checked.elsewhere } : {}),
+    ...(checked?.labelCells.length ? { label_cells: checked.labelCells } : {}),
   };
 }
 
@@ -211,16 +216,19 @@ function formatCell(column: string, v: string): string {
 type MergeParams = { template_path?: string; template?: string; data_path: string; name_column?: string; output_dir?: string; org?: boolean };
 
 /** 명부 열 ↔ 양식 칸 짝: 열마다 실제로 채워 보고 어느 칸에 들어가는지 잰다.
- *  blocked: 이름이 앞부분만 같은 다른 칸이라 막은 칸(정규화 이름). 만들기는 이것을 모든 줄에 그대로 넘긴다(줄마다 다시 읽지 않는다) */
-async function planMerge(p: MergeParams, t: LoadedTemplate, header: string[], rows: Array<{ row: number; cells: string[] }>, hidden = 0, signal?: AbortSignal): Promise<{ plan: MailMergePlan; blocked: Set<string> }> {
+ *  blocked: 이름이 앞부분만 같은 다른 칸이라 막은 칸(정규화 이름), clear: 채우면서 지울 칸(공백 값), cells: 채운 뒤 비울 앞 사람 개인정보 칸. 만들기는 이것을 모든 줄에 그대로 넘긴다(줄마다 다시 읽지 않는다) */
+async function planMerge(p: MergeParams, t: LoadedTemplate, header: string[], rows: Array<{ row: number; cells: string[] }>, hidden = 0, signal?: AbortSignal): Promise<{ plan: MailMergePlan; blocked: Set<string>; clear: Record<string, string>; cells: CellAt[] }> {
   const tf = await templateFields({ template: p.template, path: p.template_path });
   const names = tf.fields.map((f) => f.name);
   const valueOf = (name: string) => tf.fields.find((f) => f.name === name)?.value;
   const sample = (c: number) => rows.map((r) => (r.cells[c] ?? '').trim()).find(Boolean);
   // 명부 열이 이름이 앞부분만 같은 다른 칸("검침시간" 열 → "검침 시간대" 칸, "신고" 열 → "신고인" 칸)의 글을 지우면 그 칸을 막는다.
-  // 양식 채우기와 같은 막이(fillChecked)를 모든 열을 넣고 한 번 돌려 정한다. 같은 이름 칸이 여러 곳이라 넣지 않는 열(rejected)도 여기서
-  const { fill: all, blocked } = await fillChecked(t.buf, Object.fromEntries(header.map((name, c) => [name, sample(c) ?? name])));
+  // 양식 채우기와 같은 막이(fillPlaced)를 모든 열을 넣고 한 번 돌려 정한다. 같은 이름 칸이 여러 곳이라 넣지 않는 열(rejected)과
+  // 넣을 칸에 다른 칸 이름이 적혀 있어 넣지 않는 열(labelCells)도 여기서: 법령 서식 563개 중 40개에서 옆 칸 이름이 모든 문서에서 지워졌다
+  const samples = Object.fromEntries(header.map((name, c) => [name, sample(c) ?? name]));
+  const { fill: all, blocked, labelCells } = await fillPlaced(t.buf, samples, undefined, signal);
   const rejected = all.rejected;
+  const dropped = (name: string) => rejected.includes(name) || labelCells.some((x) => x.key === name);
   const columns: MailMergePlan['columns'] = [];
   for (const [c, name] of header.entries()) {
     // 열마다 양식을 채워 본다(열 60개·큰 양식이면 수십 초): 화면이 다시 부르며 앞 것을 멈추면 여기서 끝낸다
@@ -232,31 +240,96 @@ async function planMerge(p: MergeParams, t: LoadedTemplate, header: string[], ro
     const res = g.rejected.length ? await fillHwpx(t.buf, { [name]: v }, blocked) : g;
     columns.push({ name, fields: [...new Set(res.filled.map((f) => f.label.replace(/\s*\n\s*/g, ' ').trim()))], ...(sample(c) ? { sample: sample(c) } : {}) });
   }
-  const fieldOf = (f: string) => columns.find((c) => !rejected.includes(c.name) && c.fields.some((x) => squash(x) === squash(f)))?.name;
+  const fieldOf = (f: string) => columns.find((c) => !dropped(c.name) && c.fields.some((x) => squash(x) === squash(f)))?.name;
   // 막은 칸은 어떤 값으로도 채우지 못한다: 기관 정보로 채운다거나 빈칸으로 지운다고 보이면 만든 문서와 다르다 → 양식 값이 그대로 남는 칸으로
   const isBlocked = (name: string) => blocked.has(normLabel(name));
   const free = names.filter((f) => !fieldOf(f) && !isBlocked(f));
-  const auto = (p.org ?? !p.template_path) ? orgAutofill(free).values : {};
+  const auto = (p.org ?? !p.template_path) ? { ...orgAutofill(free).values } : {};
+  // 기관 정보도 같은 막이로: 내 기관 이름·연락처가 옆 칸 이름을 지우면 넣지 않는다 (내장 서식은 누름틀 이름이 계약이라 그대로)
+  if (p.template_path && Object.keys(auto).length) {
+    const kept = Object.fromEntries(Object.entries(samples).filter(([name]) => !dropped(name)));
+    for (const x of (await fillPlaced(t.buf, { ...auto, ...kept }, undefined, signal)).labelCells) delete auto[x.key];
+  }
   // 칸 이름은 받은 서식이 정한다(constructor 같은 이름이면 객체의 기본 속성이 나온다) → 제 것만
   const org = (name: string) => (!isBlocked(name) && Object.hasOwn(auto, name) ? auto[name] : undefined);
   // 명부·기관 정보로 채우지 않는 칸에 양식 값이 적혀 있으면(값이 든 문서를 양식으로 씀) 앞 사람 값이 모든 문서에 남는다:
   // 개인정보로 보이는 값은 빈칸으로 채우고(clears), 그 밖의 값(처리기간 "20일" 같은 인쇄 글일 수 있다)은 남기고 알린다
   const unfilled = (name: string) => !fieldOf(name) && !org(name);
-  const looksPersonal = (v: string) => redactText(v).hits.length > 0;
-  return {
-    plan: {
-      rows: rows.length,
-      columns,
-      fields: names.map((name) => {
-        const v = unfilled(name) ? valueOf(name) : undefined;
-        return { name, ...(fieldOf(name) ? { column: fieldOf(name) } : org(name) ? { org: org(name) } : {}), ...(v ? (looksPersonal(v) && !isBlocked(name) ? { clears: true } : { value: v }) : {}) };
-      }),
-      rejected,
-      ...(hidden ? { hidden_rows: hidden } : {}),
-      ...(tf.body_pii?.length ? { body_pii: tf.body_pii } : {}),
-    },
-    blocked,
+  const plan: MailMergePlan = {
+    rows: rows.length,
+    columns,
+    fields: names.map((name) => {
+      const v = unfilled(name) ? valueOf(name) : undefined;
+      return { name, ...(fieldOf(name) ? { column: fieldOf(name) } : org(name) ? { org: org(name) } : {}), ...(v ? (looksPersonal(v) && !isBlocked(name) ? { clears: true } : { value: v }) : {}) };
+    }),
+    rejected,
+    ...(labelCells.length ? { label_cells: labelCells } : {}),
+    ...(hidden ? { hidden_rows: hidden } : {}),
+    ...(tf.body_pii?.length ? { body_pii: tf.body_pii } : {}),
   };
+  // 빈칸으로 지울 칸 값(공백). 같은 이름 칸이 여러 곳이면 채우기가 거절해 남으므로 leftovers 가 자리(cells)로 지운다
+  const clear = Object.fromEntries(plan.fields.filter((f) => f.clears).map((f) => [f.name, ' ']));
+  return { plan, blocked, clear, cells: p.template_path ? await leftovers(t.buf, plan, blocked, clear, valueOf, isBlocked) : [] };
+}
+
+const looksPersonal = (v: string) => redactText(v).hits.length > 0;
+
+const orgValues = (plan: MailMergePlan) => Object.fromEntries(plan.fields.filter((f) => f.org).map((f) => [f.name, f.org!]));
+const usedColumns = (plan: MailMergePlan) => plan.columns.filter((c) => c.fields.length && !plan.rejected.includes(c.name) && !plan.label_cells?.some((x) => x.key === c.name)).map((c) => c.name);
+
+/** 값이 든 문서를 양식으로 썼을 때 만든 문서에 남는 앞 사람 값: 견본 한 장을 실제로 채워 다시 읽고 원본과 견준다.
+ *  같은 이름 칸이 두 곳(신청인·보호자)이면 명부·지우기가 앞 칸만 바꾸거나 거절돼 둘째 칸의 번호가 만든 문서마다 남고 "지웁니다"라고 했다
+ *  (법령 서식에 앞 사람 값을 넣어 양식으로 쓴 26개 중 12개). 개인정보로 보이는 칸은 자리로 지울 목록(cells)으로 돌려주고,
+ *  지우지 못해 남는 값은 plan 의 value·body_pii 로 알린다(plan 을 고친다) */
+async function leftovers(src: ArrayBuffer, plan: MailMergePlan, blocked: Set<string>, clear: Record<string, string>, valueOf: (name: string) => string | undefined, isBlocked: (name: string) => boolean): Promise<CellAt[]> {
+  const before = await readBack(src);
+  const pii = [...new Set(redactText(before.markdown).hits.map((h) => before.markdown.slice(h.index, h.index + h.length)))];
+  const click = (await extractClickHereFields(src)).length > 0;
+  const sq = (s: string) => s.replace(/\s+/g, '');
+  // 양식에 이미 적힌 내 기관 값은 앞 사람 값이 아니다: 기관 정보로 채운 칸이 원본과 같은 글이라 "남은 값"으로 보고 내 이메일·팩스를 지웠다
+  const org = orgValues(plan);
+  const ours = new Set(Object.values(org).map(sq));
+  /** 칸 이름마다 값 칸들 (칸 목록 자리 줄에서 그 열부터 오른쪽으로 같은 글인 첫 칸) */
+  const at = new Map<string, CellAt[]>();
+  for (const f of click ? [] : before.fields) {
+    if (f.table === undefined || !f.value.trim() || isHeaderField(f.label, f.value)) continue;
+    const row = before.tables[f.table]?.[f.row] ?? [];
+    const col = row.findIndex((c, k) => k >= f.col && sq(c) === sq(f.value));
+    const name = f.label.replace(/\s*\n\s*/g, ' ').trim();
+    if (col >= 0 && !ours.has(sq(row[col]))) at.set(name, [...(at.get(name) ?? []), { table: f.table, row: f.row, col, was: row[col] }]);
+  }
+  // 빈 양식이면(개인정보로 보이는 글도, 사람 값이 든 칸도 없음) 채워 보지 않는다
+  const used = before.fields.some((f) => holdsPerson(f.label, f.value));
+  if (!pii.length && !used) return [];
+  /** 남으면 알릴 값인가: 개인정보로 보이거나, 사람 값이 든 문서의 칸 글 가운데 이름표·값 자리·선택지가 아닌 것("이한결"·"가온시 한빛로 12") */
+  const isValue = (v: string) => looksPersonal(v) || (used && !isPrintedLabel(v) && !VALUE_SLOT.test(normLabel(v)) && !hasBox(v));
+
+  const fill = { ...clear, ...org, ...Object.fromEntries(usedColumns(plan).map((name, i) => [name, `명부${i + 1}`])) };
+  const sim = await fillGuarded(src, fill, blocked);
+  let after = await readBack(sim.buffer);
+  const stays = (c: CellAt) => sq(after.tables[c.table]?.[c.row]?.[c.col] ?? '') === sq(c.was);
+  const cells = [...at].filter(([name]) => !isBlocked(name)).flatMap(([, list]) => list.filter((c) => looksPersonal(c.was) && stays(c)));
+  if (cells.length) after = await readBack(await clearCells(sim.buffer, cells));
+  for (const f of plan.fields) {
+    const list = at.get(f.name) ?? [];
+    const left = [...new Set(list.filter((c) => stays(c) && isValue(c.was)).map((c) => c.was.replace(/\s+/g, ' ').trim()))];
+    if (cells.some((c) => list.includes(c) && !stays(c))) f.clears = true;
+    // 칸 안 이름표가 있으면 번호만 지운다: 이름표("자택:") 말고 글이 남으면("성명: 이한결 전화:") 남는 값으로 알린다
+    for (const c of cells) {
+      const rest = list.includes(c) ? (after.tables[c.table]?.[c.row]?.[c.col] ?? '').replace(/\s+/g, ' ').trim() : '';
+      if (rest && !stays(c) && /[가-힣A-Za-z0-9]/.test(rest.replace(/[^\s:：]+\s*[:：]/g, ''))) left.push(rest);
+    }
+    // 표 밖 줄("전화: 010-…")은 자리로 지울 수 없다: 같은 이름 줄이 둘이라 공백 채우기가 거절됐으면 남는 값으로 알린다
+    const loose = f.clears && !list.length ? valueOf(f.name) ?? '' : '';
+    if (loose && sq(after.markdown).includes(sq(loose))) left.push(loose);
+    if (f.clears && left.length && !cells.some((c) => list.includes(c) && !stays(c))) delete f.clears;
+    if (left.length) f.value = left.join(', ');
+  }
+  const told = [...plan.fields.map((f) => f.value ?? ''), ...Object.values(org)].join('\n');
+  const body = pii.filter((v) => after.markdown.includes(v) && !told.includes(v)).slice(0, 5);
+  if (body.length) plan.body_pii = body;
+  else delete plan.body_pii;
+  return cells.filter((c, i) => !stays(c) && cells.findIndex((x) => x.table === c.table && x.row === c.row && x.col === c.col) === i);
 }
 
 /** 명부 읽기 (roster_read): 여러 장 만들기와 같은 읽기(엑셀 표시 형식·머리 줄 찾기·작성요령·숨긴 시트 건너뛰기)에 날짜·전화 모양 맞춤.
@@ -277,7 +350,7 @@ export async function mailMergePlan(p: MergeParams, signal?: AbortSignal): Promi
 export async function mailMerge(
   p: MergeParams,
   signal: AbortSignal,
-): Promise<{ outputs: string[]; failed: Array<{ row: number; seq: number; error: string }>; output_dir: string; rejected: string[] }> {
+): Promise<{ outputs: string[]; failed: Array<{ row: number; seq: number; error: string }>; output_dir: string; rejected: string[]; label_cells?: Array<{ key: string; label: string }> }> {
   const t = await loadTemplate(p.template, p.template_path);
   const { header, rows } = await readRoster(p.data_path);
   if (!rows.length) throw new Error('명부에 채울 줄이 없습니다. 첫 줄은 칸 이름, 둘째 줄부터 값을 넣으세요.');
@@ -285,15 +358,15 @@ export async function mailMerge(
   if (p.name_column && nameCol < 0) throw new Error(`명부에 '${p.name_column.trim()}' 열이 없습니다. 파일 이름에 쓸 열은 명부 첫 줄에 있는 이름(${header.slice(0, 6).join(', ')})으로 적으세요.`);
 
   // 미리보기와 같은 짝: 미리보기가 막은 칸(이름이 앞부분만 같은 다른 칸)은 모든 줄에서 막는다
-  const { plan, blocked } = await planMerge(p, t, header, rows, 0, signal);
-  const used = plan.columns.filter((c) => c.fields.length && !plan.rejected.includes(c.name)).map((c) => c.name);
+  const { plan, blocked, clear, cells: leftover } = await planMerge(p, t, header, rows, 0, signal);
+  const atLabel = plan.label_cells ?? [];
+  const used = usedColumns(plan);
   if (!used.length) {
+    if (atLabel.length) throw new Error(`명부 열을 넣을 칸에 다른 칸 이름이 적혀 있어 넣지 않았습니다: ${atLabel.map((x) => `'${x.key}' 열("${x.label}" 칸)`).join(', ')}. 한글에서 양식의 이름 칸 옆에 빈칸을 만들어 저장한 뒤 다시 하세요.`);
     const want = plan.fields.filter((f) => !f.org).slice(0, 5).map((f) => f.name);
     throw new Error(`명부 열 이름이 양식 칸과 하나도 맞지 않습니다. 명부 첫 줄을 양식 칸 이름${want.length ? `(${want.join(', ')})` : ''}으로 고친 뒤 다시 하세요.`);
   }
-  const org = Object.fromEntries(plan.fields.filter((f) => f.org).map((f) => [f.name, f.org!]));
-  // 양식에 남은 앞 사람의 개인정보 칸은 빈칸으로 (planMerge clears)
-  const clear = Object.fromEntries(plan.fields.filter((f) => f.clears).map((f) => [f.name, ' ']));
+  const org = orgValues(plan);
 
   // 폴더는 첫 장을 만들 때 만든다 (하나도 못 만들면 빈 폴더를 남기지 않는다).
   // 저장 위치를 골랐어도 그 아래 하위 폴더에: 명부 수백 장이 고른 폴더에 바로 쏟아져 다른 파일과 섞였다(64차)
@@ -301,7 +374,8 @@ export async function mailMerge(
   const dir = uniquePath(join(parent, safeFileName(`${t.name}_${stemOf(p.data_path)}`)));
   const outputs: string[] = [];
   const failed: Array<{ row: number; seq: number; error: string }> = [];
-  const rejected = new Set<string>();
+  // 빈칸으로 지우는 칸(clear)의 거절은 열이 아니라 여기 넣지 않는다: 명부에 없는 "휴대전화"가 넣지 않은 열로 나왔다
+  const rejected = new Set<string>(plan.rejected);
   const dirExisted = existsSync(dir);
   const parentExisted = existsSync(parent);
   try {
@@ -314,8 +388,8 @@ export async function mailMerge(
         // 명부에서 비어 있는 칸은 빈칸으로 채운다(공백 한 칸). 값이 적힌 문서를 양식으로 쓰면, 건너뛴 칸에 양식에 있던 앞 사람 값이
         // 그대로 남아 다른 사람의 연락처·비고가 든 문서가 나간다
         const fromRoster = Object.fromEntries(Object.entries(cells).map(([h, v]) => [h, v.trim() === '' ? ' ' : v]));
-        const res = await fillGuarded(t.buf, { ...clear, ...org, ...fromRoster }, blocked);
-        res.rejected.forEach((x) => rejected.add(x));
+        const res = await fillGuarded(t.buf, { ...clear, ...org, ...fromRoster }, blocked); // clear·leftover: 양식에 남은 앞 사람의 개인정보 칸은 빈칸으로
+        res.rejected.filter((x) => used.includes(x)).forEach((x) => rejected.add(x));
         if (!res.filled.length) {
           throw new Error('이 줄의 값이 양식 칸에 하나도 들어가지 않았습니다. 명부 첫 줄의 열 이름을 양식 칸 이름에 맞추세요.');
         }
@@ -323,7 +397,7 @@ export async function mailMerge(
         // 이름 열이 빈 줄은 명부 줄 번호로(명부 3행 사람이 "청구서_2"로 나왔다). 이름 열을 안 고르면 화면 안내대로 순번(1, 2, 3)
         const base = nameCol >= 0 ? safeFileName(formatCell(header[nameCol], r.cells[nameCol] ?? ''), '') : '';
         const outPath = outputFile({ output_dir: dir, name: `${base || `${t.name}_${nameCol >= 0 ? r.row : i + 1}`}.hwpx`, claim: true });
-        await atomicWriteFile(outPath, Buffer.from(res.buffer)).catch(async (err) => { await rm(outPath, { force: true }).catch(() => undefined); throw err; });
+        await atomicWriteFile(outPath, Buffer.from(await clearCells(res.buffer, leftover))).catch(async (err) => { await rm(outPath, { force: true }).catch(() => undefined); throw err; });
         outputs.push(outPath);
       } catch (err) {
         if (signal.aborted) throw err;
@@ -348,5 +422,5 @@ export async function mailMerge(
     await dropPartial([], dirExisted ? '' : dir);
     if (!parentExisted) await dropPartial([], parent);
   }
-  return { outputs, failed, output_dir: outputs.length ? dir : '', rejected: [...rejected] };
+  return { outputs, failed, output_dir: outputs.length ? dir : '', rejected: [...rejected], ...(atLabel.length ? { label_cells: atLabel } : {}) };
 }
