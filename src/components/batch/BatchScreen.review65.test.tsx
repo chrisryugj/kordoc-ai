@@ -1,6 +1,7 @@
 /** 65차 여러 파일 화면. rpc 는 실제 것, 엔진 자리는 mock-sidecar
  *  - screens-7: 일괄 작업을 멈추고 다른 할 일로 바꾸면, 앞 일의 늦은 결과가 새 할 일의 줄에 "완료"로 적혔다(가리기를 시작도 안 했는데 1개 완료)
- *  - screens-4: 100개를 넘는 목록에서 실패·확인할 파일이 "더 보기" 뒤에 있으면, 결과는 "2개 실패"라는데 어느 파일인지 보이지 않았다 */
+ *  - screens-4: 100개를 넘는 목록에서 실패·확인할 파일이 "더 보기" 뒤에 있으면, 결과는 "2개 실패"라는데 어느 파일인지 보이지 않았다
+ *  - screens-6: "그림" 거르기로 고른 BMP 가 목록에서 늘 빠져 어떤 그림 도구에도 넣을 수 없었다 */
 import { hasDom } from "../../test/dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -21,7 +22,9 @@ vi.mock("../../lib/mock-sidecar", () => ({
   mockCall: (method: string, params: Record<string, unknown>, dispatch: Dispatch) => {
     if (method === "scan_paths") {
       const list = (params.paths as string[])[0] === "/가온/더" ? [{ path: "/가온/더.jpg", format: "image" }] : eng.files;
-      return Promise.resolve({ files: list.map((f) => ({ ...f, name: f.path.split("/").pop(), size: 1 })), skipped: 0, truncated: false });
+      // 엔진처럼: BMP 는 pictures 를 준 목록에만
+      const got = list.filter((f) => params.pictures === true || !/\.bmp$/i.test(f.path));
+      return Promise.resolve({ files: got.map((f) => ({ ...f, name: f.path.split("/").pop(), size: 1 })), skipped: list.length - got.length, truncated: false });
     }
     if (!/_batch$/.test(method)) return Promise.resolve({});
     return new Promise((done) => eng.calls.push({ method, params, done, send: (item) => dispatch({ method: "progress", params: { stream: params.__stream, current: 1, total: 3, message: "", item } }) }));
@@ -131,5 +134,26 @@ describe.skipIf(!hasDom)("100개를 넘는 목록의 실패·확인할 파일", 
     await runRedact(2000, () => ({ ok: false, error: "열 수 없는 파일입니다" }));
     expect(rows()).toHaveLength(200);
     expect(document.body.textContent).toContain("1,900개 가운데 100개");
+  });
+});
+
+describe.skipIf(!hasDom)("BMP 그림", () => {
+  const FILES = [{ path: "/가온/현장.bmp", format: "image" }, { path: "/가온/b.jpg", format: "image" }];
+  for (const task of ["imgresize", "imgshrink", "imghwpx"]) {
+    it(`${task}: 목록에 들어가고 시작하면 엔진에 간다`, async () => {
+      await open(task, FILES);
+      expect(document.body.textContent).not.toContain("지원하지 않는 파일");
+      expect(button("시작").textContent).toContain("(2개)");
+      if (task === "imghwpx") return;
+      await press(button("시작"));
+      expect(eng.calls[0].params.paths).toEqual(["/가온/현장.bmp", "/가온/b.jpg"]);
+    });
+  }
+
+  it("다른 일에서는 쓰지 않는 형식으로 보이고 보내지 않는다", async () => {
+    await open("redact", FILES);
+    expect([...document.querySelectorAll(".kd-filerow")][0].textContent).toContain("이 일에는 쓰지 않는 형식");
+    await press(button("시작"));
+    expect(eng.calls[0].params.paths).toEqual(["/가온/b.jpg"]);
   });
 });

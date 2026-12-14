@@ -14,7 +14,7 @@
 
 ## 문서 여는 법
 
-열 수 있는 파일: 한글(HWP·HWPX·HML), PDF, 워드(DOCX), 엑셀(XLS·XLSX), 파워포인트(PPTX), 그림(PNG·JPG·GIF·WEBP·BMP·TIF), 글(TXT·MD·CSV).
+열 수 있는 파일: 한글(HWP·HWPX·HML), PDF, 워드(DOCX), 엑셀(XLS·XLSX), 파워포인트(PPTX), 그림(PNG·JPG·GIF·WEBP·TIF), 글(TXT·MD·CSV).
 
 1. 왼쪽 메뉴에서 **문서 보기**를 누릅니다. 문서를 열기 전에는 화면 제목도 "문서 보기"입니다.
 2. **문서 열기**를 누르고 파일을 고릅니다. 또는 파일을 화면에 끌어다 놓습니다. 문서를 열면 화면 제목 자리에 문서 이름이 보입니다.

@@ -4,9 +4,10 @@ import { TASKS, accepts } from "./tasks";
 
 it("표 뽑기는 CSV 를 받고, 글(txt·md)·그림은 그대로 뺀다", () => {
   const tables = TASKS.find((t) => t.id === "tables")!;
-  expect(accepts(tables, "csv")).toBe(true);
-  expect(accepts(tables, "xlsx")).toBe(true);
-  expect(accepts(tables, "txt")).toBe(false);
-  expect(accepts(tables, "md")).toBe(false);
-  expect(accepts(tables, "image")).toBe(false);
+  const takes = (format: "csv" | "xlsx" | "txt" | "md" | "image") => accepts(tables, { path: `/가온/a.${format}`, format });
+  expect(takes("csv")).toBe(true);
+  expect(takes("xlsx")).toBe(true);
+  expect(takes("txt")).toBe(false);
+  expect(takes("md")).toBe(false);
+  expect(takes("image")).toBe(false);
 });

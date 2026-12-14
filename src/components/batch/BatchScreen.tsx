@@ -170,12 +170,12 @@ export function BatchScreen({ active }: { active: boolean }) {
   // 쉬운 화면에서 "더 보기"는 이 목록만 펼친다 (앱 전체를 모든 기능 화면으로 말없이 바꾸면 메뉴·홈까지 바뀌었다)
   const [moreTasks, setMoreTasks] = useState(false);
   const shown = TASKS.filter((t) => uiMode === "full" || moreTasks || !t.adv || t.id === task);
-  const usable = useMemo(() => files.filter((f) => accepts(def, f.format)), [files, def]);
+  const usable = useMemo(() => files.filter((f) => accepts(def, f)), [files, def]);
 
   const add = useCallback(async (paths: string[], replace = false) => {
     if (!paths.length) return [];
     try {
-      const r = await rpc("scan_paths", { paths });
+      const r = await rpc("scan_paths", { paths, pictures: true });
       // 훑는 사이(큰 폴더는 몇 초) 작업을 시작했으면 넣지 않는다: 넣으면 아래에서 도는 작업을 끊고 결과 줄을 지운다
       if (busyRef.current) { toast("작업 중에는 파일을 넣을 수 없습니다. 끝나거나 멈춘 뒤 넣으세요.", "info"); return []; }
       // 새 파일이 들면 아래에서 앞 결과를 지운다: 고친 지출조서 표가 있으면 먼저 묻는다 (넘어온 요청(replace)은 부른 쪽이 이미 물었다).
@@ -269,7 +269,7 @@ export function BatchScreen({ active }: { active: boolean }) {
       }
       const list = paths.length ? await add(paths, true) : files;
       const d = TASKS.find((x) => x.id === (t ?? task))!;
-      const ok = list.filter((f) => accepts(d, f.format));
+      const ok = list.filter((f) => accepts(d, f));
       // 파일이 넘어왔으면 위에서 이미 물었다 (지운 표는 아직 화면에서 안 내려가 표시가 남아 있다)
       if (autoRun && t && ok.length >= Math.max(1, d.min)) void start(ok, t, undefined, paths.length > 0);
     })();
@@ -416,7 +416,7 @@ export function BatchScreen({ active }: { active: boolean }) {
                       <div className="mt-2"><OrderList disabled={run.busy} items={usable.map((f) => f.path)} notes={Object.fromEntries(usable.filter((f) => rows[f.path]?.status === "fail").map((f) => [f.path, `넣지 못함: ${rows[f.path]?.error ?? "읽지 못했습니다"}`]))} onChange={(order) => {
                         // 줄 사이 초점은 목록이 옮긴다. 마지막 줄까지 뺐으면 파일 고르기(·추가)로
                         if (!order.length) refocus.current = 0;
-                        setFiles((prev) => [...order.map((p) => prev.find((f) => f.path === p)!), ...prev.filter((f) => !order.includes(f.path) && !accepts(def, f.format))]);
+                        setFiles((prev) => [...order.map((p) => prev.find((f) => f.path === p)!), ...prev.filter((f) => !order.includes(f.path) && !accepts(def, f))]);
                       }} /></div>
                     ) : (
                       <>
@@ -424,12 +424,12 @@ export function BatchScreen({ active }: { active: boolean }) {
                           <div className="kd-batch-behind">
                             <p id="batch-behind-t" className="kd-label kd-num">아래 목록에서 아직 안 보이는 실패·확인할 파일 {behind.length > PAGE ? `${num(behind.length)}개 가운데 ${num(PAGE)}개` : `${num(behind.length)}개`}</p>
                             <ul className="kd-filetable" aria-labelledby="batch-behind-t">
-                              {behindShown.map((f) => <FileRow key={f.path} f={f} s={rows[f.path]} off={!accepts(def, f.format)} busy={run.busy} act={rowAct} />)}
+                              {behindShown.map((f) => <FileRow key={f.path} f={f} s={rows[f.path]} off={!accepts(def, f)} busy={run.busy} act={rowAct} />)}
                             </ul>
                           </div>
                         )}
                         <ul className="kd-filetable" data-main="">
-                          {files.slice(0, limit).map((f) => <FileRow key={f.path} f={f} s={rows[f.path]} off={!accepts(def, f.format)} busy={run.busy} act={rowAct} />)}
+                          {files.slice(0, limit).map((f) => <FileRow key={f.path} f={f} s={rows[f.path]} off={!accepts(def, f)} busy={run.busy} act={rowAct} />)}
                         </ul>
                         {files.length > limit && (
                           <div className="kd-batch-more-rows">

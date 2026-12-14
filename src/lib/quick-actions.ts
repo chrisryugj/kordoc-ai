@@ -97,7 +97,7 @@ export async function runQuick(action: QuickAction, paths: string[], env: { sign
 async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, action: QuickAction, paths: string[], env: { signal: AbortSignal; keep: string[]; outDir: string }): Promise<QuickResult> {
   const def = TASK_OF[action] ? TASKS.find((t) => t.id === TASK_OF[action]) : undefined;
   const only = FORMATS_OF[action];
-  const files = scan.files.filter((f) => f.format !== "unknown" && (only ? only.has(f.format) : def ? accepts(def, f.format) : true));
+  const files = scan.files.filter((f) => f.format !== "unknown" && (only ? only.has(f.format) : def ? accepts(def, f) : true));
   if (!files.length) throw new Error(`${QUICK_LABEL[action]}에 쓸 수 있는 파일이 없습니다.`);
   const folder = paths.length === 1 && !scan.files.some((f) => f.path === paths[0]) ? paths[0] : "";
   // 하나로 합치기: 전부 한글 문서면 서식 그대로 HWPX 하나, 다른 형식이 하나라도 섞이면 PDF 한 권

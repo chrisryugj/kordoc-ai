@@ -47,7 +47,8 @@ export interface RpcMethods {
   list_files: [{ path: string }, Array<{ name: string; is_dir: boolean; size: number }>];
   /** 파일·폴더 섞인 목록 → 지원 문서만 펼친 목록 (폴더는 하위까지, 최대 2,000개) */
   /** truncated: 문서가 2,000개를 넘었거나 폴더가 12단계보다 깊어 일부만 담았다 (나머지가 있다고 알릴 것) */
-  scan_paths: [{ paths: string[] }, { files: FileEntry[]; skipped: number; truncated?: boolean }];
+  /** pictures: 그림 도구만 받는 BMP 도 그림으로 담는다 (여러 파일 화면) */
+  scan_paths: [{ paths: string[]; pictures?: boolean }, { files: FileEntry[]; skipped: number; truncated?: boolean }];
   read_batch_manifest: [{ path: string }, { action: string; files: string[]; created_at?: string }];
   detect_mcp_env: [Record<string, never>, McpEnv];
   /** 동봉 Node + 동봉 kordoc/dist/mcp.js 경로로 등록 (npx 불필요). env: 폐쇄망 모드면 KORDOC_OFFLINE=1, root_dir 이면 KORDOC_ROOT, 늘 KORDOC_MODEL_CACHE(앱의 OCR 모델).
