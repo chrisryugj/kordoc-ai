@@ -217,7 +217,9 @@ export function restoreWith(table: MaskTable, answer: string): string {
   const shapes = shapesOf(table);
   const joined = /[\s,()]/;
   const dotBefore = (i: number) => { for (let j = i - 1; j >= 0; j--) { if (answer[j] === '●') return true; if (!joined.test(answer[j])) return false; } return false; };
-  const dotAfter = (i: number) => { for (let j = i; j < answer.length; j++) { if (answer[j] === '●') return true; if (!joined.test(answer[j])) return false; } return false; };
+  // 다음 줄 첫머리의 ● 글머리표는 같은 덩이가 아니다: "● 장소: 종로구 ●●●● ●●●⏎● 문의 …" 의 주소·주민등록번호(끝이 ●)를 되돌리지 않아 문서 만들기를 거절했다
+  const bullets = new Set([...answer.matchAll(DOT_BULLET)].map((m) => m.index + m[1].length));
+  const dotAfter = (i: number) => { for (let j = i; j < answer.length; j++) { if (answer[j] === '●') return !bullets.has(j); if (!joined.test(answer[j])) return false; } return false; };
   // 모두 ● 인 꼴(띄어 쓰지 않은 주소 "시청로1" → "●●●●")은 앞뒤가 숫자·줄표·숫자 옆 점이면 번호의 가린 자리다:
   // 되돌리지 못한 전화 "010-●●●●-5678" 의 가운데를 같은 길이 주소로 바꿔 "010-시청로1-5678" 이 되었다
   const numberSide = (a: string | undefined, b: string | undefined) => /[\d-]/.test(a ?? '') || (a === '.' && /\d/.test(b ?? ''));

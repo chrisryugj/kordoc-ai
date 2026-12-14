@@ -41,6 +41,18 @@ describe('● 글머리표', () => {
     expect((await call('insert_paragraphs', { texts: ['● 추진 배경', '● 문의: 02-●●●-7114'] })).input.texts).toEqual(['● 추진 배경', '● 문의: 02-450-7114']);
   });
 
+  it('줄 끝이 ● 인 가린 값(주소·주민등록번호) 다음 줄이 ● 글머리표여도 되돌린다', async () => {
+    const said = '장소는 서울특별시 종로구 세종대로 209, 주민등록번호 900101-1234567, 문의 02-450-7114 로 문서를 만들어 줘';
+    const c = await call('write_document', { markdown: '● 장소: 서울특별시 종로구 ●●●● ●●●\n● 주민등록번호: 900101-●●●●●●●\n\n● 문의: 02-●●●-7114' }, said);
+    expect(lastUser(fake.chats().at(-1)!)).toContain('종로구 ●●●● ●●●, 주민등록번호 900101-●●●●●●●');
+    expect(c.inputError).toBeUndefined();
+    expect(c.input.markdown).toBe('● 장소: 서울특별시 종로구 세종대로 209\n● 주민등록번호: 900101-1234567\n\n● 문의: 02-450-7114');
+    // 다음 줄이 글머리표가 아닌 ● 면(줄이 갈린 더 긴 주소) 종전대로 되돌리지 않는다
+    for (const next of ['●● 2층', '● ●●']) {
+      expect((await call('write_document', { markdown: `장소: 서울특별시 종로구 ●●●● ●●●\n${next}` }, said)).inputError, next).toMatch(/되돌릴 수 없어/);
+    }
+  });
+
   it('되돌리지 못한 가린 값은 글머리표 줄에 있어도 종전대로 막는다', async () => {
     // 모양을 바꿔 옮긴 번호, 글 가운데의 ●, 띄어 쓴 주소 꼴("● ●●"), 빈칸 없이 붙은 ●, 혼자 있는 ●
     for (const markdown of ['● 문의: 02-●●●●-7114', '담당 ● 주무관', '● ●● 2층', '●●● 추진 배경', '●7114', '문의\n●']) {
