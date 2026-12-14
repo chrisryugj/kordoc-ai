@@ -45,6 +45,9 @@ export function formatOf(path: string): DocFormat {
   return EXT_FORMAT[extOf(path)] ?? "unknown";
 }
 
+/** 여러 파일 화면의 그림 도구만 받는 그림 (엔진이 문서로는 읽지 못한다) */
+export const isBmp = (path: string): boolean => extOf(path) === "bmp";
+
 export const FORMAT_LABEL: Record<DocFormat, string> = {
   hwp: "HWP", hwp3: "HWP 3", hwpx: "HWPX", hwpml: "HWPML", pdf: "PDF", xls: "XLS", xlsx: "XLSX",
   docx: "DOCX", pptx: "PPTX", image: "그림", md: "MD", txt: "TXT", csv: "CSV", unknown: "기타",

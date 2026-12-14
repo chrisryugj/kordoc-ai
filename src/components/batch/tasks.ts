@@ -2,6 +2,7 @@
 
 import type { DocFormat, RedactRule } from "../../lib/contract";
 import type { BatchTaskId } from "../../state/app";
+import { isBmp } from "../../lib/format";
 import { DISCLOSURE_RULES } from "../workbench/tools/RedactTool";
 import { DEFAULT_SHRINK, type ShrinkChoice } from "../workbench/tools/ShrinkTool";
 
@@ -127,8 +128,12 @@ export const DEFAULT_OPTS: BatchOpts = {
 /** 명부로 여러 장의 기관 정보 채우기: 고른 값, 아니면 내장 서식(기안문 결문 = 보내는 쪽)은 켬, 내 양식(받는 사람마다 다른 문서)은 끔 */
 export const mergeOrgOn = (o: Pick<BatchOpts, "mergeOrg" | "templatePath">): boolean => o.mergeOrg ?? !o.templatePath;
 
-export function accepts(def: TaskDef, f: DocFormat): boolean {
-  return (!def.accepts || def.accepts.includes(f)) && !def.skips?.includes(f);
+/** BMP 를 받는 그림 도구. 엔진이 BMP 를 문서로는 읽지 못해(글·PDF·가리기·영수증) 다른 일에 넣으면 늘 실패한다 */
+const BMP_TASKS = new Set<BatchTaskId>(["imghwpx", "imgshrink", "imgresize"]);
+
+export function accepts(def: TaskDef, f: { path: string; format: DocFormat }): boolean {
+  if (isBmp(f.path) && !BMP_TASKS.has(def.id)) return false;
+  return (!def.accepts || def.accepts.includes(f.format)) && !def.skips?.includes(f.format);
 }
 
 const isHangul = (f: DocFormat) => f === "hwp" || f === "hwpx";

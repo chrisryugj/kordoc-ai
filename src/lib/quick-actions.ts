@@ -7,6 +7,7 @@
 import type { FileEntry } from "./contract";
 import type { BatchTaskId } from "../state/app";
 import { rpc, errorText, isAbort } from "./rpc";
+import { engineBack, EngineGone, NOT_DONE } from "./engine-back";
 import { baseName, dirName, joinPath, stem } from "./format";
 import { TASKS, DEFAULT_OPTS, accepts } from "../components/batch/tasks";
 import { runTask, type RowState } from "../components/batch/runners";
@@ -70,6 +71,8 @@ export interface QuickResult {
   review?: string;
 }
 
+/** 엔진이 끝내 안 켜져 하지 않은 파일. 통째로 오류로 끝내면 이어 열리는 화면에 된 파일까지 넘어가 같은 사본을 또 만들었다 */
+const notDone = (f: FileEntry) => ({ path: f.path, error: NOT_DONE });
 const byName = (a: FileEntry, b: FileEntry) => a.name.localeCompare(b.name, "ko", { numeric: true });
 
 /** 드라이브 맨 위("E:\\")를 합치면 결과는 그 드라이브에, 이름은 "E드라이브": 폴더 이름·부모를 그대로 쓰면 "E:/E:_합본.pdf" 가 되어
@@ -96,7 +99,7 @@ export async function runQuick(action: QuickAction, paths: string[], env: { sign
 async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, action: QuickAction, paths: string[], env: { signal: AbortSignal; keep: string[]; outDir: string }): Promise<QuickResult> {
   const def = TASK_OF[action] ? TASKS.find((t) => t.id === TASK_OF[action]) : undefined;
   const only = FORMATS_OF[action];
-  const files = scan.files.filter((f) => f.format !== "unknown" && (only ? only.has(f.format) : def ? accepts(def, f.format) : true));
+  const files = scan.files.filter((f) => f.format !== "unknown" && (only ? only.has(f.format) : def ? accepts(def, f) : true));
   if (!files.length) throw new Error(`${QUICK_LABEL[action]}에 쓸 수 있는 파일이 없습니다.`);
   const folder = paths.length === 1 && !scan.files.some((f) => f.path === paths[0]) ? paths[0] : "";
   // 하나로 합치기: 전부 한글 문서면 서식 그대로 HWPX 하나, 다른 형식이 하나라도 섞이면 PDF 한 권
@@ -163,7 +166,7 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
     const outputs: string[] = [];
     const failed: QuickResult["failed"] = [];
     const notes: string[] = [];
-    for (const f of files) {
+    for (const [i, f] of files.entries()) {
       env.signal.throwIfAborted();
       try {
         const r = await rpc("pdf_stamp", { path: f.path, page_numbers: true, ...(env.outDir ? { output_path: joinPath(env.outDir, `${stem(f.name)}_쪽번호.pdf`) } : {}) }, { signal: env.signal });
@@ -172,6 +175,7 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
       } catch (e) {
         if (isAbort(e)) throw e;
         failed.push({ path: f.path, error: errorText(e) });
+        if (i < files.length - 1 && !(await engineBack(e, env.signal))) { failed.push(...files.slice(i + 1).map(notDone)); break; }
       }
     }
     return { ok: outputs.length, failed, message: `${outputs.length === 1 ? baseName(outputs[0]) : `${outputs.length}개 완료`}${notes.length ? `. ${notes.join(" ")}` : ""}` };
@@ -184,7 +188,7 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
     const failed: QuickResult["failed"] = [];
     /** 보안 설정 PDF 라 쪽을 그림으로 나눴다는 알림 */
     const notes: string[] = [];
-    for (const f of files) {
+    for (const [i, f] of files.entries()) {
       env.signal.throwIfAborted();
       const how = action === "split" ? (f.format === "pdf" ? "pdfsplit" : "hwpsplit") : action;
       try {
@@ -202,6 +206,7 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
       } catch (e) {
         if (isAbort(e)) throw e;
         failed.push({ path: f.path, error: errorText(e) });
+        if (i < files.length - 1 && !(await engineBack(e, env.signal))) { failed.push(...files.slice(i + 1).map(notDone)); break; }
       }
     }
     return { ok, failed, message: `${ok}개 완료${failed.length ? `, ${failed.length}개 실패` : ""}${last ? `. ${baseName(last)} 폴더` : ""}${notes.length ? `. ${notes.join(" ")}` : ""}` };
@@ -212,6 +217,11 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
   const outcome = await runTask(TASK_OF[action]!, {
     signal: env.signal, onProgress: () => undefined, files, opts: { ...DEFAULT_OPTS, outDir: env.outDir }, keep: env.keep,
     setRow: (p, s) => { rows[p] = s; },
+  }).catch((e) => {
+    if (!(e instanceof EngineGone)) throw e;
+    // 글 없는 "대기"만 하지 않은 파일이다 ("표 없음"은 본 파일)
+    for (const f of files) if (rows[f.path]?.status === "wait" && !rows[f.path].note) rows[f.path] = { status: "fail", error: NOT_DONE };
+    return null;
   });
   const failed = files.filter((f) => rows[f.path]?.status === "fail").map((f) => ({ path: f.path, error: rows[f.path]?.error ?? "" }));
   const outputs = files.map((f) => rows[f.path]?.output).filter((x): x is string => !!x);

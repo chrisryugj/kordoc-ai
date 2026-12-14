@@ -102,7 +102,7 @@ export function registerSystem(router: RpcRouter): void {
     }));
   });
 
-  reg('scan_paths', (p) => scanPaths(reqPaths(p.paths)));
+  reg('scan_paths', (p) => scanPaths(reqPaths(p.paths), undefined, p.pictures === true));
 
   reg('detect_mcp_env', () => detectMcpEnv());
   reg('install_mcp_config', (p) => {

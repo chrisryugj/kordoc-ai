@@ -18,7 +18,7 @@ const EXT_FORMAT: Record<string, DocFormat> = {
   '.jpg': 'image',
   '.jpeg': 'image',
   '.webp': 'image',
-  // kordoc 4.24.74~ 이 읽고(여러 장 TIFF 는 쪽마다) sharp 가 그린다. BMP 는 sharp 가 못 읽어 넣지 않는다
+  // kordoc 4.24.74~ 이 읽고(여러 장 TIFF 는 쪽마다) sharp 가 그린다. BMP 는 sharp 가 못 읽어 넣지 않는다 (그림 도구용 목록만 scanPaths pictures)
   '.gif': 'image',
   '.tif': 'image',
   '.tiff': 'image',

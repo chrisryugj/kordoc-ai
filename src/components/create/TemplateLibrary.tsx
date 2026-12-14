@@ -1,6 +1,6 @@
 /** 서식함 — 내장 표준 기안문 · 기관 시작 서식 · 우리 기관 견본(문서 모음의 갈래별 대표) · 내가 등록한 기관 서식(끌어다 놓아 등록) */
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { FilePlus2, Trash2, FileStack, Sparkles } from "lucide-react";
 import type { TemplateAnalysis, TemplateEntry } from "../../lib/contract";
 import { useApp } from "../../state/app";
@@ -8,6 +8,7 @@ import { useCreate, visibleField, workingFile } from "./session";
 import { useGongmunMeta } from "../../hooks/useGongmunMeta";
 import { SelectField } from "../common/Field";
 import { rpc, errorText, callRaw } from "../../lib/rpc";
+import { engineBack, engineGone } from "../../lib/engine-back";
 import { FILTERS, pickFiles } from "../../lib/native";
 import { useTask } from "../../hooks/useTask";
 import { detectFileType } from "../../utils/fileType";
@@ -18,8 +19,9 @@ import { FormatBadge } from "../common/FormatBadge";
 import { TemplateForm, type FormField } from "./TemplateForm";
 import { FillWizard } from "../fill/FillWizard";
 import { baseName } from "../../lib/format";
-import { ActionBar } from "./ActionBar";
+import { ActionBar, ActionBarSlot } from "./ActionBar";
 import { TemplateWrite } from "./TemplateWrite";
+import { KeepTemplate, useKeepTemplate } from "./keep-template";
 import { useOrgCorpus, useOrgReference } from "../../hooks/useOrgCorpus";
 
 /** 우리 기관 견본 — 갈래의 대표 견본으로 AI 초안(구성·서식을 따름) 또는 견본 그대로 새로 쓰기 */
@@ -61,8 +63,9 @@ function Detail({ entry, onStyleSample }: { entry: TemplateEntry; onStyleSample:
   const [fields, setFields] = useState<FormField[] | null>(null);
   const [analysis, setAnalysis] = useState<TemplateAnalysis | null>(null);
   const [wizard, setWizard] = useState(false);
+  useKeepTemplate(wizard);
   const load = useTask<void>();
-  const start = useTask<void>();
+  const start = useTask<boolean>();
 
   useEffect(() => {
     setFields(null);
@@ -82,16 +85,15 @@ function Detail({ entry, onStyleSample }: { entry: TemplateEntry; onStyleSample:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entry.id]);
 
-  const finishBuiltin = (values: Record<string, string>) => void start.run(async () => {
+  // 편집기로 넘어갔으면 true (칸에 남은 값을 끄기 전에 또 묻지 않게)
+  const finishBuiltin = (values: Record<string, string>) => start.run(async () => {
     const r = await rpc("template_fill", { template: entry.template ?? entry.id, values, output_path: await workingFile(`${values["제목"] || entry.name}.hwpx`) });
-    await openInEditor(r.output_path, { title: values["제목"] || entry.name, working: true });
+    return openInEditor(r.output_path, { title: values["제목"] || entry.name, working: true });
   });
-  const finishUser = (values: Record<string, string>) => void start.run(async () => {
-    await openInEditor(entry.path!, { title: values["제목"] || entry.name, fields: values });
-  });
+  const finishUser = (values: Record<string, string>) => start.run(() => openInEditor(entry.path!, { title: values["제목"] || entry.name, fields: values }));
   const startStarter = () => void start.run(async () => {
     const r = await rpc("template_starter", { preset: entry.template ?? entry.id, ...(agency ? { agency } : {}), output_path: await workingFile(`${entry.category}.hwpx`) });
-    await openInEditor(r.output_path, { title: entry.category, working: true });
+    return openInEditor(r.output_path, { title: entry.category, working: true });
   });
 
   return (
@@ -118,12 +120,12 @@ function Detail({ entry, onStyleSample }: { entry: TemplateEntry; onStyleSample:
         </>
       )}
 
-      {entry.source === "builtin" && fields && <TemplateForm fields={fields} onFinish={finishBuiltin} finishLabel="채워서 편집기로" busy={start.busy} error={start.error} />}
+      {entry.source === "builtin" && fields && <TemplateForm name={`「${entry.name}」 서식`} fields={fields} onFinish={finishBuiltin} finishLabel="채워서 편집기로" busy={start.busy} error={start.error} />}
 
       {entry.source === "user" && analysis && (
         analysis.strategy === "fill_fields" ? (
           fields && fields.length > 0
-            ? <TemplateForm fields={fields} onFinish={finishUser} finishLabel="채워서 편집기로" busy={start.busy} error={start.error} />
+            ? <TemplateForm name={`「${entry.name}」 서식`} fields={fields} onFinish={finishUser} finishLabel="채워서 편집기로" busy={start.busy} error={start.error} />
             : (
               <>
                 <Note tone="info">칸은 편집기 오른쪽 칸 채우기에서 채웁니다.</Note>
@@ -155,6 +157,17 @@ function Detail({ entry, onStyleSample }: { entry: TemplateEntry; onStyleSample:
           onOpenFolder={(p) => void rpc("reveal_file", { path: p }).catch((e) => toast(`열지 못했습니다: ${errorText(e)}`, "error"))} />
       )}
     </div>
+  );
+}
+
+/** 서식 하나의 자리. 고르지 않은 서식은 숨기고, 아래 고정 줄은 보이는 서식만 쓴다 */
+function Seat({ id, shown, onKeep, children }: { id: string; shown: boolean; onKeep: (id: string, on: boolean) => void; children: ReactNode }) {
+  const slot = useContext(ActionBarSlot);
+  const keep = useCallback((on: boolean) => onKeep(id, on), [id, onKeep]);
+  return (
+    <KeepTemplate.Provider value={keep}>
+      <ActionBarSlot.Provider value={shown ? slot : null}><div hidden={!shown}>{children}</div></ActionBarSlot.Provider>
+    </KeepTemplate.Provider>
   );
 }
 
@@ -201,7 +214,11 @@ export function TemplateLibrary({ focus, onStyleSample, onDraft }: {
       for (const [i, p] of paths.entries()) {
         setAdding({ at: i + 1, total: paths.length });
         try { last = (await rpc("template_add", { path: p })).id; }
-        catch (e) { toast(`${baseName(p)}: ${errorText(e)}`, "error"); }
+        catch (e) {
+          toast(`${baseName(p)}: ${errorText(e)}`, "error");
+          const left = paths.length - i - 1;
+          if (left && !(await engineBack(e))) { toast(engineGone(0, left), "error"); break; }
+        }
       }
     } finally {
       addingRef.current = false;
@@ -223,7 +240,13 @@ export function TemplateLibrary({ focus, onStyleSample, onDraft }: {
   };
 
   const sel = list.find((t) => t.id === selId) ?? null;
-  const orgKind = selId.startsWith("org:") ? selId.slice(4) : "";
+  const kindOf = (id: string) => (id.startsWith("org:") ? id.slice(4) : "");
+  const orgKind = kindOf(selId);
+  // 잃을 것이 있는 서식은 숨겨 두고 살려 둔다(keep-template): 다른 서식을 눌러 보거나 접수함에서 서식을 골라 오면 앞 서식에 친 칸·AI 에게 적은 부탁·
+  // AI 가 새로 쓴 결과가 묻지도 않고 사라졌다. 알린 곳마다 하나씩 담는다(같은 서식이 두 번 들 수 있다)
+  const [kept, setKept] = useState<string[]>([]);
+  const onKeep = useCallback((id: string, on: boolean) => setKept((k) => (on ? [...k, id] : k.filter((_, i) => i !== k.indexOf(id)))), []);
+  const opened = [...new Set([...kept, ...(selId ? [selId] : [])])];
   const orgGroup = (
     <div className="mb-4">
       <h3 className="kd-label px-2 pb-1">우리 기관 견본</h3>
@@ -283,7 +306,17 @@ export function TemplateLibrary({ focus, onStyleSample, onDraft }: {
       </aside>
       <div className="kd-library-detail">
         <ErrorLine message={error} />
-        {orgKind ? <OrgDetail key={selId} kind={orgKind} onDraft={onDraft} /> : sel ? <Detail key={sel.id} entry={sel} onStyleSample={onStyleSample} /> : (
+        {opened.map((id) => {
+          const kind = kindOf(id);
+          const entry = list.find((t) => t.id === id);
+          if (!kind && !entry) return null;
+          return (
+            <Seat key={id} id={id} shown={id === selId} onKeep={onKeep}>
+              {kind ? <OrgDetail kind={kind} onDraft={onDraft} /> : <Detail entry={entry!} onStyleSample={onStyleSample} />}
+            </Seat>
+          );
+        })}
+        {!orgKind && !sel && (
           <Empty icon={<FileStack size={28} />} title="서식을 고르세요">왼쪽에서 서식을 고르면 칸을 채워 바로 편집기로 넘깁니다.</Empty>
         )}
       </div>

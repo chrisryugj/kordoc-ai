@@ -79,6 +79,14 @@ export function BatchScreen({ active }: { active: boolean }) {
   const [task, setTask] = useState<BatchTaskId>("collect");
   const [opts, setOpts] = useState<BatchOpts>(DEFAULT_OPTS);
   const [rows, setRows] = useState<Record<string, RowState>>({});
+  /** 지금 줄 상태의 주인인 실행 번호. 멈춘 뒤에도 엔진이 하던 파일을 끝내 알려 오므로, 할 일을 바꾸거나 새로 시작한 뒤에 온 앞 실행의 알림은 적지 않는다
+   *  (그림 크기 바꾸기를 멈추고 개인정보 가리기를 고르면, 시작도 안 한 가리기의 줄이 "완료"가 됐다) */
+  const runNo = useRef(0);
+  const clearRows = useCallback(() => { runNo.current++; setRows({}); }, []);
+  const rowsOfRun = () => {
+    const mine = ++runNo.current;
+    return (p: string, s: RowState) => { if (mine === runNo.current) setRows((r) => ({ ...r, [p]: s })); };
+  };
   const [dialog, setDialog] = useState<"" | "merge">("");
   const [watchCount, setWatchCount] = useState(0);
   // 문서 수합: 앞서 만든 엑셀 + 그 뒤에 더 넣은 파일 수 (다시 만들 때 같은 파일을 바꿀지 묻는다)
@@ -96,7 +104,9 @@ export function BatchScreen({ active }: { active: boolean }) {
   const rowAct = useMemo<RowAct>(() => {
     const fail = (err: unknown) => rowLive.current.toast(errorText(err), "error");
     const remove = (path: string) => {
-      refocus.current = filesRef.current.findIndex((x) => x.path === path);
+      const view = viewRef.current;
+      refocus.current = view.findIndex((x) => x.path === path);
+      refocusTo.current = view[refocus.current + 1]?.path ?? "";
       setFiles((prev) => prev.filter((x) => x.path !== path));
     };
     const reveal = (path: string) => void rpc("reveal_file", { path }).catch(fail);
@@ -120,15 +130,26 @@ export function BatchScreen({ active }: { active: boolean }) {
   }, []);
   const filesRef = useRef(files);
   filesRef.current = files;
+  // "더 보기" 뒤에 있는 실패·확인할 파일: 결과가 "2개 실패"라는데 그린 100줄에 없으면 어느 파일인지(덜 가린 사본이 무엇인지) 모른다.
+  // 목록 위에 따로 보인다. 모두 실패해도 그리는 줄이 다시 수천이 되지 않게 이것도 100줄까지
+  const behind = files.slice(limit).filter((f) => rows[f.path]?.status === "fail" || rows[f.path]?.warn);
+  const behindShown = behind.slice(0, PAGE);
+  /** 화면에 그린 줄 차례 (뺀 줄 자리로 초점을 옮길 때) */
+  const viewRef = useRef<FileEntry[]>([]);
+  viewRef.current = [...behindShown, ...files.slice(0, limit)];
   // 뺀 줄 자리: 다시 그린 뒤 그 자리에 온 줄(마지막 줄이었으면 앞 줄)의 빼기로, 다 빠졌으면 파일 고르기(·추가)로 초점을 옮긴다
   // (누른 빼기·모두 빼기 단추가 사라져 초점이 본문으로 빠졌다)
   const refocus = useRef<number | null>(null);
+  /** 뺀 줄의 다음 줄. 위에 모아 둔 실패 줄이 빈자리만큼 아래 목록으로 내려오면 차례 번호가 하나 밀려 그다음 줄로 갔다 */
+  const refocusTo = useRef("");
   const fileBox = useRef<HTMLElement>(null);
   const pickBtn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const at = refocus.current;
+    const next = viewRef.current.findIndex((x) => x.path === refocusTo.current);
     refocus.current = null;
-    if (at !== null) focusAfterRemove(fileBox.current?.querySelector(".kd-filetable, .kd-order")?.children, at, pickBtn.current);
+    refocusTo.current = "";
+    if (at !== null) focusAfterRemove(fileBox.current?.querySelectorAll(".kd-filetable > *, .kd-order > *"), next >= 0 ? next : at, pickBtn.current);
   }, [files]);
   const busyRef = useRef(false);
   busyRef.current = run.busy;
@@ -155,12 +176,12 @@ export function BatchScreen({ active }: { active: boolean }) {
   // 쉬운 화면에서 "더 보기"는 이 목록만 펼친다 (앱 전체를 모든 기능 화면으로 말없이 바꾸면 메뉴·홈까지 바뀌었다)
   const [moreTasks, setMoreTasks] = useState(false);
   const shown = TASKS.filter((t) => uiMode === "full" || moreTasks || !t.adv || t.id === task);
-  const usable = useMemo(() => files.filter((f) => accepts(def, f.format)), [files, def]);
+  const usable = useMemo(() => files.filter((f) => accepts(def, f)), [files, def]);
 
   const add = useCallback(async (paths: string[], replace = false) => {
     if (!paths.length) return [];
     try {
-      const r = await rpc("scan_paths", { paths });
+      const r = await rpc("scan_paths", { paths, pictures: true });
       // 훑는 사이(큰 폴더는 몇 초) 작업을 시작했으면 넣지 않는다: 넣으면 아래에서 도는 작업을 끊고 결과 줄을 지운다
       if (busyRef.current) { toast("작업 중에는 파일을 넣을 수 없습니다. 끝나거나 멈춘 뒤 넣으세요.", "info"); return []; }
       // 새 파일이 들면 아래에서 앞 결과를 지운다: 고친 지출조서 표가 있으면 먼저 묻는다 (넘어온 요청(replace)은 부른 쪽이 이미 물었다).
@@ -189,13 +210,13 @@ export function BatchScreen({ active }: { active: boolean }) {
       if (!replace && t === "collect" && prev && added) setLate((n) => n + added);
       if (replace) { setGatherPrev(""); setLate(0); }
       // 목록이 실제로 바뀌었을 때만 앞 결과를 지운다 (이미 있는 파일을 다시 놓았다고 고치던 영수증 표가 사라지면 안 된다)
-      if (replace || added) { run.reset(); setRows({}); }
+      if (replace || added) { run.reset(); clearRows(); }
       return replace ? r.files : merged;
     } catch (e) {
       toast(`파일 목록을 만들지 못했습니다: ${errorText(e)}`, "error");
       return [];
     }
-  }, [toast, run, dropEdits]);
+  }, [toast, run, dropEdits, clearRows]);
 
   useEffect(() => registerDrop("batch", (p) => {
     if (busyRef.current) { toast("작업 중에는 파일을 넣을 수 없습니다. 끝나거나 멈춘 뒤 넣으세요.", "info"); return; }
@@ -224,7 +245,8 @@ export function BatchScreen({ active }: { active: boolean }) {
       if (a !== "go") return;
     }
     const gather = { ai: !!ai?.configured, ...(again && gatherPrev ? { previous: gatherPrev, overwrite: again.overwrite } : {}) };
-    const outcome = await run.run((ctx) => runTask(t, { ...ctx, files: list, opts, gather, keep: keepFromSettings(settings?.org), receiptAi: !!ai?.configured && !ai.is_cloud, defaultDir: settings?.convert.output_dir || undefined, setRow: (p, s) => setRows((r) => ({ ...r, [p]: s })) }));
+    const setRow = rowsOfRun();
+    const outcome = await run.run((ctx) => runTask(t, { ...ctx, files: list, opts, gather, keep: keepFromSettings(settings?.org), receiptAi: !!ai?.configured && !ai.is_cloud, defaultDir: settings?.convert.output_dir || undefined, setRow }));
     if (outcome?.kind === "gather") { setGatherPrev(outcome.result.output_path); setLate(0); }
     // 결과는 맨 위에 나온다: 작은 화면에서도 보이게 올린다
     if (outcome) mainRef.current?.scrollTo({ top: 0, behavior: "smooth" });
@@ -253,7 +275,7 @@ export function BatchScreen({ active }: { active: boolean }) {
       }
       const list = paths.length ? await add(paths, true) : files;
       const d = TASKS.find((x) => x.id === (t ?? task))!;
-      const ok = list.filter((f) => accepts(d, f.format));
+      const ok = list.filter((f) => accepts(d, f));
       // 파일이 넘어왔으면 위에서 이미 물었다 (지운 표는 아직 화면에서 안 내려가 표시가 남아 있다)
       if (autoRun && t && ok.length >= Math.max(1, d.min)) void start(ok, t, undefined, paths.length > 0);
     })();
@@ -269,6 +291,7 @@ export function BatchScreen({ active }: { active: boolean }) {
     // PDF 끼리 합치기는 합본 PDF 와 같은 길 하나로. 다만 "그대로" 합친다: 이 일의 옵션 칸에는 쪽 번호·워터마크가 없으니
     // 합본 PDF 에서 골라 둔 값(쪽 번호 추가)이 몰래 찍히면 안 된다
     if (ext === "pdf") { void bundle(ordered.map((f) => f.path), outDir, true); return; }
+    runNo.current++; // 앞서 멈춘 일의 늦은 알림이 이 줄들에 섞이지 않게
     void run.run(async ({ signal, onProgress }) => {
       // 파일마다 읽는 진행은 엔진 알림으로 (넘기지 않아 끝없는 막대만 보였다)
       const r = (await rpc("merge_files", { files: ordered.map((f) => f.path), output_path: out, mode }, { signal, onProgress })) as { output_path?: string } | null;
@@ -280,7 +303,8 @@ export function BatchScreen({ active }: { active: boolean }) {
 
   const bundle = (paths: string[], outDir?: string, plain = false) => {
     const list = paths.map((p) => files.find((f) => f.path === p)!).filter(Boolean);
-    return run.run((ctx) => runTask("bundle", { ...ctx, files: list, opts: { ...opts, outDir: outDir || opts.outDir, ...(plain ? { pageNumbers: false, watermark: "" } : {}) }, setRow: (p, s) => setRows((r) => ({ ...r, [p]: s })) }));
+    const setRow = rowsOfRun();
+    return run.run((ctx) => runTask("bundle", { ...ctx, files: list, opts: { ...opts, outDir: outDir || opts.outDir, ...(plain ? { pageNumbers: false, watermark: "" } : {}) }, setRow }));
   };
 
   const needAi = !!def.ai && !ai?.configured;
@@ -302,21 +326,21 @@ export function BatchScreen({ active }: { active: boolean }) {
     if (!(await dropEdits())) return;
     setTask(t);
     run.reset();
-    setRows({});
+    clearRows();
   };
   const done = Object.values(rows).filter((r) => r.status === "ok").length;
   const failed = Object.values(rows).filter((r) => r.status === "fail").length;
 
   const pickIn = () => void pickFiles().then((p) => add(p));
   const pickDir = () => void pickFolder().then((d) => { if (d) void add([d]); });
-  const clearAll = () => void dropEdits().then((ok) => { if (ok) { refocus.current = 0; setFiles([]); setRows({}); run.reset(); setGatherPrev(""); setLate(0); setCapped(0); setLimit(PAGE); } });
+  const clearAll = () => void dropEdits().then((ok) => { if (ok) { refocus.current = 0; setFiles([]); clearRows(); run.reset(); setGatherPrev(""); setLate(0); setCapped(0); setLimit(PAGE); } });
   // 더 보기: 키보드로 누른 사람이 새로 보인 첫 줄부터 이어 가게 그 줄의 첫 단추로 (마지막 더 보기는 단추가 사라져 초점이 본문으로 빠졌다)
   const moreAt = useRef<number | null>(null);
   const showMore = () => { moreAt.current = limit; setLimit((n) => n + PAGE); };
   useEffect(() => {
     const at = moreAt.current;
     moreAt.current = null;
-    if (at !== null) fileBox.current?.querySelector(".kd-filetable")?.children[at]?.querySelector<HTMLElement>("button")?.focus();
+    if (at !== null) fileBox.current?.querySelector(".kd-filetable[data-main]")?.children[at]?.querySelector<HTMLElement>("button")?.focus();
   }, [limit]);
   const showFiles = def.min > 0;
   const ordered = task === "bundle" || task === "join" || task === "imghwpx";
@@ -398,12 +422,20 @@ export function BatchScreen({ active }: { active: boolean }) {
                       <div className="mt-2"><OrderList disabled={run.busy} items={usable.map((f) => f.path)} notes={Object.fromEntries(usable.filter((f) => rows[f.path]?.status === "fail").map((f) => [f.path, `넣지 못함: ${rows[f.path]?.error ?? "읽지 못했습니다"}`]))} onChange={(order) => {
                         // 줄 사이 초점은 목록이 옮긴다. 마지막 줄까지 뺐으면 파일 고르기(·추가)로
                         if (!order.length) refocus.current = 0;
-                        setFiles((prev) => [...order.map((p) => prev.find((f) => f.path === p)!), ...prev.filter((f) => !order.includes(f.path) && !accepts(def, f.format))]);
+                        setFiles((prev) => [...order.map((p) => prev.find((f) => f.path === p)!), ...prev.filter((f) => !order.includes(f.path) && !accepts(def, f))]);
                       }} /></div>
                     ) : (
                       <>
-                        <ul className="kd-filetable">
-                          {files.slice(0, limit).map((f) => <FileRow key={f.path} f={f} s={rows[f.path]} off={!accepts(def, f.format)} busy={run.busy} act={rowAct} />)}
+                        {behind.length > 0 && (
+                          <div className="kd-batch-behind">
+                            <p id="batch-behind-t" className="kd-label kd-num">아래 목록에서 아직 안 보이는 실패·확인할 파일 {behind.length > PAGE ? `${num(behind.length)}개 가운데 ${num(PAGE)}개` : `${num(behind.length)}개`}</p>
+                            <ul className="kd-filetable" aria-labelledby="batch-behind-t">
+                              {behindShown.map((f) => <FileRow key={f.path} f={f} s={rows[f.path]} off={!accepts(def, f)} busy={run.busy} act={rowAct} />)}
+                            </ul>
+                          </div>
+                        )}
+                        <ul className="kd-filetable" data-main="">
+                          {files.slice(0, limit).map((f) => <FileRow key={f.path} f={f} s={rows[f.path]} off={!accepts(def, f)} busy={run.busy} act={rowAct} />)}
                         </ul>
                         {files.length > limit && (
                           <div className="kd-batch-more-rows">

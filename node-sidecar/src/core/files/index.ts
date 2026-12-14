@@ -15,17 +15,19 @@ const MAX_DEPTH = 12;
 
 /** 파일·폴더 섞인 목록 → 지원 문서만 (폴더는 하위까지, 숨김·임시 파일 제외, 최대 2,000개).
  *  accept: 이 형식만 files 에 담아 상한에 세고, 나머지 지원 문서는 rejected(경로, 2,000개까지)로. 우리 기관 문서 모음은 한글 문서만 받는데
- *  PDF 2,000개가 먼저 차면 뒤 폴더의 한글 문서를 하나도 못 넣었다 */
-export async function scanPaths(paths: string[], accept?: (format: FileEntry['format']) => boolean): Promise<{ files: FileEntry[]; skipped: number; truncated?: boolean; rejected?: string[] }> {
+ *  PDF 2,000개가 먼저 차면 뒤 폴더의 한글 문서를 하나도 못 넣었다.
+ *  pictures: 그림 도구(크기·용량·한글로)만 받는 BMP 도 그림으로 담는다. 문서로는 읽지 못하므로 그림 도구가 있는 여러 파일 화면만 준다 */
+export async function scanPaths(paths: string[], accept?: (format: FileEntry['format']) => boolean, pictures = false): Promise<{ files: FileEntry[]; skipped: number; truncated?: boolean; rejected?: string[] }> {
   const files: FileEntry[] = [];
   const seen = new Set<string>();
   let skipped = 0;
   /** 상한(2,000개)에 걸려 문서가 더 있는데도 담지 못했다. 말없이 빼면 찾기는 "없습니다"로, 수합은 일부만으로 끝난다 */
   let truncated = false;
   const rejected: string[] = [];
+  const kindOf = (path: string) => (pictures && /\.bmp$/i.test(path) ? 'image' : formatOf(path));
 
   const addFile = (path: string, st: { size: number; mtimeMs: number } | null) => {
-    const format = formatOf(path);
+    const format = kindOf(path);
     if (format === 'unknown' || isJunkName(basename(path))) {
       skipped++;
       return;
@@ -48,7 +50,7 @@ export async function scanPaths(paths: string[], accept?: (format: FileEntry['fo
     for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
       if (--budget.n < 0) return true;
       if (isJunkName(e.name) || e.name === 'node_modules' || e.isSymbolicLink()) continue;
-      if (e.isFile() && formatOf(join(dir, e.name)) !== 'unknown') return true;
+      if (e.isFile() && kindOf(join(dir, e.name)) !== 'unknown') return true;
       if (e.isDirectory() && (await hasDocs(join(dir, e.name), budget))) return true;
     }
     return false;

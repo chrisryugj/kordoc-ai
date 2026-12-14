@@ -4,6 +4,7 @@ import type { BatchItemResult, FileEntry, RpcResult } from "../../lib/contract";
 import type { BatchTaskId } from "../../state/app";
 import type { TaskCtx } from "../../hooks/useTask";
 import { rpc, errorText, isAbort, type Progress } from "../../lib/rpc";
+import { engineBack, EngineGone, engineGone } from "../../lib/engine-back";
 import { baseName, dirName, joinPath, stem } from "../../lib/format";
 import { joinTo, mergeOrgOn, type BatchOpts } from "./tasks";
 import { shrinkParams, shrinkSummary } from "../workbench/tools/ShrinkTool";
@@ -99,7 +100,9 @@ function live<T extends { path: string }>(env: RunEnv, row: (item: T) => RowStat
       if (!env.signal.aborted) env.onProgress(p);
       const item = p.item as T | undefined;
       if (item && typeof item.path === "string") {
-        env.setRow(item.path, row(item));
+        const done = row(item);
+        // 수합은 읽은 줄을 엑셀을 쓸 때까지 "하는 중"으로 둔다. 멈춘 뒤에 온 것이면 되돌릴 곳이 없어 그 줄만 계속 돌았다
+        env.setRow(item.path, env.signal.aborted && done.status === "run" ? { status: "wait" } : done);
         // 엔진은 파일을 차례로 한다: 끝난 다음 파일만 "하는 중"으로 (모든 줄을 한꺼번에 돌리면 200개 중 199개가 몇 분 동안 "하는 중"이었다)
         const order = env.files.map((f) => f.path);
         const next = order[order.indexOf(item.path) + 1];
@@ -170,6 +173,9 @@ async function eachFile(env: RunEnv, work: (f: FileEntry, step: { signal: AbortS
     } catch (e) {
       if (isAbort(e)) { env.setRow(f.path, { status: "wait" }); break; }
       env.setRow(f.path, { status: "fail", error: errorText(e) });
+      // 엔진을 죽인 파일만 실패로 두고, 다시 켜진 엔진에서 다음 파일을 이어 한다. 안 켜지면 남은 줄은 "대기"로 둔다
+      const left = env.files.length - i - 1;
+      if (left && !(await engineBack(e, env.signal))) throw new EngineGone(engineGone(ok + empty, left));
     }
   }
   // 멈추기로 끝났으면 완료로 알리지 않는다 (종전에는 "3개 완료, 27개 실패 또는 멈춤"이 초록 완료·끝 알림으로 떴다).

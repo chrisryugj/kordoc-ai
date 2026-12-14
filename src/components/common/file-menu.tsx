@@ -7,7 +7,7 @@ import { useCallback } from "react";
 import { Copy, ExternalLink, FilePen, FileText, FolderOpen, Sparkles } from "lucide-react";
 import { useApp } from "../../state/app";
 import { rpc, errorText } from "../../lib/rpc";
-import { baseName, formatOf, isHangul } from "../../lib/format";
+import { baseName, isBmp, formatOf, isHangul } from "../../lib/format";
 import { showMenu, tidyMenu } from "../ui/menu";
 import type { ContextMenuEntry } from "../ui/ContextMenu";
 
@@ -34,7 +34,8 @@ export function useFileMenu() {
     const fmt = formatOf(path);
     const fail = (e: unknown) => toast(errorText(e), "error");
     const copy = (text: string, done: string) => void navigator.clipboard.writeText(text).then(() => toast(done, "success"), () => toast("복사하지 못했습니다", "error"));
-    const here: ContextMenuEntry[] = inCard() || o.folder || fmt === "unknown" ? [] : [
+    // BMP 는 여러 파일 화면의 그림 도구만 받는다: 문서 화면·AI 로 넘기면 "열 수 없는 형식"만 나온다
+    const here: ContextMenuEntry[] = inCard() || o.folder || fmt === "unknown" || isBmp(path) ? [] : [
       ...(o.inWorkbench ? [] : [{ label: "문서 화면에서 열기", icon: <FileText size={14} />, onClick: () => openDocs([path]) }]),
       ...(isHangul(fmt) ? [{ label: "편집기에서 고치기", icon: <FilePen size={14} />, onClick: () => startCreate({ path }) }] : []),
       { label: "AI에게 시키기", icon: <Sparkles size={14} />, onClick: () => askWork({ paths: [path] }) },

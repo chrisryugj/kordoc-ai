@@ -74,6 +74,8 @@ interface AppValue {
   openDocs: (paths: string[], focus?: Omit<WorkbenchFocus, "path">) => void;
   closeDoc: (path: string) => void;
   updateDoc: (path: string, patch: Partial<OpenDoc>) => void;
+  /** 이 문서의 채우기·고치기 창이 열려 있는 동안 문서 정보를 비우지 않게 붙든다. 돌려준 함수로 놓으면 그때 바뀌었는지 다시 본다 */
+  holdDoc: (path: string) => () => void;
   focus: Intent<WorkbenchFocus> | null;
   batchIntent: Intent<BatchStart> | null;
   startBatch: (b: BatchStart) => void;
@@ -137,16 +139,26 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
   const [docs, setDocs] = useState<OpenDoc[]>([]);
   const docsRef = useRef(docs);
   docsRef.current = docs;
+  /** 채우기·고치기 창이 열려 있는 문서 (holdDoc) */
+  const held = useRef(new Set<string>());
   /** 연 문서 중 디스크에서 바뀐 것(한글·편집기 AI 가 저장)은 문서 정보를 비워 다시 읽게 한다: 미리보기·쪽 수·점검 결과가 옛 파일 것으로 남아
-   *  점검 지적을 누르면 옛 조판의 쪽으로 갔다. 안 바뀐 문서는 그대로 (도구 결과를 지우지 않게) */
-  const refreshChanged = useCallback(async (paths?: string[]) => {
+   *  점검 지적을 누르면 옛 조판의 쪽으로 갔다. 안 바뀐 문서는 그대로 (도구 결과를 지우지 않게).
+   *  채우기·고치기 창이 열린 문서는 미뤘다가 창이 닫힌 뒤(holdDoc 을 놓을 때) 본다: 정보를 비우면 도구 칸째 창이 내려가, 한글에서 같은 파일을
+   *  저장하고 돌아온 순간 넣던 값이 묻지도 않고 사라졌다 */
+  const refreshChanged = useCallback(async (paths?: string[], afterWindow = false) => {
     const open = docsRef.current.filter((d) => d.info?.mtime_ms && (!paths || paths.includes(d.path)));
     if (!open.length) return;
     const scan = await rpc("scan_paths", { paths: open.map((d) => d.path) }).catch(() => null);
     const now = new Map((scan?.files ?? []).map((f) => [f.path, f.modified]));
-    const stale = open.filter((d) => now.has(d.path) && now.get(d.path) !== d.info!.mtime_ms).map((d) => d.path);
-    if (stale.length) setDocs((prev) => prev.map((d) => (stale.includes(d.path) ? { ...d, info: undefined } : d)));
-  }, []);
+    const stale = open.filter((d) => now.has(d.path) && now.get(d.path) !== d.info!.mtime_ms && !held.current.has(d.path)).map((d) => d.path);
+    if (!stale.length) return;
+    setDocs((prev) => prev.map((d) => (stale.includes(d.path) ? { ...d, info: undefined } : d)));
+    if (afterWindow) toast(`창을 연 동안 ${baseName(stale[0])} 파일이 다른 곳에서 바뀌어 다시 읽었습니다. 방금 저장한 사본이 있으면 바뀐 내용이 들었는지 확인하세요.`, "info");
+  }, [toast]);
+  const holdDoc = useCallback((path: string) => {
+    held.current.add(path);
+    return () => { held.current.delete(path); void refreshChanged([path], true); };
+  }, [refreshChanged]);
   useEffect(() => {
     const onFocus = () => void refreshChanged();
     // 앱 편집기가 같은 파일에 저장했다 (같은 창이라 초점 이벤트가 오지 않는다)
@@ -440,7 +452,7 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
     screen, go,
     engine: { status: engine.status, error: engine.errorMessage, restart: engine.restart },
     ready, settings, saveSettings, ai, refreshAi, system, toast,
-    docs, activePath, setActive: setActivePath, openDocs, closeDoc, updateDoc, focus,
+    docs, activePath, setActive: setActivePath, openDocs, closeDoc, updateDoc, holdDoc, focus,
     batchIntent, startBatch: (b) => {
       // 목록에서 뺀 옛 할 일(옛 주소 호환): 한글 나누기는 나누기로, PDF 쪽 다루기는 PDF 작업 화면으로
       if (b.task === "pdftools") { move("pdf", () => setPdfIntent(intent({ paths: b.paths }))); return; }
@@ -459,7 +471,7 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
     badges, setBadge, firstRun, setFirstRun,
     settingsIntent, openSettings: (section) => { setSettingsIntent(intent(section)); go("settings"); }, setLeaveGuard, noteWatches,
   }), [screen, go, move, engine.status, engine.errorMessage, engine.restart, ready, settings, saveSettings, ai, refreshAi, system, toast,
-    docs, activePath, openDocs, closeDoc, updateDoc, focus, batchIntent, compareIntent, assistantIntent, workIntent, createIntent, pdfIntent, recent,
+    docs, activePath, openDocs, closeDoc, updateDoc, holdDoc, focus, batchIntent, compareIntent, assistantIntent, workIntent, createIntent, pdfIntent, recent,
     theme, uiMode, dragTarget, registerDrop, badges, setBadge, firstRun, settingsIntent, setLeaveGuard, noteWatches]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
