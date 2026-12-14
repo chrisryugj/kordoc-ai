@@ -112,4 +112,41 @@ describe.skipIf(!hasDom)("창을 연 사이 바깥에서 바뀐 양식", () => {
     Object.assign(answers, before);
     sidecarCall.mockImplementation(impl);
   });
+
+  it("칸을 다시 읽는 사이 넣은 값도 남고, 바뀐 양식에 없는 칸의 값은 보내지 않고 알린다", async () => {
+    let now = "a";
+    const list = { a: [field("성명", "", "text", 1), field("연락처", "", "text", 1), field("비고", "", "text", 2)], b: [field("신청인 성명", "", "text", 1), field("연락처", "", "text", 1), field("비고", "", "text", 2)] } as Record<string, ReturnType<typeof field>[]>;
+    const before = { ...answers };
+    let reread: Promise<void> | null = null;
+    answers.form_schema = () => ({ success: true, fillable: true, confidence: 1, doc_b64: "AA==", fields: list[now], stamp: now });
+    const impl = sidecarCall.getMockImplementation()!;
+    sidecarCall.mockImplementation(async (m, p) => {
+      if (m === "form_fill" && p?.expect_stamp && p.expect_stamp !== now) throw new Error("채우기 창을 연 뒤 다른 프로그램에서 고쳐 저장한 양식입니다. 칸을 다시 확인한 뒤 저장하세요.");
+      if (m === "form_schema") await reread;
+      return impl(m, p);
+    });
+    await open();
+    const type = (label: string, v: string) => act(() => {
+      const el = document.querySelector<HTMLInputElement>(`input[data-kd-field="${label}"]`)!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, v);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    type("성명", "박누리");
+    type("연락처", "010-5555-6666");
+    now = "b";
+    let go = () => {};
+    reread = new Promise((r) => { go = r; });
+    const press = (text: string) => act(async () => { button(text).click(); await new Promise((r) => setTimeout(r, 50)); });
+    await press("HWPX 저장");
+    await press("칸 다시 확인");
+    type("비고", "읽는 사이 넣은 글");
+    await act(async () => { go(); await new Promise((r) => setTimeout(r, 50)); });
+    expect(showToast.mock.calls.at(-1)![0]).toContain("바뀐 양식에 없는 칸이라 넣지 않는 값: 성명");
+    await press("HWPX 저장");
+    // "성명" 값을 그대로 보내면 엔진이 이름 앞부분이 같은 다른 칸을 찾아 넣을 수 있다
+    expect(sidecarCall.mock.calls.filter((c) => c[0] === "form_fill" && c[1]!.output_path).at(-1)![1]).toMatchObject({ expect_stamp: "b" });
+    expect(sent()).toEqual({ 연락처: "010-5555-6666", 비고: "읽는 사이 넣은 글" });
+    Object.assign(answers, before);
+    sidecarCall.mockImplementation(impl);
+  });
 });

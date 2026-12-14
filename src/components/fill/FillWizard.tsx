@@ -232,7 +232,12 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
 
   /** 칸 목록을 읽은 양식의 지문 */
   const stamp = useRef<string | undefined>(undefined);
-  /** 읽은 칸 목록을 화면에 (keep: 넣던 값을 지킨다) */
+  /** 지금 출처: 칸을 다시 읽는 사이(1초쯤) 넣은 값이 저장을 누를 때의 옛 목록에 없어 사라지지 않게 */
+  const latestSources = useRef(sources);
+  latestSources.current = sources;
+  const latestValues = useRef(values);
+  latestValues.current = values;
+  /** 읽은 칸 목록을 화면에 (keep: 넣던 값을 지킨다). 돌려줌: 넣은 값이 있는데 새 목록에 없는 칸 이름 */
   const showFields = (res: FormSchemaRes, keep: boolean) => {
     // 같은 이름 칸이 여러 곳이면(위임인·수임인 줄의 "성명") 값 하나를 같이 쓰므로 입력 칸도 하나로 (둘이면 React 열쇠가 겹쳐 입력이 엉켰다)
     setFields(res.fields.filter((f, i) => res.fields.findIndex((g) => g.label === f.label) === i));
@@ -249,11 +254,12 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       }
     }
     // 다시 읽기(바깥에서 고친 양식): 넣던 값은 그대로 두고 칸 목록과 양식에 있던 값만 새로
-    const mine = Object.entries(keep ? sources : {}).filter(([, s]) => s.kind !== "existing").map(([k]) => k);
+    const mine = Object.entries(keep ? latestSources.current : {}).filter(([, s]) => s.kind !== "existing").map(([k]) => k);
     setValues((v) => ({ ...init, ...Object.fromEntries(mine.map((k) => [k, v[k] ?? ""])) }));
     setSources((s) => ({ ...src, ...Object.fromEntries(mine.map((k) => [k, s[k]])) }));
     stamp.current = res.stamp;
     originalB64.current = res.doc_b64 ?? null;
+    return mine.filter((k) => latestValues.current[k]?.trim() && !res.fields.some((f) => f.label === k));
   };
 
   // ── 초기 로드: form_schema ──
@@ -367,14 +373,15 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
   const { ask, dialog } = useAsk();
   useEffect(() => onQuitGuard(async () => !unsaved || askQuit(ask, "저장하지 않은 값", `${file.name}에 넣은 값을 아직 저장하지 않았습니다. 앱을 끄면 넣은 값은 사라집니다.`)), [unsaved, ask, file.name]);
 
-  /** 채울 값만 추출 (빈 문자열 제외 — 코어가 빈 값 비우기를 지원하지 않음) */
+  /** 채울 값만 추출 (빈 문자열 제외 — 코어가 빈 값 비우기를 지원하지 않음). 다시 읽은 양식에 없는 칸(places 에 없음)의 값은 보내지 않는다:
+   *  화면에 보이지 않는 "성명" 값이 이름 앞부분이 같은 다른 칸에 들어갈 수 있다 */
   const fillValues = useMemo(() => {
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(values)) {
-      if (v.trim() && sources[k]?.kind !== "existing" && !clash.has(k)) out[k] = v;
+      if (v.trim() && sources[k]?.kind !== "existing" && !clash.has(k) && places[k]) out[k] = v;
     }
     return out;
-  }, [values, sources, clash]);
+  }, [values, sources, clash, places]);
   /** 보낼 값의 칸 자리: 엔진이 칸 목록과 다른 줄 칸에 넣으면 넣지 않고 알린다 */
   const fillPlaces = useMemo(() => Object.fromEntries(Object.keys(fillValues).filter((k) => places[k]).map((k) => [k, places[k]])), [fillValues, places]);
 
@@ -503,9 +510,9 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         if (a === "check") {
           const now = await sidecarCall("form_schema", { input_path: file.path, include_doc: true }) as FormSchemaRes;
           if (!now.success || !now.fillable) throw new Error(now.error || now.fillable_reason || "바뀐 양식을 읽지 못했습니다");
-          showFields(now, true);
+          const gone = showFields(now, true);
           if (now.doc_b64) await loadPreviewDoc(now.doc_b64);
-          showToast("바뀐 양식으로 칸을 다시 읽었습니다. 미리보기에서 값이 들어간 자리를 확인한 뒤 다시 저장하세요", "info");
+          showToast(`바뀐 양식으로 칸을 다시 읽었습니다. 미리보기에서 값이 들어간 자리를 확인한 뒤 다시 저장하세요${gone.length ? `. 바뀐 양식에 없는 칸이라 넣지 않는 값: ${gone.join(", ")}` : ""}`, "info");
         }
         if (a !== "save") return;
         res = await write();
