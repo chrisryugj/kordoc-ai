@@ -261,12 +261,16 @@ function isMachineSpot(source: string, env: NodeJS.ProcessEnv = process.env, pla
   return platform === 'darwin' && source === '/Library/Application Support/KorDoc AI/policy.json';
 }
 
-/** 파일을 열 수 없을 때 화면에 보일 문장 */
-function openError(err: unknown): Error {
+/** 이 엔진이 잘 읽어 쓰던 정책 (자리 → 정책). 도는 중에 파일을 열 수 없게 되면(담당자가 폴더 권한을 좁힘, 백신이 쥠) 이것을 그대로 쓴다:
+ *  MCP 엔진은 도구를 부를 때마다 정책을 다시 보는데, 못 읽은 정책을 버렸더니 고정한 가리기·폐쇄망 모드가 풀려 전화번호가 원문으로 나갔다 */
+const lastGood = new Map<string, Policy>();
+
+/** 파일을 열 수 없을 때 화면에 보일 문장. unopened: 파일이 있는데 열지 못했다(그새 지운 것이 아니다) */
+function openError(err: unknown): Error & { unopened: boolean } {
   const code = (err as NodeJS.ErrnoException).code ?? String(err);
-  return new Error(/^(?:EACCES|EPERM)$/.test(code)
+  return Object.assign(new Error(/^(?:EACCES|EPERM)$/.test(code)
     ? `이 계정에 읽기 권한이 없어 파일을 열 수 없습니다(${code}). 정책 파일과 그 폴더의 권한에서 쓰기는 관리자만, 읽기는 사용자에게도 허용하세요`
-    : `파일을 열 수 없습니다(${code}). 파일 위치와 읽기 권한을 확인하세요`);
+    : `파일을 열 수 없습니다(${code}). 파일 위치와 읽기 권한을 확인하세요`), { unopened: code !== 'ENOENT' });
 }
 
 /** 파일 → JSON 객체. 실패하면 화면에 그대로 보일 문장(무엇이 틀렸는지 + 할 일)으로 던진다 */
@@ -444,7 +448,8 @@ export function loadPolicy(shape: Obj, opts: { cachedOnly?: boolean } = {}): Pol
   let failed: Policy | null = null;
   /** 앞 자리에서 쓰지 못하고 넘긴 정책들 (조이는 고정값·다시 확인 표지·못 쓴 까닭을 뒤 정책에도 얹는다) */
   const skipped: Policy[] = [];
-  for (const source of policyCandidates().filter((p) => fileMark(p) !== '-')) {
+  for (const source of policyCandidates()) {
+    if (fileMark(source) === '-') { lastGood.delete(source); continue; }
     const one = readPolicy(source, shape, opts.cachedOnly ?? false);
     if (!one.error) return withSkipped(one, skipped);
     failed ??= one;
@@ -506,6 +511,13 @@ function readPolicy(source: string, shape: Obj, cachedOnly: boolean): Policy {
     }
     read = readPolicyFile(source);
   } catch (err) {
+    const kept = lastGood.get(source);
+    if (kept && (err as { unopened?: boolean }).unopened) {
+      const why = `${source}: ${(err as Error).message}. 그때까지 앞서 읽은 값을 그대로 적용합니다`;
+      logger.warn(`[policy] ${why}`);
+      return { ...kept, problems: [why, ...(kept.problems ?? [])] };
+    }
+    lastGood.delete(source);
     // 소유자·권한을 믿지 못해도(확인 못 함·나쁨) "더 조이는" 고정값은 적용한다: AI 끔, 폐쇄망 모드 켬, 구독 프로그램 금지, 보내기 전 가리기.
     // 누가 심은 파일이어도 조이는 값은 해가 없고, 안 그러면 확인 도구가 늦은 PC 에서 기관이 고정한 폐쇄망 모드가 풀린 채 문서가 밖으로 나갈 수 있다
     const { locked, failsafe } = isMachineSpot(source) ? tightenOnly(source, shape) : { locked: {}, failsafe: [] };
@@ -517,7 +529,9 @@ function readPolicy(source: string, shape: Obj, cachedOnly: boolean): Policy {
   const { notice, defaults, locked, problems, failsafe } = sift(read, shape);
   const lockedPaths = leafPaths(locked);
   logger.info(`[policy] 기관 배포 설정 적용: ${source} (기본값 ${leafPaths(defaults).length}개, 고정 ${lockedPaths.length}개)`);
-  return { source, notice, defaults, locked, lockedPaths, ...(problems.length ? { problems } : {}), ...(failsafe.length ? { failsafe } : {}) };
+  const good: Policy = { source, notice, defaults, locked, lockedPaths, ...(problems.length ? { problems } : {}), ...(failsafe.length ? { failsafe } : {}) };
+  lastGood.set(source, good);
+  return good;
 }
 
 /** 읽은 정책에서 쓸 값만 고른다. problems: 버린 값, failsafe: 틀린 값 대신 가장 조이는 값으로 고정한 칸 */

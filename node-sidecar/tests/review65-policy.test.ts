@@ -70,6 +70,27 @@ describe('정책 파일을 열 수 없는 계정', () => {
     expect(getSettings().policy?.error).toBeUndefined();
   });
 
+  it.skipIf(noPerm)('잘 읽어 쓰던 정책을 도는 중에 열 수 없게 되면 앞서 읽은 고정값을 그대로 쓰고 알린다, 거두면 푼다', () => {
+    const dir = join(root, `pol-${n}`);
+    writeFileSync(policyPath, JSON.stringify({ version: 1, locked: { ai: { redact_before_cloud: true }, privacy: { offline: true } } }));
+    writeUser(loose);
+    expect(reload().policy?.problems).toBeUndefined();
+    close(dir);
+    expect(reloadIfChanged()).toBe(true);
+    const s = getSettings();
+    expect({ offline: s.privacy.offline, redact: s.ai.redact_before_cloud }).toEqual({ offline: true, redact: true });
+    expect([...s.policy!.locked].sort()).toEqual(['ai.redact_before_cloud', 'privacy.offline']);
+    expect(s.policy?.error).toBeUndefined();
+    expect(s.policy?.problems).toEqual([expect.stringMatching(/읽기 권한이 없어.*앞서 읽은 값을 그대로 적용/)]);
+    // 정책을 지우면 앞서 읽은 것도 잊는다: 새로 넣은 파일을 못 읽는다고 거둔 정책이 되살아나지 않게
+    chmodSync(dir, 0o755);
+    rmSync(policyPath);
+    expect(reload().policy).toBeUndefined();
+    writeFileSync(policyPath, '{"version":1}');
+    close(dir);
+    expect(reload().policy).toMatchObject({ locked: [], error: expect.stringMatching(/읽기 권한이 없어/) });
+  });
+
   it.skipIf(noPerm)('앞 자리 정책을 못 읽어 뒤 자리 정책을 써도, 못 읽은 정책을 알린다', () => {
     writeFileSync(policyPath, JSON.stringify({ version: 1, locked: { org: { name: '가온시' } } }));
     machinePolicy(JSON.stringify({ version: 1, locked: { privacy: { offline: true } } }));
