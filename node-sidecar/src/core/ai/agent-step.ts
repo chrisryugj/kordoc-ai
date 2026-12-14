@@ -138,6 +138,9 @@ export function toMessages(events: AgentEvent[], resultChars = RESULT_CHARS, lat
         // 문서 읽기는 줄(문단) 앞에서 자른다: 반쪽 문단을 본 만큼으로 통째로 고쳐 썼다. 한 줄이 상한의 절반을 넘으면 실을 것이 너무 줄어 그대로
         const nl = r.name === 'read_document' && r.output.length > cap ? r.output.lastIndexOf('\n', end) : -1;
         if (nl > end / 2) end = nl;
+        // 표 읽기(JSON)는 줄 끝에서 자른다: 칸 가운데서 끊긴 줄은 표 줄로 읽히지 않아 전화 열이 안 가려졌다
+        const row = r.name === 'read_table' && r.output.length > cap ? r.output.lastIndexOf('],[', end - 1) + 1 : 0;
+        if (row > end / 2) end = row;
         const body = r.output.length > cap
           ? `${r.output.slice(0, end)}\n(결과가 길어 전체 ${r.output.length.toLocaleString('ko-KR')}자 가운데 앞 ${end.toLocaleString('ko-KR')}자만 실었습니다. 뒤는 ${SPLIT_HINT[r.name] ?? '쪽 범위(pages)나 from 으로 나눠'} 다시 읽으세요. 일부만 보고 문서 전체를 고쳐 쓰거나 저장하지 마세요)`
           : r.output;

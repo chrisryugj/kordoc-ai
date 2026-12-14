@@ -213,9 +213,14 @@ export function readTable(doc, { table, from_row = 0, row_count }) {
   const from = Math.max(0, Math.min(Number(from_row) || 0, d.rowCount));
   const to = row_count === undefined || row_count === null ? d.rowCount : Math.min(d.rowCount, from + Math.max(0, Number(row_count) || 0));
   const grid = Array.from({ length: d.rowCount }, () => Array(d.colCount).fill(null));
+  // 줄 범위로 읽으면 표 맨 위 줄들(제목·열 머리)도 같이 준다: 열 머리가 없으면 모델이 어느 열인지 모르고, 외부 AI 로 보낼 때 전화·카드 열을 못 가렸다
+  const headRows = Math.min(from, 3);
   const nested = [];
   for (const c of cells(doc, t)) {
-    if (c.row < from || c.row >= to) continue;
+    if (c.row < from || c.row >= to) {
+      if (c.row < headRows) grid[c.row][c.col] = cellText(doc, t, c.cellIdx);
+      continue;
+    }
     grid[c.row][c.col] = cellText(doc, t, c.cellIdx);
     // 칸 안의 표: 자리를 알려 read_table·fill_cells 로 이어 갈 수 있게
     for (const o of cellObjects(doc, t, api, c.cellIdx)) {
@@ -223,7 +228,7 @@ export function readTable(doc, { table, from_row = 0, row_count }) {
     }
   }
   const part = from > 0 || to < d.rowCount;
-  return { table: tableId(t), rows: d.rowCount, cols: d.colCount, ...(part ? { from_row: from, to_row: to - 1 } : {}), cells: part ? grid.slice(from, to) : grid, ...(nested.length ? { nested } : {}) };
+  return { table: tableId(t), rows: d.rowCount, cols: d.colCount, ...(part ? { from_row: from, to_row: to - 1 } : {}), ...(headRows ? { head: grid.slice(0, headRows) } : {}), cells: part ? grid.slice(from, to) : grid, ...(nested.length ? { nested } : {}) };
 }
 
 function dims(doc, t, table) {

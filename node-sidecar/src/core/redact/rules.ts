@@ -221,6 +221,56 @@ export function jsonRowHits(text: string, opts: Opts = {}): RedactHit[] {
   return out;
 }
 
+const JSON_CELL = '(?:null|"(?:[^"\\\\\\n]|\\\\.)*")';
+/** JSON 칸 배열 한 줄. 결과가 길어 잘린 마지막 줄(닫는 ] 없이 줄이 끝남)까지 */
+const JSON_ROW = new RegExp(`\\[\\s*${JSON_CELL}(?:\\s*,\\s*${JSON_CELL})*\\s*(?:\\]|(?=,?\\s*(?:\\n|$)))`, 'g');
+/** JSON 2차원 칸 배열(편집기 AI 의 read_table 결과)을 마크다운 표로 바꿔 보아 열 머리가 있어야 걸리는 값: 앞 0 빠진 전화·카드·계좌 열.
+ *  head(표 맨 위 줄들)와 cells 가 이어지면 한 표다. 표로 낼 때는 가려지는 값이 JSON 으로 낼 때만 그대로 나갔다 */
+function jsonGridHits(text: string, opts: Opts): RedactHit[] {
+  const out: RedactHit[] = [];
+  let md = '';
+  /** md 글자마다의 text 자리 (더한 글자는 -1) */
+  let map: number[] = [];
+  let rows = 0;
+  let end = -1;
+  const add = (s: string, at = -1) => { for (let k = 0; k < s.length; k++) map.push(at < 0 ? -1 : at + k); md += s; };
+  const flush = () => {
+    const source = md;
+    const pos = map;
+    const n = rows;
+    md = ''; map = []; rows = 0;
+    if (n < 2) return;
+    const base = redactMarkdownCells(source, opts).hits;
+    for (const h of [...base, ...notOverlapping(cloudExtraHits(source, opts), base)]) {
+      const idx: number[] = [];
+      for (let k = h.index; k < h.index + h.length; k++) if (pos[k] >= 0 && h.masked[k - h.index] !== source[k]) idx.push(pos[k]);
+      if (!idx.length || h.masked.length !== h.length) continue;
+      // 걸린 값 전체를 한 곳으로 (앞뒤에 남기는 글자까지): 되돌리기 대응표가 같은 모양으로 찾는다
+      const all = pos.slice(h.index, h.index + h.length).filter((x) => x >= 0);
+      const from = all[0];
+      const to = all[all.length - 1] + 1;
+      const chars = text.slice(from, to).split('');
+      for (const i of idx) chars[i - from] = opts.maskChar || '●';
+      out.push({ rule: h.rule, index: from, length: to - from, masked: chars.join('') });
+    }
+  };
+  for (const m of text.matchAll(JSON_ROW)) {
+    if (!/^\s*(?:,|\]\s*,\s*"cells"\s*:\s*\[)\s*$/.test(end < 0 ? '' : text.slice(end, Math.min(m.index, end + 40)))) flush();
+    end = m.index + m[0].length;
+    const cells = [...m[0].matchAll(new RegExp(JSON_CELL, 'g'))];
+    for (const c of cells) {
+      add('| ');
+      // 칸 안의 | 는 표를 흐트러뜨리지 않게 같은 길이 글자로
+      if (c[0] !== 'null') add(c[0].slice(1, -1).replace(/\|/g, '/'), m.index + c.index + 1);
+      add(' ');
+    }
+    add('|\n');
+    if (++rows === 1) add(`|${' --- |'.repeat(cells.length)}\n`);
+  }
+  flush();
+  return out;
+}
+
 /** 한 줄의 칸들(글 안 자리·칸 글)을 표 줄처럼 이어 보아 칸에 나눠 적은 번호 (자리는 text 기준, 번호 글자만 가림).
  *  keep: 이어 본 줄(raw)의 걸린 글로 받을지 정한다 */
 function rowHits(text: string, cells: Array<{ index: number; text: string }>, opts: Opts, keep?: (rule: string, raw: string) => boolean): RedactHit[] {
@@ -665,6 +715,7 @@ export function redactForCloud(text: string, opts: Opts = {}): ReturnType<typeof
   const more = [...rows, ...notOverlapping(cloudExtraHits(source, o), [...base.hits, ...rows])];
   // 다른 모양 숫자로 쓴 번호 (아라비아·수학·동그라미 숫자, 숫자 옆 키릴 О)
   // 펼쳐 넘기지 않는다: 걸린 곳이 12만 곳쯤을 넘으면 인자 한도로 영어 스택 넘침이었다(64차, CSV 글 보기와 같은 꼴)
+  for (const h of notOverlapping(jsonGridHits(source, o), [...base.hits, ...more])) more.push(h);
   for (const h of notOverlapping(oddDigitHits(source, o), [...base.hits, ...more])) more.push(h);
   if (!more.length) return { ...base, source };
   return { ...base, text: applyHits(base.text, more), hits: [...base.hits, ...more].sort((a, b) => a.index - b.index), source };
