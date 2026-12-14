@@ -45,6 +45,16 @@ describe('양식 채우기: 줄 끝에 인쇄된 이름표', () => {
   });
 });
 
+describe('상자 하나와 글이 든 칸', () => {
+  it('화면이 보내는 "☑ 위 내용에 동의합니다" 는 상자만 바뀌고 동의 문구가 남는다', async () => {
+    const p = await form('동의서.hwpx', '| 성명 | | 연락처 | |\n| --- | --- | --- | --- |\n| 동의 여부 | □ 위 내용에 동의합니다 | 비고 | |\n');
+    const f = (await call('form_schema', { input_path: p })).fields.find((x: { label: string }) => x.label === '동의 여부');
+    expect(f.type).toBe('checkbox');
+    const r = await call('form_fill', { input_path: p, values: { '동의 여부': '☑ 위 내용에 동의합니다' }, output_path: join(env.out, '동의.hwpx') });
+    expect(((await parse(readFileSync(r.output_path))) as { markdown: string }).markdown).toContain('| 동의 여부 | ☑ 위 내용에 동의합니다 |');
+  }, 60_000);
+});
+
 describe('명부로 여러 장 · AI 칸 채우기도 같은 막이', () => {
   /** 이름 칸 안에 적게 된 서식: "성명(법인명)" 옆이 바로 주민등록번호 이름 칸 */
   const INSIDE = '| 주소 | | |\n| --- | --- | --- |\n| 건축주 | 성명(법인명) | 주민등록번호(법인의 경우 법인등록번호) |\n';

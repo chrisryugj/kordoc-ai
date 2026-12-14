@@ -26,7 +26,7 @@ import { annotateLabels, annotateValues } from "../../lib/svg-annotate";
 import type { ImportedFile } from "../../types/pipeline";
 import { dirName, joinPath } from "../../lib/format";
 import { pickSavePath } from "../../lib/native";
-import { choicesOf, hasBracketBox, marksOf, toggleChoice } from "./choices";
+import { choicesOf, isChoiceCell, marksOf, pickChoice, toggleChoice } from "./choices";
 import { clashGroups, placesByLabel, type Place } from "./places";
 import { usePreviewLabelKeys } from "./preview-keys";
 import { errorText, isAbort } from "../../lib/rpc";
@@ -382,6 +382,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       // 이름이 꼭 맞는 짝을 먼저 정하고, 앞부분만 맞는 짝은 남은 칸·남은 열끼리만. 처음 맞는 칸을 바로 잡으면
       // 성명(한자) 열이 성명 칸을 덮고 주소 열이 주소지 칸에 들어갔다. 손으로 넣은 값은 덮지 않는다
       let mapped = 0;
+      const unpicked: string[] = [];
       const first = roster.rows[0];
       const heads = roster.header.map((h) => norm(h));
       const typed = (label: string) => sources[label]?.kind === "manual" && !!values[label]?.trim();
@@ -399,13 +400,17 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       for (const [c, field] of pairs) {
         const val = first.cells[c]?.trim();
         if (!val || typed(field.label)) continue;
-        setValue(field.label, val, {
+        // 선택지 칸은 값과 같은 선택지를 고른다. 같은 것이 없으면 넣지 않고 알린다(글을 넣으면 "□ 남 □ 여" 가 지워진다)
+        const choice = field.type === "checkbox" && isChoiceCell(field.value) ? pickChoice(field.value, val) : val;
+        if (choice === null) { unpicked.push(field.label); continue; }
+        setValue(field.label, choice, {
           kind: "roster",
           detail: `${rosterName} ${colLetter(c)}${first.row}`,
         });
         mapped++;
       }
-      showToast(mapped > 0 ? `명부에서 값 ${mapped}개를 가져왔습니다` : "칸 이름과 같은 열이 없습니다", mapped > 0 ? "success" : "info");
+      const note = unpicked.length ? `명부 값과 같은 선택지가 없어 넣지 않은 칸: ${unpicked.join(", ")}. 직접 고르세요` : "";
+      showToast(mapped > 0 ? `명부에서 값 ${mapped}개를 가져왔습니다${note ? `. ${note}` : ""}` : note || "칸 이름과 같은 열이 없습니다", mapped > 0 ? "success" : "info");
     } catch (e) {
       showToast(`명부를 가져오지 못했습니다: ${errorText(e)}`, "error");
     }
@@ -596,12 +601,13 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                       )}
                     </label>
 
-                    {f.type === "checkbox" && (choicesOf(f.value).length >= 2 || hasBracketBox(f.value)) ? (
+                    {f.type === "checkbox" && isChoiceCell(f.value) ? (
                       // "□예 □아니오"·"[ ] 책임 [ ] 참여" 처럼 상자가 든 칸: 선택지마다 체크를 두고, 고른 상자만 바꾼 칸 글 전체를 보낸다
                       // (체크 하나로 "☑" 만 보내 칸에 선택지 글이 지워지고 "☑" 하나만 남았다. 엔진은 그 칸의 상자 글자만 바꾼다)
                       <div className="kd-small flex flex-wrap items-center gap-3 px-3 py-2 rounded-md" style={{ minHeight: 36, backgroundColor: "var(--color-bg-secondary)", border: "1px solid var(--color-border)", color: "var(--color-text-primary)" }}>
                         {choicesOf(f.value).map((label, i) => {
-                          const cur = values[f.label] || f.value;
+                          // 넣은 값에 상자가 없으면(글로 들어온 값) 칸 글에서 다시 고른다: 그 글에 체크를 눌러도 아무것도 바뀌지 않았다
+                          const cur = marksOf(values[f.label] ?? "").length ? values[f.label] : f.value;
                           const marks = marksOf(cur);
                           return (
                             <label key={i} className="flex items-center gap-1.5 cursor-pointer">
