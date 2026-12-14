@@ -62,9 +62,10 @@ export function checkZipSize(zip: JSZip): void {
   if (total > unzipLimit()) throw tooBig();
 }
 
-/** 항목 글(UTF-8). 없으면 undefined */
+/** 항목 글(UTF-8, 앞의 BOM 은 뗀다). 없으면 undefined.
+ *  BOM 이 남으면 XML 파서가 "<?xml" 이 문서 처음이 아니라며 던진다: 그런 HWPX 하나 때문에 한글 합치기 전체가 영어 오류로 실패했다 */
 export async function entryText(zip: JSZip, entry: Entry): Promise<string | undefined> {
-  return (await inflate(zip, entry))?.toString('utf-8');
+  return (await inflate(zip, entry))?.toString('utf-8').replace(/^\ufeff/, '');
 }
 
 /** 항목 바이트. 없으면 undefined */
