@@ -76,6 +76,53 @@ describe('꺼진 레이어가 든 PDF', () => {
     expect((await call('bundle_pdf', { paths: [src] })).warnings?.join(' ')).toMatch(/꺼 둔 레이어/);
   }, 60_000);
 
+  // PDFium 은 레이어마다 적힌 화면 상태(/Usage /View)를 AS 없이도 따르고 OFF 목록보다 앞세운다: 쪽 그림에 꺼 둔 메모가 그대로 찍혔다
+  const usage = (c: PDFDocument['context'], ref: PDFRef, state: string) => c.lookup(ref, PDFDict).set(PDFName.of('Usage'), c.obj({ View: { ViewState: state } }));
+  it.each([
+    ['OFF 인데 화면 상태는 ON', (memo, _b, c) => { usage(c, memo, 'ON'); return { OFF: [memo] }; }],
+    ['다른 이벤트의 AS 만 있음', (memo, _b, c) => { usage(c, memo, 'ON'); return { OFF: [memo], AS: [{ Event: 'Export', Category: ['Export'], OCGs: [memo] }] }; }],
+  ] as Array<[string, Config]>)('쪽 그림에도 꺼 둔 레이어가 찍히지 않는다: %s', async (kind, config) => {
+    const bundle = await call('bundle_pdf', { paths: [await layered(`상태 ${kind}.pdf`, config)] });
+    expect(await inkBelow(bundle.output_path)).toBe(false);
+    expect(bundle.warnings?.join(' ')).toMatch(/꺼 둔 레이어/);
+    // 켜진 레이어는 글자째 남는다
+    expect((await pdfPageTexts(bundle.output_path))[1]).toContain('SHOWN LAYER');
+  }, 60_000);
+
+  it('화면에서 저절로 켜지는 레이어(OFF 목록 + AS 의 ON)는 원본처럼 보인다', async () => {
+    const src = await layered('저절로 켜짐.pdf', (memo, _b, c) => { usage(c, memo, 'ON'); return { OFF: [memo], AS: [{ Event: 'View', Category: ['View'], OCGs: [memo] }] }; });
+    expect(await inkBelow(src)).toBe(true);
+    expect(await inkBelow((await call('bundle_pdf', { paths: [src] })).output_path)).toBe(true);
+  }, 60_000);
+
+  it('켜진 레이어가 있으면 숨는 내용(OCMD 의 AllOff·AnyOff·Not)도 그림으로 넣고 알린다', async () => {
+    for (const [i, rule] of [{ P: 'AllOff' }, { P: 'AnyOff' }, { VE: 'Not' }].entries()) {
+      const src = await layered(`거꾸로 ${i}.pdf`, (memo, base, c) => {
+        // 메모 자리(MC0)를 "base 가 꺼졌을 때만 보임"으로 바꾼다
+        c.assign(memo, c.obj({ Type: 'OCMD', OCGs: [base], ...('VE' in rule ? { VE: ['Not', base] } : rule) }));
+        return { Order: [base] };
+      });
+      const bundle = await call('bundle_pdf', { paths: [src] });
+      expect(bundle.warnings?.join(' ')).toMatch(/꺼 둔 레이어/);
+      expect((await pdfPageTexts(bundle.output_path)).join(' ')).not.toContain('HIDDEN');
+    }
+  }, 60_000);
+
+  it('꺼진 레이어를 쓰는 쪽으로 가는 링크만 있는 쪽(차례)은 글자 그대로 옮긴다', async () => {
+    const src = await layered('차례 있는 도면.pdf', OFF);
+    const doc = await PDFDocument.load(readFileSync(src));
+    const link = (to: number) => ({ Type: 'Annot', Subtype: 'Link', Rect: [0, 0, 50, 50], Dest: [doc.getPage(to).ref, 'Fit'] });
+    doc.getPage(1).node.set(PDFName.of('Annots'), doc.context.obj([link(0)]));
+    doc.getPage(0).node.set(PDFName.of('Annots'), doc.context.obj([link(1)]));
+    writeFileSync(src, await doc.save());
+    const bundle = await call('bundle_pdf', { paths: [src] });
+    expect(await inkBelow(bundle.output_path)).toBe(false);
+    expect((await pdfPageTexts(bundle.output_path))[1]).toMatch(/VISIBLE BODY 2/);
+    // 링크를 따라 옮겨진 원본 쪽이 결과 파일 안에 숨어 남지 않는다
+    const out = await PDFDocument.load(readFileSync(bundle.output_path));
+    expect(out.context.enumerateIndirectObjects().filter(([, o]) => o instanceof PDFDict && o.get(PDFName.of('Type')) === PDFName.of('Page'))).toHaveLength(2);
+  }, 60_000);
+
   it('모든 레이어가 켜진 PDF 는 그대로 옮긴다', async () => {
     const src = await layered('켜진 도면.pdf', (memo, base) => ({ Order: [memo, base], OFF: [], ON: [memo, base] }));
     const bundle = await call('bundle_pdf', { paths: [src] });

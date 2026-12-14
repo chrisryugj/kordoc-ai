@@ -5,7 +5,7 @@
  * 보안(암호) 설정 때문에 pdf-lib 이 못 여는 PDF 는 PDFium 으로 쪽을 그림으로 바꿔 합친다.
  */
 
-import { hasBookmarks, isSigned, lossNote, saveCopied, unreadablePages, type PdfLoss } from './pdf-safe.js';
+import { hasBookmarks, isSigned, lossNote, pinHiddenLayers, saveCopied, unreadablePages, type PdfLoss } from './pdf-safe.js';
 import { readFile, stat } from 'node:fs/promises';
 import { atomicWriteFile } from '../files/io.js';
 import { basename, join } from 'node:path';
@@ -176,11 +176,12 @@ export async function loadPdf(bytes: Uint8Array, opt: { pages?: ReadonlySet<numb
   logger.info(`[pdf] ${doc ? `그대로 옮길 수 없는 ${bad!.size}쪽` : '보안 설정 PDF'} → 쪽 그림으로`);
   opt.onSecured?.();
   // 쪽 그림은 작업자(pdf-work)의 PDFium 으로: 엔진 스레드에서 열면 WASM 힙이 원본을 품고 줄지 않았다
-  return withPdfFile(bytes, async (src) => {
-    const out = await PDFDocument.create();
+  const out = await PDFDocument.create();
+  // 그대로 둘 쪽은 레이어 상태를 고치기 전에 옮긴다
+  const kept = doc ? await out.copyPages(doc, doc.getPageIndices().filter((i) => !raster(i))) : [];
+  return withPdfFile(doc ? await pinHiddenLayers(doc, bytes) : bytes, async (src) => {
     const count = await pdfPageCount(src, undefined, opt.signal);
     const total = [...Array(count).keys()].filter((i) => raster(i) && (!opt.pages || opt.pages.has(i))).length;
-    const kept = doc ? await out.copyPages(doc, doc.getPageIndices().filter((i) => !raster(i))) : [];
     if (total > SECURED_MAX_PAGES) throw new Error(`${doc ? '꺼 둔 레이어가 있거나 그대로 옮길 수 없는 내용이 든' : '보안 설정이 걸린'} PDF는 쪽을 그림으로 바꿔 넣는데, ${total.toLocaleString('ko-KR')}쪽은 너무 많습니다(${SECURED_MAX_PAGES}쪽까지). ${doc ? 'PDF 프로그램에서 PDF로 인쇄한' : '보안을 푼'} 사본을 넣거나 쪽을 나눠 넣으세요.`);
     let done = 0;
     for (let n = 1; n <= count; n++) {
