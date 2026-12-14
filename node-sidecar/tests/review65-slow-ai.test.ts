@@ -60,6 +60,8 @@ describe('답을 기다리는 요청은 내장 fetch 의 300초 상한에 걸리
     await expect(p.chat(ask())).rejects.toThrow(/폐쇄망 모드/);
     expect(local.sent).toEqual([]);
     await updateSettings({ privacy: { offline: false } });
+    expect(await p.chat(ask())).toBe('답');
+    expect(local.sent).toHaveLength(1);
   });
 });
 
@@ -152,6 +154,15 @@ describe('patientFetch: 내장 fetch 와 같은 약속', () => {
     const s = servers.pop()!;
     await new Promise((r) => s.close(r));
     await expect(patientFetch(gone)).rejects.toMatchObject({ message: 'fetch failed', cause: { code: 'ECONNREFUSED' } });
+  });
+
+  it('읽지 않은 답을 버리면 연결을 끊는다 (붐빔 거절 뒤 다시 보낼 때마다 연결이 남았다)', async () => {
+    const url = await serve((_q, res) => { res.writeHead(503); res.write('붐빔'); }); // 본문을 끝내지 않는 서버
+    const open = () => new Promise<number>((r) => servers.at(-1)!.getConnections((_e, n) => r(n)));
+    const r = await patientFetch(url, { method: 'POST', body: '문서' });
+    expect(await open()).toBe(1);
+    await r.body!.cancel();
+    await vi.waitFor(async () => expect(await open()).toBe(0), { timeout: 2000 });
   });
 
   it('머리·본문·상태를 그대로 주고받는다', async () => {

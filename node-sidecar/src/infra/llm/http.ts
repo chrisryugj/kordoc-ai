@@ -26,6 +26,19 @@ async function* bodyOf(res: IncomingMessage, signal: AbortSignal | undefined, on
   }
 }
 
+/** 본문 흐름. 읽지 않고 버려도 연결을 끊는다: 한 번도 읽지 않은 제너레이터는 return 해도 안의 정리가 돌지 않아,
+ *  붐빔(503)·꼴 거절(400) 뒤 다시 보낼 때마다 앞 연결이 서버가 끊을 때까지 남았다 */
+function streamOf(res: IncomingMessage, signal: AbortSignal | undefined, onData?: () => void): ReadableStream<Uint8Array> {
+  const chunks = bodyOf(res, signal, onData);
+  return new ReadableStream<Uint8Array>({
+    async pull(c) {
+      const { done, value } = await chunks.next();
+      if (done) c.close(); else c.enqueue(value);
+    },
+    cancel() { res.destroy(); },
+  }, { highWaterMark: 0 });
+}
+
 /** onData: 응답 머리와 본문 조각이 올 때마다 (조각을 직접 읽지 않는 SDK 의 멈춘 시간을 재는 데 쓴다) */
 export function patientFetch(input: string, init: RequestInit = {}, onData?: () => void): Promise<Response> {
   const signal = init.signal ?? undefined;
@@ -54,7 +67,7 @@ export function patientFetch(input: string, init: RequestInit = {}, onData?: () 
         const out = new Headers();
         for (let i = 0; i + 1 < res.rawHeaders.length; i += 2) out.append(res.rawHeaders[i], res.rawHeaders[i + 1]);
         if (NO_BODY.has(status)) res.resume();
-        resolve(new Response(NO_BODY.has(status) ? null : ReadableStream.from(bodyOf(res, signal, onData)), { status, headers: out }));
+        resolve(new Response(NO_BODY.has(status) ? null : streamOf(res, signal, onData), { status, headers: out }));
       } catch (err) {
         req.destroy();
         reject(failed(err));
