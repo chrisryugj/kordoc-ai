@@ -10,7 +10,7 @@
  */
 
 import { receivedDocRef } from '../ai/prompts.js';
-import { aroundDay, dateAtStart, todayIso, UNTIL_SRC, untilDates, untilHits } from './dates.js';
+import { aroundDay, dateAtStart, labeledDue, todayIso, UNTIL_SRC, untilDates, untilHits } from './dates.js';
 import { isChore, itemIndex, looseDeadlines, MARKER, mergeDeadlines, requestText, type Found } from './requests.js';
 
 export interface Extracted {
@@ -76,6 +76,9 @@ interface Para {
   item: number;
 }
 
+/** 이름표로 시작하는 줄("제출기한: …"·"제출방법: …"). 항목 기호 없이 이어지면 앞 줄에 붙여 "제출기한: 제출방법: 공문" 이 요청이 됐다(65차) */
+const LABELED = /^[가-힣][가-힣\s]{0,10}[:：]/;
+
 /** 줄 → 문단. 문장이 안 끝난 줄은 다음 줄과 잇는다 (한컴 문단이 "붙임과 같이 / 제출합니다."로 갈라져 나오는 경우) */
 function paragraphs(lines: string[]): Para[] {
   const items = itemIndex(lines);
@@ -84,7 +87,7 @@ function paragraphs(lines: string[]): Para[] {
   lines.forEach((line, i) => {
     if (line.startsWith('|')) { open = null; return; }
     const prev: Para | null = open;
-    if (prev && !TERMINAL.test(prev.text) && prev.text.length >= 20 && !MARKER.test(line) && !HEADER.test(line) && !HEAD_TITLE.test(line) && !HEADER.test(prev.text)) {
+    if (prev && !TERMINAL.test(prev.text) && prev.text.length >= 20 && !MARKER.test(line) && !HEADER.test(line) && !HEAD_TITLE.test(line) && !HEADER.test(prev.text) && !(LABELED.test(line) && LABELED.test(prev.text.replace(MARKER, '')))) {
       prev.text += ` ${line}`;
       return;
     }
@@ -175,6 +178,11 @@ function splitByDues(s: string): string[] {
   return [...heads.map((h) => `${h} ${tail}`), last];
 }
 
+/** 기한을 지우면 이름표만 남는 줄("제출기한: 12. 18.(금)까지")인가. looseDeadlines 가 같은 줄을 읽어 가까운 요청에 기한을 준다: 요청으로도 넣으면
+ *  목록의 요청 사항이 "제출기한:" 으로 시작하고 진짜 요청에는 기한이 없었다 ("까지"가 없는 줄은 원래 그렇게 합쳤다, 65차) */
+const DUE_LABEL = /^[가-힣\s]{0,10}(?:기\s*한|마감(?:\s*일(?:시)?)?|기일)\s*[:：]?$/;
+const isDueLine = (s: string, ref: string) => DUE_LABEL.test(requestText(s).replace(/\([^()]*\)/g, '').trim()) && labeledDue(s, ref) !== undefined;
+
 /** sent: 시행일(있을 때만). 그보다 앞선 "…까지"는 지난 일을 가리킨다 */
 function findRequests(lines: string[], ref: string, sent?: string): { found: Found[]; general: Found[] } {
   const found: Found[] = [];
@@ -198,7 +206,7 @@ function findRequests(lines: string[], ref: string, sent?: string): { found: Fou
       const time = hits.find((h) => h.due === dues[0] && h.time)?.time;
       const entry = (): Found => ({ text: requestText(s), due: dues[0], ...(time ? { time } : {}), line: p.line, item: p.item });
       if (asks && (WANT.test(s) || dues.length)) found.push(entry());
-      else if (!asks && !formal && dues.length && WANT.test(s) && !/다\.?$/.test(s)) found.push(entry()); // 개조식 "~까지 … 제출"
+      else if (!asks && !formal && dues.length && WANT.test(s) && !/다\.?$/.test(s) && !isDueLine(s, ref)) found.push(entry()); // 개조식 "~까지 … 제출"
       else if (asks || formal) general.push(entry());
     }
   }
