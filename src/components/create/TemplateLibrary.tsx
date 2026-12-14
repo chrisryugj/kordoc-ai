@@ -1,6 +1,6 @@
 /** 서식함 — 내장 표준 기안문 · 기관 시작 서식 · 우리 기관 견본(문서 모음의 갈래별 대표) · 내가 등록한 기관 서식(끌어다 놓아 등록) */
 
-import { Fragment, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { FilePlus2, Trash2, FileStack, Sparkles } from "lucide-react";
 import type { TemplateAnalysis, TemplateEntry } from "../../lib/contract";
 import { useApp } from "../../state/app";
@@ -21,6 +21,7 @@ import { FillWizard } from "../fill/FillWizard";
 import { baseName } from "../../lib/format";
 import { ActionBar, ActionBarSlot } from "./ActionBar";
 import { TemplateWrite } from "./TemplateWrite";
+import { KeepTemplate, useKeepTemplate } from "./keep-template";
 import { useOrgCorpus, useOrgReference } from "../../hooks/useOrgCorpus";
 
 /** 우리 기관 견본 — 갈래의 대표 견본으로 AI 초안(구성·서식을 따름) 또는 견본 그대로 새로 쓰기 */
@@ -62,6 +63,7 @@ function Detail({ entry, onStyleSample }: { entry: TemplateEntry; onStyleSample:
   const [fields, setFields] = useState<FormField[] | null>(null);
   const [analysis, setAnalysis] = useState<TemplateAnalysis | null>(null);
   const [wizard, setWizard] = useState(false);
+  useKeepTemplate(wizard);
   const load = useTask<void>();
   const start = useTask<boolean>();
 
@@ -158,6 +160,17 @@ function Detail({ entry, onStyleSample }: { entry: TemplateEntry; onStyleSample:
   );
 }
 
+/** 서식 하나의 자리. 고르지 않은 서식은 숨기고, 아래 고정 줄은 보이는 서식만 쓴다 */
+function Seat({ id, shown, onKeep, children }: { id: string; shown: boolean; onKeep: (id: string, on: boolean) => void; children: ReactNode }) {
+  const slot = useContext(ActionBarSlot);
+  const keep = useCallback((on: boolean) => onKeep(id, on), [id, onKeep]);
+  return (
+    <KeepTemplate.Provider value={keep}>
+      <ActionBarSlot.Provider value={shown ? slot : null}><div hidden={!shown}>{children}</div></ActionBarSlot.Provider>
+    </KeepTemplate.Provider>
+  );
+}
+
 export function TemplateLibrary({ focus, onStyleSample, onDraft }: {
   /** 다른 곳에서 고르라고 넘긴 서식 (빈 문서로 시작 → 빈 기안문) */
   focus?: { id: string; nonce: number } | null;
@@ -229,11 +242,11 @@ export function TemplateLibrary({ focus, onStyleSample, onDraft }: {
   const sel = list.find((t) => t.id === selId) ?? null;
   const kindOf = (id: string) => (id.startsWith("org:") ? id.slice(4) : "");
   const orgKind = kindOf(selId);
-  // 한 번 연 서식은 숨겨 두고 살려 둔다: 다른 서식을 눌러 보거나 접수함에서 서식을 골라 오면 앞 서식에 친 칸·AI 에게 적은 부탁·AI 가 새로 쓴 결과가
-  // 묻지도 않고 사라졌다. 아래 고정 줄은 보이는 서식만 쓴다
-  const slot = useContext(ActionBarSlot);
-  const [opened, setOpened] = useState<string[]>([]);
-  if (selId && !opened.includes(selId)) setOpened([...opened, selId]);
+  // 잃을 것이 있는 서식은 숨겨 두고 살려 둔다(keep-template): 다른 서식을 눌러 보거나 접수함에서 서식을 골라 오면 앞 서식에 친 칸·AI 에게 적은 부탁·
+  // AI 가 새로 쓴 결과가 묻지도 않고 사라졌다. 알린 곳마다 하나씩 담는다(같은 서식이 두 번 들 수 있다)
+  const [kept, setKept] = useState<string[]>([]);
+  const onKeep = useCallback((id: string, on: boolean) => setKept((k) => (on ? [...k, id] : k.filter((_, i) => i !== k.indexOf(id)))), []);
+  const opened = [...new Set([...kept, ...(selId ? [selId] : [])])];
   const orgGroup = (
     <div className="mb-4">
       <h3 className="kd-label px-2 pb-1">우리 기관 견본</h3>
@@ -298,9 +311,9 @@ export function TemplateLibrary({ focus, onStyleSample, onDraft }: {
           const entry = list.find((t) => t.id === id);
           if (!kind && !entry) return null;
           return (
-            <ActionBarSlot.Provider key={id} value={id === selId ? slot : null}>
-              <div hidden={id !== selId}>{kind ? <OrgDetail kind={kind} onDraft={onDraft} /> : <Detail entry={entry!} onStyleSample={onStyleSample} />}</div>
-            </ActionBarSlot.Provider>
+            <Seat key={id} id={id} shown={id === selId} onKeep={onKeep}>
+              {kind ? <OrgDetail kind={kind} onDraft={onDraft} /> : <Detail entry={entry!} onStyleSample={onStyleSample} />}
+            </Seat>
           );
         })}
         {!orgKind && !sel && (

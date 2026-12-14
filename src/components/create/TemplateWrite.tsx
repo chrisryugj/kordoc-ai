@@ -15,6 +15,7 @@ import { Button } from "../ui/Button";
 import { ErrorLine, Note, Working } from "../common/Status";
 import { useCreate, workingFile } from "./session";
 import { AiNeedBadge, AiOffNote } from "./AiOffNote";
+import { useKeepTemplate } from "./keep-template";
 
 const AXIS_HINT: Record<string, string> = {
   구성: "장 사이 논리(왜 → 무엇을 → 어떻게)",
@@ -31,6 +32,7 @@ export function TemplateWrite({ path, name }: { path: string; name: string }) {
   // 다시 쓰기를 멈추거나 실패해도 앞서 쓴 문서와 "편집기에서 열기"는 남긴다 (그 문서는 작업 폴더에 있어 달리 찾을 길이 없다)
   const write = useTask<RpcResult<"ai_template_write">>({ keepOnFail: true });
   const open = useTask<void>();
+  useKeepTemplate(!!instruction.trim() || refs.length > 0 || write.busy || !!write.result);
 
   if (!ai?.configured) return (
     <div className="kd-inset flex flex-col gap-2 p-3">

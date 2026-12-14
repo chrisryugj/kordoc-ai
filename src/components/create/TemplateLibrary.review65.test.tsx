@@ -13,10 +13,11 @@ const app = {
 vi.mock("../../state/app", () => ({ useApp: () => app }));
 const entry = (id: string, name: string) => ({ id, template: id, source: "builtin", name, category: "기안문", format: "hwpx", description: "", has_fields: true, field_count: 2 });
 const rpc = vi.fn(async (method: string, _p?: unknown) => {
-  if (method === "template_library") return { templates: [entry("draft", "일반기안문"), entry("short", "간이기안문")] };
+  if (method === "template_library") return { templates: [entry("draft", "일반기안문"), entry("short", "간이기안문"), { ...entry("blank", "빈 기안문"), source: "starter", category: "보고서" }] };
   if (method === "template_fields") return { fields: [{ name: "제목" }, { name: "본문", multiline: true }] };
   if (method === "org_autofill") return { values: {} };
   if (method === "template_fill") return { output_path: "/작업/a.hwpx" };
+  if (method === "template_starter") return { output_path: "/작업/b.hwpx" };
   return {};
 });
 vi.mock("../../lib/rpc", () => ({ rpc, errorText: (e: unknown) => String(e), callRaw: vi.fn(), isAbort: () => false }));
@@ -99,5 +100,53 @@ describe.skipIf(!hasDom)("서식함에서 친 값", () => {
     expect((await quit()).ok).toBe(true);
     await type("본문", "1. 관련");
     expect((await quit()).ok).toBe(false);
+  });
+
+  it("AI 에게 적은 부탁 글도 남고, 편집기로 넘긴 서식은 다시 고르면 빈칸부터다", async () => {
+    app.ai = { configured: true } as never;
+    await render();
+    await type("문서 설명", "직원 체육대회 안내");
+    await press("간이기안문");
+    await press("일반기안문");
+    expect(box("문서 설명").value).toBe("직원 체육대회 안내");
+    await type("문서 설명", "");
+    await type("제목", "직원 체육대회 개최 계획");
+    await press("채워서 편집기로");
+    await press("간이기안문");
+    await press("일반기안문");
+    expect(box("제목").value).toBe("");
+    app.ai = null;
+  });
+
+  // 모두 살려 두면 다시 고를 때 새로 읽던 것이 앱을 끌 때까지 처음 값으로 남았다 (앱은 알림 영역에서 며칠씩 켜져 있다)
+  it("친 것이 없는 서식은 다시 고르면 새로 읽는다: 못 읽은 칸, 오늘 날짜·내 기관 정보, 빈 문서의 기관 서식", async () => {
+    let day = "2026. 12. 14.";
+    let broken = true;
+    rpc.mockImplementation(async (method: string, p?: unknown) => {
+      if (method === "template_library") return { templates: [entry("draft", "일반기안문"), entry("short", "간이기안문"), { ...entry("blank", "빈 기안문"), source: "starter", category: "보고서" }] };
+      if (method === "template_fields") {
+        if ((p as { template: string }).template === "short" && broken) throw new Error("문서 엔진이 멈췄습니다");
+        return { fields: [{ name: "제목" }, { name: "시행일" }] };
+      }
+      if (method === "org_autofill") return { values: { 시행일: day } };
+      if (method === "template_starter") return { output_path: "/작업/b.hwpx" };
+      return {};
+    });
+    await press("간이기안문");
+    expect(document.body.textContent).toContain("문서 엔진이 멈췄습니다");
+    await press("일반기안문");
+    broken = false;
+    await press("간이기안문");
+    expect(box("시행일").value).toBe("2026. 12. 14.");
+
+    await press("보고서");
+    await press("일반기안문");
+    day = "2026. 12. 15.";
+    app.settings = { ...app.settings, org: { agency: "가온시" } };
+    await press("간이기안문");
+    expect(box("시행일").value).toBe("2026. 12. 15.");
+    await press("보고서");
+    await press("이 서식으로 시작");
+    expect(rpc).toHaveBeenCalledWith("template_starter", expect.objectContaining({ agency: "가온시" }));
   });
 });

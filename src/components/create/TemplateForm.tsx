@@ -17,6 +17,7 @@ import { onQuitGuard } from "../../lib/quit";
 import { Field } from "../common/Field";
 import { ErrorLine } from "../common/Status";
 import { ActionBar } from "./ActionBar";
+import { useKeepTemplate } from "./keep-template";
 
 export interface FormField {
   name: string;
@@ -85,6 +86,7 @@ export function TemplateForm({ name, fields, initial, onFinish, finishLabel, bus
   const finish = async () => { if (await onFinish(values)) setHanded(values); };
   // 트레이 "완전 종료" 전: 직접 적거나 AI 제안을 받은 값은 편집기로 넘기기 전에는 이 화면에만 있다 (기관 정보로 채운 칸은 다시 채우면 된다)
   const unsent = names.some((n) => (source[n] === "me" || source[n] === "ai") && !!values[n]?.trim() && values[n] !== handed[n]);
+  useKeepTemplate(unsent || !!instruction.trim() || refs.length > 0 || suggest.busy);
   const { ask, dialog } = useAsk();
   useEffect(() => onQuitGuard(async () => !unsent || askQuit(ask, "편집기로 넘기지 않은 칸", `${name}에 넣은 값을 아직 편집기로 넘기지 않았습니다. 앱을 끄면 넣은 값은 사라집니다.`)), [unsent, ask, name]);
 
