@@ -21,6 +21,7 @@ import { atomicWriteFile } from '../files/io.js';
 import { entryBytes, entryText } from '../files/zip-read.js';
 import { withVersionXml } from '../merge/hwpx-merge.js';
 import { outputFile, stemOf } from '../output/index.js';
+import { outOfNumber } from '../redact/cut.js';
 import { ParaShapes, cutRanges, editTags, pageMargins, stripLinesegs, topParas, topTables, type ShapeChange, type TopPara } from './hwpx.js';
 
 /** 이보다 긴 문서는 다듬지 않는다 (해 볼 때마다 문서 전체를 다시 조판한다) */
@@ -363,7 +364,7 @@ function restore(w: Work, snap: ReturnType<typeof snapshot>): void {
   w.shapes.reset(snap.mark);
 }
 
-const clip = (s: string, n = 30) => (s.length > n ? `${s.slice(0, n)}…` : s);
+const clip = (s: string, n = 30) => (s.length > n ? `${s.slice(0, outOfNumber(s, n, 1))}…` : s);
 const pageRange = (a: number, b: number) => (a === b ? `${a}쪽` : `${a}~${b}쪽`);
 
 /** 쪽 끝 제목을 다음 문단과 함께 둔다 (옮긴 뒤 또 생기면 다시, passes 번까지). only: 이 제목(구역:문단)만 */

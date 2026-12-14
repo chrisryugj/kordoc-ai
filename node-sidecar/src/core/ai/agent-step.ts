@@ -7,6 +7,7 @@
  */
 
 import { ask, budgetCost, contextCharBudget, parseJsonLoose, type ChatMessage, type JsonSchema } from '../../infra/llm/index.js';
+import { outOfNumber } from '../redact/cut.js';
 
 export interface AgentToolDef { name: string; description: string; inputSchema: Record<string, unknown> }
 export interface AgentCall { id: string; name: string; input: Record<string, unknown>; inputError?: string }
@@ -132,6 +133,8 @@ export function toMessages(events: AgentEvent[], resultChars = RESULT_CHARS, lat
         const glued = (c?: string) => !!c && /[\w@.\-·가-힣]/.test(c);
         while (r.output.length > cap && end > cap - 40 && glued(r.output[end - 1]) && glued(r.output[end])) end--;
         if (end <= cap - 40) end = cap;
+        // 빈칸·표 칸으로 띄운 번호("010 1234 5678")까지 (위는 붙은 글자만 본다)
+        end = outOfNumber(r.output, end, -1) || cap;
         // 문서 읽기는 줄(문단) 앞에서 자른다: 반쪽 문단을 본 만큼으로 통째로 고쳐 썼다. 한 줄이 상한의 절반을 넘으면 실을 것이 너무 줄어 그대로
         const nl = r.name === 'read_document' && r.output.length > cap ? r.output.lastIndexOf('\n', end) : -1;
         if (nl > end / 2) end = nl;

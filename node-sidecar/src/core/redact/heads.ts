@@ -11,6 +11,17 @@ const VALUE = /\d[\d\s.-]{3,}\d|@/;
 const LABEL = /(?:주민(?:등록)?번호|주민등록|(?:전화|휴대폰|핸드폰|팩스)(?:번호)?|연락처|카드(?:번호)?|차(?:량)?(?:등록)?번호|계좌(?:번호)?|여권번호|사업자(?:등록)?번호|법인(?:등록)?번호|건수|횟수|요금|금액|비용|시간|수량)$/;
 const isLabel = (t: string) => t.length <= 20 && !VALUE.test(t) && t.replace(/\s+/g, '').split(/[()[\]/·,]+/).some((p) => LABEL.test(p));
 
+/** 표의 맨 위 줄들(나눔 줄 빼고) 가운데 머리인 줄 수: 제목 줄과 열 머리 줄, 그 아래 번호 종류 이름이 든 줄(두 줄 머리) */
+export function headCount(rows: ReadonlyArray<readonly string[]>): number {
+  let n = 0;
+  for (let started = false; n < rows.length; n++) {
+    const row = rows[n].map((c) => c.trim());
+    if (row.some((t) => VALUE.test(t)) || (started && !row.some(isLabel))) break;
+    started ||= new Set(row.filter(Boolean)).size > 1;
+  }
+  return Math.max(1, n);
+}
+
 export interface HeadCell { col: number; span: number; text: string }
 
 /** 줄을 차례로 넣으면 칸마다 머리 글 (없으면 빈 글) */

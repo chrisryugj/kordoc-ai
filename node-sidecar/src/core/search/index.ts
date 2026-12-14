@@ -8,6 +8,7 @@ import { basename } from 'node:path';
 import { sendProgress } from '../../infra/progress.js';
 import { parseDoc } from '../converter/index.js';
 import { scanPaths } from '../files/index.js';
+import { excerptRange } from '../redact/cut.js';
 
 interface Entry { key: string; chunks: Array<{ page?: number; text: string }>; chars: number }
 
@@ -45,10 +46,13 @@ export async function textOf(path: string, signal?: AbortSignal): Promise<Entry>
 const isSpace = (ch: string) => /\s/.test(ch);
 const fold = (ch: string) => (ch >= 'A' && ch <= 'Z' ? ch.toLowerCase() : ch);
 
+/** 표 칸에 나눠 적은 주민·전화번호: 발췌는 표 줄이 아니라서 칸을 이어 보는 가리기(splitCellHits)를 지난다 → 칸 경계를 빼 한 번호로 적는다 */
+const SPLIT_NO = /(?<!\d)(?:0\d{1,2} ?\| ?(?:- ?\| ?)?\d{3,4} ?\| ?(?:- ?\| ?)?\d{4}|\d{6} ?\| ?(?:- ?\| ?)?\d{7})(?!\d)/g;
+
 function excerpt(text: string, start: number, end: number): string {
-  const a = Math.max(0, start - 40);
-  const b = Math.min(text.length, end + 40);
-  return `${a > 0 ? '…' : ''}${text.slice(a, b).replace(/\s+/g, ' ').trim()}${b < text.length ? '…' : ''}`;
+  const [a, b] = excerptRange(text, start, end, 40);
+  const part = text.slice(a, b).replace(/\s+/g, ' ').trim().replace(SPLIT_NO, (m) => m.replace(/ ?\| ?/g, ' '));
+  return `${a > 0 ? '…' : ''}${part}${b < text.length ? '…' : ''}`;
 }
 
 const ENTITY: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' };

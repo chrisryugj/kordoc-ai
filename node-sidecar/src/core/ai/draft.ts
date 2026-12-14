@@ -8,6 +8,7 @@ import { lintGongmunText, lintMuncheText, normalizeGongmunPreset, usesGaejosikMu
 import { ask, contextCharBudget, parseJsonLoose, type JsonSchema, UNRESOLVED_NOTE } from '../../infra/llm/index.js';
 import { sendProgress, sendReplace } from '../../infra/progress.js';
 import { orgCorpusReference } from '../org-corpus/index.js';
+import { outOfNumber } from '../redact/cut.js';
 import { condense, hasLeftMasks } from './condense.js';
 import { asksToMaskText } from './agent-step.js';
 import { loadDocs, selectPassages, type LoadedDoc } from './docs.js';
@@ -51,7 +52,7 @@ function lintErrors(md: string, preset: GongmunPreset): Array<{ line: number; te
   }
   if (usesGaejosikMunche(preset)) {
     for (const f of lintMuncheText(md)) {
-      if (f.severity === 'error') out.push({ line: f.line, text: `"${f.match.slice(0, 40)}": ${f.message}${f.suggest ? ` (${f.suggest})` : ''}` });
+      if (f.severity === 'error') out.push({ line: f.line, text: `"${f.match.slice(0, outOfNumber(f.match, 40, 1))}": ${f.message}${f.suggest ? ` (${f.suggest})` : ''}` });
     }
   }
   return out.slice(0, 15);

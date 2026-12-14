@@ -5,6 +5,7 @@
 
 import { ask, contextCharBudget, dotRuns } from '../../infra/llm/index.js';
 import { sendProgress } from '../../infra/progress.js';
+import { outOfNumber } from '../redact/cut.js';
 import { splitByBudget } from './docs.js';
 import { FIDELITY_RULES } from './prompts.js';
 
@@ -69,7 +70,7 @@ export async function condense(
   }
   // 세 번 줄여도 넘치면 뒤를 자른다 — 말없이 자르면 요약이 문서 끝을 본 것처럼 보였다(cut 으로 알린다)
   const cut = cur.length > budgetChars;
-  if (cut) cur = cur.slice(0, budgetChars);
+  if (cut) cur = cur.slice(0, outOfNumber(cur, budgetChars, -1));
   // 원문에 없던 ● 덩이 = 가려 보냈다가 되돌리지 못한 꼴 (원문에 사용자가 가려 둔 ● 는 뺀다)
   const own = new Set(text.match(/●+/g) ?? []);
   const unresolved = redacted ? [...new Set(dotRuns(cur))].filter((r) => !own.has(r)) : [];

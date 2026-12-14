@@ -10,6 +10,8 @@
  * 고치기 연산은 실패해도 문서를 바꾸기 전에 멈추도록 먼저 모두 확인하고, 이유를 문장으로 돌려준다(throw new OpError).
  */
 
+import { outOfNumber } from './whole-cut.mjs';
+
 export class OpError extends Error {}
 
 const j = (s) => (typeof s === 'string' ? JSON.parse(s) : s);
@@ -332,9 +334,14 @@ function around(doc, h) {
     } else text = paraText(doc, h.sec, h.para);
   } catch { return {}; }
   const cs = [...String(text ?? '').replace(CTRL_CHAR, ' ')];
-  const a = h.charOffset;
-  const b = a + h.length;
-  return { context: `${a > 15 ? '…' : ''}${cs.slice(Math.max(0, a - 15), a).join('')}[${cs.slice(a, b).join('')}]${cs.slice(b, b + 15).join('')}${b + 15 < cs.length ? '…' : ''}` };
+  // 앞뒤를 자르는 자리와 [ ] 를 번호·전자우편 덩이 바깥에 둔다: "900101-123456…"·"[010-]2345-6789" 는 가리기 규칙에 안 걸려 외부 AI 로 나갔다
+  const s = cs.join('');
+  const at = (n) => cs.slice(0, Math.max(0, n)).join('').length;
+  const a = outOfNumber(s, at(h.charOffset), -1);
+  const b = outOfNumber(s, at(h.charOffset + h.length), 1);
+  const from = outOfNumber(s, Math.min(a, at(h.charOffset - 15)), -1);
+  const to = outOfNumber(s, Math.max(b, at(h.charOffset + h.length + 15)), 1);
+  return { context: `${from > 0 ? '…' : ''}${s.slice(from, a)}[${s.slice(a, b)}]${s.slice(b, to)}${to < s.length ? '…' : ''}` };
 }
 
 /** 찾은 자리(h)의 글자 o 에 든 누름틀 정보 */
