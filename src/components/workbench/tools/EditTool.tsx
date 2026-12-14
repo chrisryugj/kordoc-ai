@@ -1,6 +1,6 @@
 /** 채우기·편집 — 한글 편집기(rhwp)로 열기 + 기존 양식 채우기(FillWizard)·클릭 편집(DocEditor) */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ClipboardList, FilePen, ShieldCheck, SquarePen } from "lucide-react";
 import type { ToolProps } from "../ToolPanel";
@@ -14,8 +14,10 @@ import { FillWizard } from "../../fill/FillWizard";
 import { DocEditor } from "../../edit/DocEditor";
 
 export function EditTool({ doc, info }: ToolProps) {
-  const { startCreate, settings, toast } = useApp();
+  const { startCreate, settings, toast, holdDoc } = useApp();
   const [open, setOpen] = useState<"" | "fill" | "edit">("");
+  // 창이 열린 동안 같은 파일이 다른 곳에서 바뀌어도 이 자리가 새로 그려지지 않게 붙든다 (넣던 값이 창째 사라진다). 닫히면 그때 다시 읽는다
+  useEffect(() => (open ? holdDoc(doc.path) : undefined), [open, doc.path, holdDoc]);
   const check = useTask<{ ok: boolean; issues: Array<{ severity: string; message: string; part?: string }> }>();
   const hwpx = info.format === "hwpx";
   const file = { path: doc.path, name: doc.name, size: info.size, type: detectFileType(doc.name) };
