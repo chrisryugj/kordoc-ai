@@ -129,6 +129,13 @@ describe('편집기 AI 가린 값', () => {
     for (const next of ['가리지 말고 다시 만들어 줘', '번호는 원래대로 해서 다시 만들어 줘', '연락처를 적어서 다시 만들어 줘', '가리지 말고 똑같이 해 줘']) {
       expect((await run([...first, { role: 'user', text: next }])).calls[0].input, next).toEqual({ text: `문의 ${original}` });
     }
+    // 되돌려 달라는 다른 말도 새 요청이다, 안 가려졌다고 탓하는 말은 아니다
+    for (const next of ['원래 번호로 다시 만들어 줘', '실제 연락처로 바꿔서 다시 만들어 줘', '가림 없이 다시 만들어 줘', '가려지지 않게 다시 만들어 줘', '●로 나온 곳을 원래 값으로 다시 만들어 줘']) {
+      expect((await run([...first, { role: 'user', text: next }])).calls[0].input, next).toEqual({ text: `문의 ${original}` });
+    }
+    for (const next of ['가리지 않았잖아 다시 만들어 줘', '원래 번호로 나왔어 다시 만들어 줘', '원래 번호는 안 보이게 다시 만들어 줘']) {
+      expect((await run([...first, { role: 'user', text: next }])).calls[0].input, next).toEqual({ text: `문의 ${masked}` });
+    }
     // 이어 시키며 새로 적은 번호는 그대로, 가린 다른 번호는 가린 채로
     answer = JSON.stringify({ say: '', calls: [{ tool: 'rewrite_paragraph', args: { text: `신청인 ${masked}, 문의 010-●●●●-0000` } }] });
     expect((await run([...first, { role: 'user', text: '문의 전화를 010-9999-0000 으로 바꿔서 다시 만들어 줘' }])).calls[0].input).toEqual({ text: `신청인 ${masked}, 문의 010-9999-0000` });

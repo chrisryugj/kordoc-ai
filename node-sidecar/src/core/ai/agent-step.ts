@@ -205,14 +205,16 @@ const FOLLOW_UP = /(?:똑같이|마찬가지|같은\s*(?:식|방식|방법)|도\
 const REDO = /(?:다시|짧게|줄여|길게|늘려)/;
 const WANTS_VALUE = /(?:주민|전화|휴대|연락처|번호|주소|메일|계좌)[^.!?\n]{0,12}(?:적어|적고|넣어|채워|써|알려|보여|살려|나오게)/;
 /** 가리지 말라는 말 (남은 글에 가리라는 말이 따로 있으면 가리기: "이름은 가리지 말고 연락처는 가려 줘") */
-const NOT_MASK = /(?:가리지|숨기지|지우지)\s*(?:말|않)[가-힣]*|(?:원래|원본)대로/g;
+const NOT_MASK = /(?:가리지|숨기지|지우지)\s*(?:말|않(?!았|은\s*(?:번호|이름|주소|곳|부분|데|게|값)))[가-힣]*|(?:원래|원본)대로/g;
+/** 원래 값으로 되돌려 달라는 말("원래 번호로 다시"·"가림 없이 다시"). "원래 번호로 나왔어"·"가리지 않았잖아" 는 안 가려졌다고 탓하는 말이라 아니다 */
+const UNMASK = /(?:가림|마스킹|숨김|●)\s*(?:처리\s*)?없이|가려지지\s*않(?:게|도록)|(?:원래|실제|원본)\s*(?:값|글|이름|주소|연락처|(?:전화|주민|주민등록)?\s?번호)(?:으로|로)(?!\s*(?:나[왔오온]|보[이여]|남))/;
 /** 사용자가 차례로 한 요청들(마지막이 지금 것)로 보아 가리는 차례인가. 마지막 글 하나만 보면 안 된다: 이어 시키는 말에는 가리기 낱말이 없어
  *  "가렸습니다" 라는 답과 달리 도구 인자가 원래 번호로 되돌아갔다 */
 export const asksToMaskTurn = (asked: string[]): boolean => {
   for (const text of [...asked].reverse()) {
     const rest = text.replace(NOT_MASK, '');
     if (asksToMaskText(rest)) return true;
-    if (rest !== text || WANTS_VALUE.test(text) || !(FOLLOW_UP.test(text) || REDO.test(text))) return false;
+    if (rest !== text || UNMASK.test(text) || WANTS_VALUE.test(text) || !(FOLLOW_UP.test(text) || REDO.test(text))) return false;
   }
   return false;
 };
