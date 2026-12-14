@@ -150,3 +150,70 @@ describe.skipIf(platform === 'win32')('소유자·권한을 확인하지 못한 
     expect(s.policy?.failsafe).toEqual(['ai.provider']);
   });
 });
+
+describe('정책 파일에 같은 이름을 두 번 적은 실수', () => {
+  const load = (text: string) => { writeUser(loose); writeFileSync(policyPath, text); return reload(); };
+  it('구획을 두 번 적으면 두 곳을 합쳐 적용하고 알린다 (JSON 은 뒤의 것만 남겨 앞의 고정이 말없이 풀렸다)', () => {
+    const s = load('{"version":1,"locked":{"ai":{"provider":"embedded"},"ai":{"timeout_ms":60000}}}');
+    expect(s.ai.provider).toBe('embedded');
+    expect(s.ai.timeout_ms).toBe(60_000);
+    expect([...s.policy!.locked].sort()).toEqual(['ai.provider', 'ai.timeout_ms']);
+    expect(s.policy?.problems).toEqual([expect.stringMatching(/^locked\.ai: 같은 이름을 두 번 적음.*합쳐/)]);
+    expect(s.policy?.failsafe).toBeUndefined();
+  });
+
+  it('맨 위 locked 를 두 번 적어도 앞의 폐쇄망 모드 고정이 남는다', () => {
+    const s = load('{"version":1,"locked":{"privacy":{"offline":true}},"locked":{"ai":{"provider":"embedded"}}}');
+    expect(s.privacy.offline).toBe(true);
+    expect(s.ai.provider).toBe('embedded');
+  });
+
+  it.each([
+    ['바로 두 번', '{"version":1,"locked":{"privacy":{"offline":true,"offline":false}}}', 'privacy.offline'],
+    ['묶음째 두 번', '{"version":1,"locked":{"ai":{"provider":"none"},"ai":{"provider":"gemini"}}}', 'ai.provider'],
+  ])('보안 칸의 값이 서로 다르면 가장 조이는 값으로 고정한다: %s', (_, text, slot) => {
+    const s = load(text);
+    expect(slot === 'ai.provider' ? s.ai.provider : s.privacy.offline).toBe(slot === 'ai.provider' ? 'none' : true);
+    expect(s.policy?.failsafe).toEqual([slot]);
+    expect(s.policy?.problems?.join('\n')).toMatch(/서로 다른 값으로 두 번 적음.*가장 조이는 값/);
+  });
+
+  it('보안과 상관없는 칸은 뒤의 값을 쓰고 알린다, 글 속의 괄호·따옴표와 목록 안의 같은 이름은 세지 않는다', () => {
+    const s = load('{"version":1,"notice":"\\"ai\\": {1}, \\"ai\\"","defaults":{"org":{"name":"가온시","name":"나온구","approval_line":["담당","담당"]}}}');
+    expect(s.org.name).toBe('나온구');
+    expect(s.org.approval_line).toEqual(['담당', '담당']);
+    expect(s.policy?.notice).toBe('"ai": {1}, "ai"');
+    expect(s.policy?.problems).toEqual([expect.stringMatching(/^defaults\.org\.name: .*뒤의 값/)]);
+  });
+});
+
+describe('정책의 경로 칸', () => {
+  const load = (locked: object) => { writeFileSync(policyPath, JSON.stringify({ version: 1, locked })); return reload(); };
+  it.each([['%USERPROFILE%\\Documents\\결과'], ['~/Documents/결과'], ['결과']])('저장 위치 %s: 모든 저장을 막는 값이라 그 값만 빼고 알린다', (dir) => {
+    const s = load({ convert: { output_dir: dir } });
+    expect(s.convert.output_dir).toMatch(/KorDoc AI 결과$/);
+    expect(s.policy?.locked).toEqual([]);
+    expect(s.policy?.problems?.join('\n')).toMatch(/locked\.convert\.output_dir: 절대 경로가 아니어서 쓸 수 없음/);
+  });
+
+  it('절대 경로와 빈 글자(원본 옆)는 그대로 받는다', () => {
+    const dir = join(root, '결과');
+    expect(load({ convert: { output_dir: dir } }).convert.output_dir).toBe(dir);
+    expect(load({ convert: { output_dir: '' } }).convert.output_dir).toBe('');
+    expect(getSettings().policy?.locked).toEqual(['convert.output_dir']);
+    expect(getSettings().policy?.problems).toBeUndefined();
+  });
+
+  it.skipIf(platform === 'win32')('Windows 의 시스템 폴더도 저장을 모두 막으므로 뺀다', () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    expect(load({ convert: { output_dir: 'C:\\Program Files\\결과' } }).policy?.problems?.join('')).toMatch(/시스템 폴더/);
+    expect(load({ convert: { output_dir: 'D:\\결과' } }).convert.output_dir).toBe('D:\\결과');
+  });
+
+  it('다른 경로 칸(도장 그림·모델·구독 프로그램 위치)은 값을 두되 절대 경로가 아니면 알린다 (프로그램 위치를 빼면 다른 데서 찾게 된다)', () => {
+    const s = load({ org: { seal_image: '관인.png' }, ai: { codex: { cli_path: 'codex' }, embedded: { model_path: join(root, 'm.gguf') } } });
+    expect(s.ai.codex.cli_path).toBe('codex');
+    expect([...s.policy!.locked].sort()).toEqual(['ai.codex.cli_path', 'ai.embedded.model_path', 'org.seal_image']);
+    expect(s.policy?.problems?.map((p) => p.split(':')[0])).toEqual(['locked.org.seal_image', 'locked.ai.codex.cli_path']);
+  });
+});

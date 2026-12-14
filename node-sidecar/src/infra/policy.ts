@@ -11,12 +11,29 @@ import { execFile, execFileSync } from 'node:child_process';
 import { closeSync, existsSync, openSync, readFileSync, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import { logger } from './logger.js';
+import { isBlockedSystemPath } from './pathGuard.js';
+import { parsePolicyJson, type PolicyJson } from './policy-json.js';
 import { winTool } from './win-tools.js';
 
 /** 네트워크 경로(UNC) 꼴. Windows 확장 길이 경로 \\?\C:\… 는 이 PC 의 경로라 빼고(pathGuard 와 같다, 64차), \\?\UNC\… 는 네트워크 */
 const isUncLike = (v: string) => !/^[\\/]{2}\?[\\/][A-Za-z]:(?:[\\/]|$)/.test(v) && (v.startsWith('\\\\') || v.startsWith('//') || win32.normalize(v).startsWith('\\\\'));
 
 type Obj = Record<string, unknown>;
+
+/** 절대 경로인가 (pathGuard 와 같이: \\?\C:\… 는 이 PC 의 경로) */
+const isAbsPath = (v: string) => (process.platform === 'win32' ? win32.isAbsolute(v.replace(/^[\\/]{2}\?[\\/](?=[A-Za-z]:)/, '')) : posix.isAbsolute(v));
+const NOT_ABSOLUTE = '절대 경로가 아니어서 쓸 수 없음(%USERPROFILE%·~ 는 풀어 쓰지 않음)';
+
+/** 저장 위치로 쓰면 모든 저장이 막히는 값인가 (validatePath 가 거절하는 것). 빈 글자는 "원본 옆"이라 괜찮다.
+ *  %USERPROFILE% 로 적은 저장 위치는 알림 없이 받아 문서 만들기·변환이 모두 "상대 경로…" 로 실패했고, 고정된 칸이라 고칠 수도 없었다(65차) */
+function dirProblem(raw: string): string | undefined {
+  const v = raw.trim();
+  if (!v) return undefined;
+  if (isUncLike(v)) return '네트워크 경로(UNC)는 쓸 수 없음: 드라이브 문자(Z:)로 연결한 폴더를 쓰세요';
+  if (!isAbsPath(v)) return `${NOT_ABSOLUTE}: 드라이브부터 적으세요. 사용자마다 다른 폴더가 필요하면 이 항목을 빼면 각자 문서 폴더의 "KorDoc AI 결과"에 저장합니다`;
+  if (process.platform === 'win32' && isBlockedSystemPath(win32.normalize(v.replace(/^[\\/]{2}\?[\\/]/, '')))) return '시스템 폴더에는 저장할 수 없음: 다른 폴더를 적으세요';
+  return undefined;
+}
 
 export interface Policy {
   source: string;
@@ -253,7 +270,7 @@ function openError(err: unknown): Error {
 }
 
 /** 파일 → JSON 객체. 실패하면 화면에 그대로 보일 문장(무엇이 틀렸는지 + 할 일)으로 던진다 */
-function readPolicyFile(source: string): Obj {
+function readPolicyFile(source: string): PolicyJson & { value: Obj } {
   let buf: Buffer;
   try {
     buf = readFileSync(source);
@@ -266,17 +283,18 @@ function readPolicyFile(source: string): Obj {
   } catch {
     throw new Error('UTF-8로 저장된 파일이 아닙니다. 메모장의 다른 이름으로 저장에서 인코딩을 UTF-8로 고르세요');
   }
-  let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    JSON.parse(text);
   } catch (err) {
     // V8 오류 문장에는 파일 원문 조각(키가 있을 수 있음)이 섞이므로 줄·칸만 옮긴다
     const at = /line (\d+) column (\d+)/.exec((err as Error).message);
     throw new Error(`${at ? `${at[1]}번째 줄 ${at[2]}번째 칸 근처의 ` : ''}JSON 문법이 틀렸습니다. 쉼표·따옴표·괄호를 확인하세요`);
   }
+  const read = parsePolicyJson(text);
+  const raw = read.value;
   if (!isObj(raw)) throw new Error('{ }로 감싼 JSON이 아닙니다. 맨 앞은 {, 맨 끝은 }여야 합니다');
   if (raw.version !== 1) throw new Error('"version": 1이 없습니다. 맨 위에 "version": 1을 넣으세요');
-  return raw;
+  return { ...read, value: raw };
 }
 
 const KIND: Record<string, string> = { string: '글자', number: '숫자', boolean: 'true·false' };
@@ -361,7 +379,7 @@ function applyFailsafe(locked: Obj, slots: readonly string[]): void {
 /** shape(기본 설정)와 같은 자리·같은 타입인 값만 남긴다. 정해진 값·범위도 본다(checkValue).
  *  고정(locked) 쪽의 FAILSAFE 칸은 틀린 값 대신 가장 조이는 값으로 두고 그 칸을 pinned 에 적는다.
  *  고정 쪽의 철자 틀린 키(typoSlots)·묶음이 아닌 구획(SECTION_FAILSAFE)은 pinned 에만 적고, 값은 다 고른 뒤 applyFailsafe 가 넣는다 */
-function pick(raw: Obj, shape: Obj, at: string, drop: (path: string, why: string) => void, pinned: string[] = []): Obj {
+function pick(raw: Obj, shape: Obj, at: string, drop: (path: string, why: string) => void, pinned: string[], note: (path: string, why: string) => void): Obj {
   const out: Obj = {};
   const free = Object.keys(shape).length === 0; // 자유 키 맵 — 지금은 impact.baselines(일 종류 → 분)뿐
   /** "locked.ai.timeout_ms" → "ai.timeout_ms" */
@@ -395,16 +413,20 @@ function pick(raw: Obj, shape: Obj, at: string, drop: (path: string, why: string
         drop(path, slot ? `{ } 묶음이 아님. 대신 가장 조이는 값(${FAILSAFE[slot][1]})으로 고정함` : '{ } 묶음이 아님');
         continue;
       }
-      const sub = pick(v, shape[k] as Obj, path, drop, pinned);
+      const sub = pick(v, shape[k] as Obj, path, drop, pinned, note);
       if (Object.keys(sub).length) out[k] = sub;
     } else if (Array.isArray(shape[k])) {
       // 배열은 결재선(직위 글자 목록)뿐
       if (Array.isArray(v) && v.every((x) => typeof x === 'string')) out[k] = [...v];
       else drop(path, '글자 목록이 아님');
-    } else if (typeof v === 'string' && /dir$/.test(k) && isUncLike(v)) {
-      // 저장 위치를 공유 폴더(UNC)로 고정하면 모든 저장이 막힌다 → 그 값만 빼고 기본 위치(문서\KorDoc AI 결과)로
-      drop(path, '네트워크 경로(UNC)는 쓸 수 없음: 드라이브 문자(Z:)로 연결한 폴더를 쓰세요');
-    } else if (typeof v === typeof shape[k]) put(k, path, v);
+    } else if (typeof v === 'string' && /dir$/.test(k) && dirProblem(v)) {
+      // 모든 저장을 막는 저장 위치(공유 폴더 UNC 등)는 그 값만 빼고 기본 위치(문서\KorDoc AI 결과)로
+      drop(path, dirProblem(v)!);
+    } else if (typeof v === typeof shape[k]) {
+      put(k, path, v);
+      // 다른 경로 칸은 값을 빼지 않고 알리기만: 구독 프로그램 위치를 빼면 고정한 자리 대신 PATH 에서 찾은 것을 띄운다
+      if (typeof v === 'string' && v && /(?:_path|^seal_image)$/.test(k) && !isAbsPath(v) && !isUncLike(v)) note(path, `${NOT_ABSOLUTE}. 이 값으로는 그 기능이 동작하지 않으니 드라이브부터 적으세요`);
+    }
     else bad(k, path, `${KIND[typeof shape[k]]}여야 함`);
   }
   return out;
@@ -454,9 +476,9 @@ export function withSkipped(p: Policy, skipped: Policy[]): Policy {
  *  가장 조이는 값인 것만 남긴다. 예전에는 세 칸을 글자 그대로 견줘, 확인 도구가 막힌 PC 에서 AI 끔(provider none)·offline "true"·
  *  "Locked" 고정이 모두 풀린 채 외부 AI 로 나갔다(65차). 못 읽으면 빈 것 */
 function tightenOnly(source: string, shape: Obj): { locked: Obj; failsafe: string[] } {
-  let raw: Obj;
-  try { raw = readPolicyFile(source); } catch { return { locked: {}, failsafe: [] }; }
-  const all = sift(raw, shape);
+  let read: ReturnType<typeof readPolicyFile>;
+  try { read = readPolicyFile(source); } catch { return { locked: {}, failsafe: [] }; }
+  const all = sift(read, shape);
   const locked: Obj = {};
   applyFailsafe(locked, Object.keys(FAILSAFE).filter((slot) => {
     const [section, key] = slot.split('.');
@@ -467,7 +489,7 @@ function tightenOnly(source: string, shape: Obj): { locked: Obj; failsafe: strin
 }
 
 function readPolicy(source: string, shape: Obj, cachedOnly: boolean): Policy {
-  let raw: Obj;
+  let read: ReturnType<typeof readPolicyFile>;
   let unverified = false;
   try {
     // 열 수 없는 파일을 "확인 도구가 막혔다"고 알리지 않게 먼저 열어 본다
@@ -482,7 +504,7 @@ function readPolicy(source: string, shape: Obj, cachedOnly: boolean): Policy {
         ? '파일이나 그 폴더의 소유자가 관리자(Administrators)·SYSTEM이 아니거나, 일반 사용자가 고칠 수 있는 권한이 있어 적용하지 않았습니다. 관리자 권한 명령 프롬프트에서 폴더를 새로 만들어 파일을 넣고 쓰기는 관리자·SYSTEM만, 읽기는 사용자(Users)에게도 허용하세요(배포 안내 문서의 명령 참고)'
         : '파일 소유자가 root가 아니거나 다른 사용자가 고칠 수 있어 적용하지 않았습니다. sudo chown root 와 chmod 644(폴더는 755)로 맞추세요');
     }
-    raw = readPolicyFile(source);
+    read = readPolicyFile(source);
   } catch (err) {
     // 소유자·권한을 믿지 못해도(확인 못 함·나쁨) "더 조이는" 고정값은 적용한다: AI 끔, 폐쇄망 모드 켬, 구독 프로그램 금지, 보내기 전 가리기.
     // 누가 심은 파일이어도 조이는 값은 해가 없고, 안 그러면 확인 도구가 늦은 PC 에서 기관이 고정한 폐쇄망 모드가 풀린 채 문서가 밖으로 나갈 수 있다
@@ -492,25 +514,35 @@ function readPolicy(source: string, shape: Obj, cachedOnly: boolean): Policy {
     logger.error(`[policy] 기관 배포 설정을 읽지 못해 무시합니다: ${source}: ${error}`);
     return { source, defaults: {}, locked, lockedPaths, error, ...(failsafe.length ? { failsafe } : {}), ...(unverified ? { unverified: true } : {}) };
   }
-  const { notice, defaults, locked, problems, failsafe } = sift(raw, shape);
+  const { notice, defaults, locked, problems, failsafe } = sift(read, shape);
   const lockedPaths = leafPaths(locked);
   logger.info(`[policy] 기관 배포 설정 적용: ${source} (기본값 ${leafPaths(defaults).length}개, 고정 ${lockedPaths.length}개)`);
   return { source, notice, defaults, locked, lockedPaths, ...(problems.length ? { problems } : {}), ...(failsafe.length ? { failsafe } : {}) };
 }
 
 /** 읽은 정책에서 쓸 값만 고른다. problems: 버린 값, failsafe: 틀린 값 대신 가장 조이는 값으로 고정한 칸 */
-function sift(raw: Obj, shape: Obj): { notice?: string; defaults: Obj; locked: Obj; problems: string[]; failsafe: string[] } {
+function sift({ value: raw, repeats, clashes }: ReturnType<typeof readPolicyFile>, shape: Obj): { notice?: string; defaults: Obj; locked: Obj; problems: string[]; failsafe: string[] } {
   // 버린 값은 화면에도 알린다(설정의 기관 배포 설정 안내): 로그에만 남기면 고정한 값이 왜 안 먹는지 담당자가 알 길이 없었다
   const problems: string[] = [];
   const drop = (path: string, why: string) => { logger.warn(`[policy] ${path} 무시: ${why}`); problems.push(`${path}: ${why}`); };
+  /** 값은 쓰되 담당자에게 알릴 것 */
+  const note = (path: string, why: string) => { logger.warn(`[policy] ${path}: ${why}`); problems.push(`${path}: ${why}`); };
   const failsafe: string[] = [];
+  for (const path of repeats) if (!clashes.includes(path)) note(path, '같은 이름을 두 번 적음. 두 곳을 합쳐 적용했으니 한 곳에만 적으세요');
+  for (const path of clashes) {
+    // 보안 칸을 서로 다른 값으로 두 번 고정했으면 어느 쪽이 맞는지 모른다 → 조이는 값으로
+    const slot = path.startsWith('locked.') ? path.slice('locked.'.length) : '';
+    const safe = FAILSAFE[slot];
+    if (safe) failsafe.push(slot);
+    note(path, `같은 이름을 서로 다른 값으로 두 번 적음. ${safe ? `대신 가장 조이는 값(${safe[1]})으로 고정함` : '뒤의 값을 씀'}. 한 곳에만 적으세요`);
+  }
   /** 고정 묶음 자체를 못 읽으면(이름 철자·대소문자가 틀림, 묶음이 아님) 고정이 하나도 안 걸려 사용자 값이 그대로 쓰였다(64차):
    *  기관이 무엇을 고정하려 했는지 모르니 FAILSAFE 네 칸을 모두 가장 조이는 값으로 */
   const allSafe = Object.keys(FAILSAFE);
   const allSafeText = allSafe.map((s) => FAILSAFE[s][1]).join('·');
   const part = (name: 'defaults' | 'locked'): Obj => {
     if (raw[name] === undefined) return {};
-    if (isObj(raw[name])) return pick(raw[name] as Obj, shape, name, drop, failsafe);
+    if (isObj(raw[name])) return pick(raw[name] as Obj, shape, name, drop, failsafe, note);
     if (name === 'locked') {
       failsafe.push(...allSafe);
       drop(name, `{ } 묶음이 아님. 무엇을 고정하려 했는지 몰라 가장 조이는 값(${allSafeText})으로 고정함`);

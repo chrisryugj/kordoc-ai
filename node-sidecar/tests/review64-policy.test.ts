@@ -50,8 +50,15 @@ describe('맨 위 locked 이름이 틀린 기관 배포 설정', () => {
 
   it('W5 같은 꼴: 저장 위치를 Windows 확장 길이 경로(\\\\?\\C:\\)로 고정해도 네트워크 경로로 버리지 않는다, \\\\?\\UNC\\ 는 버린다', async () => {
     const { loadPolicy } = await import('../src/infra/policy.js');
-    writeFileSync(policyPath, JSON.stringify({ version: 1, locked: { convert: { output_dir: '\\\\?\\D:\\결과' } } }));
-    expect(loadPolicy({ convert: { output_dir: '' } })!.locked).toEqual({ convert: { output_dir: '\\\\?\\D:\\결과' } });
+    // Windows 경로는 Windows 에서만 절대 경로다 (65차: 절대 경로가 아닌 저장 위치는 뺀다)
+    const { platform } = process;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      writeFileSync(policyPath, JSON.stringify({ version: 1, locked: { convert: { output_dir: '\\\\?\\D:\\결과' } } }));
+      expect(loadPolicy({ convert: { output_dir: '' } })!.locked).toEqual({ convert: { output_dir: '\\\\?\\D:\\결과' } });
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+    }
     writeFileSync(policyPath, JSON.stringify({ version: 1, locked: { convert: { output_dir: '\\\\?\\UNC\\nas01\\결과' } } }));
     expect(loadPolicy({ convert: { output_dir: '' } })!.locked).toEqual({});
   });
