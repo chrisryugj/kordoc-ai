@@ -16,6 +16,7 @@ import { progressScope, sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import { errorText } from '../errors.js';
 import { parseDoc } from '../converter/index.js';
+import { plainTextMarkdown } from '../converter/text-blocks.js';
 import { formatOf, TEXT_FORMATS, tiffPages } from '../files/format.js';
 import { outputFile, sameFile, stemOf } from '../output/index.js';
 import { pdfPageCount, renderPdfPage, withPdfFile } from '../pdf-pages/work.js';
@@ -47,15 +48,6 @@ async function imageToPdf(path: string): Promise<Uint8Array> {
     page.drawImage(pic, { x: (pw - pic.width * s) / 2, y: (ph - pic.height * s) / 2, width: pic.width * s, height: pic.height * s });
   }
   return doc.save();
-}
-
-/** 글자 파일(.txt)을 줄 모양 그대로 마크다운으로: 줄마다 줄바꿈, 앞 빈칸은 그대로, 마크다운 표지(*·#·1) 등)는 글자로.
- *  그대로 넘기면 한 줄에 한 사람씩 적은 명단이 한 문단으로 붙고 "* " 줄은 글머리표가 됐다 */
-export function plainTextMarkdown(text: string): string {
-  return text.replace(/\r\n?/g, '\n').split('\n')
-    // & 는 엔티티로(&amp; 가 &로 보였다), = 도 글자로("====" 밑줄이 제목이 됐다), 앞 탭도 빈칸으로(코드 블록이 됐다)
-    .map((line) => line.replace(/&/g, '&amp;').replace(/([\\`*_{}[\]()#+\-.!|<>~=])/g, '\\$1').replace(/^[ \t]+/, (s) => '\u00a0'.repeat(s.replace(/\t/g, '    ').length)))
-    .join('  \n');
 }
 
 /** 그림 형식 → 파일 확장자 (파일 주소로 여는 그림은 브라우저가 확장자로 형식을 안다: SVG 는 .svg 여야 그린다) */
