@@ -141,6 +141,7 @@ export async function imagesToHwpx(
     try {
       const buf = await readFile(path);
       const pages = await pagesOf(buf);
+      if (pages > MAX_HWPX_IMAGES) throw Object.assign(new Error(`${basename(path)}은(는) ${pages}장이 든 TIFF라 한글 문서 하나(${MAX_HWPX_IMAGES}장까지)에 넣지 않았습니다. 이 파일은 PDF로 저장해 쓰세요.`), { tooBig: true });
       if (count + pages > MAX_HWPX_IMAGES) throw Object.assign(new Error(`그림은 한 문서에 ${MAX_HWPX_IMAGES}장까지 넣습니다(여러 장짜리 TIFF를 장마다 세어 ${i + 1}번째 파일까지 ${count + pages}장). 그림을 나눠 두세 문서로 만드세요.`), { tooBig: true });
       // 한 장이라도 못 읽으면 그 파일을 통째로 뺀다 (몇 장만 든 채 성공으로 알리지 않게)
       const got: Out[] = [];

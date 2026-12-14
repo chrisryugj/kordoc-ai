@@ -46,6 +46,9 @@ describe('여러 장짜리 TIFF', () => {
     const out = join(dir, 'over');
     await expect(imagesToHwpx({ paths: [long, one], output_dir: out }, sig())).rejects.toThrow(/50장까지.*51장/);
     expect(existsSync(out) ? readdirSync(out) : []).toEqual([]);
+    // 한 파일이 혼자 넘으면 "그림을 나눠 만드세요" 는 할 수 없는 일이다
+    const longer = await tiff('더 긴 팩스.tif', Array(MAX_HWPX_IMAGES + 1).fill('#ffffff'), 8, 8);
+    await expect(imagesToHwpx({ paths: [longer], output_dir: out }, sig())).rejects.toThrow(/더 긴 팩스\.tif.*51장.*PDF로 저장/);
   }, 60_000);
 
   it('줄이기·크기 바꾸기는 첫 장만 만들지 않고 할 일을 알린다', async () => {
