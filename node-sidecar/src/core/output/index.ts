@@ -150,7 +150,7 @@ export function outputDir(opts: { output_dir?: string; source?: string }): strin
 }
 
 /** 폴더를 만들고 그 안에 파일을 만들 수 있나: 못 하면 그 오류(경로는 폴더로), 되면 null */
-function writeProblem(dir: string): unknown {
+export function writeProblem(dir: string): unknown {
   try {
     mkdirSync(dir, { recursive: true });
     const probe = join(dir, `.kordoc-w-${process.pid}-${randomBytes(4).toString('hex')}.tmp`);
