@@ -612,6 +612,39 @@ function oddLineHits(source: string, opts: Opts): RedactHit[] {
   return out;
 }
 
+/** 번호 규칙의 앞뒤 조건(\w)에 밑줄과 영문이 들어, 밑줄로 이은 파일 이름("신청서_홍길동_900101-1234567.hwpx")과 "Tel010-1234-5678" 이
+ *  통째로 나갔다. 파일 이름은 늘 함께 보낸다 → 밑줄과 번호 앞 영문 한 글자를 빈칸으로 바꾼 글에서 더 걸리는 곳(사본 이름의 maskName 과
+ *  같은 방법, 자리가 그대로다). 바꾼 글자에 닿은 곳만 받고, 보낼 글에는 원래 글자를 둔다 */
+const GLUED_LETTER = /(?<=(?<![A-Za-z0-9-])[A-Za-z]{0,9})[A-Za-z](?=0\d{1,2}[-. )]\d{3,4}[-. ]\d{4}(?!\d)|\d{6}-\d{7}(?!\d))/g;
+function gluedHits(source: string, opts: Opts): RedactHit[] {
+  // 밑줄이나 영문에 닿은 숫자가 든 줄만
+  const starts: number[] = [];
+  const lines: string[] = [];
+  let at = 0;
+  for (const line of source.split('\n')) {
+    if (/_/.test(line) ? /[\d@]/.test(line) : /[A-Za-z]\d/.test(line) && line.search(GLUED_LETTER) >= 0) { starts.push(at); lines.push(line); }
+    at += line.length + 1;
+  }
+  const maskChar = opts.maskChar || '●';
+  const out: RedactHit[] = [];
+  for (const [i, line] of lines.entries()) {
+    const probe = line.replace(/_/g, ' ').replace(GLUED_LETTER, ' ');
+    if (probe === line) continue;
+    const base = redactText(probe, { ...opts, maskChar }).hits;
+    for (const h of [...base, ...notOverlapping(cloudExtraHits(probe, opts), base)]) {
+      const end = h.index + h.length;
+      const a = Math.max(0, h.index - 1);
+      if (h.masked.length !== h.length || line.slice(a, end + 1) === probe.slice(a, end + 1)) continue;
+      // 주소창 글의 13자리 관리번호("cntntsId=CNTNTS_0000001234567")는 생년월일 꼴이 아니다 (실문서)
+      const digits = probe.slice(h.index, end).replace(/\D/g, '');
+      if (h.rule === 'rrn' && !birthOk(digits.slice(0, 6), digits[6])) continue;
+      const masked = [...h.masked].map((c, k) => (c === probe[h.index + k] ? line[h.index + k] : maskChar)).join('');
+      out.push({ rule: h.rule, index: starts[i] + h.index, length: h.length, masked });
+    }
+  }
+  return out;
+}
+
 /** 줄이 바뀐 자리: 표 칸 안 줄바꿈(<br>), JSON 글의 \n, 실제 줄바꿈(한글 강제 줄바꿈은 문서 읽기에서 실제 줄바꿈으로 온다). 앞뒤 빈칸까지 */
 const BREAK = /[ \t]*(?:<br\s*\/?>|\\n|\r?\n)[ \t]*/gi;
 /** 붙여 볼 자리. ways = 붙일 때 넣을 글(차례대로 해 봄), rules = 붙인 글에서 이 규칙이 그 자리를 넘어 걸려야 붙인다(없으면 아무 규칙) */
@@ -716,6 +749,7 @@ export function redactForCloud(text: string, opts: Opts = {}): ReturnType<typeof
   // 다른 모양 숫자로 쓴 번호 (아라비아·수학·동그라미 숫자, 숫자 옆 키릴 О)
   // 펼쳐 넘기지 않는다: 걸린 곳이 12만 곳쯤을 넘으면 인자 한도로 영어 스택 넘침이었다(64차, CSV 글 보기와 같은 꼴)
   for (const h of notOverlapping(jsonGridHits(source, o), [...base.hits, ...more])) more.push(h);
+  for (const h of notOverlapping(gluedHits(source, o), [...base.hits, ...more])) more.push(h);
   for (const h of notOverlapping(oddDigitHits(source, o), [...base.hits, ...more])) more.push(h);
   if (!more.length) return { ...base, source };
   return { ...base, text: applyHits(base.text, more), hits: [...base.hits, ...more].sort((a, b) => a.index - b.index), source };
