@@ -25,18 +25,21 @@ export function textBlocks(text: string, markdown: boolean): IRBlock[] {
   const close = () => { if (open.length) out.push(para(open.join('\n'))); open = []; };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trimEnd();
-    const fence = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    // 한 줄 안에서 열고 닫은 ```…``` 는 묶음이 아니다(그 글이 빠지고 뒤 문서가 통째로 코드가 됐다)
+    const [, fence, info = ''] = /^\s*(`{3,}(?!.*`)|~{3,})(.*)$/.exec(line) ?? [];
     if (fence) {
       close();
-      const code: string[] = [];
+      // 여는 줄에 언어 이름(json) 말고 글을 적었으면 그 글도 싣는다
+      const code: string[] = /\s|[^\x00-\x7f]/.test(info.trim()) ? [info.trim()] : [];
       // 같은 부호로 같은 길이 이상인 줄이 닫는다 (안 닫혔으면 끝까지)
       while (++i < lines.length && !(lines[i].trim().startsWith(fence) && /^([`~])\1*$/.test(lines[i].trim()))) code.push(lines[i]);
       if (code.some((l) => l.trim())) out.push(para(code.join('\n')));
       continue;
     }
-    const head = /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?$/.exec(line);
-    if (head) { close(); out.push({ type: 'heading', level: head[1].length, text: head[2] }); continue; }
-    if (line.includes('|') && TABLE_RULE.test(lines[i + 1] ?? '') && rowCells(line).length === rowCells(lines[i + 1]).length) {
+    // 빈칸 묶음은 한 번만 훑는다: 빈칸 10만 개가 이어진 줄 셋에 엔진이 47초 멈췄다
+    const head = /^ {0,3}(#{1,6})\s+(\S.*)$/.exec(line);
+    if (head) { close(); out.push({ type: 'heading', level: head[1].length, text: head[2].replace(/(?<!\s)\s+#+$/, '') }); continue; }
+    if (line.includes('|') && TABLE_RULE.test((lines[i + 1] ?? '').replace(/\s+/g, ' ')) && rowCells(line).length === rowCells(lines[i + 1]).length) {
       close();
       const rows = [rowCells(line)];
       for (i += 2; i < lines.length && lines[i].trim() && lines[i].includes('|'); i++) rows.push(rowCells(lines[i]));

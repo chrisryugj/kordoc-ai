@@ -3,6 +3,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { textBlocks } from '../src/core/converter/text-blocks.js';
 import { call, setupEnv } from './doc-helpers.js';
 
 vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof import('../src/infra/progress.js')>()), sendProgress: vi.fn(), sendNotification: vi.fn() }));
@@ -30,6 +31,23 @@ describe('글 파일을 구조 자료(JSON)로', () => {
     ]);
     expect(json.blocks[4].table).toMatchObject({ rows: 3, cols: 2, hasHeader: true });
     expect(json.blocks[4].table.cells.map((row: Array<{ text: string }>) => row.map((c) => c.text))).toEqual([['부서', '금액'], ['총무과', '1,200'], ['재무|과', '']]);
+  });
+
+  it('한 줄 안에서 열고 닫은 ``` 는 코드 묶음이 아니고, 여는 줄에 적은 글도 남는다', async () => {
+    const md = '```npm install``` 을 실행합니다.\n\n# 다음 절\n\n``` 3층 회의실 명단\n가온\n```\n\n```json\n{}\n```\n';
+    const json = JSON.parse((await call('convert', { path: file('code.md', md), format: 'json', save: false })).content);
+    expect(json.blocks.map((b: { type: string; text: string }) => [b.type, b.text])).toEqual([
+      ['paragraph', '```npm install``` 을 실행합니다.'], ['heading', '다음 절'], ['paragraph', '3층 회의실 명단\n가온'], ['paragraph', '{}'],
+    ]);
+  });
+
+  it('빈칸이 아주 길게 이어진 줄에서 멈추지 않는다', () => {
+    const gap = ' '.repeat(100_000);
+    const from = performance.now();
+    const blocks = [`# 가${gap}나`, `a|b\n---${gap}x`, `a|b\n${gap}x`].flatMap((t) => textBlocks(t, true));
+    expect(performance.now() - from).toBeLessThan(2000);
+    expect(blocks).toHaveLength(3);
+    expect(textBlocks('# 제목 #1 ##', true)[0].text).toBe('제목 #1');
   });
 
   it('조각(chunks)도 비지 않는다', async () => {
