@@ -2,7 +2,7 @@
  *  결과를 내주기 바로 앞에 설정을 다시 본다 */
 
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { writeFileSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const during = vi.hoisted(() => ({ run: () => {} }));
@@ -34,6 +34,14 @@ beforeAll(() => {
 });
 beforeEach(() => { delete process.env.KORDOC_AI_POLICY; during.run = () => {}; user(); reload(); });
 let id = 0;
+/** 문서를 만든 바로 뒤에 after 가 도는 핸들러 */
+const routerOf = (after: () => void) => {
+  const r = new RpcRouter();
+  registerAllMethods(r);
+  const real = r.dispatch.bind(r);
+  r.dispatch = async (...a: Parameters<typeof real>) => { const x = await real(...a); if (a[0] === 'generate_hwpx') after(); return x; };
+  return createMcpHandler(r, { version: 't' });
+};
 const read = async () => {
   const r = await handler({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name: 'read_document', arguments: { path: doc } } });
   const res = r!.result as { content: Array<{ text: string }>; isError: boolean };
@@ -53,6 +61,17 @@ describe('도구가 도는 사이 바뀐 설정', () => {
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/폐쇄망 모드라/);
     expect(r.text).not.toContain('대외비');
+  });
+
+  it('그 호출이 이미 만든 파일은 남아 있다고 알린다 (말없이 막으면 다시 불러 같은 문서를 또 만든다)', async () => {
+    const make = routerOf(() => user({ privacy: { offline: true } }));
+    const r = await make({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name: 'write_document', arguments: { markdown: '# 계획\n\n1. 대외비 내용', preset: 'report' } } });
+    const res = r!.result as { content: Array<{ text: string }>; isError: boolean };
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toMatch(/폐쇄망 모드라.*이 호출이 만든 파일은 저장 폴더에 남아 있습니다/);
+    expect(readdirSync(env.out).filter((n) => n.endsWith('.hwpx'))).toHaveLength(1);
+    during.run = () => user({ privacy: { offline: true } });
+    expect((await read()).text).not.toMatch(/만든 파일/);
   });
 
   it('기관 정책이 가리기를 고정하면 가리지 않은 글을 내주지 않고 다시 부르게 한다, 다시 부르면 가려서 준다', async () => {

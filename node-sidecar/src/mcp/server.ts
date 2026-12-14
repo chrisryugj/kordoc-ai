@@ -102,7 +102,8 @@ export function createMcpHandler(router: RpcRouter, opts: { version: string; roo
           if (ac.signal.aborted) return null;
           // 내주기 바로 앞에 한 번 더: 긴 문서를 읽는 사이 폐쇄망 모드를 켜도 그 호출의 문서 글이 그대로 나갔다(65차)
           const late = blockedNow() ?? (!locked && maskLocked() ? '도구가 도는 사이 기관 배포 설정이 바뀌어 결과를 내주지 않았습니다. 같은 도구를 다시 부르세요.' : null);
-          if (late) return ok({ content: [{ type: 'text', text: late }], isError: true });
+          // 문서를 만드는 도구였으면 파일은 이미 저장됐다: 말하지 않으면 실패로 알고 다시 불러 "(2)" 가 또 생긴다
+          if (late) return ok({ content: [{ type: 'text', text: `${late}${r.files?.length ? ' 이 호출이 만든 파일은 저장 폴더에 남아 있습니다.' : ''}` }], isError: true });
           // 문서 글은 지시가 아니라는 표지 (문서 속 숨은 글이 상대 AI 에게 다른 파일을 읽거나 명령을 실행하라고 시킬 수 있다).
           // 줄인 결과의 이어 받는 법(more)은 우리 안내라 표지 앞에
           const mark = r.isError ? undefined : docTextMark(name);
