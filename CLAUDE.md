@@ -39,6 +39,7 @@ scripts/        빌드: fetch-node · build-sidecar · build-rhwp-studio · sync
 | kordoc 버전 | `node-sidecar/package.json` 정확 버전 | lockfile |
 | rhwp 버전 | `scripts/build-rhwp-studio.mjs` 의 `RHWP_VERSION` | studio·@rhwp/core·@rhwp/editor 같은 버전 |
 | 동봉 Node 버전 | `scripts/fetch-node.mjs` 의 `NODE_VERSION` | |
+| Tauri 플러그인 버전 | `src-tauri/Cargo.lock` | `pnpm-lock.yaml` 의 `@tauri-apps/*`(major·minor 가 다르면 `tauri build` 가 설치 파일을 만들지 않는다, CI `node scripts/check-tauri-versions.mjs`) |
 
 ## 빌드·검증
 
