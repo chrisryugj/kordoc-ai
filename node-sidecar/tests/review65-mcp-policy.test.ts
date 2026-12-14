@@ -60,6 +60,10 @@ describe('환경 변수로 준 기관 정책과 MCP 엔진', () => {
     expect(reloadIfChanged()).toBe(true);
     expect(getSettings().policy?.locked).toEqual(['privacy.offline']);
     expect(mcpBlocked()).toMatch(/폐쇄망 모드/);
+    // 앱 엔진이 적는 중이거나 디스크가 차 빈 파일이 됐다: "정책 없음"이 아니라 모름이라 지금 정책을 그대로 둔다
+    writeFileSync(join(data, 'policy-path.txt'), '');
+    reloadIfChanged();
+    expect(mcpBlocked()).toMatch(/폐쇄망 모드/);
     // 기관이 변수를 거두고 앱이 다시 떴다: 적어 둔 것도 지워진다
     delete process.env.KORDOC_AI_POLICY;
     noteAppPolicy();

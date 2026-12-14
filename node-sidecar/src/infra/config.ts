@@ -363,7 +363,10 @@ export function noteAppPolicy(): void {
   try {
     if (!path) { rmSync(policyNote(), { force: true }); return; }
     mkdirSync(dataDir(), { recursive: true });
-    writeFileSync(policyNote(), resolve(path), { mode: 0o600 });
+    // 옆에 쓴 뒤 바꿔 넣는다: 그 자리에 바로 쓰면 쓰는 사이나 디스크가 찼을 때 MCP 엔진이 빈 파일을 본다
+    const tmp = `${policyNote()}.${process.pid}.tmp`;
+    writeFileSync(tmp, resolve(path), { mode: 0o600 });
+    renameSync(tmp, policyNote());
   } catch (err) {
     logger.warn(`[config] 기관 정책 자리를 적지 못했습니다: ${(err as NodeJS.ErrnoException).code ?? err}`);
   }
@@ -376,7 +379,11 @@ let ownPolicyEnv: string | undefined;
 export function followAppPolicy(): void {
   ownPolicyEnv ??= process.env.KORDOC_AI_POLICY ?? '';
   let path = ownPolicyEnv;
-  try { path = readFileSync(policyNote(), 'utf-8').trim() || path; } catch (err) {
+  try {
+    const noted = readFileSync(policyNote(), 'utf-8').trim();
+    if (!noted) return; // 빈 파일은 "정책 없음"(파일이 없음)이 아니라 덜 쓴 것이다: 지금 자리를 그대로 둔다
+    path = noted;
+  } catch (err) {
     // 있는데 못 읽었으면 지금 자리를 그대로 둔다 (정책이 풀리지 않게)
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return;
   }
