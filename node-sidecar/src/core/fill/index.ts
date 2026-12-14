@@ -260,7 +260,7 @@ export async function fillPlaced(src: ArrayBuffer, values: Record<string, string
       const { table: t, row: r, col: c } = f.target;
       const raw = before.tables[t]?.[r]?.[c] ?? '';
       const was = normLabel(raw);
-      if (!was || was === f.key || was === normLabel(f.label) || VALUE_SLOT.test(was)) continue;
+      if (!was || was === f.key || was === normLabel(f.label) || (VALUE_SLOT.test(was) && raw.trim() !== '제호')) continue; // 붙여 쓴 "제호"는 신문 등록 서식의 이름 칸
       // 기존 값으로 잡힌 이름 꼴 글은 칸 이름 자리일 때만 칸 이름으로 본다: 바로 오른쪽 칸이 비었거나("국적 | (빈칸)"),
       // 넣으려는 칸의 이름 칸이 여러 열에 걸친 글 칸이다("연락처       | 국적": 이름 뒤 빈 자리에 적는 칸). "담당자 | 이가람" 의 이름은 값이다
       const next = c + (before.spans[t]?.[r]?.[c] ?? 1);

@@ -37,6 +37,12 @@ describe('양식 채우기: 줄 끝에 인쇄된 이름표', () => {
     expect(r.filled.map((f: { label: string }) => f.label)).toEqual(['신고인']);
   }, 60_000);
 
+  it('신문 등록 서식의 "제호" 이름 칸은 값 자리("제   호")가 아니다', async () => {
+    const p = await form('신문등록.hwpx', '| 발행소 | | |\n| --- | --- | --- |\n| 등록 사항 | 종별 | 제호 |\n| 제호 | | |\n');
+    const r = await call('form_fill', { input_path: p, values: { '등록 사항': '일간' }, output_path: join(env.out, '신문.hwpx') });
+    expect(r.label_cells).toEqual([{ key: '등록 사항', label: '제호' }]);
+  }, 60_000);
+
   it('이미 적힌 값은 이름표로 보지 않는다', () => {
     for (const v of ['박누리', '담당자', '대표자', '공무원', '가온시 총무과', '02-123-4567', '전화: 02-123-4567', '주소지원팀', '가온시 중앙로 1 (전화번호: )', '(전화번호: )', '년 월 일', '서울 상호저축은행']) expect(isPrintedLabel(v), v).toBe(false);
     for (const v of ['주민등록번호(법인의 경우 법인등록번호)', '직장전화 : 휴 대 폰 : E-mail :', '회사명 (전화번호: )', '직  업', '☎, 휴대폰, 팩스,']) expect(isPrintedLabel(v), v).toBe(true);
