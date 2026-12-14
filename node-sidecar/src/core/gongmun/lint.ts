@@ -84,12 +84,14 @@ const ADNOMINAL_PLAIN = /^(?:그 밖의|여러|정해진)$/;
  *  "자료 보냄 바랍니다"·"여름철가"(하절기가)·"장애인가"(장애자가)가 자동으로 고친 사본에 들어갔다(65차, 실제 문서 2건이 "하절기가"·"동절기가") */
 function fitsAfter(rule: string, from: string, to: string, after: string): boolean {
   const [a, b] = [finalOf(from), finalOf(to)];
-  if (/^(?:으로|로)/.test(after) ? (a === 0 || a === 8) !== (b === 0 || b === 8) : /^[은는이가을를과와나라란랑며여야]/.test(after) && (a === 0) !== (b === 0)) return false;
+  // 조사는 괄호 덧말·굵은 글씨 표지 뒤에도 온다: "하절기(6월~8월)는"·"**하절기**가" 가 "여름철(6월~8월)는"·"**여름철**가" 로 바뀌었다
+  const josa = after.replace(/^(?:\*\*|\([^()\n]{0,60}\))+/, '');
+  if (/^(?:으로|로)/.test(josa) ? (a === 0 || a === 8) !== (b === 0 || b === 8) : /^[은는이가을를과와나라란랑며여야다였든]/.test(josa) && (a === 0) !== (b === 0)) return false;
   if (rule !== 'PLAIN_LANGUAGE') return true;
   if (VERBAL_PLAIN.test(to)) return /^\s*(?:\\?[.)]|$)/.test(after);
   if (ADNOMINAL_PLAIN.test(to)) return /^\s+[가-힣A-Za-z0-9「『(]/.test(after);
   if (to === '앞으로') return !/^[가-힣]/.test(after) || /^의(?![가-힣])/.test(after);
-  return !(from.endsWith('년') && after.startsWith('도')); // 익년도·금년도는 '년도'가 한 낱말
+  return !(from.endsWith('년') && !to.endsWith('년') && after.startsWith('도')); // 익년도·금년도는 '년도'가 한 낱말(명년도 → 내년도는 맞다)
 }
 
 /** 걸린 조각(match)을 무엇으로 바꾸면 되는가 — 정해진 값이 있을 때만. after 는 줄에서 match 뒤에 오는 글 */

@@ -67,7 +67,7 @@ describe('쉬운 말로 바꾼 값은 그대로 넣어도 바른 문장일 때�
     expect(plain(line)?.suggestion).toBe(suggestion);
   });
 
-  it.each(['하절기가 시작되는 시기', '동절기를 앞두고', '금년은 예산이 줄어', '작일은 휴무', '금회는 제외', '차기로 미룸'])('%s: 받침이 달라 조사가 어긋나면 고칠 값이 없다', (line) => {
+  it.each(['하절기(6월~8월)는 9시부터', '하절기(6~9월)를 맞아', '**하절기**가 지나', '하절기가 시작되는 시기', '동절기를 앞두고', '금년은 예산이 줄어', '작일은 휴무', '금회는 제외', '차기로 미룸'])('%s: 받침이 달라 조사가 어긋나면 고칠 값이 없다', (line) => {
     expect(plain(line)).toBeDefined();
     expect(plain(line)?.fix).toBeUndefined();
   });
@@ -75,7 +75,7 @@ describe('쉬운 말로 바꾼 값은 그대로 넣어도 바른 문장일 때�
   it.each([
     ['익일까지 제출', '익일까지', '다음 날까지'], ['익일은 휴무', '익일은', '다음 날은'], ['금번에 교부', '금번에', '이번에'], ['여타 사항은 문의', '여타', '그 밖의'],
     ['붙임 제반 규정을 준수', '제반', '여러'], ['하절기 근무 시간', '하절기', '여름철'], ['하절기에 운영', '하절기에', '여름철에'], ['하절기로 한정', '하절기로', '여름철로'],
-    ['금년 하반기', '금년', '올해'], ['금일도 운영', '금일도', '오늘도'], ['1부(별도 송부). 끝.', '송부', '보냄'], ['기한 내 제출 요망', '요망', '바람'], ['차후 일정', '차후', '앞으로'],
+    ['금년 하반기', '금년', '올해'], ['금일도 운영', '금일도', '오늘도'], ['명년도 예산', '명년도', '내년도'], ['하절기(6월~8월)에는 휴무', '하절기', '여름철'], ['1부(별도 송부). 끝.', '송부', '보냄'], ['기한 내 제출 요망', '요망', '바람'], ['차후 일정', '차후', '앞으로'],
   ])('%s: %s → %s', (line, from, to) => {
     expect(plain(line)?.fix).toEqual({ from, to });
   });
@@ -84,6 +84,7 @@ describe('쉬운 말로 바꾼 값은 그대로 넣어도 바른 문장일 때�
     const fix = (line: string, rule: string) => lintText(line, { parsed: true }).find((f) => f.rule === rule);
     expect(fix('장애자가 이용하는 시설', 'DISCRIMINATORY_TERM')).toMatchObject({ suggestion: '장애자 → 장애인' });
     expect(fix('장애자가 이용하는 시설', 'DISCRIMINATORY_TERM')?.fix).toBeUndefined();
+    expect(fix('장애자였던 분', 'DISCRIMINATORY_TERM')?.fix).toBeUndefined();
     expect(fix('장애자 이용 시설', 'DISCRIMINATORY_TERM')?.fix).toEqual({ from: '장애자', to: '장애인' });
     expect(fix('카페트를 교체', 'LOANWORD_ERROR')?.fix).toBeUndefined();
     expect(fix('리모콘을 교체', 'LOANWORD_ERROR')?.fix).toEqual({ from: '리모콘을', to: '리모컨을' });
