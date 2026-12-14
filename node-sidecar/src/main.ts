@@ -11,7 +11,7 @@ import { RpcRouter } from './rpc/router.js';
 import { RPC_ERRORS, type JsonRpcRequest, type JsonRpcResponse } from './rpc/protocol.js';
 import { registerAllMethods } from './rpc/methods/index.js';
 import { logger, setLogLevel } from './infra/logger.js';
-import { getSettings } from './infra/config.js';
+import { followAppPolicy, getSettings, noteAppPolicy } from './infra/config.js';
 import { hasSecretKey } from './infra/secret-box.js';
 import { flushUsage } from './infra/usage.js';
 import { syncOfflineEnv } from './infra/net-guard.js';
@@ -70,6 +70,8 @@ async function main(): Promise<void> {
   // 앱이 넘긴 설정 암호화 키를 먼저 꺼내 환경에서 지운다. API 키를 한 번도 저장하지 않은 PC 에서는 이 키를 읽을 일이 없어
   // 환경에 그대로 남았고, 엔진이 띄우는 다른 프로그램(문서 변환 도구·인쇄용 브라우저)이 물려받았다
   hasSecretKey();
+  // 환경 변수로 준 기관 정책 자리: 앱 엔진은 앱 데이터에 적고, MCP 엔진(변수를 받지 못함)은 그것을 따른다
+  if (process.argv.includes('--mcp')) followAppPolicy(); else noteAppPolicy();
   // 설정 로드 + 로그 레벨 적용
   try {
     const settings = getSettings();

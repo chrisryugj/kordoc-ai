@@ -1,6 +1,7 @@
 /** 경로 검증 — UNC 경로 차단, 시스템 디렉토리 차단 */
 
-import { resolve, isAbsolute, win32 } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { basename, dirname, join, resolve, isAbsolute, win32 } from 'node:path';
 
 const UNC_MESSAGE = '공유 폴더의 네트워크 경로(UNC)는 쓸 수 없습니다. 드라이브 문자(Z:)로 연결한 폴더나 이 PC의 폴더를 고르세요.';
 
@@ -21,6 +22,29 @@ const BLOCKED_PREFIXES = [
 export function isBlockedSystemPath(resolved: string): boolean {
   const lower = resolved.toLowerCase();
   return BLOCKED_PREFIXES.some((prefix) => lower === prefix || lower.startsWith(prefix + '\\'));
+}
+
+/** 실제 위치 — `..` 를 풀고, 있는 경로는 정션·링크까지 따라간다 (없는 파일은 있는 위 폴더까지 따라간 뒤 나머지를 붙인다) */
+export function realOf(p: string): string {
+  let cur = resolve(p);
+  const rest: string[] = [];
+  for (;;) {
+    try { return join(realpathSync.native(cur), ...rest); } catch {
+      const up = dirname(cur);
+      if (up === cur) return resolve(p);
+      rest.unshift(basename(cur));
+      cur = up;
+    }
+  }
+}
+
+/** p 가 root 폴더(MCP 폴더 제한)이거나 그 안인가. 실제 위치로 견준다: 글자로만 견주면 자모가 갈라진 맥 폴더 이름(NFD)을 완성형(NFC)으로
+ *  적거나 제한 폴더가 링크일 때 같은 폴더를 밖으로 보았고, 안에 있는 링크가 가리키는 바깥은 안으로 보았다(65차) */
+export function insideReal(p: string, root: string): boolean {
+  const norm = (x: string) => realOf(x).normalize('NFC').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const r = norm(root);
+  const n = norm(p);
+  return n === r || n.startsWith(`${r}/`);
 }
 
 /**

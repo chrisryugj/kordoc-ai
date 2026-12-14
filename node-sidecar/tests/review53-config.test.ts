@@ -350,6 +350,39 @@ describe('C6 암호화해 쓰던 PC 에서 키를 못 받은 실행', () => {
   });
 });
 
+describe('65차 암호 키를 못 받은 실행에서 AI 서버 주소를 바꿀 때', () => {
+  const key = newKey();
+  const start = () => {
+    useKey(key);
+    const sealed = seal('GAON-INTERNAL-KEY');
+    useKey();
+    writeUser({ version: 2, ai: { openai: { base_url: 'http://10.10.1.20:8000/v1', api_key: sealed, model: 'm' } } });
+    reload();
+    expect(getSettings().ai.openai.api_key).toBe('');
+    return sealed;
+  };
+  const nextRun = () => { useKey(key); reload(); return getSettings().ai.openai; };
+
+  it.each([
+    ['주소만 보냄', { base_url: 'https://llm.example.com/v1' }],
+    ['화면처럼 빈 키 칸까지 보냄', { base_url: 'https://llm.example.com/v1', api_key: '', model: 'm' }],
+  ])('%s: 못 푼 옛 키를 남기지 않는다 (다음 실행에 옛 서버의 키가 새 주소로 나갔다)', async (_, openai) => {
+    start();
+    await updateSettings({ ai: { openai } });
+    expect(nextRun()).toMatchObject({ base_url: 'https://llm.example.com/v1', api_key: '' });
+  });
+
+  it('주소가 그대로면 못 푼 키를 지키고, 저장에 실패하면 잃지 않는다', async () => {
+    const sealed = start();
+    await updateSettings({ ai: { openai: { base_url: 'http://10.10.1.20:8000/v1/', api_key: '', model: 'n' } } });
+    expect(userFile().ai.openai.api_key).toBe(sealed);
+    // 평문으로 쓸 수 없어 실패하는 저장
+    await expect(updateSettings({ ai: { openai: { base_url: 'https://llm.example.com/v1' } }, law: { oc: 'new-law' } })).rejects.toThrow(/안전하게 저장할 수 없습니다/);
+    await updateSettings({ org: { dept: '총무과' } });
+    expect(nextRun()).toMatchObject({ base_url: 'http://10.10.1.20:8000/v1/', api_key: 'GAON-INTERNAL-KEY' });
+  });
+});
+
 describe('읽을 때 하는 암호화 저장도 저장 줄에 선다', () => {
   it('평문 키를 암호화해 다시 쓰는 저장이 늦어도, 바로 뒤의 사용자 저장이 파일에 남는다', async () => {
     writeUser({ version: 2, ai: { anthropic: { api_key: 'sk-plain' } } });

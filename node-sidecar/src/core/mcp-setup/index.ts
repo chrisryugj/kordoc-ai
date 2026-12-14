@@ -159,7 +159,9 @@ function stripTomlServer(text: string): { kept: string[]; found: boolean } {
   let found = false;
   /** 우리 표에서 뺀 줄 가운데 끝의 주석·빈 줄: 다음 표의 머리 주석이라 다음 표가 나오면 되살린다 (지우면 "# 사내 서버" 같은 설명이 사라졌다) */
   let tail: string[] = [];
-  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const head = TOML_HEADER.exec(line);
     if (head) {
       if (skipping) kept.push(...tail);
@@ -176,14 +178,15 @@ function stripTomlServer(text: string): { kept: string[]; found: boolean } {
       continue;
     }
     const key = TOML_KEY.exec(line);
-    if (key && isOurs([...table, ...tomlParts(key[1])])) { found = true; continue; }
+    // 점 키의 여러 줄 배열(args = [ … ])은 끝 줄까지 뺀다: 첫 줄만 빼면 남은 조각 때문에 Codex 가 설정 전체를 못 읽었다
+    if (key && isOurs([...table, ...tomlParts(key[1])])) { found = true; i = valueEnd(lines, i); continue; }
     kept.push(line);
   }
   return { kept, found };
 }
 
 /** 우리가 넣는 env 열쇠: 다시 연결하면 지금 값으로 바꾸고(빠진 것은 지움), 사용자가 더한 다른 열쇠는 둔다 */
-const OUR_ENV = new Set(['KORDOC_MODEL_CACHE', 'ProgramData', 'KORDOC_OFFLINE', 'KORDOC_ROOT']);
+const OUR_ENV = new Set(['KORDOC_MODEL_CACHE', 'ProgramData', 'KORDOC_AI_POLICY', 'KORDOC_OFFLINE', 'KORDOC_ROOT']);
 
 /** 따옴표 밖의 [ { 수 − ] } 수 (줄 끝 주석 앞까지) */
 function bracketDelta(line: string): number {
@@ -312,28 +315,45 @@ async function writeWhole(link: string, text: string): Promise<void> {
   }
 }
 
-/** Codex 표 [mcp_servers.kordoc-ai] 의 command·args·env. 우리가 쓰는 꼴(JSON 과 같은 기본 문자열)만 읽고, 다른 꼴이면 null (판정하지 않음).
- *  env 는 env = { … } 한 줄 표·env.X 점 키·[mcp_servers.kordoc-ai.env] 하위 표 어느 꼴이든 */
-function tomlCommand(text: string): { command: unknown; args: unknown; env: Record<string, string> } | null {
-  let where: 'main' | 'env' | '' = '';
-  const got: Record<string, unknown> = {};
-  const env: Record<string, string> = {};
-  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
-    const head = TOML_HEADER.exec(line);
-    if (head) {
-      const t = tomlParts(head[1]);
-      where = isOurs(t) && t.length === 2 ? 'main' : isOurs(t) && t.length === 3 && t[2] === 'env' ? 'env' : '';
-      continue;
-    }
-    if (!where || /^\s*#/.test(line)) continue;
-    if (where === 'env') { for (const [k, v] of tomlPairs(line)) env[k] = v; continue; }
-    const e = /^\s*env\s*[=.](.*)$/.exec(line);
-    if (e) { for (const [k, v] of tomlPairs(e[1])) env[k] = v; continue; }
-    const m = /^\s*(command|args)\s*=\s*(.+?)\s*$/.exec(line);
-    if (!m) continue;
-    try { got[m[1]] = JSON.parse(m[2]); } catch { return null; }
+/** 따옴표 밖의 줄 끝 주석을 뗀다 */
+const dropComment = (line: string) => line.replace(/^((?:"(?:[^"\\]|\\.)*"|'[^']*'|[^"'#])*)#.*$/, '$1');
+
+/** TOML 글 하나 또는 글 목록(여러 줄·끝 쉼표도). 기본·리터럴 문자열만, 못 읽으면 undefined */
+function tomlValue(text: string): string | string[] | undefined {
+  if (/"""|'''/.test(text)) return undefined;
+  try {
+    const all = (text.match(/"(?:[^"\\]|\\.)*"|'[^']*'/g) ?? []).map((s) => (s.startsWith("'") ? s.slice(1, -1) : JSON.parse(s) as string));
+    return text.startsWith('[') ? all : all[0];
+  } catch {
+    return undefined;
   }
-  return 'command' in got && 'args' in got ? { command: got.command, args: got.args, env } : null;
+}
+
+/** Codex 설정에 적힌 우리 서버의 command·args(못 읽으면 없음)와 폴더 제한. 표·env 하위 표·점 키·한 줄 표 어느 꼴이든, 여러 줄 값과 줄 끝 주석도 읽는다.
+ *  우리가 쓴 꼴만 읽었더니, args 를 여러 줄로 나누거나 경로를 작은따옴표로 다듬은 설정에서 제한이 없는 것으로 보고 다시 연결할 때 말없이 풀었다(65차).
+ *  rootUnread: 제한이 적혀 있는데 값을 못 읽었다 */
+function tomlCommand(text: string): { command?: unknown; args?: unknown; root?: string; rootUnread?: boolean } {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const got: Record<string, unknown> = {};
+  const ours: string[] = [];
+  let table: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const head = TOML_HEADER.exec(lines[i]);
+    if (head) { table = tomlParts(head[1]); continue; }
+    const k = TOML_KEY.exec(lines[i]);
+    if (!k) continue;
+    const key = [...table, ...tomlParts(k[1])];
+    // 다른 칸의 값은 건너뛰지 않는다: 긴 글(""") 속의 "목록 = [" 을 여러 줄 배열로 보면 우리 표까지 지나쳐 제한을 놓친다
+    if (!isOurs(key)) continue;
+    const end = valueEnd(lines, i);
+    const value = lines.slice(i, end + 1).map(dropComment).join('\n');
+    i = end;
+    ours.push(value);
+    if (key.length === 3 && (key[2] === 'command' || key[2] === 'args')) got[key[2]] = tomlValue(value.slice(value.indexOf('=') + 1).trim());
+  }
+  const root = ours.flatMap(tomlPairs).filter(([k]) => k === 'KORDOC_ROOT').at(-1)?.[1];
+  const empty = /KORDOC_ROOT\s*=\s*(?:""|'')\s*(?:[,}\n]|$)/;
+  return { ...got, ...(root ? { root } : {}), ...(!root && ours.some((v) => v.includes('KORDOC_ROOT') && !empty.test(v)) ? { rootUnread: true } : {}) };
 }
 
 /** 등록이 지금 앱(동봉 Node + 엔진 입구)을 가리키는가 */
@@ -342,16 +362,16 @@ function pointsHere(command: unknown, args: unknown): boolean {
   return same(command, process.execPath) && Array.isArray(args) && same(args[0], engineEntryPath());
 }
 
-/** 등록 상태: 없음 · 지금 앱을 가리킴 · 다른 자리(지운 옛 설치·개발 빌드)를 가리킴. root: 그 등록의 폴더 제한(KORDOC_ROOT) */
-async function registration(c: ClientDef): Promise<{ state: 'none' | 'ok' | 'stale'; root?: string }> {
+/** 등록 상태: 없음 · 지금 앱을 가리킴 · 다른 자리(지운 옛 설치·개발 빌드)를 가리킴. root: 그 등록의 폴더 제한(KORDOC_ROOT), rootUnread: 제한이 있는데 값을 못 읽음 */
+async function registration(c: ClientDef): Promise<{ state: 'none' | 'ok' | 'stale'; root?: string; rootUnread?: boolean }> {
   if (!existsSync(c.configPath)) return { state: 'none' };
   if (c.key === 'toml') {
     // Codex 도 옛 설치를 가리키면 "다시 연결 필요" (표만 있으면 연결됨으로 보여 설치 자리가 바뀐 뒤 엔진을 못 띄웠다)
     const text = await readFile(c.configPath, 'utf-8');
     if (!stripTomlServer(text).found) return { state: 'none' };
-    const cmd = tomlCommand(text);
-    const root = cmd?.env.KORDOC_ROOT;
-    return { state: !cmd || pointsHere(cmd.command, cmd.args) ? 'ok' : 'stale', ...(root ? { root } : {}) };
+    const { command, args, ...limit } = tomlCommand(text);
+    // command·args 를 못 읽는 꼴이면 판정하지 않고 연결된 것으로 본다
+    return { state: !command || !args || pointsHere(command, args) ? 'ok' : 'stale', ...limit };
   }
   const servers = (await readConfig(c.configPath)).data[c.key] as Record<string, unknown> | undefined;
   const e = servers && typeof servers === 'object' ? servers[SERVER_NAME] : undefined;
@@ -380,7 +400,7 @@ export async function removeMcpConfig(): Promise<string[]> {
       if (c.key === 'toml') {
         const text = await readFile(c.configPath, 'utf-8');
         const cmd = tomlCommand(text);
-        if (!cmd || !pointsHere(cmd.command, cmd.args)) continue;
+        if (!pointsHere(cmd.command, cmd.args)) continue;
         await backupBefore(c.configPath);
         await writeWhole(c.configPath, `${stripTomlServer(text).kept.join('\n').replace(/\n+$/, '')}\n`);
       } else {
@@ -427,6 +447,9 @@ export async function installMcpConfig(ids: string[], rootDir?: string, opts: { 
   const env: Record<string, string> = { KORDOC_MODEL_CACHE: modelCacheDir() };
   // AI 프로그램은 자식에게 정해진 환경 변수만 넘긴다. 기관 정책 파일 자리(%ProgramData%)를 엔진이 찾을 수 있게 함께 적는다
   if (process.platform === 'win32' && process.env.ProgramData) env.ProgramData = process.env.ProgramData;
+  // 환경 변수로 준 정책 자리도: 빠져서 앱에서 잠긴 가리기·폐쇄망 모드가 이 엔진에서만 풀렸다(65차)
+  const policyFile = process.env.KORDOC_AI_POLICY?.trim();
+  if (policyFile) env.KORDOC_AI_POLICY = resolve(policyFile);
   if (getSettings().privacy.offline) env.KORDOC_OFFLINE = '1';
   if (rootDir) env.KORDOC_ROOT = rootDir;
   if (!existsSync(engineEntryPath())) throw new Error('엔진 번들(dist/bundle.mjs)이 없어 등록할 수 없습니다. 개발 중이면 node scripts/build-sidecar.mjs 로 먼저 만드세요.');
@@ -441,9 +464,10 @@ export async function installMcpConfig(ids: string[], rootDir?: string, opts: { 
       continue;
     }
     try {
-      const now = opts.allowWider ? undefined : (await registration(c).catch(() => undefined))?.root;
-      if (now && widens(now, rootDir)) {
-        wider.push({ client: id, root: now });
+      const now = opts.allowWider ? undefined : await registration(c).catch(() => undefined);
+      // 제한이 적혀 있는데 값을 못 읽었으면 넓히는 것인지 알 수 없으니 늘 묻는다 (root 는 화면 문장 "지금은 … 폴더 안의 문서만" 에 들어간다)
+      if (now?.rootUnread || (now?.root && widens(now.root, rootDir))) {
+        wider.push({ client: id, root: now.root ?? '설정 파일에 적힌' });
         continue;
       }
       await mkdir(dirname(c.configPath), { recursive: true });

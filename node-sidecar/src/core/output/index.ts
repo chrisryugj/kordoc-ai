@@ -9,9 +9,9 @@ import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { rm, rmdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { getSettings } from '../../infra/config.js';
-import { validatePath } from '../../infra/pathGuard.js';
+import { insideReal, validatePath } from '../../infra/pathGuard.js';
 
 /** 확장자 뺀 파일 이름. 맥 우클릭·끌어 놓기 경로는 자소가 갈라진(NFD) 이름이라, 결과 파일이 윈도에서 깨지지 않게 완성형(NFC)으로 */
 export function stemOf(path: string): string {
@@ -119,15 +119,12 @@ export function confineOutputs(root: string | null): void {
   fence = root ? resolve(root) : null;
 }
 
-const within = (dir: string, root: string) => {
-  const rel = relative(root, resolve(dir));
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-};
-
 /** 울타리가 있으면 그 안의 폴더로 — 밖을 가리키는 저장 폴더는 울타리 안의 같은 이름 폴더로 바꾼다 */
 function fenced(dir: string): string {
-  if (!fence || within(dir, fence)) return dir;
-  return join(fence, basename(dir) || 'KorDoc AI 결과');
+  if (!fence || insideReal(dir, fence)) return dir;
+  const inner = join(fence, basename(dir) || 'KorDoc AI 결과');
+  // 그 이름이 밖을 가리키는 링크면 울타리 폴더에 바로
+  return insideReal(inner, fence) ? inner : fence;
 }
 
 /** 저장 폴더 자리: output_dir → 설정 출력 폴더 → 원본 옆 → 문서 폴더 (만들지 않는다) */
@@ -150,7 +147,7 @@ export function outputDir(opts: { output_dir?: string; source?: string }): strin
 }
 
 /** 폴더를 만들고 그 안에 파일을 만들 수 있나: 못 하면 그 오류(경로는 폴더로), 되면 null */
-function writeProblem(dir: string): unknown {
+export function writeProblem(dir: string): unknown {
   try {
     mkdirSync(dir, { recursive: true });
     const probe = join(dir, `.kordoc-w-${process.pid}-${randomBytes(4).toString('hex')}.tmp`);

@@ -22,7 +22,7 @@ import { errorText } from '../errors.js';
 import { convert } from '../converter/index.js';
 import { formatOf, isJunkName } from '../files/format.js';
 import { atomicWriteFile } from '../files/io.js';
-import { sameFile, stemOf } from '../output/index.js';
+import { sameFile, stemOf, writeProblem } from '../output/index.js';
 
 type WatchFormat = 'md' | 'html' | 'txt';
 
@@ -43,8 +43,12 @@ interface Watcher {
   done: Map<string, string>;
   /** 다시 훑기의 기준: 원본 경로 → 마지막으로 본 판 (시작 때 있던 문서는 변환하지 않음) */
   seen: Map<string, string>;
-  /** 다른 프로그램이 쥐고 있어 못 읽고 다시 해 볼 원본 (실패 알림은 처음 한 번만) */
+  /** 원본이 잠겼거나 결과를 쓸 수 없어 다시 해 볼 원본 (실패 알림은 처음 한 번만) */
   locked: Set<string>;
+  /** 읽었지만 결과를 쓰지 못한 글 (원본 경로 → 판·글): 다음 훑기에서는 읽지 않고 쓰기만 다시 한다 */
+  unsaved: Map<string, { ver: string; text: string }>;
+  /** 방금 쓸 수 없던 결과 폴더와 그 오류 (기다리는 문서마다 폴더를 다시 두드리지 않게 잠깐만 기억) */
+  shut: Map<string, { at: number; err: unknown }>;
   scan?: NodeJS.Timeout;
   queue: string[];
   busy: boolean;
@@ -153,6 +157,24 @@ function close(w: Watcher): void {
   for (const t of w.timers.values()) clearTimeout(t);
   w.timers.clear();
   w.queue.length = 0;
+  w.unsaved.clear();
+}
+
+/** 결과 폴더에 쓸 수 없으면 그 오류, 쓸 수 있으면 null. 못 쓰는 폴더는 3초 동안 다시 보지 않는다 */
+function shutOut(w: Watcher, dir: string): unknown {
+  const hit = w.shut.get(dir);
+  if (hit && Date.now() - hit.at < 3000) return hit.err;
+  const err = writeProblem(dir);
+  if (err) w.shut.set(dir, { at: Date.now(), err }); else w.shut.delete(dir);
+  return err;
+}
+
+/** 처리한 것으로 적지 않고 다음 다시 훑기 때 또 해 본다. 알림은 처음 한 번 */
+function retryLater(w: Watcher, path: string, err: unknown): void {
+  w.seen.delete(path);
+  if (w.locked.has(path) || !watchers.has(w.id)) return;
+  w.locked.add(path);
+  sendNotification('watch_event', { id: w.id, path, ok: false, error: errorText(err) });
 }
 
 async function pump(w: Watcher): Promise<void> {
@@ -162,16 +184,24 @@ async function pump(w: Watcher): Promise<void> {
     for (let path = w.queue.shift(); path && watchers.has(w.id); path = w.queue.shift()) {
       const st = await stat(path).catch(() => null);
       if (!st?.isFile() || w.done.get(path) === verOf(st)) continue;
+      const out = join(w.out_dir, relative(w.dir, dirname(path)), resultName(path, w.format));
+      // 읽기 전에 결과를 쓸 수 있는지 본다: 결과 폴더가 읽기 전용이면 쓰기 오류를 잠긴 원본으로 보아 5초마다 문서를 처음부터 다시 읽었다
+      // (1쪽 HWPX 60초에 12번, 5쪽 스캔 PDF 는 60초에 CPU 168초, 65차)
+      const shut = shutOut(w, dirname(out));
+      if (shut) { retryLater(w, path, shut); continue; }
       markConverting(path, verOf(st));
       try {
+        // 앞 훑기에서 읽어 둔 글이 있으면(결과 파일을 다른 프로그램이 쥐어 쓰지 못함) 쓰기만 다시 한다
+        const kept = w.unsaved.get(path);
         // 그만 보기를 누르면 바꾸던 문서의 읽기·OCR 도 멈춘다 (안 멈추면 큰 스캔 PDF 를 끝까지 읽었다)
-        const r = await convert({ path, format: w.format, save: false, images: false }, w.ctrl.signal);
+        const text = kept?.ver === verOf(st) ? kept.text : (await convert({ path, format: w.format, save: false, images: false }, w.ctrl.signal)).content;
         // 바꾸는 동안 그만 보기를 눌렀으면 결과를 쓰지도 알리지도 않는다
         if (!watchers.has(w.id)) break;
-        const out = join(w.out_dir, relative(w.dir, dirname(path)), resultName(path, w.format));
+        w.unsaved.set(path, { ver: verOf(st), text });
         await mkdir(dirname(out), { recursive: true });
         // 결과 파일은 같은 원본이 바뀔 때마다 덮는다: 쓰다 끊기면 앞 결과까지 잃지 않게 옆에 쓴 뒤 바꿔 넣는다
-        await atomicWriteFile(out, r.content);
+        await atomicWriteFile(out, text);
+        w.unsaved.delete(path);
         // 쓰는 사이(바꿔 넣은 뒤 폴더 sync) 그만 보기를 눌렀으면 알리지 않는다: 멈춘 지켜보기의 성공 알림이 늦게 왔다
         if (!watchers.has(w.id)) break;
         w.done.set(path, verOf(st));
@@ -179,12 +209,10 @@ async function pump(w: Watcher): Promise<void> {
         w.processed++;
         sendNotification('watch_event', { id: w.id, path, ok: true, output_path: out });
       } catch (err) {
-        // 한글이 쥐고 있어 못 읽은 것(Windows EBUSY 등)은 처리한 것으로 적지 않는다: 다음 다시 훑기 때 또 해 본다(알림은 처음 한 번)
-        if (LOCKED.test((err as NodeJS.ErrnoException).code ?? '')) {
-          w.seen.delete(path);
-          if (w.locked.has(path)) continue;
-          w.locked.add(path);
-        } else if (!w.ctrl.signal.aborted && await stillWriting(path, st)) {
+        // 한글이 쥐고 있어 못 읽은 것(Windows EBUSY 등)과 결과 파일을 다른 프로그램이 쥔 것은 처리한 것으로 적지 않는다
+        if (LOCKED.test((err as NodeJS.ErrnoException).code ?? '')) { retryLater(w, path, err); continue; }
+        w.unsaved.delete(path);
+        if (!w.ctrl.signal.aborted && await stillWriting(path, st)) {
           // 공유 폴더 복사·스캐너가 아직 쓰는 문서를 읽어 "손상"으로 알렸다: 알리지 않고 다음 훑기(또는 바뀜 신호)에서 다시 본다
           w.seen.delete(path);
           continue;
@@ -296,13 +324,15 @@ async function rescan(w: Watcher): Promise<void> {
  *  결과 파일은 사용자 폴더의 파일이라 지우지 않는다(옮겨 쓰거나 고쳐 둔 결과일 수 있다) */
 async function forgetGone(w: Watcher, docs: Map<string, string>): Promise<void> {
   const gone: string[] = [];
-  for (const path of new Set([...w.seen.keys(), ...w.done.keys()])) {
+  // locked 도: 다시 해 보기를 기다리는 원본은 seen 에 없어, 그사이 지우면 들고 있던 문서 글(unsaved)과 알린 기록이 그만 보기까지 남았다
+  for (const path of new Set([...w.seen.keys(), ...w.done.keys(), ...w.locked])) {
     if (docs.has(path) || w.timers.has(path) || w.queue.includes(path) || converting.has(path)) continue;
     const missing = await stat(path).then(() => false, (err: NodeJS.ErrnoException) => err.code === 'ENOENT');
     if (!missing) continue;
     w.seen.delete(path);
     w.done.delete(path);
     w.locked.delete(path);
+    w.unsaved.delete(path);
     gone.push(path);
   }
   if (gone.length) unmarkConverting(gone);
@@ -434,7 +464,7 @@ async function startWatcher(p: { dir: string; out_dir?: string; format?: WatchFo
   const w: Watcher = {
     // 다시 걸면 처음 건 시각을 그대로 둔다: 지금 시각으로 바꾸면 화면이 그 값을 기억해, 엔진이 연달아 또 꺼지면 첫 정지 사이 들어온 문서를 영영 안 바꿨다
     id, dir: p.dir, out_dir: outDir, format: p.format ?? 'md', processed: 0, started_at: new Date(Number.isFinite(sinceMs) ? sinceMs : Date.now()).toISOString(),
-    misses: 0, timers: new Map(), done: new Map(), seen, locked: new Set(), queue: [], busy: false, ctrl: new AbortController(),
+    misses: 0, timers: new Map(), done: new Map(), seen, locked: new Set(), unsaved: new Map(), shut: new Map(), queue: [], busy: false, ctrl: new AbortController(),
   };
   for (const path of skipped) w.done.set(path, seen.get(path)!);
   attach(w);

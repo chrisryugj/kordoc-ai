@@ -1,7 +1,7 @@
 /** 작업 에이전트 도구 (core/agent-tools) + MCP 서버 (mcp/server) — 실제 라우터·합성 예제로 */
 
 import { describe, it, expect, beforeAll, vi } from 'vitest';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { call, sample, setupEnv, SAMPLES } from './doc-helpers.js';
@@ -213,6 +213,34 @@ describe('보안·취소 (검증에서 나온 것)', () => {
     expect((await runWorkTool('list_documents', { paths: [REPORT, LETTER] }, dispatch, { app: true, scope: { files: [REPORT], said: [] } })).isError).toBe(true);
     expect((await runWorkTool('document_guide', { preset: 'official' }, dispatch, { app: true, scope: { files: [], said: [] } })).isError).toBeFalsy();
   }, 60_000);
+
+  it.skipIf(process.platform === 'win32')('65차: 글로 적은 폴더·파일 이름도 링크를 따라 밖으로 나가지 않는다 (붙인 폴더는 전부터 막았다)', async () => {
+    const work = mkdtempSync(join(tmpdir(), 'kordoc-scope-link-'));
+    const [got, away] = [join(work, 'received'), join(work, 'private')];
+    for (const p of [got, away]) mkdirSync(p);
+    writeFileSync(join(away, 'salary.md'), '# 급여 명세\n\n비밀 내용\n');
+    writeFileSync(join(got, 'letter.md'), '# 협조 요청\n\n본문\n');
+    symlinkSync(away, join(got, 'ref')); // 받은 압축을 푼 폴더에 든 링크
+    symlinkSync(join(away, 'salary.md'), join(got, 'notice.md'));
+    symlinkSync(got, join(work, 'shortcut'));
+    const read = async (path: string, scope: { files: string[]; said: string[] }) => !(await runWorkTool('read_document', { path }, dispatch, { app: true, scope })).isError;
+    const said = [`${got} 폴더의 공문을 요약해 줘`];
+    try {
+      expect(await read(join(got, 'letter.md'), { files: [], said })).toBe(true);
+      expect(await read(join(got, 'ref', 'salary.md'), { files: [], said })).toBe(false);
+      expect(await read(join(got, 'notice.md'), { files: [], said })).toBe(false);
+      // 이름만 적은 것도 링크면 그 이름의 파일이 아니다. 전체 경로를 적은 것은 사용자가 고른 것이다
+      expect(await read(join(got, 'notice.md'), { files: [join(got, 'letter.md')], said: ['notice.md 요약해 줘'] })).toBe(false);
+      expect(await read(join(got, 'letter.md'), { files: [], said: ['letter.md 요약해 줘'] })).toBe(true);
+      expect(await read(join(got, 'notice.md'), { files: [], said: [`${join(got, 'notice.md')} 요약해 줘`] })).toBe(true);
+      // 적은 폴더 자체가 바로 가기 링크면 그 안의 파일은 맡긴 것이다
+      expect(await read(join(work, 'shortcut', 'letter.md'), { files: [], said: [`${join(work, 'shortcut')} 폴더 요약해 줘`] })).toBe(true);
+      // 링크 너머까지 든 위 폴더를 적었으면 된다
+      expect(await read(join(got, 'ref', 'salary.md'), { files: [], said: [`${work} 폴더 요약해 줘`] })).toBe(true);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
 
   it('agent_tool_run: scope 를 주면 막고, find_versions 는 찾은 판을 seen 으로 알려 준다', async () => {
     const LETTER = sample('1-받은공문_도민체육대회 참가 협조 요청.hwpx');
