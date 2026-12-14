@@ -303,7 +303,7 @@ export const WORK_TOOLS: WorkTool[] = [
       // 값이 객체면 "[object Object]" 가 서식에 들어간 파일이 "채움"으로 저장됐다 → 만들지 않고 어느 칸인지 알려 다시 부르게 한다
       const given = Object.entries((a.values ?? {}) as Record<string, unknown>).map(([k, v]) => [k, cellText(v)] as const);
       const odd = given.filter(([, v]) => v === undefined).map(([k]) => `"${k}"`);
-      if (odd.length) throw new Error(`빈칸 ${odd.join(', ')}에 넣을 값이 글이 아니라 파일을 만들지 않았습니다. 칸마다 글 하나로({"빈칸 이름": "값"}, 여러 줄이면 글 목록) 다시 부르세요.`);
+      if (odd.length) throw new Error(`빈칸 ${odd.join(', ')}에 넣을 값이 글이 아니라 파일을 만들지 않았습니다. 칸마다 글 하나로({"빈칸 이름": "값"}, 여러 줄이면 글 목록) 다시 부르세요. 네모 칸(□)은 고를 항목 이름에 "☑" 를 주고, 고르지 않을 항목은 빼세요.`);
       const values = Object.fromEntries(given.map(([k, v]) => [k, v ?? '']));
       const r = await d('template_fill', { path: s(a.path), values });
       const notes = [

@@ -97,7 +97,10 @@ describe('서식 채우기 도구 (fill_form)', () => {
     expect(r.output).toContain(b);
     expect(r.output).not.toContain(`"${c}"`);
     expect(run).not.toHaveBeenCalled();
-    expect((await fill({ [a]: true })).r.isError).toBe(true);
+    // 네모 칸(□방문)은 참거짓으로 주기 쉽다: 어떻게 적어야 하는지 알려 준다 (종전엔 true 가 ☑ 로 들어갔다)
+    const yes = await fill({ [a]: true });
+    expect(yes.r.isError).toBe(true);
+    expect(yes.r.output).toContain('"☑"');
   });
 
   it('글·숫자·빈 값은 종전대로 채운다', async () => {
