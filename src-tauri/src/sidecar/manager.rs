@@ -679,8 +679,9 @@ mod tests {
             assert!(t.starts_with("문서 엔진을 켜지 못했습니다."), "{t}");
             assert!(!t.chars().any(|c| c.is_ascii_alphabetic()), "영어가 섞임: {t}");
         }
-        assert!(spawn_error_text(&std::io::Error::from_raw_os_error(13)).contains("권한"));
-        assert!(spawn_error_text(&std::io::Error::from_raw_os_error(2)).contains("찾지 못했습니다"));
+        // 오류 번호는 운영체제마다 다르다(13 은 맥에서 권한, Windows 에서는 자료 오류): 종류로 만든다
+        assert!(spawn_error_text(&std::io::ErrorKind::PermissionDenied.into()).contains("권한"));
+        assert!(spawn_error_text(&std::io::ErrorKind::NotFound.into()).contains("찾지 못했습니다"));
     }
 
     #[test]

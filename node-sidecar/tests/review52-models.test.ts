@@ -9,10 +9,10 @@ import { join } from 'node:path';
 
 vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof import('../src/infra/progress.js')>()), sendProgress: () => {}, sendToken: () => {} }));
 // 남은 공간: 시험마다 정한다 (기본은 넉넉히)
-const disk = vi.hoisted(() => ({ free: Number.MAX_SAFE_INTEGER }));
+const disk = vi.hoisted(() => ({ free: Number.MAX_SAFE_INTEGER, hold: null as Promise<void> | null }));
 vi.mock('node:fs/promises', async (orig) => {
   const real = await orig<typeof import('node:fs/promises')>();
-  return { ...real, default: real, statfs: async () => ({ bavail: Math.floor(disk.free / 4096), bsize: 4096 }) };
+  return { ...real, default: real, statfs: async () => { await disk.hold; return { bavail: Math.floor(disk.free / 4096), bsize: 4096 }; } };
 });
 
 import { reload } from '../src/infra/config.js';
@@ -34,7 +34,14 @@ describe('M3 같은 이름을 동시에 가져오기', () => {
   it('하나는 들어가고 하나는 할 일 문장으로 거절된다 (원문 ENOENT·"찾을 수 없습니다" 아님)', async () => {
     const src = join(work, '가온-동시.gguf');
     const size = writeGguf(src, 750_000);
-    const r = await Promise.allSettled([importModel(src, live()), importModel(src, live())]);
+    // 자리를 잡은 가져오기를 남은 공간 보기에서 세워 둔다: 작은 파일이라 그냥 두면 하나가 먼저 끝나 둘째는 "이미 있음"으로 들어간다(느린 CI)
+    let release = () => {};
+    disk.hold = new Promise((res) => { release = res; });
+    const both = [importModel(src, live()), importModel(src, live())];
+    await Promise.race(both.map((p) => p.then(() => {}, () => {})));
+    disk.hold = null;
+    release();
+    const r = await Promise.allSettled(both);
     const ok = r.filter((x): x is PromiseFulfilledResult<string> => x.status === 'fulfilled');
     const bad = r.filter((x): x is PromiseRejectedResult => x.status === 'rejected').map((x) => String(x.reason?.message));
     expect(ok.length).toBe(1);
