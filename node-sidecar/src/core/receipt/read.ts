@@ -13,7 +13,7 @@ import { aiConfigured, ask, budgetCost, contextCharBudget, parseJsonLoose } from
 import { logger } from '../../infra/logger.js';
 import { sendProgress } from '../../infra/progress.js';
 import { parseBytes } from '../converter/index.js';
-import { errorText, parseFailure } from '../errors.js';
+import { aiErrorText, errorText, parseFailure } from '../errors.js';
 import { formatOf } from '../files/format.js';
 import { ocrModelsReady } from '../system/index.js';
 import { pdfPageCount } from '../pdf-pages/work.js';
@@ -212,9 +212,9 @@ async function aiPolish(list: ReceiptRead[], signal: AbortSignal): Promise<{ use
     failure = err;
   }
   if (failure === undefined) return { used, redacted };
-  logger.warn(`[receipt] AI 적요 실패: ${errorText(failure)}`);
+  logger.warn(`[receipt] AI 적요 실패: ${aiErrorText(failure)}`);
   const what = used ? '일부 영수증은 AI가 적요를 정리하지 못해 품목 첫 줄로 적었습니다' : 'AI가 적요를 정리하지 못해 품목 첫 줄로 적었습니다';
-  return { used, redacted, warning: `${what}: ${errorText(failure)}` };
+  return { used, redacted, warning: `${what}: ${aiErrorText(failure)}` };
 }
 
 /** 읽은 영수증을 파일(크기·수정 시각)마다 잠시 둔다: "외부 AI로 적요 제안" 이 같은 영수증을 OCR 부터 다시 읽어 30장이면 수십 초 멈췄고,

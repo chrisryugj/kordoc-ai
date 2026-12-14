@@ -165,6 +165,13 @@ export function errorText(err: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** 문서마다 AI 를 부르는 일의 오류 문장: 파일 오류는 errorText 그대로, 영어로 남는 것("fetch failed")만 AI 오류 표로.
+ *  (AI 표를 먼저 보면 경로 속 숫자 폴더 "/404/" 가 "모델을 찾을 수 없습니다"가 된다) */
+export function aiErrorText(err: unknown): string {
+  const said = errorText(err);
+  return /[가-힣]/.test(said) ? said : errorText(toAiError(err));
+}
+
 /** kordoc parse 실패 → 사람이 읽을 문장 */
 export function parseFailure(r: { code?: string; error: string }, hadPassword = false): Error {
   switch (r.code) {

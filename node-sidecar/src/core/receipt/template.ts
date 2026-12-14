@@ -15,7 +15,7 @@ import type { ReceiptColumn, ReceiptTemplateInfo } from '../../types/rpc-contrac
 import { dataDir, getSettings, updateSettings } from '../../infra/config.js';
 import { aiConfigured, ask, parseJsonLoose } from '../../infra/llm/index.js';
 import { logger } from '../../infra/logger.js';
-import { errorText } from '../errors.js';
+import { aiErrorText } from '../errors.js';
 import { atomicWriteFile } from '../files/io.js';
 import { entryText } from '../files/zip-read.js';
 import { sampleBytes } from '../style/extract.js';
@@ -244,7 +244,7 @@ export async function templateLearn(p: { path: string; save?: boolean; ai?: bool
       info.columns.forEach((c, i) => { if (c.by === 'none' && got[i] && !seen.has(got[i])) { c.field = got[i]; c.by = 'ai'; seen.add(got[i]); } });
     } catch (err) {
       if (signal.aborted) throw err;
-      info.warnings.push(`AI가 칸을 맞추지 못했습니다: ${errorText(err)}`);
+      info.warnings.push(`AI가 칸을 맞추지 못했습니다: ${aiErrorText(err)}`);
     }
   }
   const body = bodyRows(at.table, at.header);

@@ -10,6 +10,7 @@
 
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import { patientFetch } from './http.js';
 import { assertAllowed, isFakeLoopback, isPrivateAddress } from '../net-guard.js';
 import { aiTimeoutMs, createThinkFilter, httpError, readCapped, sendRetrying, sseData, type ChatRequest, type LlmProvider } from './types.js';
 
@@ -198,7 +199,7 @@ export function createOpenAiProvider(cfg: OpenAiConfig, timeoutMs: number): LlmP
         timer = setTimeout(() => idle.abort(new Error('idle')), limit);
       };
       const signal = AbortSignal.any([req.signal, idle.signal]);
-      const post = (extra: Record<string, unknown>) => fetch(url, {
+      const post = (extra: Record<string, unknown>) => patientFetch(url, {
         method: 'POST',
         headers: headers(),
         signal,
