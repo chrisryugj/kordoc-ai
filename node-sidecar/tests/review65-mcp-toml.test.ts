@@ -32,10 +32,12 @@ beforeEach(() => writeFileSync(cfg(), mine));
 
 /** env 한 줄을 다른 꼴로 */
 const env = (f: (line: string) => string) => (t: string) => t.replace(/^env = .*$/m, (l) => f(l));
+/** 작은따옴표 글은 역슬래시를 글자 그대로 둔다 (Windows 경로의 \\\\ 를 푼다) */
+const literal = (_: string, key: string, v: string) => `${key}'${v.replaceAll('\\\\', '\\')}'`;
 const SHAPES: Array<[string, (t: string) => string]> = [
   ['우리가 쓴 그대로', (t) => t],
   ['args 를 여러 줄로', (t) => t.replace(/^args = \[(.*)\]$/m, (_m, a: string) => `args = [\n${a.split(', ').map((x) => `  ${x}, # 인자`).join('\n')}\n]`)],
-  ['경로를 작은따옴표로', (t) => t.replace(/^command = "(.*)"$/m, "command = '$1'").replace(/(KORDOC_ROOT = )"([^"]*)"/, "$1'$2'")],
+  ['경로를 작은따옴표로', (t) => t.replace(/^(command = )"(.*)"$/m, literal).replace(/(KORDOC_ROOT = )"([^"]*)"/, literal)],
   ['줄 끝에 주석', (t) => t.replace(/^(args = \[.*\])$/m, '$1 # KorDoc AI 엔진').replace(/^(command = .*)$/m, '$1 # Node')],
   ['env 하위 표', env((l) => `\n[mcp_servers.kordoc-ai.env]\n${l.replace(/^env = \{ (.*) \}$/, '$1').split(/, (?=KORDOC)/).join('\n')}`)],
   ['env 점 키', env((l) => l.replace(/^env = \{ (.*) \}$/, '$1').split(/, (?=KORDOC)/).map((x) => `env.${x}`).join('\n'))],

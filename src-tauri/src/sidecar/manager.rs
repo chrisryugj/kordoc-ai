@@ -764,6 +764,9 @@ mod tests {
 
     /// 65차 rust-shell-2: Windows 의 시계는 절전한 시간도 세어, 10분 일하고 밤새 절전한 묶음 변환이 깨자마자 "너무 오래 걸려 멈췄습니다"로
     /// 취소됐다. 시계를 한 번에 건너뛰는 것(advance)이 절전이고, sleep 은 깨어 있는 동안 흐르는 시간이다
+    // Windows 시험 실행 파일에는 설치본의 매니페스트(공용 컨트롤 6)가 없다: call 을 부르면 창 코드까지 링크돼 시험 전체가
+    // STATUS_ENTRYPOINT_NOT_FOUND 로 켜지지 않는다. 시계 셈은 운영체제와 상관없어 맥에서만 돌린다
+    #[cfg(not(windows))]
     #[tokio::test(start_paused = true)]
     async fn sleeping_pc_does_not_use_up_the_limit() {
         async fn sleep_pc(secs: u64) {
