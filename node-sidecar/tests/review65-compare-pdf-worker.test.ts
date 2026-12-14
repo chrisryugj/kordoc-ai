@@ -57,8 +57,9 @@ async function pdf(name: string, lines: string[]): Promise<string> {
 
 describe('나란히 비교의 PDF 글자 자리', () => {
   it('PDFium 은 작업자에서만 열고, 글자 자리는 쪽 좌표 그대로', async () => {
-    const a = await pdf('옛.pdf', ['Budget 1200', 'Page two']);
-    const b = await pdf('새.pdf', ['Budget 3400', 'Page two']);
+    // 쪽 글이 아주 짧으면 글자층이 없는 스캔으로 보여, OCR 모델이 없는 PC(CI)에서는 비교가 멈춘다
+    const a = await pdf('옛.pdf', ['Budget 1200 for 2026', 'Second page of the plan']);
+    const b = await pdf('새.pdf', ['Budget 3400 for 2026', 'Second page of the plan']);
     w.opened.length = 0;
     const v = await compareVisual({ old_path: a, new_path: b });
     expect(w.opened.length).toBeGreaterThan(0);
@@ -67,7 +68,7 @@ describe('나란히 비교의 PDF 글자 자리', () => {
     expect(v.new!.marks).toHaveLength(1);
     const layout = await layoutOf(b);
     if (typeof layout === 'string') throw new Error(layout);
-    expect(layout.glyphs.map((g) => g.c).join('')).toBe('Budget3400Pagetwo');
+    expect(layout.glyphs.map((g) => g.c).join('')).toBe('Budget3400for2026Secondpageoftheplan');
     const first = layout.glyphs[0];
     expect(first.p).toBe(0);
     expect(first.x).toBeGreaterThan(18);
