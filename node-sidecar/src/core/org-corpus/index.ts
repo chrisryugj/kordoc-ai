@@ -258,11 +258,31 @@ const knownTag = (t: string) => TAG_WORDS.has(t) || (t.length === 3 && TAG_WORDS
 /** 이름표 자리에 든 사람 이름 ("ㅇ 김가온: 주민참여예산 확대" · "- 박하늘: 010-…"): 성씨 + 한두 글자 꼴인데 알려진 이름표 낱말이 아니면 */
 const NAME_TAG = new RegExp(`^${NAME}$`);
 const nameTag = (tag: string) => { const t = tag.replace(/\s+/g, ''); return NAME_TAG.test(t) && !knownTag(t); };
+/** 직함 없는 이름이 사람 일에 쓰인 꼴 ("홍가상 (남, 45세) 우울증 치료"·"홍가상(7세)" · "수급자 홍가상 생계급여 정지"·"피해 아동 홍가상 보호" ·
+ *  "홍가상의 이의신청 처리"): 장 제목은 하위 항목과 달리 글째 싣는데 이름표도 직함도 없어 이름과 병력이 다른 문서의 AI 지시문에 실렸다.
+ *  나이의 범위("65세 이상"·"20세~39세")는 사람이 아니라 대상이다. 저장된 뼈대는 숫자가 ○ 라 ○ 도 본다 */
+const PERSON_NOTE = '(?:[남여](?:성|자)?\\s*(?:[,·/]|\\))|만?\\s*[\\d○]{1,3}\\s*세(?!\\s*(?:이상|미만|이하|초과|부터|까지|[~∼～-]))|[\\d○]{2,4}\\s*[년.][^()]{0,12}생)';
+const CASE_ROLE = '(?:수급(?:권)?자|민원인|신청인|신청자|청구인|진정인|환자|아동|학생|청소년|유족|사망자|이용자|입소자|입원자|상담자|내담자|보호자|피보호자|체납자|채무자|위반자|어르신|노인|장애인|산모)';
+const CASE_OF = '(?:이의|신청|청구|민원|진정|고소|고발|소송|급여|치료|상담|병력|진단|입원|퇴원|사망|질병|장애|징계|복직|휴직|병가|퇴직|채용|임용|체납|채무|재산|소득|학대|폭행|피해|사건|주장|진술|요구|요청|의견|가족|자녀|보호)';
+const FULL_NAME = `(?:(?:남궁|선우|제갈|황보|독고|사공|서문)[가-힣]{1,2}|${SURNAME}[가-힣]{2})`;
+const CASE_NAME = new RegExp([
+  `(?<![가-힣])(${NAME})\\s*\\(\\s*${PERSON_NOTE}`,
+  `${CASE_ROLE}\\s+(${FULL_NAME})(?:(?:${JOSA}|씨)(?![가-힣])|(?![가-힣]))`,
+  `(?<![가-힣])(${FULL_NAME})의\\s+(?:[가-힣]+\\s+)?${CASE_OF}`,
+].join('|'), 'g');
+/** 위 자리에 흔한, 사람 이름이 아닌 낱말 (실문서 3,787건의 제목·표현 줄에서 걸린 것). 앞 두 글자가 알려진 이름표 낱말이고 끝이 낱말 꼬리면
+ *  ("추천서"·"고용률"·"표지판")도 이름이 아니다 */
+const NOT_NAME = new Set(`정년 이유 유아 유아부 유치부 노인 여성 성인 장애인 고령자 고령층 임산부 임신부 구민 전원 편의성 유가족 인터뷰 장학금 기능인 주차장 안내문 조용하 최선의
+  이용자 신청자 지원금 위법성 노동자 공무원 임차인 구직자 소비자 조합원 예술인 주인공 전문의 전문가 전국민 한국인 연구원 지자체 주요국 국방부 권익위 여러분 공직자 용역자 선발자 모집인 선정자 주민들 여자들 권리자 상담사 전동기`.split(/\s+/));
+const notName = (w: string) => NOT_NAME.has(w) || knownTag(w)
+  // 두 글자 낱말 + 조사·들("육성을"·"하단에"·"국민들")은 세 글자 이름이 아니다
+  || (w.length === 3 && ('을를의에는등들'.includes(w[2]) || ((TAG_WORDS.has(w.slice(0, 2)) || NOT_NAME.has(w.slice(0, 2))) && '서판률비표전시단식적권금가법망'.includes(w[2]))));
+const caseName = (line: string) => [...line.matchAll(CASE_NAME)].some((m) => !notName(m[1] ?? m[2] ?? m[3]));
 /** 부호를 뗀 줄로도 본다 ("□ 감사관 홍길동" · "ㅇ 김가온 이가온") */
 const personal = (line: string) => {
   const bare = line.replace(MARK, '').trim();
   const tag = /^([^:：]{1,12})[:：]/.exec(bare)?.[1];
-  return CONTACT.test(line) || TITLE_NAME.test(line) || NAME_HEAD.test(line) || NAME_ROW.test(bare) || RANK_NAME.test(line) || NAME_FORMS.test(line)
+  return CONTACT.test(line) || TITLE_NAME.test(line) || NAME_HEAD.test(line) || NAME_ROW.test(bare) || RANK_NAME.test(line) || NAME_FORMS.test(line) || caseName(line)
     || (bare === line.trim() && SIGN_ROW.test(bare)) || (!!tag && nameTag(tag));
 };
 /** 하위 항목 부호: 이 아래 글은 사람·값이 많아 부호와 이름표(쌍점 앞)만 남긴다 */
@@ -288,7 +308,7 @@ export function skeletonOf(markdown: string): string[] {
     if (personal(said)) {
       // 이름표("문의처:"·"담당:")는 구성으로 남기고 값은 뺀다. 이름표에 사람 이름이 들었으면 줄째 뺀다
       // (이름표가 이름 꼴이면 알려진 이름표 낱말일 때만 남긴다: "ㅇ 김가온: …" 발언자·"- 박하늘: 010-…" 의 이름이 이름표로 실렸다)
-      if (!tag || nameTag(tag) || TITLE_NAME.test(tag) || NAME_HEAD.test(tag) || NAME_ROW.test(tag.trim()) || RANK_NAME.test(tag) || NAME_FORMS.test(tag)) continue;
+      if (!tag || nameTag(tag) || TITLE_NAME.test(tag) || NAME_HEAD.test(tag) || NAME_ROW.test(tag.trim()) || RANK_NAME.test(tag) || NAME_FORMS.test(tag) || caseName(tag)) continue;
       rest = `${tag.trim()}:`;
     } else if (SUB_MARK.test(m[0].trim())) {
       // 하위 항목은 부호와 이름표만: 사람 이름 꼴을 다 알아볼 수 없어(직함 없는 이름·별명) 값을 AI 지시문에 싣지 않는다
