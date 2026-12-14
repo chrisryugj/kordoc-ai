@@ -7,11 +7,12 @@
 
 import { readdirSync, realpathSync } from 'node:fs';
 import { TOO_MANY_FILES } from '../files/index.js';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { RpcMethod, RpcParams, RpcResult, LintFinding } from '../../types/rpc-contract.js';
 import { MARKDOWN_RULES, PRESET_GUIDE, PRESET_LABEL } from '../ai/draft-guides.js';
 import { PRESETS as GONGMUN_PRESETS } from '../gongmun/index.js';
 import { parsePageSpec } from '../render/index.js';
+import { insideReal, realOf } from '../../infra/pathGuard.js';
 
 export type Dispatch = <M extends RpcMethod>(method: M, params: RpcParams<M>) => Promise<RpcResult<M>>;
 
@@ -577,26 +578,10 @@ export function workToolDefs(opts: { app?: boolean } = {}): WorkToolDef[] {
 
 const PATH_KEYS = ['path', 'old_path', 'new_path', 'template_path', 'data_path'];
 
-/** 실제 위치 — `..` 를 풀고, 있는 경로는 정션·링크까지 따라간다 (없는 파일은 있는 위 폴더까지 따라간 뒤 나머지를 붙인다) */
-function realOf(p: string): string {
-  let cur = resolve(p);
-  const rest: string[] = [];
-  for (;;) {
-    try { return join(realpathSync.native(cur), ...rest); } catch {
-      const up = dirname(cur);
-      if (up === cur) return resolve(p);
-      rest.unshift(basename(cur));
-      cur = up;
-    }
-  }
-}
-
 /** KORDOC_ROOT(MCP 등록 때 고른 폴더) 밖 파일을 막는다 */
 function outsideRoot(input: Record<string, unknown>, root: string): string | undefined {
-  const norm = (p: string) => realOf(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-  const r = norm(root);
   const all = [...PATH_KEYS.map((k) => input[k]).filter((v): v is string => typeof v === 'string'), ...list(input.paths)];
-  return all.find((p) => { const n = norm(p); return n !== r && !n.startsWith(`${r}/`); });
+  return all.find((p) => !insideReal(p, root));
 }
 
 /** 앱 안 'AI에게 일 시키기'가 열어도 되는 것 — 화면이 넘긴다 (모델이 아니라 사용자가 정한 것만 담긴다) */

@@ -9,6 +9,7 @@
 import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import type { DocFormat, VersionEntry, VersionsResult } from '../../types/rpc-contract.js';
+import { insideReal } from '../../infra/pathGuard.js';
 import { formatOf, isJunkName } from '../files/format.js';
 import { textOf } from '../search/index.js';
 
@@ -110,12 +111,7 @@ export async function findVersions(path: string, signal?: AbortSignal, within?: 
   if (!family) throw new Error('버전을 찾을 수 있는 문서가 아닙니다. 한글·워드·PDF·엑셀·파워포인트 파일을 고르세요.');
   // within: 이 폴더 안의 파일만 본다 (MCP 허용 폴더). 위 폴더까지 훑은 뒤에 결과만 거르면 "짚을 것"·"까닭"에 밖의 파일 이름이 실리고
   // 최종본 판단도 밖의 판 기준으로 어긋난다 → 견주기 전에 거른다
-  const inside = (p: string) => {
-    if (!within) return true;
-    const root = resolve(within).toLowerCase().replace(/[\\/]+$/, '');
-    const full = resolve(p).toLowerCase();
-    return full === root || full.startsWith(`${root}\\`) || full.startsWith(`${root}/`);
-  };
+  const inside = (p: string) => !within || insideReal(p, within);
   const all = (await listCandidates(target, (p) => FAMILY[formatOf(p)] === family)).filter(inside);
   const me = splitName(target);
   const myBody = await bodyOf(target, signal);
