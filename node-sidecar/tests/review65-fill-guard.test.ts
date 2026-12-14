@@ -3,7 +3,7 @@
  *  명부로 여러 장(mail_merge)·AI 칸 채우기(template_fill)에는 그 막이가 없었다 */
 
 import { describe, it, expect, beforeAll, vi } from 'vitest';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { markdownToHwpx, parse } from 'kordoc';
 import { asksOther, isPrintedLabel } from '../src/core/fill/labels.js';
@@ -52,6 +52,23 @@ describe('상자 하나와 글이 든 칸', () => {
     expect(f.type).toBe('checkbox');
     const r = await call('form_fill', { input_path: p, values: { '동의 여부': '☑ 위 내용에 동의합니다' }, output_path: join(env.out, '동의.hwpx') });
     expect(((await parse(readFileSync(r.output_path))) as { markdown: string }).markdown).toContain('| 동의 여부 | ☑ 위 내용에 동의합니다 |');
+  }, 60_000);
+});
+
+describe('창을 연 사이 바뀐 양식', () => {
+  it('칸 목록을 읽은 뒤 신청인·대리인 구분을 맞바꾸면 저장하지 않고 알리고, 지문이 같거나 없으면 저장한다', async () => {
+    const md = (a: string, b: string) => `| 구분 | 성명 | 연락처 |\n| --- | --- | --- |\n| ${a} | | |\n| ${b} | | |\n`;
+    const p = await form('구분.hwpx', md('신청인', '대리인'));
+    const { stamp } = await call('form_schema', { input_path: p });
+    expect(stamp).toMatch(/^[0-9a-f]{40}$/);
+    const out = join(env.out, '구분_채움.hwpx');
+    const save = (expect_stamp?: string) => call('form_fill', { input_path: p, values: { 성명: '박누리' }, output_path: out, ...(expect_stamp ? { expect_stamp } : {}) });
+    expect((await save(stamp)).filled).toHaveLength(1);
+    await form('구분.hwpx', md('대리인', '신청인'));
+    const before = readdirSync(env.out).length;
+    await expect(save(stamp)).rejects.toThrow(/채우기 창을 연 뒤 다른 프로그램에서 고쳐 저장한 양식/);
+    expect(readdirSync(env.out)).toHaveLength(before);
+    expect((await save()).filled).toHaveLength(1);
   }, 60_000);
 });
 

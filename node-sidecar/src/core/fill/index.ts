@@ -75,8 +75,14 @@ export interface FormSchemaRpcResult {
   fillable_reason?: string;
   /** include_doc 시 원본 문서 base64 (HWPX) */
   doc_b64?: string;
+  /** 읽은 양식의 내용 지문: 저장할 때 form_fill expect_stamp 로 돌려주면 그새 바뀐 양식을 알린다 */
+  stamp?: string;
   error?: string;
 }
+
+const stampOf = (bytes: Buffer) => createHash('sha1').update(bytes).digest('hex');
+/** 화면(FillWizard FORM_CHANGED)이 앞머리로 알아본다 */
+export const FORM_CHANGED_OUTSIDE = '채우기 창을 연 뒤 다른 프로그램에서 고쳐 저장한 양식입니다. 칸을 다시 확인한 뒤 저장하세요.';
 
 /** 같은 이름 칸 막이(fillWithUniqueGuard)를 더한 채우기. extra: 어떤 값으로도 채우지 않을 칸 이름(정규화) */
 export const fillGuarded = (buf: ArrayBuffer, values: Parameters<typeof fillHwpx>[1], extra?: Set<string>) =>
@@ -101,8 +107,7 @@ export function readBack(buf: ArrayBuffer): Promise<ReadBack> {
 }
 /** 마지막으로 채운 원본(내용 sha1)의 읽기: 미리보기는 값을 고칠 때마다 같은 원본으로 다시 불려 그때마다 원본을 다시 읽었다 */
 let lastOriginal: { hash: string; read: Promise<ReadBack> } | null = null;
-function rememberOriginal(src: ArrayBuffer, bytes: Buffer) {
-  const hash = createHash('sha1').update(bytes).digest('hex');
+function rememberOriginal(src: ArrayBuffer, hash: string) {
   if (lastOriginal?.hash === hash) { readCache.set(src, lastOriginal.read); return; }
   const read = readBack(src);
   // 기다리는 쪽(채우기·확인)이 오류를 받는다. 여기서는 처리 안 된 거절로 남지 않게만
@@ -329,6 +334,7 @@ export async function formSchema(params: FormSchemaParams, signal?: AbortSignal)
     fields: schema.fields,
     confidence: schema.confidence,
     fillable: hwpx,
+    stamp: stampOf(buffer),
     ...(hwpx ? {} : { fillable_reason: 'HWPX 양식만 채울 수 있습니다. 한컴오피스에서 HWPX로 저장한 뒤 다시 시도하세요.' }),
   };
   if (include_doc && hwpx && buffer.length <= MAX_INLINE_DOC_BYTES) {
@@ -354,6 +360,9 @@ export interface FormFillParams {
   overwrite?: boolean;
   /** 칸 목록의 자리(보낸 이름마다 그 이름 칸들의 행·열). 주면 다른 줄 칸에 들어간 값은 넣지 않고 misplaced 로 알린다 */
   places?: FillPlaces;
+  /** 칸 목록을 읽었을 때의 지문(form_schema stamp). 지금 파일이 다르면 쓰지 않고 FORM_CHANGED_OUTSIDE 로 멈춘다: 창을 연 사이 한글에서
+   *  신청인·대리인 구분만 맞바꿔 저장하면 자리(places)는 그대로라 값이 다른 사람 줄에 들어갔다 */
+  expect_stamp?: string;
 }
 
 export interface FormFillRpcResult {
@@ -393,12 +402,14 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   if (!isZip(buffer)) {
     throw new Error('HWPX 양식만 채울 수 있습니다. HWP 5.x는 HWPX로 변환한 뒤 쓰세요.');
   }
+  const stamp = stampOf(buffer);
+  if (params.expect_stamp && params.expect_stamp !== stamp) throw new Error(FORM_CHANGED_OUTSIDE);
   signal?.throwIfAborted();
 
   sendProgress({ current: 1, total: 3, message: '원본 서식 그대로 값을 채우는 중' });
   // 같은 이름이 여러 곳에 있는 칸은 넣지 않고 알린다 (대표자 칸에 다른 사람 값이 들어가는 일을 막는다)
   const src = toArrayBuffer(buffer);
-  rememberOriginal(src, buffer);
+  rememberOriginal(src, stamp);
   // 선택지 칸(□·[ ] 상자만 바꾼 칸 글)은 칸 목록 자리 칸의 상자 글자만 바꾸고, 못 바꾼 것과 나머지는 kordoc 채우기로
   const choices = await fillChoices(src, values, places, signal);
   signal?.throwIfAborted();

@@ -54,8 +54,13 @@ interface FormSchemaRes {
   fillable: boolean;
   fillable_reason?: string;
   doc_b64?: string;
+  /** 읽은 양식의 지문: 저장할 때 돌려보내 그새 바뀐 양식을 알아본다 */
+  stamp?: string;
   error?: string;
 }
+
+/** 엔진 form_fill 이 그새 바뀐 양식에 쓰지 않고 멈춘 오류 (FORM_CHANGED_OUTSIDE) */
+const FORM_CHANGED = /채우기 창을 연 뒤 다른 프로그램에서 고쳐 저장한 양식/;
 
 interface FormFillRes {
   success: boolean;
@@ -225,6 +230,32 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     }
   }, []);
 
+  /** 칸 목록을 읽은 양식의 지문 */
+  const stamp = useRef<string | undefined>(undefined);
+  /** 읽은 칸 목록을 화면에 (keep: 넣던 값을 지킨다) */
+  const showFields = (res: FormSchemaRes, keep: boolean) => {
+    // 같은 이름 칸이 여러 곳이면(위임인·수임인 줄의 "성명") 값 하나를 같이 쓰므로 입력 칸도 하나로 (둘이면 React 열쇠가 겹쳐 입력이 엉켰다)
+    setFields(res.fields.filter((f, i) => res.fields.findIndex((g) => g.label === f.label) === i));
+    setPlaces(placesByLabel(res.fields));
+    const clashing = clashGroups(res.fields);
+    setClash(clashing);
+    // 기존 값은 초기값 + 출처 '양식 기존 값'. 같은 이름 칸이 둘이면 입력 칸이 가리키는 앞 칸의 값만 (뒤 칸 값이 앞 칸 입력에 보였다)
+    const init: Record<string, string> = {};
+    const src: Record<string, ValueSource> = {};
+    for (const f of res.fields.filter((f, i) => res.fields.findIndex((g) => g.label === f.label) === i)) {
+      if (!f.empty && f.value.trim() && !clashing.has(f.label)) {
+        init[f.label] = f.value.trim();
+        src[f.label] = { kind: "existing" };
+      }
+    }
+    // 다시 읽기(바깥에서 고친 양식): 넣던 값은 그대로 두고 칸 목록과 양식에 있던 값만 새로
+    const mine = Object.entries(keep ? sources : {}).filter(([, s]) => s.kind !== "existing").map(([k]) => k);
+    setValues((v) => ({ ...init, ...Object.fromEntries(mine.map((k) => [k, v[k] ?? ""])) }));
+    setSources((s) => ({ ...src, ...Object.fromEntries(mine.map((k) => [k, s[k]])) }));
+    stamp.current = res.stamp;
+    originalB64.current = res.doc_b64 ?? null;
+  };
+
   // ── 초기 로드: form_schema ──
   useEffect(() => {
     let cancelled = false;
@@ -235,23 +266,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         if (cancelled) return;
         if (!res.success) { setLoadError(`${(res.error || "양식을 읽지 못했습니다").replace(/[.\s]+$/, "")}. 한글에서 열리는지 확인하고, HWP 면 HWPX 로 저장한 뒤 다시 고르세요.`); return; }
         if (!res.fillable) { setLoadError(`${(res.fillable_reason || "채우기를 지원하지 않는 형식입니다").replace(/[.\s]+$/, "")}. 한글 편집기로 열어 직접 채우세요.`); return; }
-        // 같은 이름 칸이 여러 곳이면(위임인·수임인 줄의 "성명") 값 하나를 같이 쓰므로 입력 칸도 하나로 (둘이면 React 열쇠가 겹쳐 입력이 엉켰다)
-        setFields(res.fields.filter((f, i) => res.fields.findIndex((g) => g.label === f.label) === i));
-        setPlaces(placesByLabel(res.fields));
-        const clashing = clashGroups(res.fields);
-        setClash(clashing);
-        // 기존 값은 초기값 + 출처 '양식 기존 값'. 같은 이름 칸이 둘이면 입력 칸이 가리키는 앞 칸의 값만 (뒤 칸 값이 앞 칸 입력에 보였다)
-        const init: Record<string, string> = {};
-        const src: Record<string, ValueSource> = {};
-        for (const f of res.fields.filter((f, i) => res.fields.findIndex((g) => g.label === f.label) === i)) {
-          if (!f.empty && f.value.trim() && !clashing.has(f.label)) {
-            init[f.label] = f.value.trim();
-            src[f.label] = { kind: "existing" };
-          }
-        }
-        setValues(init);
-        setSources(src);
-        originalB64.current = res.doc_b64 ?? null;
+        showFields(res, false);
         if (res.doc_b64) await loadPreviewDoc(res.doc_b64);
       } catch (e) {
         if (!cancelled) setLoadError(errorText(e));
@@ -474,8 +489,27 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     previewSeq.current++; // 저장 결과가 미리보기의 주인
     previewCtrl.current?.abort(); // 돌던 미리보기가 엔진을 잡고 있지 않게
     const startedAt = edits.current;
+    const write = (expect?: string) => sidecarCall("form_fill", { input_path: file.path, values: fillValues, places: fillPlaces, output_path: target.path, overwrite: target.overwrite, ...(expect ? { expect_stamp: expect } : {}) }) as Promise<FormFillRes>;
     try {
-      const res = await sidecarCall("form_fill", { input_path: file.path, values: fillValues, places: fillPlaces, output_path: target.path, overwrite: target.overwrite }) as FormFillRes;
+      // 창을 연 사이 한글에서 같은 양식을 고쳐 저장했으면 먼저 묻는다: 신청인·대리인 구분만 맞바꾼 양식에 그대로 저장하면 값이 다른 사람 줄에 들어갔다
+      let res: FormFillRes;
+      try { res = await write(stamp.current); } catch (e) {
+        if (!FORM_CHANGED.test(errorText(e))) throw e;
+        const a = await ask({
+          title: "양식 파일이 바뀌었습니다",
+          body: <p className="kd-text" style={{ overflowWrap: "anywhere" }}>이 창을 연 뒤 다른 프로그램에서 같은 양식({file.name})을 고쳐 저장했습니다. 줄이나 칸 이름이 바뀌었으면 넣은 값이 다른 사람 칸에 들어갈 수 있습니다. 칸을 다시 확인해도 넣은 값은 그대로 남습니다.</p>,
+          choices: [{ id: "cancel", label: "취소", variant: "ghost" }, { id: "save", label: "그대로 저장", variant: "secondary" }, { id: "check", label: "칸 다시 확인" }],
+        });
+        if (a === "check") {
+          const now = await sidecarCall("form_schema", { input_path: file.path, include_doc: true }) as FormSchemaRes;
+          if (!now.success || !now.fillable) throw new Error(now.error || now.fillable_reason || "바뀐 양식을 읽지 못했습니다");
+          showFields(now, true);
+          if (now.doc_b64) await loadPreviewDoc(now.doc_b64);
+          showToast("바뀐 양식으로 칸을 다시 읽었습니다. 미리보기에서 값이 들어간 자리를 확인한 뒤 다시 저장하세요", "info");
+        }
+        if (a !== "save") return;
+        res = await write();
+      }
       setFillResult(res);
       shown.current = res.filled.map((f) => ({ label: f.label, value: f.value }));
       if (res.doc_b64) {

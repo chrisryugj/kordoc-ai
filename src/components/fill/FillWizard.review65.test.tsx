@@ -1,5 +1,6 @@
 /** 65차 리뷰 화면: 서식 채우기
  *  상자가 하나뿐인 "□ 위 내용에 동의합니다" 칸에 "☑" 만 보내 동의 문구가 지워졌다 → 고른 상자만 바꾼 칸 글 전체를 보낸다
+ *  창을 연 사이 바깥에서 사람 구분을 맞바꾼 양식에 그대로 저장해 값이 다른 사람 줄에 들어갔다 → 저장 전에 묻는다
  *  명부의 성별 값(여)이 선택지 칸에 글로 들어와 체크를 눌러도 바뀌지 않았다 → 같은 선택지를 고른다 */
 import { hasDom } from "../../test/dom";
 import { act } from "react";
@@ -69,5 +70,46 @@ describe.skipIf(!hasDom)("명부에서 가져온 선택지 값", () => {
     act(() => boxes()[1].click());
     await settle();
     expect(sent()).toEqual({ 성별: "☑ 남 □ 여" });
+  });
+});
+
+describe.skipIf(!hasDom)("창을 연 사이 바깥에서 바뀐 양식", () => {
+  it("저장하기 전에 묻고, 칸을 다시 확인해도 넣은 값이 남으며, 바뀐 양식의 지문으로 저장한다", async () => {
+    // 신청인·대리인 구분만 맞바꾼 양식: 이름이 같은 칸의 줄이 바뀐다
+    let now = "a";
+    const list = { a: [field("성명", "", "text", 1), field("연락처", "", "text", 1)], b: [field("성명", "", "text", 2), field("연락처", "", "text", 2)] } as Record<string, ReturnType<typeof field>[]>;
+    const before = { ...answers };
+    answers.form_schema = () => ({ success: true, fillable: true, confidence: 1, doc_b64: "AA==", fields: list[now], stamp: now });
+    const impl = sidecarCall.getMockImplementation()!;
+    sidecarCall.mockImplementation(async (m, p) => {
+      if (m === "form_fill" && p?.expect_stamp && p.expect_stamp !== now) throw new Error("채우기 창을 연 뒤 다른 프로그램에서 고쳐 저장한 양식입니다. 칸을 다시 확인한 뒤 저장하세요.");
+      return impl(m, p);
+    });
+    await open();
+    const input = () => document.querySelector<HTMLInputElement>('input[data-kd-field="성명"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input(), "박누리");
+      input().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    now = "b";
+    const press = (text: string) => act(async () => { button(text).click(); await new Promise((r) => setTimeout(r, 50)); });
+    const saves = () => sidecarCall.mock.calls.filter((c) => c[0] === "form_fill" && c[1]!.output_path).map((c) => c[1]!);
+    await press("HWPX 저장");
+    expect(document.body.textContent).toContain("양식 파일이 바뀌었습니다");
+    expect(saves()).toHaveLength(1);
+    await press("칸 다시 확인");
+    // 넣은 값은 그대로, 아직 저장하지 않았다
+    expect(input().value).toBe("박누리");
+    expect(saves()).toHaveLength(1);
+    await press("HWPX 저장");
+    expect(saves().at(-1)).toMatchObject({ expect_stamp: "b", values: { 성명: "박누리" }, places: { 성명: [{ row: 2, col: 0, table: 0 }] } });
+    expect(showToast.mock.calls.at(-1)![0]).toContain("저장했습니다");
+    // 또 바뀌었는데 "그대로 저장"을 고르면 지문 없이 저장한다
+    now = "a";
+    await press("HWPX 저장");
+    await press("그대로 저장");
+    expect(saves().at(-1)!.expect_stamp).toBeUndefined();
+    Object.assign(answers, before);
+    sidecarCall.mockImplementation(impl);
   });
 });
