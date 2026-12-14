@@ -7,7 +7,7 @@
 
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { blocksToChunks, parse, renderHtml, type IRBlock, type ParseOptions, type ParseResult, type ParseSuccess } from 'kordoc';
+import { blocksToChunks, blocksToMarkdown, parse, renderHtml, type IRBlock, type ParseOptions, type ParseResult, type ParseSuccess } from 'kordoc';
 import iconv from 'iconv-lite';
 import type { BatchItemResult, ConvertParams, ConvertResult } from '../../types/rpc-contract.js';
 import { getSettings } from '../../infra/config.js';
@@ -21,6 +21,7 @@ import { zipXmlBytes } from '../files/zip-read.js';
 import { batchOutput, outputFile, stemOf, uniquePath } from '../output/index.js';
 import { assertPageSpec, kordocPages } from '../render/index.js';
 import { markdownToPlain } from './plain.js';
+import { plainTextMarkdown, textBlocks } from './text-blocks.js';
 import { gatedOcr } from '../ocr/models.js';
 
 export type OcrMode = 'auto' | 'force' | 'off';
@@ -238,8 +239,11 @@ export async function convert(p: ConvertParams & { path: string; save?: boolean;
   const markdown = linked(r.markdown);
 
   let content: string;
-  if (format === 'html') content = renderHtml(markdown);
-  else if (format === 'chunks') content = JSON.stringify(blocksToChunks(r.blocks), null, 2);
+  const source = formatOf(p.path);
+  // 글 파일은 parseDoc 이 글만 준다(CSV 는 표 블록까지): 구조 자료는 여기서 블록을 나누고, 웹 페이지는 CSV 를 표로·TXT 를 줄 모양 그대로 낸다 (PDF 만들기와 같게)
+  const blocks = source === 'txt' || source === 'md' ? textBlocks(r.markdown, source === 'md') : r.blocks;
+  if (format === 'html') content = renderHtml(source === 'csv' && blocks.length ? blocksToMarkdown(blocks) : source === 'txt' ? plainTextMarkdown(r.markdown) : markdown);
+  else if (format === 'chunks') content = JSON.stringify(blocksToChunks(blocks), null, 2);
   else if (format === 'json') {
     content = JSON.stringify({
       fileType: r.fileType,
@@ -247,11 +251,11 @@ export async function convert(p: ConvertParams & { path: string; save?: boolean;
       metadata: r.metadata,
       outline: r.outline,
       warnings: r.warnings,
-      blocks: r.blocks,
+      blocks,
       pages: r.pages,
       images: images.map((i) => ({ filename: i.filename, mimeType: i.mimeType, path: link + i.filename })),
     }, (_k, v) => (v instanceof Uint8Array ? undefined : v), 2);
-  } else if (format === 'txt' && !TEXT_FORMATS.has(formatOf(p.path))) content = markdownToPlain(markdown);
+  } else if (format === 'txt' && !TEXT_FORMATS.has(source)) content = markdownToPlain(markdown);
   else content = markdown;
 
   if (outPath) {

@@ -11,7 +11,7 @@ import { atomicWriteFile } from '../files/io.js';
 import { dropPartial, resultDir, stemOf } from '../output/index.js';
 import { loadPdf, securedNote } from '../export/index.js';
 import { errorText } from '../errors.js';
-import { saveCopied } from '../export/pdf-safe.js';
+import { lossNote, saveCopied, type PdfLoss } from '../export/pdf-safe.js';
 import { checkPageTree, tooManyPagesOutside } from '../pdf-pages/tree.js';
 
 /** 여러 PDF를 하나로 병합 */
@@ -24,6 +24,7 @@ export async function concatPdf(
   // 못 넣은 까닭 (안 주면 "읽지 못했습니다" 한 문장으로만 보여 손상된 쪽 목록·쪽 수 상한 안내가 묻혔다)
   const failed: MergeFailure[] = [];
   const secured: string[] = [];
+  const lost: Record<PdfLoss, string[]> = { bookmarks: [], signature: [] };
   const merged = await PDFDocument.create();
 
   logger.info(`[concat-pdf] ${files.length}개 PDF 병합 시작`);
@@ -39,9 +40,11 @@ export async function concatPdf(
 
     try {
       const buffer = await readFile(files[i]);
-      const doc = await loadPdf(buffer, { signal, copy: true, onSecured: () => secured.push(basename(files[i])) });
+      const gone: PdfLoss[] = [];
+      const doc = await loadPdf(buffer, { signal, copy: true, onSecured: () => secured.push(basename(files[i])), onLost: (k) => gone.push(k) });
       const pages = await merged.copyPages(doc, doc.getPageIndices());
       for (const page of pages) merged.addPage(page);
+      for (const k of gone) lost[k].push(basename(files[i]));
     } catch (err) {
       failedFiles.push(files[i]);
       failed.push({ path: files[i], error: errorText(err) });
@@ -58,6 +61,10 @@ export async function concatPdf(
 
   logger.info(`[concat-pdf] done → ${basename(output_path)} (${outputBytes.length} bytes, ${merged.getPageCount()} pages, ${failedFiles.length}개 실패)`);
 
+  const warnings = [
+    ...(secured.length ? [securedNote(secured)] : []),
+    ...(['bookmarks', 'signature'] as const).filter((k) => lost[k].length).map((k) => lossNote(k, lost[k])),
+  ];
   return {
     success: true,
     output_path,
@@ -65,7 +72,7 @@ export async function concatPdf(
     total_length: outputBytes.length,
     failed_files: failedFiles,
     failed,
-    ...(secured.length ? { warnings: [securedNote(secured)] } : {}),
+    ...(warnings.length ? { warnings } : {}),
   };
 }
 
@@ -85,7 +92,7 @@ export interface SplitPdfResult {
   output_dir: string;
   output_files: string[];
   total_pages: number;
-  /** 보안 설정 PDF 라 쪽을 그림으로 나눴다 (글자 찾기·복사 안 됨) */
+  /** 보안 설정 PDF 라 쪽을 그림으로 나눴다 (글자 찾기·복사 안 됨), 책갈피·전자서명을 잃었다 */
   notice?: string;
 }
 
@@ -124,6 +131,8 @@ export interface ExtractPdfPagesResult {
   output_path: string;
   extracted_pages: number;
   total_pages: number;
+  /** 쪽을 그림으로 넣었다, 책갈피·전자서명을 잃었다 */
+  notice?: string;
 }
 
 export async function extractPdfPages(
@@ -132,7 +141,8 @@ export async function extractPdfPages(
 ): Promise<ExtractPdfPagesResult> {
   const { file, output_path, pages, mode = 'include' } = params;
   const buffer = await readFile(file);
-  const srcDoc = await loadPdf(buffer, { signal, copy: true });
+  const notes: string[] = [];
+  const srcDoc = await loadPdf(buffer, { signal, copy: true, onSecured: () => notes.push(securedNote([basename(file)])), onLost: (k) => notes.push(lossNote(k, [basename(file)])) });
   const totalPages = srcDoc.getPageCount();
 
   // 지정된 페이지 인덱스 파싱 (0-based)
@@ -181,6 +191,7 @@ export async function extractPdfPages(
     output_path: finalPath,
     extracted_pages: targetIndices.length,
     total_pages: totalPages,
+    ...(notes.length ? { notice: notes.join(' ') } : {}),
   };
 }
 
@@ -191,8 +202,8 @@ export async function splitPdf(
   const { file, mode = 'each', ranges } = params;
   const buffer = await readFile(file);
   // 보안 설정만 걸린 PDF(발급 서류)는 쪽 그림으로 바꿔 나눈다 — 합본·PDF 작업 화면과 같게
-  let notice: string | undefined;
-  const srcDoc = await loadPdf(buffer, { signal, copy: true, onSecured: () => { notice = securedNote([basename(file)]); } });
+  const notes: string[] = [];
+  const srcDoc = await loadPdf(buffer, { signal, copy: true, onSecured: () => notes.push(securedNote([basename(file)])), onLost: (k) => notes.push(lossNote(k, [basename(file)])) });
   const totalPages = srcDoc.getPageCount();
   const outputFiles: string[] = [];
   // 맥 경로의 자소 갈라진 이름은 완성형으로, 대문자 .PDF 도 뺀다
@@ -249,6 +260,6 @@ export async function splitPdf(
     output_dir,
     output_files: outputFiles,
     total_pages: totalPages,
-    ...(notice ? { notice } : {}),
+    ...(notes.length ? { notice: notes.join(' ') } : {}),
   };
 }

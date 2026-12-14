@@ -259,6 +259,19 @@ function foldEqualPairs(out: DiffResult): DiffResult {
   return out;
 }
 
+/** 표 캡션(표 제목·단위 줄)을 표 앞(아래 캡션은 뒤)의 문단으로 푼다. 캡션은 칸 글에도 표 열쇠에도 없어 "(단위: 천원)" 을 "(단위: 백만원)" 으로
+ *  고친 문서가 "두 문서 내용이 같습니다" 였다. 표 열쇠에 넣지 않고 문단으로 푸는 까닭: 같은 글이 한글에서는 캡션, PDF 에서는 표 앞 문단으로
+ *  읽혀 거짓 차이가 났다(캡션 든 실문서 한글 ↔ PDF 18쌍 가운데 17쌍에서 줄었다). 여러 문단 캡션도 한 문단으로 둔다:
+ *  HWP 는 빈칸으로, HWPX 는 줄바꿈으로 이어 와서 줄마다 나누면 같은 문서가 달라진다. 칸 안 표의 캡션은 칸 글에 이미 들어 있다 */
+export function liftCaptions(blocks: IRBlock[]): IRBlock[] {
+  return blocks.flatMap((b) => {
+    if (b.type !== 'table' || !b.table?.caption?.trim()) return [b];
+    const { caption, captionBlocks: _, captionBelow, ...table } = b.table;
+    const cap: IRBlock = { type: 'paragraph', text: caption, pageNumber: b.pageNumber };
+    return captionBelow ? [{ ...b, table }, cap] : [cap, { ...b, table }];
+  });
+}
+
 /** 작업자 스레드에서 두 문서를 읽고 비교한다 (1,000문단 비교에 엔진이 18초쯤 멈추고 취소도 못 받았다). 받는 값은 구조화 복제되는 Uint8Array */
 registerJob('compare', (data: { a: Uint8Array; b: Uint8Array }) => compareBytes(data));
 
@@ -288,7 +301,7 @@ async function compareBytes({ a, b }: { a: Uint8Array; b: Uint8Array }): Promise
     const partial = result.warnings?.find((w) => ['PARTIAL_PARSE', 'TRUNCATED_TABLE', 'UNSUPPORTED_ELEMENT'].includes(w.code));
     if (partial) throw new Error(side + '의 일부를 읽지 못해 비교를 중단했습니다. ' + partial.message);
   }
-  return diffBlockLists(ra.blocks, rb.blocks);
+  return diffBlockLists(liftCaptions(ra.blocks), liftCaptions(rb.blocks));
 }
 
 /** 여러 줄 글(표는 행마다 한 줄)은 줄부터 맞추고, 짝지은 줄 안에서 어절을 견준다. 사이에 남은 줄은 차례대로 짝짓고 남는 줄은 통째로 바뀜 */
