@@ -1,5 +1,6 @@
 /** 65차: 결재 전 점검이 낱말 끝 글자만 보고 맞게 쓴 글을 고치라고 했다.
- *  "보조금 2차"의 '금'을 금액 앞 '금'으로 읽어 "보조금2차"로 붙였고, 실제 공문 2건(계약보증금 280,430,700원·보조금 2차)에서도 그렇게 나왔다 */
+ *  "보조금 2차"의 '금'을 금액 앞 '금'으로 읽어 "보조금2차"로 붙였고, 실제 공문 2건(계약보증금 280,430,700원·보조금 2차)에서도 그렇게 나왔다.
+ *  쉬운 말 고치기는 뒤에 붙은 조사·접미사를 보지 않아 "그 밖의의 사항"·"다음 해도 1월까지"·"여름철가"를 만들었다 */
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -49,5 +50,51 @@ describe("'금'으로 끝나는 낱말 뒤의 숫자", () => {
     expect(back.success && back.markdown).toContain('보조금 2차 교부');
     expect(back.success && back.markdown).toContain('요금 3회');
     expect(back.success && back.markdown).toContain('금1,000,000원(금일백만원)');
+  });
+});
+
+describe('쉬운 말로 바꾼 값은 그대로 넣어도 바른 문장일 때만 준다', () => {
+  const plain = (line: string) => lintText(line, { parsed: true }).find((f) => f.rule === 'PLAIN_LANGUAGE');
+
+  it.each([
+    ['여타의 사항은 문의', '여타 → 그 밖의'], ['익년도 1월까지 제출', '익년 → 다음 해'], ['금년도 예산', '금년 → 올해'],
+    ['자료 송부 바랍니다', '송부 → 보냄'], ['자료를 송부 및 회신', '송부 → 보냄'], ['결과 송부를 요청', '송부 → 보냄'], ['요망 사항', '요망 → 바람'],
+    ['차후에 협의', '차후 → 앞으로'], ['제반을 검토', '제반 → 여러'],
+  ])('%s: 고칠 값 없이 예시로만', (line, suggestion) => {
+    expect(plain(line)?.fix).toBeUndefined();
+    expect(plain(line)?.suggestion).toBe(suggestion);
+  });
+
+  it.each(['하절기가 시작되는 시기', '동절기를 앞두고', '금년은 예산이 줄어', '작일은 휴무', '금회는 제외', '차기로 미룸'])('%s: 받침이 달라 조사가 어긋나면 고칠 값이 없다', (line) => {
+    expect(plain(line)).toBeDefined();
+    expect(plain(line)?.fix).toBeUndefined();
+  });
+
+  it.each([
+    ['익일까지 제출', '익일까지', '다음 날까지'], ['익일은 휴무', '익일은', '다음 날은'], ['금번에 교부', '금번에', '이번에'], ['여타 사항은 문의', '여타', '그 밖의'],
+    ['붙임 제반 규정을 준수', '제반', '여러'], ['하절기 근무 시간', '하절기', '여름철'], ['하절기에 운영', '하절기에', '여름철에'], ['하절기로 한정', '하절기로', '여름철로'],
+    ['금년 하반기', '금년', '올해'], ['금일도 운영', '금일도', '오늘도'], ['1부(별도 송부). 끝.', '송부', '보냄'], ['기한 내 제출 요망', '요망', '바람'], ['차후 일정', '차후', '앞으로'],
+  ])('%s: %s → %s', (line, from, to) => {
+    expect(plain(line)?.fix).toEqual({ from, to });
+  });
+
+  it('다른 낱말 고치기도 조사가 어긋나면 고칠 값을 주지 않는다', () => {
+    const fix = (line: string, rule: string) => lintText(line, { parsed: true }).find((f) => f.rule === rule);
+    expect(fix('장애자가 이용하는 시설', 'DISCRIMINATORY_TERM')).toMatchObject({ suggestion: '장애자 → 장애인' });
+    expect(fix('장애자가 이용하는 시설', 'DISCRIMINATORY_TERM')?.fix).toBeUndefined();
+    expect(fix('장애자 이용 시설', 'DISCRIMINATORY_TERM')?.fix).toEqual({ from: '장애자', to: '장애인' });
+    expect(fix('카페트를 교체', 'LOANWORD_ERROR')?.fix).toBeUndefined();
+    expect(fix('리모콘을 교체', 'LOANWORD_ERROR')?.fix).toEqual({ from: '리모콘을', to: '리모컨을' });
+  });
+
+  it('자동으로 고친 사본에 말이 안 되는 문장이 생기지 않는다', async () => {
+    const path = join(env.work, '쉬운말.hwpx');
+    writeFileSync(path, Buffer.from(await markdownToHwpx('1. 신청서는 익년도 1월까지 제출하고, 여타의 사항은 담당자에게 문의하시기 바랍니다.\n\n2. 금번 사업은 하절기가 지난 뒤 시작합니다.')));
+    const fixes = (await lintDoc({ path })).findings.flatMap((f) => (f.fix ? [f.fix] : []));
+    const out = await lintFix({ path, fixes, output_path: join(env.out, '쉬운말_고침.hwpx') });
+    const back = await parse(readFileSync(out.output_path));
+    const md = back.success ? back.markdown : '';
+    expect(md).toContain('익년도 1월까지 제출하고, 여타의 사항은');
+    expect(md).toContain('이번 사업은 하절기가 지난 뒤');
   });
 });

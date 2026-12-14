@@ -73,6 +73,25 @@ const MESSAGES: Record<string, string> = {
 const isWord = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
 const groupDigits = (s: string) => s.replace(/(?<![\d,.])\d{4,}(?![\d,.])/g, (n) => n.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
 
+/** 끝 글자의 받침 번호 (0 없음, 8 ㄹ) */
+const finalOf = (w: string) => (w.charCodeAt(w.length - 1) - 0xac00) % 28;
+/** 명사형으로 바꾸는 말(송부 → 보냄): 말이 거기서 끝날 때만 바른 문장이다 */
+const VERBAL_PLAIN = /^(?:보냄|거두기|올림|바람|돌려 보기)$/;
+/** 꾸미는 말(여타 → 그 밖의): 조사 없이 뒤에 명사가 와야 한다 */
+const ADNOMINAL_PLAIN = /^(?:그 밖의|여러|정해진)$/;
+
+/** 낱말을 바꿔 넣어도 뒤 글(after)과 맞는 문장인가. 조사·접미사를 보지 않고 바꿔 "그 밖의의 사항"·"다음 해도 1월까지"(익년도)·
+ *  "자료 보냄 바랍니다"·"여름철가"(하절기가)·"장애인가"(장애자가)가 자동으로 고친 사본에 들어갔다(65차, 실제 문서 2건이 "하절기가"·"동절기가") */
+function fitsAfter(rule: string, from: string, to: string, after: string): boolean {
+  const [a, b] = [finalOf(from), finalOf(to)];
+  if (/^(?:으로|로)/.test(after) ? (a === 0 || a === 8) !== (b === 0 || b === 8) : /^[은는이가을를과와나라란랑며여야]/.test(after) && (a === 0) !== (b === 0)) return false;
+  if (rule !== 'PLAIN_LANGUAGE') return true;
+  if (VERBAL_PLAIN.test(to)) return /^\s*(?:\\?[.)]|$)/.test(after);
+  if (ADNOMINAL_PLAIN.test(to)) return /^\s+[가-힣A-Za-z0-9「『(]/.test(after);
+  if (to === '앞으로') return !/^[가-힣]/.test(after) || /^의(?![가-힣])/.test(after);
+  return !(from.endsWith('년') && after.startsWith('도')); // 익년도·금년도는 '년도'가 한 낱말
+}
+
 /** 걸린 조각(match)을 무엇으로 바꾸면 되는가 — 정해진 값이 있을 때만. after 는 줄에서 match 뒤에 오는 글 */
 function correctedOf(f: { rule: string; match: string; suggest?: string }, after: string): string | undefined {
   const m = f.match;
@@ -104,7 +123,8 @@ function correctedOf(f: { rule: string; match: string; suggest?: string }, after
   }
   const a = /^(.+?)\s*→\s*(.+)$/.exec(f.suggest ?? '');
   if (!a || a[1].trim() !== m || /[,·/]|또는/.test(a[2].replace(/(\d),(\d)/g, '$1$2'))) return undefined;
-  return f.rule.startsWith('MONEY_') ? groupDigits(a[2].trim()) : a[2].trim();
+  if (f.rule.startsWith('MONEY_')) return groupDigits(a[2].trim());
+  return fitsAfter(f.rule, m, a[2].trim(), after) ? a[2].trim() : undefined;
 }
 
 /** TIME_AMPM 은 "오후 2시 30분"처럼 match 뒤까지 바꾼다 — 바꿀 길이 */
