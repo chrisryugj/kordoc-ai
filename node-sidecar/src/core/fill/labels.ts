@@ -1,5 +1,8 @@
 /** 칸에 인쇄된 이름표인가: 채우기가 옆 칸 이름을 값 자리로 잡아 지우는 것을 막는 판정(fill/index.ts fillPlaced) */
 
+import { DEFAULT_REDACT_RULES } from 'kordoc';
+import { redactText } from '../redact/rules.js';
+
 /** 값으로는 적지 않는 이름표 낱말, 같은 것을 묻는 낱말끼리 한 묶음. "대표자"·"담당자" 처럼 직위 칸의 값으로도 적는 말은 넣지 않는다 */
 const GROUPS = [
   '성명|이름',
@@ -39,3 +42,9 @@ export function asksOther(name: string, raw: string): boolean {
   const mine = groupOf(compact(name).replace(NOTE, '').replace(/[:：]$/, ''));
   return !!head && mine >= 0 && groupOf(head) !== mine;
 }
+
+/** 성씨 꼴 세 글자 이름. 성씨로 시작하는 이름표("신청인"·"주소지"·"연락처")는 끝 글자로 뺀다 */
+const PERSON = /^[김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진나지엄채원천방공현함변염여추도소석선설마길연위표명기반라왕금옥육맹제모탁국어은편용][가-힣][가-힣]$/;
+/** 칸에 사람 값이 적혀 있나: 연락처·주소처럼 개인정보로 보이는 글이나 "성명" 칸의 이름 (빈 양식에는 없다) */
+export const holdsPerson = (label: string, value: string): boolean => redactText(value, { rules: [...DEFAULT_REDACT_RULES, 'address'] }).hits.length > 0
+  || (/성명|이름/.test(compact(label)) && PERSON.test(compact(value)) && !/[인자처지명별]$/.test(compact(value)));

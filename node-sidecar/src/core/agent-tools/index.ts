@@ -332,8 +332,11 @@ export const WORK_TOOLS: WorkTool[] = [
         };
       }
       const r = await d('mail_merge', { template_path: s(a.template_path), data_path: s(a.data_path), ...(s(a.name_column) ? { name_column: s(a.name_column) } : {}) });
+      // 앞 사람 값이 남은 칸: 값은 싣지 않고 칸 이름만
+      const stay = plan.fields.filter((f) => f.column && f.value).map((f) => f.name);
+      const kept = [stay.length ? `같은 이름의 다른 칸에 양식에 적힌 값이 모든 문서에 남음(앞 사람 값인지 확인하라고 알릴 것): ${stay.join(', ')}` : '', plan.body_pii?.length ? `양식 본문에 개인정보로 보이는 글 ${plan.body_pii.length}곳이 모든 문서에 남음(양식에서 지우라고 알릴 것)` : ''].filter(Boolean).map((x) => `\n${x}`).join('');
       const fail = r.failed.map((f) => `- ${f.seq}번째(명부 ${f.row}행) 실패: ${f.error}`).join('\n');
-      return { output: `만든 문서 ${r.outputs.length}개 (폴더 ${r.output_dir})${fail ? `\n${fail}` : ''}${r.rejected?.length ? `\n넣지 않은 열: ${r.rejected.join(', ')}` : ''}${r.label_cells?.length ? `\n넣을 칸에 다른 칸 이름이 적혀 있어 넣지 않은 열: ${r.label_cells.map((c) => `${c.key}("${c.label}" 칸)`).join(', ')}` : ''}`, summary: `문서 ${r.outputs.length}장 만듦`, files: r.outputs };
+      return { output: `만든 문서 ${r.outputs.length}개 (폴더 ${r.output_dir})${fail ? `\n${fail}` : ''}${r.rejected?.length ? `\n넣지 않은 열: ${r.rejected.join(', ')}` : ''}${r.label_cells?.length ? `\n넣을 칸에 다른 칸 이름이 적혀 있어 넣지 않은 열: ${r.label_cells.map((c) => `${c.key}("${c.label}" 칸)`).join(', ')}` : ''}${kept}`, summary: `문서 ${r.outputs.length}장 만듦`, files: r.outputs };
     },
   },
   {

@@ -24,7 +24,7 @@ import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import { errorText, toUserError } from '../errors.js';
 import { choiceCells, eachTable, hasBox, writeChoiceCells } from './cells.js';
-import { asksOther, isPrintedLabel, keepsLabel } from './labels.js';
+import { asksOther, holdsPerson, isPrintedLabel, keepsLabel } from './labels.js';
 import JSZip from 'jszip';
 
 /** HWPX = ZIP 매직 (PK\x03\x04) — fillHwpx/patchBlocks가 지원하는 유일한 컨테이너 */
@@ -91,7 +91,7 @@ type ReadBack = { ok: boolean; tables: string[][][]; spans: number[][][]; markdo
 const readCache = new WeakMap<ArrayBuffer, Promise<ReadBack>>();
 
 /** 다시 읽은 표 칸 글(채우기 결과 target 의 표 번호 차례), 빈칸을 뺀 본문 글, 칸 찾기와 같은 칸 목록(표 번호 포함) */
-function readBack(buf: ArrayBuffer): Promise<ReadBack> {
+export function readBack(buf: ArrayBuffer): Promise<ReadBack> {
   let p = readCache.get(buf);
   if (!p) {
     p = readOnce(buf);
@@ -211,7 +211,7 @@ async function fillChoices(src: ArrayBuffer, values: Record<string, string>, pla
 
 /** "년 월 일"·"년 월 일 시 분"·"제   호"·"총   명" 같은 값 자리 글: 칸 찾기가 이름으로 잡기도 하지만 값을 넣을 자리다
  *  (명부로 여러 장에도 막이를 넣으면서 송달보고서 "송달일시"·인가대장 "인가번호" 열이 빠지지 않게 넓혔다) */
-const VALUE_SLOT = /^(?:\d*년\d*월\d*일(?:\d*시\d*분)?|제호|총[명실개건])$/;
+export const VALUE_SLOT = /^(?:\d*년\d*월\d*일(?:\d*시\d*분)?|제호|총[명실개건])$/;
 
 /** 양식 채우기 자리 막이: fillChecked 로 채운 뒤 값이 들어간 표 칸을 보고, 넣지 않을 이름을 빼고 다시 채운다.
  *  - places(칸 목록의 표·행)를 받은 이름이 다른 줄 칸에 들어갔으면 misplaced: kordoc 은 띄어쓰기를 지운 이름으로 칸을 찾아
@@ -227,6 +227,9 @@ export async function fillPlaced(src: ArrayBuffer, values: Record<string, string
   let before: Awaited<ReturnType<typeof readBack>> | null = null;
   let labels = new Set<string>();
   let valueLabels = new Set<string>();
+  // 값이 든 문서(작년 신청서)를 양식으로 쓴 명부·서식 채우기: "성명 | 이가람"·"직위 | 과장" 의 값도 이름 꼴이라 빈 양식과 같이 보면 그 열이 다 빠진다
+  // (앞 사람 값을 넣은 서식 39개에서 91열 중 17열). 사람 값이 있는 문서면 확실한 이름표(isPrintedLabel)만 막는다
+  let used = false;
   let checked = await fillChecked(src, sent, signal);
   for (let round = 0; round < 5; round++) {
     signal?.throwIfAborted();
@@ -247,6 +250,7 @@ export async function fillPlaced(src: ArrayBuffer, values: Record<string, string
         labels = new Set(before.fields.map((x) => normLabel(x.label)));
         // 칸 찾기가 옆 칸 이름을 기존 값으로 잡은 글("연락처" 기존 값 "국적": "국적"은 칸 목록에 이름으로 없다)
         valueLabels = new Set(before.fields.filter((x) => isLabelCell(x.value)).map((x) => normLabel(x.value)));
+        used = !places && before.fields.some((x) => holdsPerson(x.label, x.value));
       }
       const { table: t, row: r, col: c } = f.target;
       const raw = before.tables[t]?.[r]?.[c] ?? '';
@@ -262,7 +266,7 @@ export async function fillPlaced(src: ArrayBuffer, values: Record<string, string
       // 상관없이 이름으로 본다(전화번호 값이 그 이름을 지우고 "다시 읽어 확인함"이었다). "성명 : (서명 또는 인)" 에 들어간 직위도
       const other = asksOther(name, raw);
       const printed = isPrintedLabel(raw);
-      if (!other && !printed && !labels.has(was) && !(valueLabels.has(was) && (beside || wide))) continue;
+      if (!other && !printed && (used || (!labels.has(was) && !(valueLabels.has(was) && (beside || wide))))) continue;
       // 그 이름이 채운 뒤에도 칸에 남았으면 지운 것이 아니다("주소 | (전화번호: )" 칸에 주소를 앞에 넣는 것, "(서명 또는 인)" 앞에 이름)
       after ??= (await readBack(checked.fill.buffer)).tables;
       const now = after[f.target.table]?.[f.target.row]?.[f.target.col] ?? '';

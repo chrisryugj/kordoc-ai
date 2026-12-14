@@ -603,6 +603,7 @@ export interface MailMergePlan {
   rows: number;
   columns: Array<{ name: string; fields: string[]; sample?: string }>;
   /** 명부·기관 정보로 채우지 않는 칸: clears 는 양식에 적힌 개인정보로 보이는 값을 빈칸으로 지움, value 는 그대로 남는 양식 값.
+   *  열·기관 정보가 있는 칸의 clears·value 는 같은 이름의 다른 칸(보호자 줄) 이야기다: 명부 값은 앞 칸에만 들어간다.
    *  이름이 앞부분만 같은 명부 열이 그 칸의 글을 지워 막은 칸은 열·기관 정보·clears 없이 value 만(만든 문서에서도 그대로 남는다) */
   fields: Array<{ name: string; column?: string; org?: string; clears?: boolean; value?: string }>;
   rejected: string[];
@@ -610,7 +611,7 @@ export interface MailMergePlan {
   label_cells?: Array<{ key: string; label: string }>;
   /** 엑셀에서 숨긴 행이라 건너뛴 줄 수 (없으면 빠짐) */
   hidden_rows?: number;
-  /** 칸 밖 본문 문단에 남은 개인정보로 보이는 글 (지우지 않는다: 양식에서 고치라고 알린다) */
+  /** 만든 문서에 남는, 칸 값이 아닌 개인정보로 보이는 글(본문 문단·한 칸 틀 안 문장. 지우지 않는다: 양식에서 고치라고 알린다) */
   body_pii?: string[];
 }
 
