@@ -82,13 +82,21 @@ export function decodeBmp(buf: Buffer): { data: Buffer; width: number; height: n
   return { data: out, width: w, height: h };
 }
 
-/** 방향대로 세우고 줄여 다시 쓴다. keep: 원래 형식을 지킨다(크기 줄이기), 아니면 JPEG(투명하면 PNG) */
-async function encode(buf: Buffer, size: { edge?: number; scale?: number }, quality: number, keep: string | null, palette = false): Promise<Out> {
+/** 그림 안의 장 수: 여러 장짜리 TIFF(스캐너·팩스)만 장마다. 머리를 encode 와 같은 조건으로 읽고, 못 읽는 그림(BMP·깨진 파일)은 1 로 두어
+ *  까닭은 encode 가 알린다 (files/format tiffPages 는 화소 상한을 넘는 TIFF 에서 오류라 장 수를 모른다) */
+async function pagesOf(buf: Buffer): Promise<number> {
+  const sharp = await sharpOf();
+  const meta = await sharp(buf, { failOn: 'none', limitInputPixels: false }).metadata().catch(() => null);
+  return meta?.format === 'tiff' ? Math.max(1, meta.pages ?? 1) : 1;
+}
+
+/** 방향대로 세우고 줄여 다시 쓴다. keep: 원래 형식을 지킨다(크기 줄이기), 아니면 JPEG(투명하면 PNG). page: 여러 장짜리 TIFF 의 몇째 장(0부터) */
+async function encode(buf: Buffer, size: { edge?: number; scale?: number }, quality: number, keep: string | null, palette = false, page = 0): Promise<Out> {
   const sharp = await sharpOf();
   const bmp = decodeBmp(buf);
-  const open = () => (bmp ? sharp(bmp.data, { raw: { width: bmp.width, height: bmp.height, channels: 3 } }) : sharp(buf, { failOn: 'none' }));
+  const open = () => (bmp ? sharp(bmp.data, { raw: { width: bmp.width, height: bmp.height, channels: 3 } }) : sharp(buf, { failOn: 'none', page }));
   // 크기는 상한 없이 머리만 읽는다 (상한을 걸면 머리 읽기부터 영어 오류)
-  const meta = bmp ? await open().metadata() : await sharp(buf, { failOn: 'none', limitInputPixels: false }).metadata();
+  const meta = bmp ? await open().metadata() : await sharp(buf, { failOn: 'none', limitInputPixels: false, page }).metadata();
   // EXIF 5~8 은 가로세로가 바뀐 사진
   const turned = (meta.orientation ?? 1) >= 5;
   const w0 = (turned ? meta.height : meta.width) ?? 0;
@@ -114,7 +122,8 @@ const keepFormat = (path: string): string | null => {
   return e === '.jpg' || e === '.jpeg' ? 'jpg' : e === '.png' ? 'png' : e === '.webp' ? 'webp' : null;
 };
 
-/** 그림 여러 장 → 한글 문서(HWPX) 하나. 한 장도 못 넣으면 오류 */
+/** 그림 여러 장 → 한글 문서(HWPX) 하나. 여러 장짜리 TIFF 는 장마다 한 장씩(첫 장만 넣고 "1장을 합쳤습니다" 였다). count 는 넣은 장 수.
+ *  한 장도 못 넣으면 오류 */
 export async function imagesToHwpx(
   p: { paths: string[]; output_path?: string; output_dir?: string },
   signal: AbortSignal,
@@ -122,6 +131,7 @@ export async function imagesToHwpx(
   if (!p.paths.length) throw new Error('합칠 그림을 하나 이상 고르세요.');
   if (p.paths.length > MAX_HWPX_IMAGES) throw new Error(`그림은 한 문서에 ${MAX_HWPX_IMAGES}장까지 넣습니다(고른 그림 ${p.paths.length}장). 그림을 나눠 두세 문서로 만드세요.`);
   let bytes = 0;
+  let count = 0;
   const images: Record<string, Uint8Array> = {};
   const parts: string[] = [];
   const failed: BatchItemResult[] = [];
@@ -129,25 +139,36 @@ export async function imagesToHwpx(
     signal.throwIfAborted();
     sendProgress({ current: i, total: p.paths.length, message: `${basename(path)} 넣는 중 (${i + 1}/${p.paths.length})` });
     try {
-      const o = await encode(await readFile(path), { edge: HWPX_EDGE }, HWPX_QUALITY, null);
-      const key = `kd-img-${i + 1}.${o.ext}`;
+      const buf = await readFile(path);
+      const pages = await pagesOf(buf);
+      if (count + pages > MAX_HWPX_IMAGES) throw Object.assign(new Error(`그림은 한 문서에 ${MAX_HWPX_IMAGES}장까지 넣습니다(여러 장짜리 TIFF를 장마다 세어 ${i + 1}번째 파일까지 ${count + pages}장). 그림을 나눠 두세 문서로 만드세요.`), { tooBig: true });
+      // 한 장이라도 못 읽으면 그 파일을 통째로 뺀다 (몇 장만 든 채 성공으로 알리지 않게)
+      const got: Out[] = [];
+      for (let k = 0; k < pages; k++) {
+        signal.throwIfAborted();
+        got.push(await encode(buf, { edge: HWPX_EDGE }, HWPX_QUALITY, null, false, k));
+      }
       // 넣을 그림 합으로 본다: 투명한 그림은 PNG 그대로라 장당 수 MB 다
-      bytes += o.data.length;
+      bytes += got.reduce((a, o) => a + o.data.length, 0);
       if (bytes > MAX_HWPX_BYTES) throw Object.assign(new Error(`넣을 그림이 ${MAX_HWPX_BYTES / 1048576}MB를 넘어(${i + 1}번째 그림까지) 문서를 만들지 않았습니다. 그림을 나눠 두세 문서로 만들거나 그림 용량을 줄인 뒤 넣으세요.`), { tooBig: true });
-      images[key] = o.data;
-      parts.push(`![${mdText(stemOf(path))}](${key})`, mdText(stemOf(path)));
+      got.forEach((o, k) => {
+        const key = `kd-img-${++count}.${o.ext}`;
+        const label = mdText(pages > 1 ? `${stemOf(path)} (${k + 1}/${pages}장)` : stemOf(path));
+        images[key] = o.data;
+        parts.push(`![${label}](${key})`, label);
+      });
     } catch (err) {
       if (signal.aborted || (err as { tooBig?: boolean }).tooBig) throw err;
       failed.push({ path, ok: false, error: errorText(err) });
     }
   }
   if (!parts.length) throw new Error(`그림을 하나도 넣지 못했습니다. ${failed[0]?.error ?? ''}`.trim());
-  const count = p.paths.length - failed.length;
+  const files = p.paths.length - failed.length;
   const first = p.paths.find((x) => !failed.some((f) => f.path === x)) ?? p.paths[0];
   const buf = await markdownToHwpx(parts.join('\n\n'), { images });
   signal.throwIfAborted();
   // 만든 뒤에 이름 자리를 잡는다 (먼저 잡고 만들다 실패하면 빈 파일이 남는다)
-  const out = outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: first, name: `${stemOf(first)}${count > 1 ? `_외${count - 1}건` : ''}_그림.hwpx`, claim: true });
+  const out = outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: first, name: `${stemOf(first)}${files > 1 ? `_외${files - 1}건` : ''}_그림.hwpx`, claim: true });
   await writeClaimed(out, new Uint8Array(buf));
   sendProgress({ current: p.paths.length, total: p.paths.length, message: `그림 ${count}장을 넣었습니다` });
   return { output_path: out, count, failed };
@@ -156,6 +177,7 @@ export async function imagesToHwpx(
 /**
  * 그림 크기·용량 줄이기 (파일마다 새 파일). shrink: 용량 줄이기(긴 변 1920px·품질 80, PNG 는 색 줄이기, 더 작아지지 않으면 만들지 않음).
  * 아니면 scale(%) 또는 max_edge(긴 변 px)로 크기만 바꾼다(품질 90).
+ * 여러 장짜리 TIFF 는 하지 않고 할 일을 알린다: 결과가 JPEG 한 장이라 첫 장만 남기고 "26KB → 3KB" 로 끝났다.
  */
 export async function imageResizeBatch(
   p: { paths: string[]; output_dir?: string; shrink?: boolean; max_edge?: number; scale?: number; quality?: number },
@@ -175,6 +197,8 @@ export async function imageResizeBatch(
     sendProgress(step);
     try {
       const buf = await readFile(path);
+      const pages = await pagesOf(buf);
+      if (pages > 1) throw new Error(`${pages}장이 든 TIFF라 ${shrink ? '용량을 줄이지' : '크기를 바꾸지'} 않았습니다(첫 장만 남습니다). 모든 장을 지키려면 PDF로 저장한 뒤 PDF 용량 줄이기를 하세요.`);
       const o = await encode(buf, { edge, scale }, quality, keepFormat(path), shrink);
       if (shrink && o.data.length >= buf.length) {
         results.push({ path, ok: true, note: `이미 작아 줄일 것 없음 (${kb(buf.length)})` });
