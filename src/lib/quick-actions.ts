@@ -7,7 +7,7 @@
 import type { FileEntry } from "./contract";
 import type { BatchTaskId } from "../state/app";
 import { rpc, errorText, isAbort } from "./rpc";
-import { engineBack, engineGone } from "./engine-back";
+import { engineBack, EngineGone, NOT_DONE } from "./engine-back";
 import { baseName, dirName, joinPath, stem } from "./format";
 import { TASKS, DEFAULT_OPTS, accepts } from "../components/batch/tasks";
 import { runTask, type RowState } from "../components/batch/runners";
@@ -71,6 +71,8 @@ export interface QuickResult {
   review?: string;
 }
 
+/** 엔진이 끝내 안 켜져 하지 않은 파일. 통째로 오류로 끝내면 이어 열리는 화면에 된 파일까지 넘어가 같은 사본을 또 만들었다 */
+const notDone = (f: FileEntry) => ({ path: f.path, error: NOT_DONE });
 const byName = (a: FileEntry, b: FileEntry) => a.name.localeCompare(b.name, "ko", { numeric: true });
 
 /** 드라이브 맨 위("E:\\")를 합치면 결과는 그 드라이브에, 이름은 "E드라이브": 폴더 이름·부모를 그대로 쓰면 "E:/E:_합본.pdf" 가 되어
@@ -173,8 +175,7 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
       } catch (e) {
         if (isAbort(e)) throw e;
         failed.push({ path: f.path, error: errorText(e) });
-        const left = files.length - i - 1;
-        if (left && !(await engineBack(e, env.signal))) throw new Error(engineGone(outputs.length, left));
+        if (i < files.length - 1 && !(await engineBack(e, env.signal))) { failed.push(...files.slice(i + 1).map(notDone)); break; }
       }
     }
     return { ok: outputs.length, failed, message: `${outputs.length === 1 ? baseName(outputs[0]) : `${outputs.length}개 완료`}${notes.length ? `. ${notes.join(" ")}` : ""}` };
@@ -205,8 +206,7 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
       } catch (e) {
         if (isAbort(e)) throw e;
         failed.push({ path: f.path, error: errorText(e) });
-        const left = files.length - i - 1;
-        if (left && !(await engineBack(e, env.signal))) throw new Error(engineGone(ok, left));
+        if (i < files.length - 1 && !(await engineBack(e, env.signal))) { failed.push(...files.slice(i + 1).map(notDone)); break; }
       }
     }
     return { ok, failed, message: `${ok}개 완료${failed.length ? `, ${failed.length}개 실패` : ""}${last ? `. ${baseName(last)} 폴더` : ""}${notes.length ? `. ${notes.join(" ")}` : ""}` };
@@ -217,6 +217,11 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
   const outcome = await runTask(TASK_OF[action]!, {
     signal: env.signal, onProgress: () => undefined, files, opts: { ...DEFAULT_OPTS, outDir: env.outDir }, keep: env.keep,
     setRow: (p, s) => { rows[p] = s; },
+  }).catch((e) => {
+    if (!(e instanceof EngineGone)) throw e;
+    // 글 없는 "대기"만 하지 않은 파일이다 ("표 없음"은 본 파일)
+    for (const f of files) if (rows[f.path]?.status === "wait" && !rows[f.path].note) rows[f.path] = { status: "fail", error: NOT_DONE };
+    return null;
   });
   const failed = files.filter((f) => rows[f.path]?.status === "fail").map((f) => ({ path: f.path, error: rows[f.path]?.error ?? "" }));
   const outputs = files.map((f) => rows[f.path]?.output).filter((x): x is string => !!x);

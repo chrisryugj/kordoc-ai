@@ -103,3 +103,18 @@ for (const [action, ext] of [["pagenum", "pdf"], ["hwpsplit", "hwpx"]] as const)
     expect(r!.failed.map((f) => f.path)).toEqual([eng.scan[1]]);
   });
 }
+
+// 끝내 안 켜지면 통째로 오류로 끝내, 이어 열리는 여러 파일 화면에 된 파일까지 모두 넘어가 시작을 누르면 같은 사본을 또 만들었다
+for (const [action, ext] of [["pagenum", "pdf"], ["hwpsplit", "hwpx"], ["tables", "hwpx"]] as const) {
+  it(`우클릭 ${action}: 엔진이 끝내 켜지지 않으면 된 것은 된 것으로, 남은 파일만 못 한 것으로 돌려준다`, async () => {
+    eng.scan = names(5, ext);
+    eng.killers = [eng.scan[2]];
+    eng.revive = false;
+    let r: Awaited<ReturnType<typeof runQuick>> | Error | null = null;
+    void runQuick(action, ["/가온"], { signal: new AbortController().signal, keep: [], outDir: "/결과" }).then((x) => { r = x; }, (e: Error) => { r = e; });
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(r).toMatchObject({ ok: 2 });
+    expect((r as unknown as Awaited<ReturnType<typeof runQuick>>).failed.map((f) => f.path)).toEqual(eng.scan.slice(2));
+    expect((r as unknown as Awaited<ReturnType<typeof runQuick>>).failed[1].error).toContain("하지 않았습니다");
+  });
+}

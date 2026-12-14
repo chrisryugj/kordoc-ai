@@ -22,6 +22,10 @@ export async function engineBack(e: unknown, signal?: AbortSignal): Promise<bool
   }
 }
 
+/** 엔진이 끝내 안 켜져 남은 파일을 하지 않고 그만뒀다 (부른 쪽이 된 파일의 줄을 살릴 수 있게 다른 오류와 가른다) */
+export class EngineGone extends Error {}
+/** 그때 하지 않은 파일의 까닭 */
+export const NOT_DONE = "문서 엔진이 다시 켜지지 않아 하지 않았습니다. 앱을 다시 켠 뒤 다시 하세요.";
 /** 엔진이 안 켜져 남은 파일을 하지 않았다는 알림 */
 export const engineGone = (done: number, left: number) =>
   `${done ? `${done}개를 마친 뒤 ` : ""}문서 엔진이 다시 켜지지 않아 남은 ${left}개는 하지 않았습니다. 앱을 다시 켠 뒤 남은 파일만 다시 하세요.`;
