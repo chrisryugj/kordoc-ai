@@ -23,8 +23,6 @@ const clean = (s) => (typeof s === 'string' ? s.replace(/\r\n?/g, '\n').replace(
 /** 스타일·글꼴 이름 글자 수 상한 (10만 자 이름이 그대로 문서 스타일·글꼴 목록에 들어갔다) */
 const NAME_CHARS = 50;
 const nameOk = (what, s) => { if ([...s].length > NAME_CHARS) fail(`${what}은 ${NAME_CHARS}자까지 쓸 수 있습니다.`); return s; };
-/** 글자 수(코드 포인트)로 자르기: UTF-16 으로 자르면 그림 문자·확장 한자가 반쪽으로 남아 응답 JSON 이 깨진다 */
-const cut = (t, n) => { const cs = [...t]; return cs.length > n ? `${cs.slice(0, n).join('')}…` : t; };
 /** 0 이상 정수인가 (모델이 "1"·1.5 를 줄 수 있다) */
 const isIndex = (v) => Number.isInteger(v) && v >= 0;
 /** 자리 번호 상한: 엔진(WASM)은 번호를 32비트로 받아 2^32+N 이 N 으로 잘린다(0.4294967301.0 이 0.5.0 표를 고쳤다).
@@ -176,8 +174,9 @@ const hasObjects = (doc, sec, para, ctl = bodyControls(doc)) => (ctl.get(`${sec}
 
 // ── 읽기 ──
 
-/** 문서 개요: 본문 문단 글(길면 자름)과 그 문단의 표 */
-export function outline(doc, { from = 0, count = 120, maxChars = 400 } = {}) {
+/** 문서 개요: 본문 문단 글과 그 문단의 표. 문단 글은 자르지 않는다: 앞 400자만 주면 모델이 끝까지 읽을 길이 없어 본 만큼으로 고쳐 썼다
+ *  (실문서 본문 문단 11,323개 가운데 400자 넘는 것은 1% 안쪽. 한 차례에 다 못 싣는 결과는 ai_agent_step 이 줄 단위로 자르고 알린다) */
+export function outline(doc, { from = 0, count = 120 } = {}) {
   // 음수 from 은 앞에서부터 읽은 것을 from=-50 으로 알려 이어 읽을 번호가 어긋났다
   from ??= 0; // 작은 모델은 안 준 값을 null 로 채운다
   if (!isIndex(from)) fail('from 은 0 이상의 정수(몇 번째 문단부터)로 주세요.');
@@ -193,7 +192,7 @@ export function outline(doc, { from = 0, count = 120, maxChars = 400 } = {}) {
         const d = j(doc.getTableDimensions(sec, para, ctrl));
         return { id: `${sec}.${para}.${ctrl}`, rows: d.rowCount, cols: d.colCount };
       });
-      blocks.push({ id: `${sec}.${para}`, text: cut(text, maxChars), ...(tables.length ? { tables } : {}) });
+      blocks.push({ id: `${sec}.${para}`, text, ...(tables.length ? { tables } : {}) });
     }
   }
   return { total, from, blocks };
@@ -452,16 +451,36 @@ function replaceOp(doc, { find: text, replace: by = '', occurrence, all = false 
   return { replaced: targets.length, ...(by.includes(text) ? { note: `바꾼 글에 "${text}" 가 들어 있어 같은 바꾸기를 다시 하면 겹칩니다. 다시 부르지 마세요.` } : {}) };
 }
 
-/** 문단 글 통째로 바꾸기 (서식은 문단 첫 글자 것을 따른다). 표·그림이 든 문단은 거절 */
-export function setParagraph(doc, { id, text }) {
+/** 요청에 붙는 문서 문맥이 문단마다 싣는 글자 수 (src/lib/hwp-agent/tools.ts CONTEXT_CHARS 와 같은 값, 시험이 맞춰 본다) */
+const SEEN_CHARS = 160;
+const squash = (s) => String(s ?? '').replace(/\s+/g, '');
+/** 문단 끝 글 가운데 그 문단에서 한 번만 나오는 가장 짧은 것(빈칸 빼고 12자부터). "…지급한다." 처럼 되풀이되는 끝맺음은 앞부분만 보고도
+ *  베낄 수 있어 끝까지 봤다는 근거가 못 된다 */
+function ownTail(body) {
+  let n = Math.min(12, body.length);
+  while (n < body.length && body.indexOf(body.slice(-n)) < body.length - n) n += 4;
+  return body.slice(-n);
+}
+
+/** 문단 글 통째로 바꾸기 (서식은 문단 첫 글자 것을 따른다). 표·그림이 든 문단은 거절.
+ *  end: 지금 문단의 끝 글. 문맥에 다 실리지 않는 긴 문단은 끝까지 본 것을 이것(또는 새 글에 그대로 남은 끝 글)으로 확인한다 */
+export function setParagraph(doc, { id, text, end }) {
   text = clean(text);
   const p = parsePara(id);
   checkPara(doc, p);
   if (hasObjects(doc, p.sec, p.para)) fail(`문단 ${id} 에는 표·그림·각주·누름틀·책갈피 같은 개체가 있어 통째로 바꿀 수 없습니다. replace_text 로 글만 바꾸세요.`);
   if (/\n/.test(text)) fail('문단 하나에 줄바꿈을 넣을 수 없습니다. 여러 문단은 insert_paragraphs 로 넣으세요.');
   const len = doc.getParagraphLength(p.sec, p.para);
-  // 긴 문단(400자 넘음)은 문맥·read_document 에 앞부분만 실린다: 본 만큼으로 통째로 고쳐 쓰면 뒷문장이 말없이 사라졌다(770자 → 399자)
-  if (len > 400 && [...String(text)].length < len * 0.6) fail(`문단 ${id} 는 ${len}자로 길어 앞부분만 보였을 수 있습니다. 통째로 고쳐 쓰면 뒷부분이 사라지니, 바꿀 부분만 replace_text 로 바꾸세요.`);
+  // 문맥은 문단 앞 160자만 싣고, 길이가 모자라는지로는 앞부분만 보고 쓴 것을 가릴 수 없다(400자 넘고 60%보다 짧을 때만 막았더니 340자 → 160자,
+  // 593자 → 392자가 통과해 뒷문장이 말없이 사라졌다). 무엇을 읽었는지 세는 대신 끝 글로 확인한다: 읽은 결과가 맥락에 맞춰 잘렸거나
+  // 그새 사용자가 뒤를 더 썼어도 걸린다
+  const body = squash(paraText(doc, p.sec, p.para).replace(CTRL_CHAR, ''));
+  const tail = ownTail(body);
+  if (len > SEEN_CHARS && !squash(end).endsWith(tail) && !squash(text).includes(tail)) {
+    let from = p.para;
+    for (let s = 0; s < p.sec; s++) from += doc.getParagraphCount(s);
+    fail(`문단 ${id} 는 ${len}자인데 끝까지 봤는지 확인하지 못해 바꾸지 않았습니다(앞부분만 보고 고쳐 쓰면 뒷글이 사라집니다). read_document 를 from=${from} 으로 불러 끝까지 읽은 뒤 end 에 지금 문단의 마지막 ${Math.ceil(tail.length / 10) * 10 + 20}자를 그대로 적어 다시 부르세요. 일부만 바꿀 땐 replace_text 를 쓰세요.`);
+  }
   if (len) doc.deleteText(p.sec, p.para, 0, len);
   if (text) doc.insertText(p.sec, p.para, 0, text);
   return { id };
