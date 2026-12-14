@@ -17,10 +17,11 @@ pub(crate) fn lock(app_id: &str) -> io::Result<StartupLock> {
 
 /// 앞 실행이 있으면 플러그인보다 먼저 같은 창(`<id>-sic`/`<id>-siw`)에 플러그인이 받는 꼴(single_forward::payload,
 /// 옛 판 앱도 받는다)로 작업 폴더·인자를 보낸다. 플러그인은 10초 한 번만 보내 앞 실행이 바쁘면 인자를 버렸다: 받을 때까지 다시 보낸다(single_forward).
-/// 앞 실행이 없거나 기다리는 사이 끝났으면 NoInstance (이 실행이 켜진다)
+/// 앞 실행이 없거나 기다리는 사이 끝났으면 NoInstance (이 실행이 켜진다), 관리자 권한으로 켠 앱이라 보낼 수 없으면 바로 GaveUp
 pub(crate) fn forward_to_running(app_id: &str) -> crate::single_forward::Outcome {
-    use crate::single_forward::{payload, run, GIVE_UP, SEND_TIMEOUT_MS};
+    use crate::single_forward::{payload, reply, run, GIVE_UP, SEND_TIMEOUT_MS};
     use windows_sys::Win32::{
+        Foundation::{GetLastError, SetLastError},
         System::{DataExchange::COPYDATASTRUCT, Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE}},
         UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, SendMessageTimeoutW, SMTO_NORMAL, WM_COPYDATA},
     };
@@ -49,7 +50,12 @@ pub(crate) fn forward_to_running(app_id: &str) -> crate::single_forward::Outcome
             unsafe { AllowSetForegroundWindow(pid) };
         }
         let cds = COPYDATASTRUCT { dwData: kind, cbData: data.len() as u32, lpData: data.as_ptr() as *mut _ };
-        unsafe { SendMessageTimeoutW(hwnd, WM_COPYDATA, 0, &cds as *const _ as isize, SMTO_NORMAL, SEND_TIMEOUT_MS, ptr::null_mut()) != 0 }
+        // 오류 번호를 비우고 보낸다: 앞의 AllowSetForegroundWindow 도 접근 거부(5)를 남길 수 있다
+        unsafe {
+            SetLastError(0);
+            let result = SendMessageTimeoutW(hwnd, WM_COPYDATA, 0, &cds as *const _ as isize, SMTO_NORMAL, SEND_TIMEOUT_MS, ptr::null_mut());
+            reply(result, GetLastError())
+        }
     };
     run(GIVE_UP, alive, find, send, std::thread::sleep, std::time::Instant::now)
 }

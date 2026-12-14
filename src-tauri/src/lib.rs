@@ -253,7 +253,7 @@ pub fn run() {
         .map_err(|e| eprintln!("KorDoc AI 시작 잠금을 {}초 안에 쥐지 못해 잠금 없이 켭니다: {e}", windows_startup::STARTUP_WAIT_MS / 1000))
         .ok();
     // 앞 실행이 있으면 플러그인보다 먼저 인자를 넘긴다: 플러그인은 앞 실행이 10초 넘게 바쁘면 인자(문서 경로·kordoc:// 주소)를 버렸다.
-    // 받을 때까지 다시 보내고, 앞 실행이 끝났으면 이 실행이 켜진다. 상한(10분)을 넘으면 플러그인 길로
+    // 받을 때까지 다시 보내고, 앞 실행이 끝났으면 이 실행이 켜진다. 상한(10분)을 넘거나 앞 실행이 관리자 권한이라 보낼 수 없으면 플러그인 길로
     #[cfg(windows)]
     if windows_startup::forward_to_running(&context.config().identifier) == single_forward::Outcome::Sent {
         drop(startup);
