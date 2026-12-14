@@ -70,6 +70,26 @@ describe('다듬은 Codex 설정의 폴더 제한', () => {
     expect((await installMcpConfig(['codex'], root, { allowWider: true })).installed).toEqual(['codex']);
   });
 
+  it.each([
+    ['맨 위 점 키', '', 'mcp_servers.kordoc-ai.', '[mcp_servers.other]\ncommand = "x"\n'],
+    ['[mcp_servers] 안의 점 키', '[mcp_servers]\n', 'kordoc-ai.', 'other.command = "x"\n'],
+  ])('%s 로 적고 args 를 여러 줄로 나눈 등록을 지우거나 다시 연결해도 배열 조각을 남기지 않는다 (남으면 Codex 가 설정을 못 읽는다)', async (_, head, key, rest) => {
+    const text = `${head}${SHAPES[1][1](mine).split('\n').slice(1).filter(Boolean).map((l) => (/^\w+ = /.test(l) ? key + l : l)).join('\n')}\n${rest}`;
+    writeFileSync(cfg(), text);
+    expect(await codex()).toMatchObject({ configured: true, root });
+    expect(await removeMcpConfig()).toEqual(['Codex']);
+    expect(readFileSync(cfg(), 'utf-8')).toBe(head + rest);
+    writeFileSync(cfg(), text);
+    expect((await installMcpConfig(['codex'], root)).installed).toEqual(['codex']);
+    expect(readFileSync(cfg(), 'utf-8')).toBe(`${head}${rest}\n${mine}`);
+  });
+
+  it('다른 칸의 긴 글 속 괄호가 우리 표 너머에서 닫혀도 제한을 놓치지 않는다', async () => {
+    writeFileSync(cfg(), `developer_instructions = """\nlist = [\n"""\n\n${mine}\n[notes]\ntext = """\n]\n"""\n`);
+    expect((await codex()).root).toBe(root);
+    expect((await installMcpConfig(['codex'])).wider).toEqual([{ client: 'codex', root }]);
+  });
+
   it('제한이 없거나 빈 값·주석으로만 적혔으면 묻지 않는다', async () => {
     for (const to of ['', ', KORDOC_ROOT = ""']) {
       writeFileSync(cfg(), `${mine.replace(/, KORDOC_ROOT = "[^"]*"/, to)}# KORDOC_ROOT = "/예전"\n`);

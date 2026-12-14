@@ -159,7 +159,9 @@ function stripTomlServer(text: string): { kept: string[]; found: boolean } {
   let found = false;
   /** 우리 표에서 뺀 줄 가운데 끝의 주석·빈 줄: 다음 표의 머리 주석이라 다음 표가 나오면 되살린다 (지우면 "# 사내 서버" 같은 설명이 사라졌다) */
   let tail: string[] = [];
-  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const head = TOML_HEADER.exec(line);
     if (head) {
       if (skipping) kept.push(...tail);
@@ -176,7 +178,8 @@ function stripTomlServer(text: string): { kept: string[]; found: boolean } {
       continue;
     }
     const key = TOML_KEY.exec(line);
-    if (key && isOurs([...table, ...tomlParts(key[1])])) { found = true; continue; }
+    // 점 키의 여러 줄 배열(args = [ … ])은 끝 줄까지 뺀다: 첫 줄만 빼면 남은 조각 때문에 Codex 가 설정 전체를 못 읽었다
+    if (key && isOurs([...table, ...tomlParts(key[1])])) { found = true; i = valueEnd(lines, i); continue; }
     kept.push(line);
   }
   return { kept, found };
@@ -339,11 +342,12 @@ function tomlCommand(text: string): { command?: unknown; args?: unknown; root?: 
     if (head) { table = tomlParts(head[1]); continue; }
     const k = TOML_KEY.exec(lines[i]);
     if (!k) continue;
-    const end = valueEnd(lines, i);
     const key = [...table, ...tomlParts(k[1])];
+    // 다른 칸의 값은 건너뛰지 않는다: 긴 글(""") 속의 "목록 = [" 을 여러 줄 배열로 보면 우리 표까지 지나쳐 제한을 놓친다
+    if (!isOurs(key)) continue;
+    const end = valueEnd(lines, i);
     const value = lines.slice(i, end + 1).map(dropComment).join('\n');
     i = end;
-    if (!isOurs(key)) continue;
     ours.push(value);
     if (key.length === 3 && (key[2] === 'command' || key[2] === 'args')) got[key[2]] = tomlValue(value.slice(value.indexOf('=') + 1).trim());
   }
