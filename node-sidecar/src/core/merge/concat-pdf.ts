@@ -142,7 +142,7 @@ export async function extractPdfPages(
   const { file, output_path, pages, mode = 'include' } = params;
   const buffer = await readFile(file);
   const notes: string[] = [];
-  const srcDoc = await loadPdf(buffer, { signal, copy: true, onSecured: () => notes.push(securedNote([basename(file)])), onLost: (k) => notes.push(lossNote(k)) });
+  const srcDoc = await loadPdf(buffer, { signal, copy: true, onSecured: () => notes.push(securedNote([basename(file)])), onLost: (k) => notes.push(lossNote(k, [basename(file)])) });
   const totalPages = srcDoc.getPageCount();
 
   // 지정된 페이지 인덱스 파싱 (0-based)
@@ -203,7 +203,7 @@ export async function splitPdf(
   const buffer = await readFile(file);
   // 보안 설정만 걸린 PDF(발급 서류)는 쪽 그림으로 바꿔 나눈다 — 합본·PDF 작업 화면과 같게
   const notes: string[] = [];
-  const srcDoc = await loadPdf(buffer, { signal, copy: true, onSecured: () => notes.push(securedNote([basename(file)])), onLost: (k) => notes.push(lossNote(k)) });
+  const srcDoc = await loadPdf(buffer, { signal, copy: true, onSecured: () => notes.push(securedNote([basename(file)])), onLost: (k) => notes.push(lossNote(k, [basename(file)])) });
   const totalPages = srcDoc.getPageCount();
   const outputFiles: string[] = [];
   // 맥 경로의 자소 갈라진 이름은 완성형으로, 대문자 .PDF 도 뺀다

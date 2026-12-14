@@ -69,6 +69,8 @@ describe('쪽을 옮긴 PDF 가 잃는 것을 알린다', () => {
     for (const note of [merged.warnings?.join(' '), split.notice, cut.notice]) {
       expect(note).toMatch(BOOKMARK);
       expect(note).toMatch(SIGN);
+      // 우클릭으로 여러 PDF 를 나누면 알림이 한 줄에 모인다: 어느 파일인지 적혀야 한다
+      expect(note).toContain('계약서.pdf');
     }
     expect((await call('split_pdf', { input_path: plain, mode: 'each', output_dir: join(env.out, '나눔2') })).notice).toBeUndefined();
   });
