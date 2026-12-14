@@ -17,13 +17,13 @@ pub(crate) fn lock(app_id: &str) -> io::Result<StartupLock> {
 
 /// 앞 실행이 있으면 플러그인보다 먼저 같은 창(`<id>-sic`/`<id>-siw`)에 플러그인이 받는 꼴(single_forward::payload,
 /// 옛 판 앱도 받는다)로 작업 폴더·인자를 보낸다. 플러그인은 10초 한 번만 보내 앞 실행이 바쁘면 인자를 버렸다: 받을 때까지 다시 보낸다(single_forward).
-/// 앞 실행이 없거나 기다리는 사이 끝났으면 NoInstance (이 실행이 켜진다), 관리자 권한으로 켠 앱이라 보낼 수 없으면 바로 GaveUp
+/// 앞 실행이 없거나 기다리는 사이 끝났으면 NoInstance (이 실행이 켜진다), 보낼 수 있는 창이 관리자 권한으로 켠 앱 것뿐이면 바로 GaveUp
 pub(crate) fn forward_to_running(app_id: &str) -> crate::single_forward::Outcome {
     use crate::single_forward::{payload, reply, run, GIVE_UP, SEND_TIMEOUT_MS};
     use windows_sys::Win32::{
         Foundation::{GetLastError, SetLastError},
         System::{DataExchange::COPYDATASTRUCT, Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE}},
-        UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, SendMessageTimeoutW, SMTO_NORMAL, WM_COPYDATA},
+        UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowExW, GetWindowThreadProcessId, SendMessageTimeoutW, SMTO_NORMAL, WM_COPYDATA},
     };
     let wide = |s: String| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let (mutex, class, window) = (wide(format!("{app_id}-sim")), wide(format!("{app_id}-sic")), wide(format!("{app_id}-siw")));
@@ -38,8 +38,8 @@ pub(crate) fn forward_to_running(app_id: &str) -> crate::single_forward::Outcome
         unsafe { CloseHandle(h) };
         true
     };
-    let find = || {
-        let h = unsafe { FindWindowW(class.as_ptr(), window.as_ptr()) };
+    let find = |after: Option<isize>| {
+        let h = unsafe { FindWindowExW(ptr::null_mut(), after.unwrap_or(0) as _, class.as_ptr(), window.as_ptr()) };
         (!h.is_null()).then_some(h as isize)
     };
     let send = |hwnd: isize| {

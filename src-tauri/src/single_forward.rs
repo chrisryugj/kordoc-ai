@@ -56,28 +56,32 @@ pub fn reply(result: isize, error: u32) -> Reply {
     }
 }
 
-/// alive: 앞 실행의 뮤텍스가 있는가, find: 앞 실행의 받는 창, send: 그 창에 보내기, wait: 쉬기
+/// alive: 앞 실행의 뮤텍스가 있는가, find: 앞 실행의 받는 창(준 창의 다음 것), send: 그 창에 보내기, wait: 쉬기
 pub fn run<W: Copy>(
     give_up: Duration,
     mut alive: impl FnMut() -> bool,
-    mut find: impl FnMut() -> Option<W>,
+    mut find: impl FnMut(Option<W>) -> Option<W>,
     mut send: impl FnMut(W) -> Reply,
     mut wait: impl FnMut(Duration),
     now: impl Fn() -> Instant,
 ) -> Outcome {
     let start = now();
     let mut tries = 0u32;
+    let mut refused = None;
     loop {
         if !alive() {
             return Outcome::NoInstance;
         }
-        match find() {
+        match find(refused) {
             Some(w) => {
                 let began = now();
                 match send(w) {
                     Reply::Taken => return Outcome::Sent,
-                    // 관리자 권한으로 켠 앱이다: 이 실행은 따로 켜진다 (플러그인도 그 앱의 뮤텍스를 쥘 수 없어 처음 실행으로 본다)
-                    Reply::Refused => return Outcome::GaveUp,
+                    // 관리자 권한으로 켠 앱이다: 그 옆에 따로 켜져 있는 앱의 창이 있으면 거기로 보낸다
+                    Reply::Refused => {
+                        refused = Some(w);
+                        continue;
+                    }
                     Reply::NotYet => {}
                 }
                 tries += 1;
@@ -89,6 +93,8 @@ pub fn run<W: Copy>(
                     eprintln!("KorDoc AI: 앞 실행이 {}초 안에 받지 않아 다시 보냅니다 ({tries}번째)", SEND_TIMEOUT_MS / 1000);
                 }
             }
+            // 보낼 수 있는 창이 없다: 이 실행이 따로 켜진다 (플러그인도 관리자 권한 앱의 뮤텍스를 쥘 수 없어 처음 실행으로 본다)
+            None if refused.is_some() => return Outcome::GaveUp,
             None => wait(POLL),
         }
         if now().duration_since(start) >= give_up {
@@ -146,7 +152,7 @@ mod tests {
         let out = run(
             GIVE_UP,
             || true,
-            || Some(1u8),
+            |_| Some(1u8),
             |_| {
                 sends.set(sends.get() + 1);
                 let busy = clock.get() < Duration::from_secs(25);
@@ -164,7 +170,7 @@ mod tests {
     fn waits_for_the_window_of_a_starting_instance() {
         let t0 = Instant::now();
         let clock = Cell::new(Duration::ZERO);
-        let out = run(GIVE_UP, || true, || (clock.get() >= Duration::from_secs(3)).then_some(7u8), |w| if w == 7 { Reply::Taken } else { Reply::NotYet }, |d| clock.set(clock.get() + d), || t0 + clock.get());
+        let out = run(GIVE_UP, || true, |_| (clock.get() >= Duration::from_secs(3)).then_some(7u8), |w| if w == 7 { Reply::Taken } else { Reply::NotYet }, |d| clock.set(clock.get() + d), || t0 + clock.get());
         assert_eq!(out, Outcome::Sent);
     }
 
@@ -176,20 +182,20 @@ mod tests {
         let out = run(
             GIVE_UP,
             || clock.get() < Duration::from_secs(30),
-            || Some(1u8),
+            |_| Some(1u8),
             |_| { clock.set(clock.get() + Duration::from_secs(10)); Reply::NotYet },
             |d| clock.set(clock.get() + d),
             || t0 + clock.get(),
         );
         assert_eq!(out, Outcome::NoInstance);
-        assert_eq!(run(GIVE_UP, || false, || Some(1u8), |_| Reply::Taken, |_| {}, Instant::now), Outcome::NoInstance);
+        assert_eq!(run(GIVE_UP, || false, |_| Some(1u8), |_| Reply::Taken, |_| {}, Instant::now), Outcome::NoInstance);
     }
 
     #[test]
     fn gives_up_after_the_limit() {
         let t0 = Instant::now();
         let clock = Cell::new(Duration::ZERO);
-        let out = run(GIVE_UP, || true, || Some(1u8), |_| { clock.set(clock.get() + Duration::from_secs(10)); Reply::NotYet }, |_| {}, || t0 + clock.get());
+        let out = run(GIVE_UP, || true, |_| Some(1u8), |_| { clock.set(clock.get() + Duration::from_secs(10)); Reply::NotYet }, |_| {}, || t0 + clock.get());
         assert_eq!(out, Outcome::GaveUp);
         assert!(clock.get() >= GIVE_UP && clock.get() < GIVE_UP + Duration::from_secs(11));
     }
@@ -203,7 +209,7 @@ mod tests {
         let out = run(
             Duration::from_secs(5),
             || true,
-            || Some(1u8),
+            |_| Some(1u8),
             |_| { sends.set(sends.get() + 1); clock.set(clock.get() + Duration::from_micros(6)); Reply::NotYet },
             |d| clock.set(clock.get() + d),
             || t0 + clock.get(),
@@ -216,8 +222,15 @@ mod tests {
     fn an_elevated_first_instance_is_left_alone_at_once() {
         // 보내기를 막는 앞 실행(관리자 권한): 한 번 보내 보고 곧바로 플러그인 길로 (이 실행이 따로 켜져 문서를 연다)
         let sends = Cell::new(0);
-        let out = run(GIVE_UP, || true, || Some(1u8), |_| { sends.set(sends.get() + 1); reply(0, 5) }, |_| panic!("쉬지 않는다"), Instant::now);
+        let out = run(GIVE_UP, || true, |after| after.is_none().then_some(1u8), |_| { sends.set(sends.get() + 1); reply(0, 5) }, |_| panic!("쉬지 않는다"), Instant::now);
         assert_eq!((out, sends.get()), (Outcome::GaveUp, 1));
+        // 그 뒤의 실행: 관리자 권한 앱(1)의 창이 먼저 찾아져도, 따로 켜져 있는 앱(2)이 바쁘다가 받으면 거기로 넘긴다.
+        // 첫 창만 보면 탐색기에서 고른 파일마다 앱이 하나씩 더 켜진다
+        let sent = std::cell::RefCell::new(Vec::new());
+        let next = |after: Option<u8>| match after { None => Some(1), Some(1) => Some(2), _ => None };
+        let send = |w: u8| { sent.borrow_mut().push(w); if w == 1 { reply(0, 5) } else { reply((sent.borrow().len() > 2) as isize, 1460) } };
+        assert_eq!(run(GIVE_UP, || true, next, send, |_| {}, Instant::now), Outcome::Sent);
+        assert_eq!(*sent.borrow(), [1, 2, 2]);
         // 시간 초과(1460, 옛 Windows 는 0)·그 밖의 실패는 다시 보낸다
         assert_eq!([reply(0, 1460), reply(0, 0), reply(0, 1400)], [Reply::NotYet, Reply::NotYet, Reply::NotYet]);
         // 받았으면 남아 있던 오류 번호는 보지 않는다
