@@ -73,6 +73,12 @@ describe('편집기 AI', () => {
     expect(await d.find('담당자')).toContain('[담당자] 홍가상');
   });
 
+  it('find_text: 주소 가운데서 잘리거나 [ ] 가 주소를 가르지 않는다', async () => {
+    const d = await open(['신청인 주소는 가온시 한빛구 자양로 117, 101동 1004호 홍가상 귀하', '홍가상 (가온시 한빛구 중앙동 12-3 2층) 으로 보냄', '가온시 한빛구 도로 정비 3건']);
+    for (const q of ['한빛구', '자양로', '1004호', '홍가상', '귀하', '보냄', '중앙동', '주소는']) expect(maskForCloud(await d.find(q)), q).not.toMatch(/117|1004|12-3/);
+    expect(await d.find('정비')).toContain('한빛구 도로 [정비] 3건');
+  });
+
   it('문맥: 문단 앞 160자가 번호 가운데서 끝나지 않는다', async () => {
     const lines = Array.from({ length: 24 }, (_, n) => `${'가'.repeat(139 + n)} 연락처 010-1234-5678 로 문의 바랍니다. ${'나'.repeat(40)}`);
     const { context } = await open(lines);

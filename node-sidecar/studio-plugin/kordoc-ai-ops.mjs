@@ -323,6 +323,20 @@ export function find(doc, { text }) {
   };
 }
 
+/** 번지까지 적은 주소: 시·군·구 이름이 잘리거나 [ ] 로 떨어지면 남은 "자양로 117, 101동" 이 가리기 규칙에 안 걸린다 */
+const ADDRESS = /(?:[가-힣]{1,10}(?:시|도|군|구|읍|면)\s+){1,4}[가-힣\d.·]{1,15}(?:로|길|동|리|가)\s*(?:산\s*)?\d[\d-]*(?:\s*,?\s*(?:지하\s*)?[\dA-Za-z]+\s*(?:동|호|층))*/g;
+/** 글 s 를 n 에서 자를 자리: 번호·전자우편·주소 덩이 바깥 */
+function outside(s, n, dir) {
+  const p = outOfNumber(s, n, dir);
+  // 주소는 길어도 100자 안이다 (긴 문단 전체를 찾은 곳마다 훑지 않는다)
+  const base = Math.max(0, p - 100);
+  for (const m of s.slice(base, p + 100).matchAll(ADDRESS)) {
+    const at = base + m.index;
+    if (at < p && p < at + m[0].length) return dir < 0 ? at : at + m[0].length;
+  }
+  return p;
+}
+
 /** 찾은 자리 앞뒤 글 (모델이 몇 번째인지 고를 수 있게) */
 function around(doc, h) {
   let text;
@@ -339,13 +353,13 @@ function around(doc, h) {
     } else text = paraText(doc, h.sec, h.para);
   } catch { return {}; }
   const cs = [...String(text ?? '').replace(CTRL_CHAR, ' ')];
-  // 앞뒤를 자르는 자리와 [ ] 를 번호·전자우편 덩이 바깥에 둔다: "900101-123456…"·"[010-]2345-6789" 는 가리기 규칙에 안 걸려 외부 AI 로 나갔다
+  // 앞뒤를 자르는 자리와 [ ] 를 번호·전자우편·주소 덩이 바깥에 둔다: "900101-123456…"·"[010-]2345-6789" 는 가리기 규칙에 안 걸려 외부 AI 로 나갔다
   const s = cs.join('');
   const at = (n) => cs.slice(0, Math.max(0, n)).join('').length;
-  const a = outOfNumber(s, at(h.charOffset), -1);
-  const b = outOfNumber(s, at(h.charOffset + h.length), 1);
-  const from = outOfNumber(s, Math.min(a, at(h.charOffset - 15)), -1);
-  const to = outOfNumber(s, Math.max(b, at(h.charOffset + h.length + 15)), 1);
+  const a = outside(s, at(h.charOffset), -1);
+  const b = outside(s, at(h.charOffset + h.length), 1);
+  const from = outside(s, Math.min(a, at(h.charOffset - 15)), -1);
+  const to = outside(s, Math.max(b, at(h.charOffset + h.length + 15)), 1);
   return { context: `${from > 0 ? '…' : ''}${s.slice(from, a)}[${s.slice(a, b)}]${s.slice(b, to)}${to < s.length ? '…' : ''}` };
 }
 
