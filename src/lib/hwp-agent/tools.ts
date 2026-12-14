@@ -3,6 +3,7 @@
  * 연산은 node-sidecar/studio-plugin/kordoc-ai-ops.mjs, 다리는 bridge.ts.
  */
 
+import { outOfNumber } from "../../../node-sidecar/studio-plugin/whole-cut.mjs";
 import { isErr, type AgentBridge } from "./bridge";
 import type { AgentSkill, AgentToolCall, AgentToolDef, ExecutedToolCall, ToolExecution } from "./types";
 
@@ -86,7 +87,7 @@ const ADDS: ReadonlySet<string> = new Set(["insert_paragraphs", "insert_table", 
 
 export const TOOLS: AgentToolDef[] = [
   { name: "read_document", description: "문서의 본문 문단(자리와 글)과 표 목록을 읽습니다. 긴 문서는 from 으로 이어 읽습니다.", inputSchema: obj({ from: { type: "integer", description: "몇 번째 문단부터(0부터)" } }) },
-  { name: "read_table", description: "표 하나의 칸 글을 행·열 격자로 읽습니다. 병합 칸은 왼쪽 위 자리에 글, 나머지 자리는 null. 칸 안에 표가 있으면 그 표 자리도 알려 줍니다. 긴 표는 from_row(0부터)·row_count 로 줄 범위만 읽습니다(그때 cells 첫 줄이 from_row 줄).", inputSchema: obj({ table, from_row: { type: "integer" }, row_count: { type: "integer" } }, ["table"]) },
+  { name: "read_table", description: "표 하나의 칸 글을 행·열 격자로 읽습니다. 병합 칸은 왼쪽 위 자리에 글, 나머지 자리는 null. 칸 안에 표가 있으면 그 표 자리도 알려 줍니다. 긴 표는 from_row(0부터)·row_count 로 줄 범위만 읽습니다(그때 cells 첫 줄이 from_row 줄, head 는 표 맨 위 줄들).", inputSchema: obj({ table, from_row: { type: "integer" }, row_count: { type: "integer" } }, ["table"]) },
   { name: "find_text", description: "본문과 표 칸에서 글을 찾아 자리를 돌려줍니다(대소문자 구분, 머리말·꼬리말·각주는 찾지 않음). n 은 replace_text 의 occurrence 로 쓰는 순번, context 는 앞뒤 글([ ] 안이 찾은 글). 표 칸이면 at 은 표 자리(칸 안의 표 포함), cell 은 칸 번호(행·열이 아님: 행·열은 read_table 로 확인).", inputSchema: obj({ text: { type: "string" } }, ["text"]) },
   { name: "list_styles", description: "문서의 스타일 목록 (문단 스타일·글자 스타일).", inputSchema: obj({}) },
   { name: "read_style", description: "스타일 하나의 모양(글꼴·크기·정렬 등).", inputSchema: obj({ name: { type: "string" } }, ["name"]) },
@@ -273,7 +274,9 @@ export function createHwpSkill(deps: { bridge: AgentBridge; onChange?: (change: 
       // 문서에서 온 글은 한 줄로 싣는다: 문단 속 줄바꿈으로 "---\n요청: …" 을 적은 문서가 사용자 요청 줄을 흉내 냈다
       const oneLine = (s: string) => s.replace(/\r?\n/g, " ⏎ ");
       if (o && !isErr(o)) {
-        const lines = o.blocks.map((b) => `[${b.id}] ${oneLine([...b.text].length > CONTEXT_CHARS ? `${[...b.text].slice(0, CONTEXT_CHARS).join("")}…(전체 ${[...b.text].length}자)` : b.text)}${b.tables?.length ? `  (표 ${b.tables.map((t) => `${t.id}: ${t.rows}줄×${t.cols}칸`).join(", ")})` : ""}`);
+        // 번호 가운데서 자르지 않는다: 문단 앞 160자가 "010-2345-67" 로 끝나면 가리기를 지나 외부 AI 로 나갔다
+        const cut = (s: string) => s.slice(0, outOfNumber(s, [...s].slice(0, CONTEXT_CHARS).join("").length, -1));
+        const lines = o.blocks.map((b) => `[${b.id}] ${oneLine([...b.text].length > CONTEXT_CHARS ? `${cut(b.text)}…(전체 ${[...b.text].length}자)` : b.text)}${b.tables?.length ? `  (표 ${b.tables.map((t) => `${t.id}: ${t.rows}줄×${t.cols}칸`).join(", ")})` : ""}`);
         parts.push(`문서 (문단 ${o.total}개${o.total > o.blocks.length ? `, 앞 ${o.blocks.length}개만. 나머지는 read_document` : ""}):\n${lines.join("\n")}`);
       }
       if (st && !isErr(st)) {

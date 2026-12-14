@@ -7,6 +7,7 @@
 import { lintGongmunText, lintMuncheText } from 'kordoc';
 import { ask, contextCharBudget, UNRESOLVED_NOTE } from '../../infra/llm/index.js';
 import { sendProgress, sendToken } from '../../infra/progress.js';
+import { outOfNumber } from '../redact/cut.js';
 import { chunkText } from './docs.js';
 import { asksToMaskText } from './agent-step.js';
 import { cleanOutput, FIDELITY_RULES } from './prompts.js';
@@ -137,7 +138,7 @@ export async function rewriteText(
   if (mode === 'gaejosik' && pieces.length === 1) {
     const errs = lintMuncheText(result).filter((f) => f.severity === 'error');
     if (errs.length) {
-      const list = errs.slice(0, 12).map((f) => `- ${f.line}줄 "${f.match.slice(0, 40)}": ${f.message}`).join('\n');
+      const list = errs.slice(0, 12).map((f) => `- ${f.line}줄 "${f.match.slice(0, outOfNumber(f.match, 40, 1))}": ${f.message}`).join('\n');
       const content = `다음 개조식 글에서 지적된 줄의 끝맺음만 명사형(~함, ~임, ~ 예정)으로 고쳐 전체를 다시 쓰세요.\n\n[지적]\n${list}\n\n[글]\n${result}`;
       const fix = await ask({
         system: SYSTEM,

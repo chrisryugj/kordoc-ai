@@ -6,6 +6,8 @@ import { blocksToChunks, type ParseOptions } from 'kordoc';
 import { getSettings } from '../../infra/config.js';
 import { sendProgress } from '../../infra/progress.js';
 import { decodeText, parseBytes } from '../converter/index.js';
+import { outOfHit, outOfNumber } from '../redact/cut.js';
+import { headCount } from '../redact/heads.js';
 import { bm25Scores } from './bm25.js';
 
 export interface Passage {
@@ -44,24 +46,49 @@ function ocrOption(): ParseOptions['ocr'] {
 }
 
 function shortHeading(crumbs: string[]): string | undefined {
-  const parts = crumbs.slice(-2).map((c) => c.replace(/\s+/g, ' ').trim()).filter(Boolean).map((c) => (c.length > 40 ? `${c.slice(0, 40)}…` : c));
+  const parts = crumbs.slice(-2).map((c) => c.replace(/\s+/g, ' ').trim()).filter(Boolean).map((c) => (c.length > 40 ? `${c.slice(0, outOfHit(c, 40, 1))}…` : c));
   return parts.length ? parts.join(' > ') : undefined;
 }
 
-/** 큰 덩어리(긴 표·문단)는 줄 단위로 PASSAGE_MAX 이하로 */
+/** lines[i] 에서 시작하는 표의 머리 줄들(제목 줄·열 머리와 나눔 줄). 표가 아니거나 머리가 너무 길면 빈 글 */
+function tableHead(lines: string[], i: number): string {
+  if (!/^\s*\|/.test(lines[i]) || !/^\s*\|(?:\s*:?-{3,}:?\s*\|)+\s*$/.test(lines[i + 1] ?? '')) return '';
+  const rows = [lines[i], ...lines.slice(i + 2, i + 8)].filter((l) => /^\s*\|/.test(l)).map((l) => l.split('|').slice(1, -1));
+  const head = lines.slice(i, i + 1 + headCount(rows)).join('\n');
+  return head.length > PASSAGE_CHARS / 2 ? '' : head;
+}
+
+/** 큰 덩어리(긴 표·문단)는 줄 단위로 PASSAGE_MAX 이하로. 표를 나누면 조각마다 머리 줄을 되풀이한다:
+ *  둘째 조각부터 열 머리가 없어 명부의 전화 열(앞 0 빠진 숫자)이 가려지지 않고 나갔다 */
 function splitLong(text: string): string[] {
   if (text.length <= PASSAGE_MAX) return [text];
   const out: string[] = [];
   let cur = '';
-  for (const line of text.split('\n')) {
-    if (cur && cur.length + line.length + 1 > PASSAGE_CHARS) { out.push(cur); cur = ''; }
+  /** 지금 표의 머리 줄들, cur 가 되풀이한 머리뿐인가 */
+  let head = '';
+  let bare = false;
+  const lines = text.split('\n');
+  for (const [i, line] of lines.entries()) {
+    if (!/^\s*\|/.test(line)) { head = ''; if (bare) { cur = ''; bare = false; } } else head ||= tableHead(lines, i);
+    if (cur && !bare && cur.length + line.length + 1 > PASSAGE_CHARS) {
+      out.push(cur);
+      // 머리 줄 안에서 나뉘면 되풀이하지 않는다 (그 줄이 이어서 나온다)
+      bare = !!head && !head.includes(line);
+      cur = bare ? head : '';
+    }
     if (line.length > PASSAGE_MAX) {
-      for (let i = 0; i < line.length; i += PASSAGE_CHARS) out.push(line.slice(i, i + PASSAGE_CHARS));
+      for (let at = 0; at < line.length;) {
+        const cut = outOfHit(line, at + PASSAGE_CHARS, -1);
+        const to = cut > at ? cut : at + PASSAGE_CHARS;
+        out.push(line.slice(at, to));
+        at = to;
+      }
       continue;
     }
     cur = cur ? `${cur}\n${line}` : line;
+    bare = false;
   }
-  if (cur) out.push(cur);
+  if (cur && !bare) out.push(cur);
   return out;
 }
 
@@ -172,7 +199,7 @@ export function selectPassages(passages: Passage[], query: string, budgetChars: 
   // 예산이 조각 하나보다도 작으면 가장 가까운 조각을 잘라서라도 넣는다
   if (!keep.size && passages.length) {
     const best = passages[order[0]];
-    return { selected: [{ ...best, text: best.text.slice(0, Math.max(200, budgetChars - 100)) }], whole: false };
+    return { selected: [{ ...best, text: best.text.slice(0, outOfHit(best.text, Math.max(200, budgetChars - 100), 1)) }], whole: false };
   }
   return { selected: passages.filter((_, i) => keep.has(i)), whole: false };
 }
@@ -191,7 +218,12 @@ export function chunkText(text: string, budget: number, level = 0): Array<{ text
   if (text.length <= budget) return [{ text, sep: '' }];
   if (level >= SPLITTERS.length) {
     const out: Array<{ text: string; sep: string }> = [];
-    for (let i = 0; i < text.length; i += budget) out.push({ text: text.slice(i, i + budget), sep: '' });
+    for (let i = 0; i < text.length;) {
+      const cut = outOfNumber(text, i + budget, -1);
+      const to = cut > i ? cut : i + budget;
+      out.push({ text: text.slice(i, to), sep: '' });
+      i = to;
+    }
     return out;
   }
   const parts = text.split(SPLITTERS[level]);

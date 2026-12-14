@@ -11,6 +11,7 @@ import { patchDocument } from '../hwpx-tools/index.js';
 import { parseDoc } from '../converter/index.js';
 import { formatOf, TEXT_FORMATS } from '../files/format.js';
 import { parseCliJson, runKordocCli } from '../kordoc-cli.js';
+import { outOfNumber } from '../redact/cut.js';
 
 export type LintCounts = { error: number; warning: number; info: number };
 
@@ -368,7 +369,7 @@ interface CliLint {
 }
 
 const showStyle = (s: LevelStyle) => [s.font, s.pt === undefined ? undefined : `${s.pt}pt`, s.bold === undefined ? undefined : s.bold ? '굵게' : '보통'].filter(Boolean).join('/');
-const clip = (s: string, n = 40) => (s.length > n ? `${s.slice(0, n)}…` : s);
+const clip = (s: string, n = 40) => (s.length > n ? `${s.slice(0, outOfNumber(s, n, 1))}…` : s);
 
 export async function lintDoc(
   p: { text?: string; path?: string; numbers?: boolean; styles?: boolean; munche?: boolean },
@@ -424,7 +425,7 @@ export async function lintWithText(
       category: '개조식 문체',
       message: cleanMessage(f.message),
       line: f.line,
-      excerpt: f.match.slice(0, 60),
+      excerpt: f.match.slice(0, outOfNumber(f.match, 60, 1)),
       context: clip(plainText(f.match)),
       ...(f.suggest ? { suggestion: cleanMessage(f.suggest) } : {}),
     })));

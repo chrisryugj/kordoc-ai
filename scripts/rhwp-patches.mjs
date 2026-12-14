@@ -9,7 +9,7 @@
 
 export const AI_PLUGIN_ID = 'kordoc-ai';
 /** 스튜디오 src 에 복사하는 플러그인 파일 (node-sidecar/studio-plugin) */
-export const AI_PLUGIN_FILES = ['kordoc-ai-plugin.mjs', 'kordoc-ai-ops.mjs'];
+export const AI_PLUGIN_FILES = ['kordoc-ai-plugin.mjs', 'kordoc-ai-ops.mjs', 'whole-cut.mjs'];
 export const ALLOW_FILE = 'src/main.ts';
 
 const ANCHOR = "  if (import.meta.env.DEV && id === 'dev-probe') {";

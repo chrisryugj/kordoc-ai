@@ -5,6 +5,7 @@
  */
 
 import { dateAtStart, labeledDue, stripUntil, untilHits } from './dates.js';
+import { outOfNumber } from '../redact/cut.js';
 
 export interface Found {
   text: string;
@@ -132,7 +133,7 @@ export function requestText(sentence: string): string {
   t = stripEnding(t).replace(/[\s,.]+$/, '');
   t = dropTopic(cutClause(t));
   t = t.replace(/\s+/g, ' ').replace(/\s+([,.)])/g, '$1').replace(/^[\s,]+|[\s,]+$/g, '');
-  return t.length > 160 ? `${t.slice(0, 159)}…` : t;
+  return t.length > 160 ? `${t.slice(0, outOfNumber(t, 159, 1))}…` : t;
 }
 
 /** 제출 기한 머리 칸: 기한·마감, 제출·회신·보고·신청·접수 + 기한·마감(앞에 "의견"·"자료" 같은 짧은 말이 붙어도), 제출·회신·보고 + 일.

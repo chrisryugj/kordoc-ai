@@ -111,4 +111,36 @@ describe('편집기 AI 가린 값', () => {
     expect(restoreWith(maskTable(`${doc}\n${firstAnswer}`), `문의 ${shape}`)).toBe(`문의 ${shape}`);
     expect(restoreWith(maskTable(`${doc}\n${firstAnswer}`, doc), `문의 ${shape}`)).toBe(doc);
   });
+
+  it('65차: 가리라는 차례의 답 글도 되돌리지 않는다 (누리집에 올릴 요약에 원래 번호를 보였다)', async () => {
+    for (const a of [JSON.stringify({ say: `신청인 ${masked}`, calls: [] }), `신청인 ${masked}`]) {
+      answer = a;
+      expect((await step('누리집 게시판에 올릴 거라 개인정보는 가려서 요약해 줘')).text).toBe(`신청인 ${masked}`);
+      expect((await step('요약해 줘')).text).toBe(`신청인 ${original}`);
+    }
+  });
+
+  it('65차: 가려 만든 글을 다시 만들라는 말은 이어 시키는 말이다, 그 값을 적으라는 말은 새 요청이다', async () => {
+    answer = JSON.stringify({ say: '만들었습니다', calls: [{ tool: 'rewrite_paragraph', args: { text: `문의 ${masked}` } }] });
+    const first: Events = [{ role: 'user', text: '개인정보는 가려서 보고서로 만들어 줘' }, said('가려서 만들었습니다')];
+    for (const next of ['제목을 "민원 접수 대장"으로 바꿔서 다시 만들어 줘', '표로 정리해서 다시 만들어 줘', '조금 더 짧게 줄여 줘', '날짜도 넣어서 다시 저장해 줘', '파일 이름을 바꿔서 다시 저장해 줘']) {
+      expect((await run([...first, { role: 'user', text: next }])).calls[0].input, next).toEqual({ text: `문의 ${masked}` });
+    }
+    for (const next of ['가리지 말고 다시 만들어 줘', '번호는 원래대로 해서 다시 만들어 줘', '연락처를 적어서 다시 만들어 줘', '가리지 말고 똑같이 해 줘']) {
+      expect((await run([...first, { role: 'user', text: next }])).calls[0].input, next).toEqual({ text: `문의 ${original}` });
+    }
+    // 되돌려 달라는 다른 말도 새 요청이다, 안 가려졌다고 탓하는 말은 아니다
+    for (const next of ['원래 번호로 다시 만들어 줘', '실제 연락처로 바꿔서 다시 만들어 줘', '가림 없이 다시 만들어 줘', '가려지지 않게 다시 만들어 줘', '●로 나온 곳을 원래 값으로 다시 만들어 줘']) {
+      expect((await run([...first, { role: 'user', text: next }])).calls[0].input, next).toEqual({ text: `문의 ${original}` });
+    }
+    for (const next of ['가리지 않았잖아 다시 만들어 줘', '원래 번호로 나왔어 다시 만들어 줘', '원래 번호는 안 보이게 다시 만들어 줘']) {
+      expect((await run([...first, { role: 'user', text: next }])).calls[0].input, next).toEqual({ text: `문의 ${masked}` });
+    }
+    // 이어 시키며 새로 적은 번호는 그대로, 가린 다른 번호는 가린 채로
+    answer = JSON.stringify({ say: '', calls: [{ tool: 'rewrite_paragraph', args: { text: `신청인 ${masked}, 문의 010-●●●●-0000` } }] });
+    expect((await run([...first, { role: 'user', text: '문의 전화를 010-9999-0000 으로 바꿔서 다시 만들어 줘' }])).calls[0].input).toEqual({ text: `신청인 ${masked}, 문의 010-9999-0000` });
+    answer = JSON.stringify({ say: '', calls: [{ tool: 'rewrite_paragraph', args: { text: `문의 ${masked}` } }] });
+    // 하나는 두고 하나는 가리라는 말은 가리기다
+    expect((await step('이름은 가리지 말고 연락처는 가려 줘')).calls[0].input).toEqual({ text: `문의 ${masked}` });
+  });
 });

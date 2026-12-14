@@ -7,6 +7,7 @@
  */
 
 import { DEFAULT_REDACT_RULES, redactMarkdown as kordocMarkdown, redactText as kordocText, type RedactHit, type RedactRule } from 'kordoc';
+import { headTracker, type HeadCell } from './heads.js';
 
 /** breaks: 표 칸 안 줄바꿈(<br>)도 주소 사이 빈칸으로 본다 (외부 AI 로 보낼 글만. 문서 가리기는 kordoc 이 칸 글을 고쳐 쓰는 길이라 그대로) */
 interface Opts { rules?: readonly RedactRule[]; maskChar?: string; breaks?: boolean }
@@ -220,6 +221,56 @@ export function jsonRowHits(text: string, opts: Opts = {}): RedactHit[] {
   return out;
 }
 
+const JSON_CELL = '(?:null|"(?:[^"\\\\\\n]|\\\\.)*")';
+/** JSON 칸 배열 한 줄. 결과가 길어 잘린 마지막 줄(닫는 ] 없이 줄이 끝남)까지 */
+const JSON_ROW = new RegExp(`\\[\\s*${JSON_CELL}(?:\\s*,\\s*${JSON_CELL})*\\s*(?:\\]|(?=,?\\s*(?:\\n|$)))`, 'g');
+/** JSON 2차원 칸 배열(편집기 AI 의 read_table 결과)을 마크다운 표로 바꿔 보아 열 머리가 있어야 걸리는 값: 앞 0 빠진 전화·카드·계좌 열.
+ *  head(표 맨 위 줄들)와 cells 가 이어지면 한 표다. 표로 낼 때는 가려지는 값이 JSON 으로 낼 때만 그대로 나갔다 */
+function jsonGridHits(text: string, opts: Opts): RedactHit[] {
+  const out: RedactHit[] = [];
+  let md = '';
+  /** md 글자마다의 text 자리 (더한 글자는 -1) */
+  let map: number[] = [];
+  let rows = 0;
+  let end = -1;
+  const add = (s: string, at = -1) => { for (let k = 0; k < s.length; k++) map.push(at < 0 ? -1 : at + k); md += s; };
+  const flush = () => {
+    const source = md;
+    const pos = map;
+    const n = rows;
+    md = ''; map = []; rows = 0;
+    if (n < 2) return;
+    const base = redactMarkdownCells(source, opts).hits;
+    for (const h of [...base, ...notOverlapping(cloudExtraHits(source, opts), base)]) {
+      const idx: number[] = [];
+      for (let k = h.index; k < h.index + h.length; k++) if (pos[k] >= 0 && h.masked[k - h.index] !== source[k]) idx.push(pos[k]);
+      if (!idx.length || h.masked.length !== h.length) continue;
+      // 걸린 값 전체를 한 곳으로 (앞뒤에 남기는 글자까지): 되돌리기 대응표가 같은 모양으로 찾는다
+      const all = pos.slice(h.index, h.index + h.length).filter((x) => x >= 0);
+      const from = all[0];
+      const to = all[all.length - 1] + 1;
+      const chars = text.slice(from, to).split('');
+      for (const i of idx) chars[i - from] = opts.maskChar || '●';
+      out.push({ rule: h.rule, index: from, length: to - from, masked: chars.join('') });
+    }
+  };
+  for (const m of text.matchAll(JSON_ROW)) {
+    if (!/^\s*(?:,|\]\s*,\s*"cells"\s*:\s*\[)\s*$/.test(end < 0 ? '' : text.slice(end, Math.min(m.index, end + 40)))) flush();
+    end = m.index + m[0].length;
+    const cells = [...m[0].matchAll(new RegExp(JSON_CELL, 'g'))];
+    for (const c of cells) {
+      add('| ');
+      // 칸 안의 | 는 표를 흐트러뜨리지 않게 같은 길이 글자로
+      if (c[0] !== 'null') add(c[0].slice(1, -1).replace(/\|/g, '/'), m.index + c.index + 1);
+      add(' ');
+    }
+    add('|\n');
+    if (++rows === 1) add(`|${' --- |'.repeat(cells.length)}\n`);
+  }
+  flush();
+  return out;
+}
+
 /** 한 줄의 칸들(글 안 자리·칸 글)을 표 줄처럼 이어 보아 칸에 나눠 적은 번호 (자리는 text 기준, 번호 글자만 가림).
  *  keep: 이어 본 줄(raw)의 걸린 글로 받을지 정한다 */
 function rowHits(text: string, cells: Array<{ index: number; text: string }>, opts: Opts, keep?: (rule: string, raw: string) => boolean): RedactHit[] {
@@ -246,7 +297,7 @@ function rowHits(text: string, cells: Array<{ index: number; text: string }>, op
 }
 
 type HtmlCell = { index: number; text: string; head: string };
-/** HTML 표(<table>)의 줄마다 칸: 글 안 자리·칸 글·그 열의 첫 줄 칸 글(머리). kordoc 은 칸을 합친 표를 HTML 로 낸다.
+/** HTML 표(<table>)의 줄마다 칸: 글 안 자리·칸 글·그 열의 머리 칸 글(heads.ts). kordoc 은 칸을 합친 표를 HTML 로 낸다.
  *  합친 칸(colspan·rowspan)은 열 자리를 맞춰 머리를 찾는다. 안쪽 표를 품은 칸은 글 없는 칸으로 두고 안쪽 표를 따로 본다 */
 let lastRows: { text: string; rows: HtmlCell[][] } | null = null;
 function htmlRows(text: string): HtmlCell[][] {
@@ -260,30 +311,31 @@ function htmlRows(text: string): HtmlCell[][] {
 function readHtmlRows(text: string): HtmlCell[][] {
   const rows: HtmlCell[][] = [];
   if (!/<t[dhr]\b/i.test(text)) return rows;
-  type Table = { heads: string[]; headed: boolean; spans: number[]; row: HtmlCell[] | null; col: number };
+  type Table = { track: ReturnType<typeof headTracker>; spans: number[]; row: HtmlCell[] | null; at: HeadCell[]; col: number };
+  const open = (): Table => ({ track: headTracker(), spans: [], row: null, at: [], col: 0 });
   const stack: Table[] = [];
   const endRow = (t: Table) => {
     if (!t.row) return;
     for (let k = 0; k < t.spans.length; k++) if (t.spans[k] > 0) t.spans[k]--;
     if (t.row.length) rows.push(t.row);
+    for (const [i, head] of t.track(t.at).entries()) t.row[i].head = head;
     t.row = null;
-    t.headed = true;
   };
   const close = /<\/t[dh]\s*>|<table\b/gi;
   for (const m of text.matchAll(/<(\/?)(table|tr|td|th)\b([^>]*)>/gi)) {
     const tag = m[2].toLowerCase();
     // <table> 없이 붙여 넣은 칸 조각("<td>010</td><td>1234</td>…")도 한 표·한 줄로 본다
-    if (!m[1] && tag !== 'table' && !stack.length) stack.push({ heads: [], headed: false, spans: [], row: null, col: 0 });
-    if (!m[1] && (tag === 'td' || tag === 'th') && !stack.at(-1)!.row) { stack.at(-1)!.row = []; stack.at(-1)!.col = 0; }
+    if (!m[1] && tag !== 'table' && !stack.length) stack.push(open());
+    if (!m[1] && (tag === 'td' || tag === 'th') && !stack.at(-1)!.row) Object.assign(stack.at(-1)!, { row: [], at: [], col: 0 });
     const t = stack.at(-1);
     if (tag === 'table') {
-      if (!m[1]) { stack.push({ heads: [], headed: false, spans: [], row: null, col: 0 }); continue; }
+      if (!m[1]) { stack.push(open()); continue; }
       if (t) endRow(t);
       stack.pop();
     } else if (tag === 'tr') {
       if (!t) continue;
       endRow(t);
-      if (!m[1]) { t.row = []; t.col = 0; }
+      if (!m[1]) { t.row = []; t.at = []; t.col = 0; }
     } else if (!m[1] && t?.row) {
       while ((t.spans[t.col] ?? 0) > 0) t.col++;
       const span = Math.min(64, Math.max(1, Number(/colspan\s*=\s*"?(\d+)/i.exec(m[3])?.[1] ?? 1)));
@@ -293,11 +345,9 @@ function readHtmlRows(text: string): HtmlCell[][] {
       const end = close.exec(text);
       // 칸 글은 닫는 태그까지. 안쪽 표가 먼저 열리면 글 없는 칸
       const cellText = end && end[0].startsWith('</') ? text.slice(index, end.index) : '';
-      t.row.push({ index, text: cellText, head: t.headed ? t.heads[t.col] ?? '' : '' });
-      for (let k = 0; k < span; k++) {
-        t.spans[t.col + k] = down;
-        if (!t.headed) t.heads[t.col + k] = cellText;
-      }
+      t.row.push({ index, text: cellText, head: '' });
+      t.at.push({ col: t.col, span, text: cellText });
+      for (let k = 0; k < span; k++) t.spans[t.col + k] = down;
       t.col += span;
     }
   }
@@ -344,10 +394,14 @@ function pipeCells(markdown: string): Array<{ index: number; text: string; head:
   const starts = lines.map((l) => { const s = start; start += l.length + 1; return s; });
   for (let i = 0; i + 1 < lines.length; i++) {
     if (!isRow(lines[i]) || !isSep(lines[i + 1])) continue;
-    const heads = cells(lines[i]).map((c) => c.text);
+    const track = headTracker();
+    const headsOf = (row: Array<{ text: string }>) => track(row.map((c, col) => ({ col, span: 1, text: c.text })));
+    headsOf(cells(lines[i]));
     let j = i + 2;
     for (; j < lines.length && isRow(lines[j]); j++) {
-      for (const [k, c] of cells(lines[j]).entries()) out.push({ index: starts[j] + c.from, text: c.text, head: heads[k] ?? '' });
+      const row = cells(lines[j]);
+      const heads = headsOf(row);
+      for (const [k, c] of row.entries()) out.push({ index: starts[j] + c.from, text: c.text, head: heads[k] });
     }
     i = j - 1;
   }
@@ -558,6 +612,39 @@ function oddLineHits(source: string, opts: Opts): RedactHit[] {
   return out;
 }
 
+/** 번호 규칙의 앞뒤 조건(\w)에 밑줄과 영문이 들어, 밑줄로 이은 파일 이름("신청서_홍길동_900101-1234567.hwpx")과 "Tel010-1234-5678" 이
+ *  통째로 나갔다. 파일 이름은 늘 함께 보낸다 → 밑줄과 번호 앞 영문 한 글자를 빈칸으로 바꾼 글에서 더 걸리는 곳(사본 이름의 maskName 과
+ *  같은 방법, 자리가 그대로다). 바꾼 글자에 닿은 곳만 받고, 보낼 글에는 원래 글자를 둔다 */
+const GLUED_LETTER = /(?<=(?<![A-Za-z0-9-])[A-Za-z]{0,9})[A-Za-z](?=0\d{1,2}[-. )]\d{3,4}[-. ]\d{4}(?!\d)|\d{6}-\d{7}(?!\d))/g;
+function gluedHits(source: string, opts: Opts): RedactHit[] {
+  // 밑줄이나 영문에 닿은 숫자가 든 줄만
+  const starts: number[] = [];
+  const lines: string[] = [];
+  let at = 0;
+  for (const line of source.split('\n')) {
+    if (/_/.test(line) ? /[\d@]/.test(line) : /[A-Za-z]\d/.test(line) && line.search(GLUED_LETTER) >= 0) { starts.push(at); lines.push(line); }
+    at += line.length + 1;
+  }
+  const maskChar = opts.maskChar || '●';
+  const out: RedactHit[] = [];
+  for (const [i, line] of lines.entries()) {
+    const probe = line.replace(/_/g, ' ').replace(GLUED_LETTER, ' ');
+    if (probe === line) continue;
+    const base = redactText(probe, { ...opts, maskChar }).hits;
+    for (const h of [...base, ...notOverlapping(cloudExtraHits(probe, opts), base)]) {
+      const end = h.index + h.length;
+      const a = Math.max(0, h.index - 1);
+      if (h.masked.length !== h.length || line.slice(a, end + 1) === probe.slice(a, end + 1)) continue;
+      // 주소창 글의 13자리 관리번호("cntntsId=CNTNTS_0000001234567")는 생년월일 꼴이 아니다 (실문서)
+      const digits = probe.slice(h.index, end).replace(/\D/g, '');
+      if (h.rule === 'rrn' && !birthOk(digits.slice(0, 6), digits[6])) continue;
+      const masked = [...h.masked].map((c, k) => (c === probe[h.index + k] ? line[h.index + k] : maskChar)).join('');
+      out.push({ rule: h.rule, index: starts[i] + h.index, length: h.length, masked });
+    }
+  }
+  return out;
+}
+
 /** 줄이 바뀐 자리: 표 칸 안 줄바꿈(<br>), JSON 글의 \n, 실제 줄바꿈(한글 강제 줄바꿈은 문서 읽기에서 실제 줄바꿈으로 온다). 앞뒤 빈칸까지 */
 const BREAK = /[ \t]*(?:<br\s*\/?>|\\n|\r?\n)[ \t]*/gi;
 /** 붙여 볼 자리. ways = 붙일 때 넣을 글(차례대로 해 봄), rules = 붙인 글에서 이 규칙이 그 자리를 넘어 걸려야 붙인다(없으면 아무 규칙) */
@@ -661,6 +748,8 @@ export function redactForCloud(text: string, opts: Opts = {}): ReturnType<typeof
   const more = [...rows, ...notOverlapping(cloudExtraHits(source, o), [...base.hits, ...rows])];
   // 다른 모양 숫자로 쓴 번호 (아라비아·수학·동그라미 숫자, 숫자 옆 키릴 О)
   // 펼쳐 넘기지 않는다: 걸린 곳이 12만 곳쯤을 넘으면 인자 한도로 영어 스택 넘침이었다(64차, CSV 글 보기와 같은 꼴)
+  for (const h of notOverlapping(jsonGridHits(source, o), [...base.hits, ...more])) more.push(h);
+  for (const h of notOverlapping(gluedHits(source, o), [...base.hits, ...more])) more.push(h);
   for (const h of notOverlapping(oddDigitHits(source, o), [...base.hits, ...more])) more.push(h);
   if (!more.length) return { ...base, source };
   return { ...base, text: applyHits(base.text, more), hits: [...base.hits, ...more].sort((a, b) => a.index - b.index), source };

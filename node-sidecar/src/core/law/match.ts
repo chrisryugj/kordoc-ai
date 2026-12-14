@@ -6,6 +6,7 @@
 import type { LawMatch } from '../../types/rpc-contract.js';
 import { ask, parseJsonLoose, type JsonSchema } from '../../infra/llm/index.js';
 import { logger } from '../../infra/logger.js';
+import { outOfNumber } from '../redact/cut.js';
 
 /** 인용 문장 상한 (글자) */
 const SENTENCE_MAX = 240;
@@ -47,7 +48,7 @@ export function citingSentence(text: string, start: number, end: number, cites: 
   if (out.length > SENTENCE_MAX) {
     const c = out.indexOf(text.slice(start, end).replace(/\s+/g, ' ').trim());
     const from = Math.max(0, Math.min(c - 60, out.length - SENTENCE_MAX));
-    out = `${from > 0 ? '…' : ''}${out.slice(from, from + SENTENCE_MAX).trim()}…`;
+    out = `${from > 0 ? '…' : ''}${out.slice(outOfNumber(out, from, -1), outOfNumber(out, from + SENTENCE_MAX, 1)).trim()}…`;
   }
   return out;
 }

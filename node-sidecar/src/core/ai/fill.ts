@@ -7,6 +7,7 @@
 
 import { ask, contextCharBudget, maskTable, parseJsonLoose, restoreWith, UNRESOLVED_NOTE, type JsonSchema } from '../../infra/llm/index.js';
 import { sendProgress } from '../../infra/progress.js';
+import { asksToMaskText } from './agent-step.js';
 import { loadDocs, selectPassages, unescapeMd } from './docs.js';
 import { GREETING_RULE } from './draft-guides.js';
 import { DOC_NO, dropGreeting, FIDELITY_RULES, fixRelatedLine, orgContext, receivedDocRef, todayText } from './prompts.js';
@@ -112,14 +113,18 @@ export async function suggestFill(params: FillParams, signal: AbortSignal): Prom
   const fixRelated = received && !DOC_NO.test(asked);
   const keepGreeting = /인사|기원/.test(asked);
   const values: Record<string, string> = {};
-  const table = r.redacted ? maskTable(content) : [];
+  // 가려서 채우라는 지시·메모면 모델이 쓴 ● 를 둔다 (고쳐 쓰기·초안과 같다. 되돌리면 공개용 대장에 원래 주민등록번호가 들어갔다).
+  // 줄마다 본다: 메모 한 줄의 "제외하고" 와 다른 줄의 연락처를 묶어 가리라는 말로 보지 않게
+  const keepMasks = asked.split('\n').some(asksToMaskText);
+  // 내 기관 정보의 연락처는 가릴 개인정보가 아니다: 가리라는 차례에도 되돌린다("공개용 공고문" 의 문의처가 02-●●●-1234 로 들어갔다)
+  const table = r.redacted ? maskTable(content).filter(([, value]) => !keepMasks || org.includes(value)) : [];
   let unsure = false;
   for (const f of fields) {
     const s = cellText(raw[f]);
     if (s === undefined) { odd.push(f); values[f] = ''; continue; }
     // 보내기 전에 가린 값(기관 전화·전자우편)은 답에서 원래 값으로 되돌린 뒤 본다
     const got = restoreWith(table, s);
-    if (r.redacted && r.unresolved?.(got)) unsure = true;
+    if (r.redacted && !keepMasks && r.unresolved?.(got)) unsure = true;
     let value = groundNumbers(unescapeMd(got.replace(/\r\n/g, '\n')).trim(), known);
     if (!keepGreeting) value = dropGreeting(value);
     values[f] = fixRelated ? fixRelatedLine(value, received) : value;
