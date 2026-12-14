@@ -71,6 +71,8 @@ jobs:
       - run: pnpm exec vite build
       # Rust 허용 목록이 RPC 계약과 어긋나면 실패 (정본: node-sidecar/src/types/rpc-contract.ts)
       - run: node scripts/sync-rpc-whitelist.mjs --check
+      # tauri build 는 Rust 크레이트와 npm 패키지의 major·minor 가 다르면 설치 파일을 만들지 않는다 (위 단계들은 그 검사를 거치지 않는다)
+      - run: node scripts/check-tauri-versions.mjs
 
   rust:
     name: Rust (${{ matrix.os }})

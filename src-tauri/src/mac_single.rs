@@ -5,12 +5,13 @@
 //! 그래서 macOS 는 플러그인을 걸지 않고, 이 사용자만 들어갈 수 있는 폴더(앱 데이터 폴더, 안 되면 사용자 임시 폴더)의 소켓으로 같은 일을 한다.
 //! Finder·Dock·kordoc:// 로 여는 것은 운영체제가 켜진 앱에 넘겨서 이 길을 타지 않는다.
 
+use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// 소켓 경로 한도 (sun_path 104바이트, 끝 NUL 몫을 둔다)
 const MAX_PATH: usize = 100;
@@ -28,6 +29,8 @@ const HEAD: &str = "KS1 ";
 pub struct Lock {
     listener: UnixListener,
     bound: Bound,
+    /// 켜져 있는 동안 쥐는 주인 잠금 (own)
+    owner: Option<File>,
 }
 
 impl Lock {
@@ -51,12 +54,32 @@ pub struct Bound {
 
 /// 소켓 자리마다 잠금 파일(<소켓>.lock)을 flock 으로 쥔다: 지우기·bind 를 한 실행씩. 꺼진 뒤 두 실행이 동시에 켜지면
 /// 둘 다 남은 소켓을 지우고 bind 해 앞 실행의 소켓이 뒤 실행 것에 덮였다. 못 만들면(쓸 수 없는 폴더) 잠금 없이 (bind 도 실패한다)
-fn spot_lock(path: &Path) -> Option<std::fs::File> {
-    let mut name = path.as_os_str().to_owned();
-    name.push(".lock");
-    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(PathBuf::from(name)).ok()?;
+fn spot_lock(path: &Path) -> Option<File> {
+    let f = open_rw(&beside(path, ".lock"))?;
     f.lock().ok()?;
     Some(f)
+}
+
+/// 소켓 곁 파일의 경로
+fn beside(path: &Path, ext: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(ext);
+    PathBuf::from(name)
+}
+
+fn open_rw(path: &Path) -> Option<File> {
+    std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(path).ok()
+}
+
+/// 주인 잠금(<소켓>.owner): 처음 실행이 끝날 때까지 쥔다(죽으면 운영체제가 놓는다). 맥은 듣는 쪽이 없을 때뿐 아니라 대기 줄(128개)이
+/// 찼을 때도 연결을 거절해서, 거절만 보고 소켓을 지우면 산 앱 옆에 앱이 하나 더 켜졌다. Err: 주인이 살아 있다, Ok(None): 잠금을 쓸 수 없다
+fn own(path: &Path) -> Result<Option<File>, ()> {
+    let Some(f) = open_rw(&beside(path, ".owner")) else { return Ok(None) };
+    match f.try_lock() {
+        Ok(()) => Ok(Some(f)),
+        Err(std::fs::TryLockError::WouldBlock) => Err(()),
+        Err(std::fs::TryLockError::Error(_)) => Ok(None),
+    }
 }
 
 fn now_ms() -> u128 {
@@ -119,43 +142,56 @@ pub fn claim(path: &Path, cwd: &str, args: &[String]) -> Option<Start> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    // 지우기·bind 는 잠금 안에서 (넘기기는 잠금 밖에서: 앞 실행이 듣기 시작할 때까지 기다릴 수 있다)
-    let guard = spot_lock(path);
     let bind = || {
         UnixListener::bind(path).and_then(|listener| {
             let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
             let m = std::fs::metadata(path)?;
-            Ok(Start::First(Lock { listener, bound: Bound { path: path.to_path_buf(), dev: m.dev(), ino: m.ino() } }))
+            Ok(Lock { listener, bound: Bound { path: path.to_path_buf(), dev: m.dev(), ino: m.ino() }, owner: None })
         })
     };
-    match bind() {
-        Ok(first) => Some(first),
-        Err(e) if e.kind() == ErrorKind::AddrInUse => match UnixStream::connect(path) {
-            Ok(s) => {
-                drop(guard);
-                match forward(s, cwd, args) {
-                    Ok(()) => Some(Start::Forwarded),
-                    Err(e) => {
-                        // 앞 실행이 받지 못했다(멈춤): 반쪽 글은 앞 실행이 버리니 다음 자리에서 켠다
-                        tracing::warn!("한 번만 켜기: 앞 실행이 {}초 안에 받지 않아 다음 자리로 켭니다: {e}", FORWARD_WAIT.as_secs());
-                        None
-                    }
+    let began = Instant::now();
+    loop {
+        // 지우기·bind 는 잠금 안에서 (넘기기와 기다리기는 잠금 밖에서: 앞 실행이 듣기 시작할 때까지 걸릴 수 있다)
+        let guard = spot_lock(path);
+        match bind() {
+            Ok(lock) => return Some(Start::First(Lock { owner: own(path).unwrap_or(None), ..lock })),
+            Err(e) if e.kind() == ErrorKind::AddrInUse => match UnixStream::connect(path) {
+                Ok(s) => {
+                    drop(guard);
+                    return match forward(s, cwd, args) {
+                        Ok(()) => Some(Start::Forwarded),
+                        Err(e) => {
+                            // 앞 실행이 받지 못했다(멈춤): 반쪽 글은 앞 실행이 버리니 다음 자리에서 켠다
+                            tracing::warn!("한 번만 켜기: 앞 실행이 {}초 안에 받지 않아 다음 자리로 켭니다: {e}", FORWARD_WAIT.as_secs());
+                            None
+                        }
+                    };
                 }
-            }
-            // 꺼진 실행이 남긴 소켓 파일: 지우고 다시 쥔다 (잠금 안이라 다른 실행이 막 만든 소켓을 지우지 않는다)
-            Err(e) if matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::NotFound) => {
-                let _ = std::fs::remove_file(path);
-                bind().ok()
-            }
+                Err(e) if matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::NotFound) => match own(path) {
+                    // 꺼진 실행이 남긴 소켓 파일: 지우고 다시 쥔다 (잠금 안이라 다른 실행이 막 만든 소켓을 지우지 않는다)
+                    Ok(owner) => {
+                        let _ = std::fs::remove_file(path);
+                        return bind().ok().map(|lock| Start::First(Lock { owner, ..lock }));
+                    }
+                    // 산 앱의 대기 줄이 찼다(켜는 사이 한꺼번에 많이 띄움): 줄이 빠질 때까지 다시 잇는다
+                    Err(()) if began.elapsed() < FORWARD_WAIT => {}
+                    Err(()) => {
+                        tracing::warn!("한 번만 켜기: 앞 실행의 대기 줄이 {}초 동안 차 있어 다음 자리로 켭니다", FORWARD_WAIT.as_secs());
+                        return None;
+                    }
+                },
+                Err(e) => {
+                    tracing::warn!("한 번만 켜기 소켓에 잇지 못해 그냥 켭니다: {e}");
+                    return None;
+                }
+            },
             Err(e) => {
-                tracing::warn!("한 번만 켜기 소켓에 잇지 못해 그냥 켭니다: {e}");
-                None
+                tracing::warn!("한 번만 켜기 소켓을 만들지 못해 그냥 켭니다: {e}");
+                return None;
             }
-        },
-        Err(e) => {
-            tracing::warn!("한 번만 켜기 소켓을 만들지 못해 그냥 켭니다: {e}");
-            None
         }
+        drop(guard);
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -167,7 +203,9 @@ pub fn claim_first(paths: &[PathBuf], cwd: &str, args: &[String]) -> Option<Star
 /// 뒤 실행이 넘긴 인자를 받는다. 따로 도는 스레드 하나가 기다린다(비동기 작업 스레드를 막지 않는다)
 pub fn listen(lock: Lock, on_args: impl Fn(Vec<String>, String) + Send + 'static) {
     let spawned = std::thread::Builder::new().name("single-instance".into()).spawn(move || {
-        for stream in lock.listener.incoming() {
+        // 잠금을 통째로 쥔다 (listener 만 옮기면 주인 잠금이 여기서 놓인다)
+        let Lock { listener, owner: _owner, .. } = lock;
+        for stream in listener.incoming() {
             let Ok(mut s) = stream else { continue };
             let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
             let mut buf = String::new();
@@ -204,6 +242,8 @@ pub fn release(b: &Bound) {
     let _guard = spot_lock(&b.path);
     if std::fs::metadata(&b.path).is_ok_and(|m| m.dev() == b.dev && m.ino() == b.ino) {
         let _ = std::fs::remove_file(&b.path);
+        // 주인 잠금 파일도: 이 실행이 마저 끝나는 사이 켜진 다음 실행이 새 파일로 제 잠금을 쥐게
+        let _ = std::fs::remove_file(beside(&b.path, ".owner"));
     }
 }
 
@@ -217,6 +257,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// 닫은 소켓이 정말 죽을 때까지: 다른 시험이 바로 그때 자식 프로세스를 띄우면 열린 파일이 자식에 잠깐 옮겨져 10ms 쯤 더 산다
+    /// (산 소켓으로 보고 넘기다 끊겨 시험이 열 번에 한두 번 실패했다)
+    fn wait_dead(path: &Path) {
+        while UnixStream::connect(path).is_ok() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]
@@ -302,6 +350,7 @@ mod tests {
         let path = tmp_dir("stale").join("s.sock");
         // 꺼진 실행이 남긴 소켓: 파일은 있는데 듣는 쪽이 없다
         drop(UnixListener::bind(&path).unwrap());
+        wait_dead(&path);
         assert!(path.exists());
         assert!(matches!(claim(&path, "/a", &[]), Some(Start::First(_))));
     }
@@ -313,11 +362,16 @@ mod tests {
         let Some(Start::First(old)) = claim(&path, "/a", &[]) else { panic!() };
         let old_bound = old.bound();
         drop(old);
+        wait_dead(&path);
         let Some(Start::First(later)) = claim(&path, "/b", &[]) else { panic!("뒤 실행이 남은 소켓을 쥐지 못했다") };
         release(&old_bound);
         assert!(path.exists(), "앞 실행이 뒤 실행의 소켓을 지웠다");
         release(&later.bound());
         assert!(!path.exists());
+        // 끄는 실행이 아직 끝나지 않았어도(later 가 잠금을 쥔 채) 새로 켜진 실행은 제 주인 잠금을 쥔다
+        let Some(Start::First(_next)) = claim(&path, "/c", &[]) else { panic!() };
+        drop(later);
+        assert!(own(&path).is_err(), "새 실행이 주인 잠금을 쥐지 못했다");
     }
 
     #[test]
@@ -326,6 +380,7 @@ mod tests {
         for round in 0..5 {
             let path = tmp_dir(&format!("race{round}")).join("s.sock");
             drop(UnixListener::bind(&path).unwrap());
+            wait_dead(&path);
             let n = 12;
             let gate = std::sync::Arc::new(std::sync::Barrier::new(n));
             let (tx, rx) = mpsc::channel();
@@ -355,7 +410,42 @@ mod tests {
             // 남은 소켓은 처음 실행 것
             let m = std::fs::metadata(&path).unwrap();
             assert_eq!((m.dev(), m.ino()), (firsts[0].dev, firsts[0].ino));
+            // 남은 소켓을 지우고 켜진 실행도, 듣기 시작한 뒤에도 주인 잠금을 쥐고 있다 (놓으면 대기 줄이 찰 때 앱이 또 켜진다)
+            assert!(own(&path).is_err(), "처음 실행이 주인 잠금을 쥐고 있지 않다");
         }
+    }
+
+    #[test]
+    fn a_full_queue_is_not_taken_for_a_dead_app() {
+        // 65차 rust-shell-5: 앞 실행이 켜지는 동안 대기 줄(128개)이 차면 맥은 연결을 거절한다. 꺼진 실행이 남긴 소켓으로 보고 지워 앱이 둘 켜졌다
+        let path = tmp_dir("full").join("s.sock");
+        let Some(Start::First(lock)) = claim(&path, "/", &[]) else { panic!() };
+        let ino = lock.bound().ino;
+        let mut queue = Vec::new();
+        let refused = loop {
+            match UnixStream::connect(&path) {
+                Ok(s) => queue.push(s),
+                Err(e) => break e.kind(),
+            }
+        };
+        assert_eq!((refused, queue.len() >= 100), (ErrorKind::ConnectionRefused, true), "{}개", queue.len());
+        let later: Vec<_> = (0..3)
+            .map(|i| {
+                let path = path.clone();
+                std::thread::spawn(move || matches!(claim(&path, "/", &["kordoc-ai".into(), format!("/문서/{i}.hwpx")]), Some(Start::Forwarded)))
+            })
+            .collect();
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(later.iter().all(|t| !t.is_finished()), "산 앱의 소켓을 지우고 처음 실행으로 켜졌다");
+        assert_eq!(std::fs::metadata(&path).unwrap().ino(), ino);
+        // 앞 실행이 다 켜져 줄이 빠지면 기다리던 실행도 넘긴다
+        drop(queue);
+        let (tx, rx) = mpsc::channel();
+        listen(lock, move |args, _| if args.len() > 1 { let _ = tx.send(args[1].clone()); });
+        assert!(later.into_iter().all(|t| t.join().unwrap()), "앞 실행에 넘기지 못했다");
+        let mut got: Vec<_> = (0..3).map(|_| rx.recv_timeout(Duration::from_secs(5)).expect("넘긴 인자가 오지 않았다")).collect();
+        got.sort();
+        assert_eq!(got, ["/문서/0.hwpx", "/문서/1.hwpx", "/문서/2.hwpx"]);
     }
 
     #[test]

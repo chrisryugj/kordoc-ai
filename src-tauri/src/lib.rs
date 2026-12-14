@@ -253,7 +253,7 @@ pub fn run() {
         .map_err(|e| eprintln!("KorDoc AI 시작 잠금을 {}초 안에 쥐지 못해 잠금 없이 켭니다: {e}", windows_startup::STARTUP_WAIT_MS / 1000))
         .ok();
     // 앞 실행이 있으면 플러그인보다 먼저 인자를 넘긴다: 플러그인은 앞 실행이 10초 넘게 바쁘면 인자(문서 경로·kordoc:// 주소)를 버렸다.
-    // 받을 때까지 다시 보내고, 앞 실행이 끝났으면 이 실행이 켜진다. 상한(10분)을 넘으면 플러그인 길로
+    // 받을 때까지 다시 보내고, 앞 실행이 끝났으면 이 실행이 켜진다. 상한(10분)을 넘거나 앞 실행이 관리자 권한이라 보낼 수 없으면 플러그인 길로
     #[cfg(windows)]
     if windows_startup::forward_to_running(&context.config().identifier) == single_forward::Outcome::Sent {
         drop(startup);
@@ -605,14 +605,14 @@ mod tests {
 
     #[test]
     fn windows_forwards_args_before_the_plugin_gives_up() {
-        // 64차 W2: 플러그인 2.5.5 는 앞 실행 창에 10초 한 번만 보내고 끝나 인자가 버려졌다. 플러그인을 걸기 전에 같은 창·같은 꼴로
-        // 받을 때까지 보낸다 (기다리는 순서 시험은 single_forward)
+        // 64차 W2: 플러그인 2.5.5 는 앞 실행 창에 10초 한 번만 보내고 끝나 인자가 버려졌다. 플러그인을 걸기 전에 같은 창에
+        // 받을 때까지 보낸다 (보내는 꼴과 기다리는 순서 시험은 single_forward)
         let lib = include_str!("lib.rs").replace("\r\n", "\n");
         let fwd = lib.find("windows_startup::forward_to_running(").expect("앞 실행에 넘기기");
         assert!(fwd < lib.find("tauri_plugin_single_instance::init(").unwrap());
         let win = include_str!("windows_startup.rs");
-        for s in ["\"{app_id}-sim\"", "\"{app_id}-sic\"", "\"{app_id}-siw\"", "dwData: 1543", "data.push('\\0')"] {
-            assert!(win.contains(s), "플러그인 2.5.5 와 같은 창·꼴이 아니다: {s}");
+        for s in ["\"{app_id}-sim\"", "\"{app_id}-sic\"", "\"{app_id}-siw\"", "= payload(&parts)", "dwData: kind"] {
+            assert!(win.contains(s), "플러그인 2.5.5 와 같은 창이 아니거나 single_forward 의 꼴로 보내지 않는다: {s}");
         }
         let toml = include_str!("../Cargo.toml");
         assert!(toml.contains("tauri-plugin-single-instance = { version = \"=2.5.5\""), "플러그인 판이 바뀌면 창 이름·자료 꼴을 다시 맞출 것");

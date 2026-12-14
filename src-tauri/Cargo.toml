@@ -29,6 +29,10 @@ tauri-plugin-deep-link = "=2.6.3"
 tauri-plugin-single-instance = { version = "=2.5.5", features = ["deep-link"] }
 tauri-plugin-notification = "~2.7"
 
+# 시험에서 시계를 건너뛴다 (절전한 시간이 응답 상한에 들지 않는지)
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+
 # Windows: 설정 파일의 API 키를 암호화할 앱 전용 키를 자격 증명 관리자(DPAPI)에 둔다 (secrets.rs)
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }

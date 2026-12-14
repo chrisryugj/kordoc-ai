@@ -98,6 +98,24 @@ fn timeout_message(method: &str) -> &'static str {
 const WATCH_EVERY: Duration = Duration::from_secs(15);
 const HUNG_AFTER: Duration = Duration::from_secs(120);
 
+/// 답을 기다리는 상한을 나눠 세는 간격. Windows 의 시계(QueryPerformanceCounter)는 절전한 시간도 세어 한 번에 기다리면 밤새 절전한 PC 가
+/// 깨자마자 상한이 지난다: 10분 일한 묶음 변환이 "너무 오래 걸려 멈췄습니다"로 취소되고, 답하던 엔진이 멈춘 것으로 보여 다시 켜졌다
+const AWAKE_STEP: Duration = Duration::from_secs(15);
+
+/// 깨어 있는 시간으로 limit 까지 기다린다 (절전은 그것이 걸린 한 간격으로만 센다). 넘으면 Err
+async fn awake_timeout<F: std::future::Future>(limit: Duration, fut: F) -> Result<F::Output, ()> {
+    let mut fut = std::pin::pin!(fut);
+    let mut left = limit;
+    while !left.is_zero() {
+        let step = left.min(AWAKE_STEP);
+        if let Ok(out) = timeout(step, &mut fut).await {
+            return Ok(out);
+        }
+        left -= step;
+    }
+    Err(())
+}
+
 /// 넣은 파일 수만큼 오래 걸리는 메서드 (이름이 _batch 로 끝나는 것 말고)
 const BATCH_METHODS: [&str; 16] = [
     "collect_gather", "collect_run", "search_files", "inbox_add", "style_apply", "mail_merge", "merge_files", "bundle_pdf",
@@ -422,7 +440,7 @@ impl SidecarManager {
             return Err(e);
         }
 
-        let result = match timeout(Duration::from_secs(secs), rx).await {
+        let result = match awake_timeout(Duration::from_secs(secs), rx).await {
             Ok(Ok(resp)) => {
                 if tracked {
                     self.hang.finished(id, fp, true);
@@ -496,7 +514,7 @@ impl SidecarManager {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(id, tx);
-        let answered = self.write_line(&JsonRpcRequest::new(id, "ping", None)).is_err() || timeout(wait, rx).await.is_ok();
+        let answered = self.write_line(&JsonRpcRequest::new(id, "ping", None)).is_err() || awake_timeout(wait, rx).await.is_ok();
         self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         answered
     }
@@ -742,6 +760,70 @@ mod tests {
     fn timeout_cancel_names_only_that_call() {
         let v = serde_json::to_value(cancel_request(8, 7)).unwrap();
         assert_eq!(v, serde_json::json!({ "jsonrpc": "2.0", "id": 8, "method": "cancel", "params": { "id": 7 } }));
+    }
+
+    /// 65차 rust-shell-2: Windows 의 시계는 절전한 시간도 세어, 10분 일하고 밤새 절전한 묶음 변환이 깨자마자 "너무 오래 걸려 멈췄습니다"로
+    /// 취소됐다. 시계를 한 번에 건너뛰는 것(advance)이 절전이고, sleep 은 깨어 있는 동안 흐르는 시간이다
+    #[tokio::test(start_paused = true)]
+    async fn sleeping_pc_does_not_use_up_the_limit() {
+        async fn sleep_pc(secs: u64) {
+            tokio::time::advance(Duration::from_secs(secs)).await;
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+        }
+        #[derive(Clone, Default)]
+        struct Sent(Arc<std::sync::Mutex<Vec<u8>>>);
+        impl Write for Sent {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let sent = Sent::default();
+        let mgr = SidecarManager::new();
+        *mgr.stdin.lock().unwrap() = Some((1, spawn_writer(sent.clone()).unwrap()));
+        for (method, worked, slept) in [("convert_batch", 600, 54_000), ("export_pdf", 60, 3_000), ("ai_draft", 60, 4_200)] {
+            let m = Arc::clone(&mgr);
+            let call = tokio::spawn(async move { m.call(method, None).await });
+            tokio::time::sleep(Duration::from_secs(worked)).await;
+            sleep_pc(slept).await;
+            assert!(!call.is_finished(), "{method}: {worked}초 일하고 {slept}초 절전했는데 끊겼다");
+            // 깬 뒤 하던 일을 마친다
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let (id, tx) = mgr.pending.lock().unwrap().drain().next().expect("기다리는 호출");
+            let _ = tx.send(JsonRpcResponse::synthetic(id, serde_json::json!("ok")));
+            assert!(call.await.unwrap().is_ok(), "{method}");
+        }
+        // 멈춤 감시의 ping 도: 보낸 채 절전했다 깨면 바로 죽이지 않고 답할 틈을 준다
+        let m = Arc::clone(&mgr);
+        let ping = tokio::spawn(async move { m.answers_ping(HUNG_AFTER).await });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        sleep_pc(54_000).await;
+        assert!(!ping.is_finished(), "절전에서 깨자마자 멀쩡한 엔진을 멈춘 것으로 봤다");
+        let (id, tx) = mgr.pending.lock().unwrap().drain().next().expect("기다리는 ping");
+        let _ = tx.send(JsonRpcResponse::synthetic(id, serde_json::json!("pong")));
+        assert!(ping.await.unwrap());
+        // 깨어 있는 동안은 상한 그대로 (앞뒤로 절전이 있어도)
+        let m = Arc::clone(&mgr);
+        let call = tokio::spawn(async move { m.call("export_pdf", None).await });
+        tokio::time::sleep(Duration::from_secs(1_000)).await;
+        sleep_pc(3_000).await;
+        tokio::time::sleep(Duration::from_secs(700)).await;
+        assert!(!call.is_finished());
+        tokio::time::sleep(Duration::from_secs(101)).await;
+        assert!(call.await.unwrap().err().unwrap().to_string().contains("너무 오래 걸려"));
+        let t = tokio::time::Instant::now();
+        assert!(!mgr.answers_ping(HUNG_AFTER).await);
+        assert_eq!(t.elapsed().as_secs(), HUNG_AFTER.as_secs());
+        // 엔진에 간 취소는 정말 상한을 넘긴 것 하나
+        *mgr.stdin.lock().unwrap() = None;
+        std::thread::sleep(Duration::from_millis(200));
+        let lines = String::from_utf8(sent.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(lines.matches("\"cancel\"").count(), 1, "{lines}");
     }
 
     #[cfg(unix)]
