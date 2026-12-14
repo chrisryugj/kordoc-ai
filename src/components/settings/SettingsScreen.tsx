@@ -189,12 +189,12 @@ export function SettingsScreen({ active }: { active: boolean }) {
                 <span className="kd-path block">{settings.policy.source}</span>
               </Note>
             )}
-            {/* 파일은 읽었지만 쓰지 않은 값: 고정했는데 안 먹는 까닭을 담당자가 알게 */}
+            {/* 정책 파일에서 쓰지 않은 값·읽지 못한 앞 순서 파일: 고정했는데 안 먹는 까닭을 담당자가 알게 */}
             {settings?.policy?.problems?.length ? (
               <Note tone="warn">
-                {`기관 배포 설정의 값 ${settings.policy.problems.length}개는 틀려서 쓰지 않았습니다. ${settings.policy.failsafe?.length
-                  ? `기관이 막으려던 칸은 틀린 값 대신 가장 조이는 값(${failsafeText(settings.policy.failsafe)})으로 고정했고, 나머지 칸은 이 PC의 값이나 기본값으로 둡니다.`
-                  : "그 칸은 이 PC의 값이나 기본값으로 둡니다."} 아래 내용을 정보화 담당자에게 알려 정책 파일을 고치게 하세요.`}
+                {`기관 배포 설정에서 고칠 곳 ${settings.policy.problems.length}개를 찾았습니다. ${settings.policy.failsafe?.length
+                  ? `기관이 막으려던 칸은 틀린 값 대신 가장 조이는 값(${failsafeText(settings.policy.failsafe)})으로 고정했고, 그 밖에 쓰지 않은 칸은 이 PC의 값이나 기본값으로 둡니다.`
+                  : "쓰지 않은 칸은 이 PC의 값이나 기본값으로 둡니다."} 아래 내용을 정보화 담당자에게 알려 정책 파일을 고치게 하세요.`}
                 <ul className="kd-small mt-1">
                   {settings.policy.problems.slice(0, 8).map((p) => <li key={p} className="kd-path">{p}</li>)}
                   {settings.policy.problems.length > 8 && <li>외 {settings.policy.problems.length - 8}개</li>}

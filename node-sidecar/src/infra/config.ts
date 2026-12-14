@@ -6,7 +6,7 @@
  * settings.json 에는 사용자가 정한 값만 쓴다 — 고정값·기관 기본값을 굳혀 두지 않아야 정책을 고치거나 빼면 그대로 따라간다.
  */
 
-import { readFileSync, existsSync, mkdirSync, chmodSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, chmodSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { open, rm } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { homedir, totalmem } from 'node:os';
@@ -14,7 +14,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import type { Settings } from '../types/index.js';
 import { logger } from './logger.js';
 import { renameRetry } from './rename.js';
-import { checkValue, FORBIDDEN_KEYS, isObj, loadPolicy, onMachinePolicyChange, policyCandidates, recheckMachinePolicies, type Policy } from './policy.js';
+import { checkValue, fileMark, FORBIDDEN_KEYS, isObj, loadPolicy, onMachinePolicyChange, policyCandidates, recheckMachinePolicies, type Policy } from './policy.js';
 import { hasSecretKey, isSealed, seal, unseal } from './secret-box.js';
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -350,10 +350,7 @@ function schedulePolicyRecheck(): void {
 let loadedAt: string | -1 = '';
 /** 설정 파일과 기관 정책 후보 파일들의 수정 시각·크기. 정책 파일도 본다: MCP 엔진은 AI 프로그램을 끌 때까지 돌아, 그사이 관리자가
  *  배포한 폐쇄망 고정 정책을 읽지 않고 문서 본문을 외부 AI 로 계속 넘겼다 */
-const fileStamp = (): string => [configPath(), ...policyCandidates()].map((f) => {
-  const st = statSync(f, { throwIfNoEntry: false });
-  return st ? `${st.mtimeMs}:${st.size}` : '-';
-}).join('|');
+const fileStamp = (): string => [configPath(), ...policyCandidates()].map(fileMark).join('|');
 
 /** 다른 프로세스(앱)가 설정 파일을 바꿨거나 기관 정책 파일이 바뀌었으면 다시 읽는다. MCP 서버는 따로 뜬 프로세스라, 앱에서 폐쇄망 모드를 켜거나
  *  AI 를 바꿔도 처음 읽은 설정으로 계속 돈다 → 도구를 부를 때마다 이것으로 확인한다. 다시 읽었으면 true */
@@ -373,7 +370,8 @@ export function reload(): Settings {
   let loaded: unknown = {};
   /** 설정 파일을 잠깐 못 읽어 앞서 읽은 사용자 값을 그대로 쓴다 (기관 정책은 그래도 다시 본다) */
   let keepUser = false;
-  const hadFile = existsSync(p);
+  // 있는지 볼 수 없는 것(앱 데이터 폴더의 권한)은 없는 것이 아니다: 아래 읽기가 실패해 "읽지 못함"으로 간다
+  const hadFile = fileMark(p) !== '-';
   if (hadFile) {
     let text: string | null = null;
     try {

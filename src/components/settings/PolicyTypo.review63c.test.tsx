@@ -42,7 +42,7 @@ describe.skipIf(!hasDom)("기관 배포 설정의 모르는 키", () => {
     app.settings.policy.problems = ["locked.ai.colour: 없는 항목(철자를 확인하세요)"];
     app.settings.policy.failsafe = undefined;
     const text = show();
-    expect(text).toContain("기관 배포 설정의 값 1개는 틀려서 쓰지 않았습니다");
+    expect(text).toContain("기관 배포 설정에서 고칠 곳 1개를 찾았습니다");
     expect(text).toContain("locked.ai.colour: 없는 항목(철자를 확인하세요)");
     expect(text).toContain("정보화 담당자에게 알려 정책 파일을 고치게 하세요");
   });

@@ -8,7 +8,7 @@
  */
 
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import { logger } from './logger.js';
 import { winTool } from './win-tools.js';
@@ -68,6 +68,18 @@ export function policyCandidates(env: NodeJS.ProcessEnv = process.env, platform:
   const fromEnv = env.KORDOC_AI_POLICY?.trim();
   if (fromEnv) out.push(fromEnv);
   return out;
+}
+
+/** 파일의 판 표지: 없으면 '-', 있으면 수정 시각·크기, 있는지도 볼 수 없으면(폴더에 들어갈 권한이 없음 등) 'denied:코드'.
+ *  정책 폴더를 관리자만 열게 둔 PC 에서 statSync 가 EACCES 를 던져 설정 읽기·변환·저장이 모두 실패했고(65차), existsSync 는
+ *  그 파일을 "없음"이라 해서 고정이 말없이 풀린다 → "없음"과 "볼 수 없음"을 가른다 */
+export function fileMark(path: string): string {
+  try {
+    const st = statSync(path, { throwIfNoEntry: false });
+    return st ? `${st.mtimeMs}:${st.size}` : '-';
+  } catch (err) {
+    return `denied:${(err as NodeJS.ErrnoException).code ?? ''}`;
+  }
 }
 
 /** 관리자 쪽 계정 — Administrators(BA)·SYSTEM(SY)·TrustedInstaller·기본 관리자 계정(LA)·도메인·엔터프라이즈 관리자(DA·EA) */
@@ -232,13 +244,21 @@ function isMachineSpot(source: string, env: NodeJS.ProcessEnv = process.env, pla
   return platform === 'darwin' && source === '/Library/Application Support/KorDoc AI/policy.json';
 }
 
+/** 파일을 열 수 없을 때 화면에 보일 문장 */
+function openError(err: unknown): Error {
+  const code = (err as NodeJS.ErrnoException).code ?? String(err);
+  return new Error(/^(?:EACCES|EPERM)$/.test(code)
+    ? `이 계정에 읽기 권한이 없어 파일을 열 수 없습니다(${code}). 정책 파일과 그 폴더의 권한에서 쓰기는 관리자만, 읽기는 사용자에게도 허용하세요`
+    : `파일을 열 수 없습니다(${code}). 파일 위치와 읽기 권한을 확인하세요`);
+}
+
 /** 파일 → JSON 객체. 실패하면 화면에 그대로 보일 문장(무엇이 틀렸는지 + 할 일)으로 던진다 */
 function readPolicyFile(source: string): Obj {
   let buf: Buffer;
   try {
     buf = readFileSync(source);
   } catch (err) {
-    throw new Error(`파일을 열 수 없습니다(${(err as NodeJS.ErrnoException).code ?? err}). 파일 위치와 읽기 권한을 확인하세요`);
+    throw openError(err);
   }
   let text: string;
   try {
@@ -400,19 +420,21 @@ function leafPaths(o: Obj, prefix = ''): string[] {
  *  만들어 두는 것만으로 설치 폴더의 기관 정책(폐쇄망 모드·AI 서버 주소 고정)이 통째로 풀리면 안 된다 */
 export function loadPolicy(shape: Obj, opts: { cachedOnly?: boolean } = {}): Policy | null {
   let failed: Policy | null = null;
-  /** 앞 자리에서 믿지 못해 넘긴 기계 정책들 (조이는 고정값·다시 확인 표지를 뒤 정책에도 얹는다) */
+  /** 앞 자리에서 쓰지 못하고 넘긴 정책들 (조이는 고정값·다시 확인 표지·못 쓴 까닭을 뒤 정책에도 얹는다) */
   const skipped: Policy[] = [];
-  for (const source of policyCandidates().filter((p) => existsSync(p))) {
+  for (const source of policyCandidates().filter((p) => fileMark(p) !== '-')) {
     const one = readPolicy(source, shape, opts.cachedOnly ?? false);
     if (!one.error) return withSkipped(one, skipped);
     failed ??= one;
-    if (one.lockedPaths.length || one.unverified) skipped.push(one);
+    skipped.push(one);
   }
-  return failed;
+  // 쓸 수 있는 정책이 하나도 없어도 뒤 자리에서 고른 조이는 고정값은 남긴다
+  return failed && withSkipped(failed, skipped.slice(1));
 }
 
 /** 뒤 자리(설치 폴더·사용자가 고칠 수 있는 곳)의 정책이 이겨도, 앞의 기계 정책에서 고른 조이는 고정값(폐쇄망 모드 등)과 다시 확인 표지는 남긴다.
- *  안 그러면 설치 폴더에 {"version":1} 한 줄만 두어도 ProgramData 정책이 확인되기 전까지 기관이 고정한 폐쇄망 모드가 풀렸다 */
+ *  안 그러면 설치 폴더에 {"version":1} 한 줄만 두어도 ProgramData 정책이 확인되기 전까지 기관이 고정한 폐쇄망 모드가 풀렸다.
+ *  앞 정책을 못 쓴 까닭은 problems 로 싣는다: 열 수 없는 파일은 무엇을 고정했는지도 몰라 조일 수 없는데, 화면에는 뒤 정책이 적용됐다고만 나왔다(65차) */
 export function withSkipped(p: Policy, skipped: Policy[]): Policy {
   if (!skipped.length) return p;
   const locked: Obj = { ...p.locked };
@@ -423,7 +445,8 @@ export function withSkipped(p: Policy, skipped: Policy[]): Policy {
     }
     s.lockedPaths.forEach((x) => paths.add(x));
   }
-  return { ...p, locked, lockedPaths: [...paths], ...(skipped.some((s) => s.unverified) ? { unverified: true } : {}) };
+  const problems = [...skipped.flatMap((s) => (s.error ? [`${s.source}: ${s.error}`] : [])), ...(p.problems ?? [])];
+  return { ...p, locked, lockedPaths: [...paths], ...(problems.length ? { problems } : {}), ...(skipped.some((s) => s.unverified) ? { unverified: true } : {}) };
 }
 
 /** 믿지 못하는 정책 파일에서 조이는 쪽 고정값만 고른다 (값이 꼭 그 조이는 값일 때만). 못 읽으면 빈 것 */
@@ -444,6 +467,8 @@ function readPolicy(source: string, shape: Obj, cachedOnly: boolean): Policy {
   let raw: Obj;
   let unverified = false;
   try {
+    // 열 수 없는 파일을 "확인 도구가 막혔다"고 알리지 않게 먼저 열어 본다
+    try { closeSync(openSync(source, 'r')); } catch (err) { throw openError(err); }
     const state = isMachineSpot(source) ? machinePolicyState(source, process.platform, readOwnerSddl, Date.now(), cachedOnly ? readOwnerSddlAsync : undefined) : 'ok';
     if (state === 'unknown') {
       unverified = true;
@@ -451,8 +476,8 @@ function readPolicy(source: string, shape: Obj, cachedOnly: boolean): Policy {
     }
     if (state === 'bad') {
       throw new Error(process.platform === 'win32'
-        ? '파일이나 그 폴더의 소유자가 관리자(Administrators)·SYSTEM이 아니거나, 일반 사용자가 고칠 수 있는 권한이 있어 적용하지 않았습니다. 관리자 권한 명령 프롬프트에서 폴더를 새로 만들어 파일을 넣고 권한을 관리자·SYSTEM만 쓰도록 맞추세요(배포 안내 문서의 명령 참고)'
-        : '파일 소유자가 root가 아니거나 다른 사용자가 고칠 수 있어 적용하지 않았습니다. sudo chown root 와 chmod 644 로 맞추세요');
+        ? '파일이나 그 폴더의 소유자가 관리자(Administrators)·SYSTEM이 아니거나, 일반 사용자가 고칠 수 있는 권한이 있어 적용하지 않았습니다. 관리자 권한 명령 프롬프트에서 폴더를 새로 만들어 파일을 넣고 쓰기는 관리자·SYSTEM만, 읽기는 사용자(Users)에게도 허용하세요(배포 안내 문서의 명령 참고)'
+        : '파일 소유자가 root가 아니거나 다른 사용자가 고칠 수 있어 적용하지 않았습니다. sudo chown root 와 chmod 644(폴더는 755)로 맞추세요');
     }
     raw = readPolicyFile(source);
   } catch (err) {
