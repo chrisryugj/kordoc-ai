@@ -252,6 +252,11 @@ export function restoreMasked(source: string, answer: string): string {
   return answer.includes('●') ? restoreWith(maskTable(source), answer) : answer;
 }
 
+/** 줄 첫머리의 ● 하나 + 빈칸은 글머리표다("● 추진 배경" · "- ● 문의"). 뒤가 또 ● 면 띄어 쓴 주소의 가린 꼴("● ●●")일 수 있어 빼지 않는다 */
+const DOT_BULLET = /^([ \t>#*-]*)●[ \t]+(?!●)(?=\S)/gm;
+/** 글에 든 가린 덩이(● 이어진 것). 글머리표까지 세면 전화를 다 되돌린 글도 "되돌릴 수 없다"며 문서 만들기를 거절했다 */
+export const dotRuns = (text: string): string[] => text.replace(DOT_BULLET, '$1').match(/●+/g) ?? [];
+
 export interface AskOptions {
   system?: string;
   messages: ChatMessage[];
@@ -335,7 +340,7 @@ export async function ask(opts: AskOptions): Promise<{ text: string; redacted: n
   /** 되돌린 글에 원래 값으로 바꾸지 못한 가림 꼴이 남았다. 그 글을 문서에 쓰면 개인정보 자리가 ● 로 바뀐다(부르는 쪽이 거절·알림).
    *  같은 모양이 둘인 것뿐 아니라, 모델이 꼴을 조금 바꿔 옮긴 것("０１０－●●●●"·"●●●●-6789")도: 사용자 글에 없던 ● 덩이가 남으면 */
   const unresolved = (restored: string) => redacted > 0 && restored.includes('●')
-    && ((unsure ??= ambiguousMasks(source, literal)).some((m) => restored.includes(m)) || (restored.match(/●+/g) ?? []).some((run) => !literal.includes(run)));
+    && ((unsure ??= ambiguousMasks(source, literal)).some((m) => restored.includes(m)) || dotRuns(restored).some((run) => !literal.includes(run)));
   return { text, redacted, restore, unresolved, ...(truncated ? { truncated: true } : {}) };
 }
 

@@ -3,7 +3,7 @@
  * 요약·한 장 보고·회의록처럼 "전체를 다 봐야 하는" 일에 쓴다. 특정 내용만 찾으면 되는 일은 selectPassages(검색)가 싸다.
  */
 
-import { ask, contextCharBudget } from '../../infra/llm/index.js';
+import { ask, contextCharBudget, dotRuns } from '../../infra/llm/index.js';
 import { sendProgress } from '../../infra/progress.js';
 import { splitByBudget } from './docs.js';
 import { FIDELITY_RULES } from './prompts.js';
@@ -25,7 +25,7 @@ const SYSTEM = [
 ].join('\n');
 
 /** 글에 남은 ● 덩이 가운데 runs 에 든 것이 있는지 (줄여 읽기에서 되돌리지 못한 가림 꼴이 최종 글에 남았나) */
-export const hasLeftMasks = (text: string, runs?: string[]): boolean => Boolean(runs?.length) && (text.match(/●+/g) ?? []).some((r) => runs!.includes(r));
+export const hasLeftMasks = (text: string, runs?: string[]): boolean => Boolean(runs?.length) && dotRuns(text).some((r) => runs!.includes(r));
 
 /** text 가 budgetChars 를 넘으면 요점으로 줄여 돌려준다. focus = 무엇을 중심으로 남길지 (예: "결정 사항과 할 일").
  *  partial = 너무 길어 일부 조각만 읽었을 때 (읽은 수·전체 수).
@@ -72,6 +72,6 @@ export async function condense(
   if (cut) cur = cur.slice(0, budgetChars);
   // 원문에 없던 ● 덩이 = 가려 보냈다가 되돌리지 못한 꼴 (원문에 사용자가 가려 둔 ● 는 뺀다)
   const own = new Set(text.match(/●+/g) ?? []);
-  const unresolved = redacted ? [...new Set(cur.match(/●+/g) ?? [])].filter((r) => !own.has(r)) : [];
+  const unresolved = redacted ? [...new Set(dotRuns(cur))].filter((r) => !own.has(r)) : [];
   return { text: cur, redacted, ...(partial ? { partial } : {}), ...(cut ? { cut } : {}), ...(unresolved.length ? { unresolved } : {}) };
 }
