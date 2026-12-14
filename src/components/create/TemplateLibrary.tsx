@@ -8,6 +8,7 @@ import { useCreate, visibleField, workingFile } from "./session";
 import { useGongmunMeta } from "../../hooks/useGongmunMeta";
 import { SelectField } from "../common/Field";
 import { rpc, errorText, callRaw } from "../../lib/rpc";
+import { engineBack, engineGone } from "../../lib/engine-back";
 import { FILTERS, pickFiles } from "../../lib/native";
 import { useTask } from "../../hooks/useTask";
 import { detectFileType } from "../../utils/fileType";
@@ -200,7 +201,11 @@ export function TemplateLibrary({ focus, onStyleSample, onDraft }: {
       for (const [i, p] of paths.entries()) {
         setAdding({ at: i + 1, total: paths.length });
         try { last = (await rpc("template_add", { path: p })).id; }
-        catch (e) { toast(`${baseName(p)}: ${errorText(e)}`, "error"); }
+        catch (e) {
+          toast(`${baseName(p)}: ${errorText(e)}`, "error");
+          const left = paths.length - i - 1;
+          if (left && !(await engineBack(e))) { toast(engineGone(0, left), "error"); break; }
+        }
       }
     } finally {
       addingRef.current = false;

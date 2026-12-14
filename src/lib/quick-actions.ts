@@ -7,6 +7,7 @@
 import type { FileEntry } from "./contract";
 import type { BatchTaskId } from "../state/app";
 import { rpc, errorText, isAbort } from "./rpc";
+import { engineBack, engineGone } from "./engine-back";
 import { baseName, dirName, joinPath, stem } from "./format";
 import { TASKS, DEFAULT_OPTS, accepts } from "../components/batch/tasks";
 import { runTask, type RowState } from "../components/batch/runners";
@@ -163,7 +164,7 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
     const outputs: string[] = [];
     const failed: QuickResult["failed"] = [];
     const notes: string[] = [];
-    for (const f of files) {
+    for (const [i, f] of files.entries()) {
       env.signal.throwIfAborted();
       try {
         const r = await rpc("pdf_stamp", { path: f.path, page_numbers: true, ...(env.outDir ? { output_path: joinPath(env.outDir, `${stem(f.name)}_쪽번호.pdf`) } : {}) }, { signal: env.signal });
@@ -172,6 +173,8 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
       } catch (e) {
         if (isAbort(e)) throw e;
         failed.push({ path: f.path, error: errorText(e) });
+        const left = files.length - i - 1;
+        if (left && !(await engineBack(e, env.signal))) throw new Error(engineGone(outputs.length, left));
       }
     }
     return { ok: outputs.length, failed, message: `${outputs.length === 1 ? baseName(outputs[0]) : `${outputs.length}개 완료`}${notes.length ? `. ${notes.join(" ")}` : ""}` };
@@ -184,7 +187,7 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
     const failed: QuickResult["failed"] = [];
     /** 보안 설정 PDF 라 쪽을 그림으로 나눴다는 알림 */
     const notes: string[] = [];
-    for (const f of files) {
+    for (const [i, f] of files.entries()) {
       env.signal.throwIfAborted();
       const how = action === "split" ? (f.format === "pdf" ? "pdfsplit" : "hwpsplit") : action;
       try {
@@ -202,6 +205,8 @@ async function quickWith(scan: Awaited<ReturnType<typeof rpc<"scan_paths">>>, ac
       } catch (e) {
         if (isAbort(e)) throw e;
         failed.push({ path: f.path, error: errorText(e) });
+        const left = files.length - i - 1;
+        if (left && !(await engineBack(e, env.signal))) throw new Error(engineGone(ok, left));
       }
     }
     return { ok, failed, message: `${ok}개 완료${failed.length ? `, ${failed.length}개 실패` : ""}${last ? `. ${baseName(last)} 폴더` : ""}${notes.length ? `. ${notes.join(" ")}` : ""}` };

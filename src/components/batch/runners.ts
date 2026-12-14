@@ -4,6 +4,7 @@ import type { BatchItemResult, FileEntry, RpcResult } from "../../lib/contract";
 import type { BatchTaskId } from "../../state/app";
 import type { TaskCtx } from "../../hooks/useTask";
 import { rpc, errorText, isAbort, type Progress } from "../../lib/rpc";
+import { engineBack, engineGone } from "../../lib/engine-back";
 import { baseName, dirName, joinPath, stem } from "../../lib/format";
 import { joinTo, mergeOrgOn, type BatchOpts } from "./tasks";
 import { shrinkParams, shrinkSummary } from "../workbench/tools/ShrinkTool";
@@ -172,6 +173,9 @@ async function eachFile(env: RunEnv, work: (f: FileEntry, step: { signal: AbortS
     } catch (e) {
       if (isAbort(e)) { env.setRow(f.path, { status: "wait" }); break; }
       env.setRow(f.path, { status: "fail", error: errorText(e) });
+      // 엔진을 죽인 파일만 실패로 두고, 다시 켜진 엔진에서 다음 파일을 이어 한다. 안 켜지면 남은 줄은 "대기"로 둔다
+      const left = env.files.length - i - 1;
+      if (left && !(await engineBack(e, env.signal))) throw new Error(engineGone(ok + empty, left));
     }
   }
   // 멈추기로 끝났으면 완료로 알리지 않는다 (종전에는 "3개 완료, 27개 실패 또는 멈춤"이 초록 완료·끝 알림으로 떴다).
