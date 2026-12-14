@@ -6,7 +6,7 @@
  * settings.json 에는 사용자가 정한 값만 쓴다 — 고정값·기관 기본값을 굳혀 두지 않아야 정책을 고치거나 빼면 그대로 따라간다.
  */
 
-import { readFileSync, existsSync, mkdirSync, chmodSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, chmodSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { open, rm } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { homedir, totalmem } from 'node:os';
@@ -352,9 +352,41 @@ let loadedAt: string | -1 = '';
  *  배포한 폐쇄망 고정 정책을 읽지 않고 문서 본문을 외부 AI 로 계속 넘겼다 */
 const fileStamp = (): string => [configPath(), ...policyCandidates()].map(fileMark).join('|');
 
+/** 앱 엔진이 받은 정책 변수(KORDOC_AI_POLICY)의 자리를 적어 두는 파일 (앱 데이터) */
+const policyNote = () => join(dataDir(), 'policy-path.txt');
+
+/** 앱 엔진이 켤 때: 정책 변수가 가리키는 자리를 앱 데이터에 적고, 변수가 없으면 지운다. AI 프로그램은 정해진 환경 변수만 자식에게 넘겨
+ *  MCP 엔진은 이 변수를 받지 못했다: 앱에서는 "기관에서 정함"으로 잠긴 가리기·폐쇄망 모드가 MCP 쪽에서 말없이 풀렸다(65차).
+ *  등록에도 변수를 적지만(mcp-setup) 정책이 오기 전에 한 등록에는 없다 */
+export function noteAppPolicy(): void {
+  const path = process.env.KORDOC_AI_POLICY?.trim();
+  try {
+    if (!path) { rmSync(policyNote(), { force: true }); return; }
+    mkdirSync(dataDir(), { recursive: true });
+    writeFileSync(policyNote(), resolve(path), { mode: 0o600 });
+  } catch (err) {
+    logger.warn(`[config] 기관 정책 자리를 적지 못했습니다: ${(err as NodeJS.ErrnoException).code ?? err}`);
+  }
+}
+
+/** MCP 엔진이 떴을 때 받은 정책 변수. undefined 면 앱 엔진(따라가지 않음) */
+let ownPolicyEnv: string | undefined;
+
+/** MCP 엔진: 앱이 적어 둔 정책 자리를 따른다(앱이 적은 것이 없으면 등록에 적힌 변수). 도는 중에 앱이 바꿔도 따르게 설정을 다시 볼 때마다 읽는다 */
+export function followAppPolicy(): void {
+  ownPolicyEnv ??= process.env.KORDOC_AI_POLICY ?? '';
+  let path = ownPolicyEnv;
+  try { path = readFileSync(policyNote(), 'utf-8').trim() || path; } catch (err) {
+    // 있는데 못 읽었으면 지금 자리를 그대로 둔다 (정책이 풀리지 않게)
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return;
+  }
+  if (path) process.env.KORDOC_AI_POLICY = path; else delete process.env.KORDOC_AI_POLICY;
+}
+
 /** 다른 프로세스(앱)가 설정 파일을 바꿨거나 기관 정책 파일이 바뀌었으면 다시 읽는다. MCP 서버는 따로 뜬 프로세스라, 앱에서 폐쇄망 모드를 켜거나
  *  AI 를 바꿔도 처음 읽은 설정으로 계속 돈다 → 도구를 부를 때마다 이것으로 확인한다. 다시 읽었으면 true */
 export function reloadIfChanged(): boolean {
+  if (ownPolicyEnv !== undefined) followAppPolicy();
   if (!cached || fileStamp() === loadedAt) return false;
   reload();
   return true;

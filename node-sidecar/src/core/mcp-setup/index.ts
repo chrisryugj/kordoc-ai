@@ -183,7 +183,7 @@ function stripTomlServer(text: string): { kept: string[]; found: boolean } {
 }
 
 /** 우리가 넣는 env 열쇠: 다시 연결하면 지금 값으로 바꾸고(빠진 것은 지움), 사용자가 더한 다른 열쇠는 둔다 */
-const OUR_ENV = new Set(['KORDOC_MODEL_CACHE', 'ProgramData', 'KORDOC_OFFLINE', 'KORDOC_ROOT']);
+const OUR_ENV = new Set(['KORDOC_MODEL_CACHE', 'ProgramData', 'KORDOC_AI_POLICY', 'KORDOC_OFFLINE', 'KORDOC_ROOT']);
 
 /** 따옴표 밖의 [ { 수 − ] } 수 (줄 끝 주석 앞까지) */
 function bracketDelta(line: string): number {
@@ -427,6 +427,9 @@ export async function installMcpConfig(ids: string[], rootDir?: string, opts: { 
   const env: Record<string, string> = { KORDOC_MODEL_CACHE: modelCacheDir() };
   // AI 프로그램은 자식에게 정해진 환경 변수만 넘긴다. 기관 정책 파일 자리(%ProgramData%)를 엔진이 찾을 수 있게 함께 적는다
   if (process.platform === 'win32' && process.env.ProgramData) env.ProgramData = process.env.ProgramData;
+  // 환경 변수로 준 정책 자리도: 빠져서 앱에서 잠긴 가리기·폐쇄망 모드가 이 엔진에서만 풀렸다(65차)
+  const policyFile = process.env.KORDOC_AI_POLICY?.trim();
+  if (policyFile) env.KORDOC_AI_POLICY = resolve(policyFile);
   if (getSettings().privacy.offline) env.KORDOC_OFFLINE = '1';
   if (rootDir) env.KORDOC_ROOT = rootDir;
   if (!existsSync(engineEntryPath())) throw new Error('엔진 번들(dist/bundle.mjs)이 없어 등록할 수 없습니다. 개발 중이면 node scripts/build-sidecar.mjs 로 먼저 만드세요.');
