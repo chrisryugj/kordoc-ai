@@ -86,6 +86,7 @@ UTF-8 로 저장한 JSON 파일. 메모장이 붙이는 BOM 은 읽음.
 | `org.agency` | 글자 | 기관 서식 이름 (빈 글자면 공통 서식) |
 | `org.seal_image` | 글자 | 관인·서명 PNG 경로 (각 PC에 같은 경로로 파일을 둬야 함) |
 | `org.doc_number_prefix` | 글자 | 문서번호 앞부분, 예: `총무과-` |
+| `org.holidays` | 글자 목록 | 받은 공문 기한의 근무일 셈에서 더 뺄 날(선거일·임시공휴일·기관 휴무일. 공휴일·대체공휴일은 앱이 계산함), 예: `["2026-06-03 지방선거"]`. 100개까지 |
 | `convert.output_dir` | 글자 | 결과 저장 폴더 (빈 글자면 원본 옆) |
 | `convert.ocr` | 글자 | 스캔 쪽 글자 읽기: `auto`·`force`·`off` |
 | `general.log_level` | 글자 | `debug`·`info`·`warn`·`error` |
