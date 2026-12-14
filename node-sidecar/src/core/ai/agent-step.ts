@@ -6,7 +6,7 @@
  * 인자가 도구 정의(필수 항목·형)에 안 맞으면 inputError 로 돌려 모델이 고쳐 부르게 한다.
  */
 
-import { ask, budgetCost, contextCharBudget, parseJsonLoose, type ChatMessage, type JsonSchema } from '../../infra/llm/index.js';
+import { ask, budgetCost, contextCharBudget, maskTable, parseJsonLoose, restoreWith, type ChatMessage, type JsonSchema } from '../../infra/llm/index.js';
 import { outOfNumber } from '../redact/cut.js';
 
 export interface AgentToolDef { name: string; description: string; inputSchema: Record<string, unknown> }
@@ -197,16 +197,24 @@ const PERSONAL = /(?:개인정보|주민|전화|휴대|연락처|(?<!(?:쪽|페�
 export const asksToMaskText = (text: string) => MASK_STRONG.test(text) || (MASK_REQUEST.test(text) && (PERSONAL.test(text) || PUBLIC.test(text)));
 /** 앞 요청을 이어 시키는 말 ("아래 표도 똑같이 해 줘") — 앞 요청이 가리기였으면 이 차례도 가리기다 */
 const FOLLOW_UP = /(?:똑같이|마찬가지|같은\s*(?:식|방식|방법)|도\s*(?:해|부탁|적용|처리)|도요?\s*[.!]?\s*$)/;
-/** 마지막 사용자 글 하나만 보면 안 된다: 루프가 넣은 되묻는 글(auto)과 이어 시키는 말에는 가리기 낱말이 없어
+/** 앞서 만든 글을 다시 만들라는 말 ("제목을 바꿔서 다시 만들어 줘"·"조금 더 짧게"): 가려 만든 글의 다음 판이다.
+ *  가린 값을 적거나 보여 달라는 말("연락처를 적어서 다시")이면 새 요청 */
+const REDO = /(?:다시|짧게|줄여|길게|늘려)/;
+const WANTS_VALUE = /(?:주민|전화|휴대|연락처|번호|주소|메일|계좌)[^.!?\n]{0,12}(?:적어|적고|넣어|채워|써|알려|보여|살려|나오게)/;
+/** 가리지 말라는 말 (남은 글에 가리라는 말이 따로 있으면 가리기: "이름은 가리지 말고 연락처는 가려 줘") */
+const NOT_MASK = /(?:가리지|숨기지|지우지)\s*(?:말|않)[가-힣]*|(?:원래|원본)대로/g;
+/** 사용자가 차례로 한 요청들(마지막이 지금 것)로 보아 가리는 차례인가. 마지막 글 하나만 보면 안 된다: 이어 시키는 말에는 가리기 낱말이 없어
  *  "가렸습니다" 라는 답과 달리 도구 인자가 원래 번호로 되돌아갔다 */
-const asksToMask = (events: AgentEvent[]) => {
-  const asked = events.filter((e): e is Extract<AgentEvent, { role: 'user' }> => e.role === 'user' && !e.auto);
-  for (let i = asked.length - 1; i >= 0; i--) {
-    if (asksToMaskText(asked[i].text)) return true;
-    if (!FOLLOW_UP.test(asked[i].text)) return false;
+export const asksToMaskTurn = (asked: string[]): boolean => {
+  for (const text of [...asked].reverse()) {
+    const rest = text.replace(NOT_MASK, '');
+    if (asksToMaskText(rest)) return true;
+    if (rest !== text || WANTS_VALUE.test(text) || !(FOLLOW_UP.test(text) || REDO.test(text))) return false;
   }
   return false;
 };
+/** 사용자의 요청 글 (루프가 넣은 되묻는 글 auto 는 요청이 아니다) */
+const requests = (events: AgentEvent[]) => events.flatMap((e) => (e.role === 'user' && !e.auto ? [e.text] : []));
 /** 가리는 차례에도 되돌릴 인자: 찾을 글·남길 글·경로처럼 문서의 원래 글과 맞아야 하는 값. 새로 쓰는 글(WRITES)만 모델이 쓴 ● 를 둔다.
  *  되돌리지 않으면 가린 꼴로는 문서에서 못 찾고, 남기라던 번호(keep)까지 가려졌다 */
 // markdown: 작업 에이전트 write_document 의 본문. 빠지면 "가려서 보고서로 다시 써" 의 ● 가 원래 번호로 되돌아가 새 문서에 들어갔다
@@ -240,12 +248,19 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
   let r = await ask({ system, messages, schema: REPLY, signal, stream: false, answerChars: AGENT_ANSWER_CHARS });
   // 빈 답은 "할 말 없이 끝"이 아니다: 그대로 내면 작업 AI 화면이 "끝났습니다"로 그렸다
   if (!r.text.trim()) throw new Error(EMPTY_ANSWER);
+  // 사용자가 가려 달라고 한 차례의 할 말도 되돌리지 않는다: 누리집에 올릴 요약에 원래 주민등록번호를 보였다
+  const asked = requests(p.events);
+  const keepMasks = asksToMaskTurn(asked);
+  // 이어 시키는 말에 사용자가 새로 적은 번호("문의 전화를 02-… 로 바꿔서 다시")는 그대로 쓴다
+  const now = asked.at(-1) ?? '';
+  const typed = keepMasks && !asksToMaskText(now) ? maskTable(now) : [];
+  const said = (text: string) => (keepMasks ? restoreWith(typed, text) : r.restore(text));
   let reply: { say?: unknown; calls?: unknown };
   try {
     reply = parseJsonLoose(r.text);
   } catch {
     // JSON 을 쓰려다 깨진 답(잘림·따옴표 빠짐)은 한 번만 다시 받는다: 그대로 "한 말"로 내면 깨진 JSON 이 화면에 뜨고 편집은 안 된 채 끝난다
-    if (!looksLikeJson(r.text)) return { text: r.restore(r.text.trim()), calls: [], redacted: r.redacted };
+    if (!looksLikeJson(r.text)) return { text: said(r.text.trim()), calls: [], redacted: r.redacted };
     const first = r.redacted;
     r = await ask({
       system,
@@ -259,14 +274,13 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
     } catch {
       if (looksLikeJson(r.text)) throw new Error('AI 답의 형식이 깨져 읽지 못했습니다. 다시 시도하거나 설정 › AI 연결에서 다른 모델을 고르세요.');
       // JSON 이 아니면 한 말로 본다 (도구 없이 끝)
-      return { text: r.restore(r.text.trim()), calls: [], redacted: r.redacted };
+      return { text: said(r.text.trim()), calls: [], redacted: r.redacted };
     }
   }
   // 답 덩이가 객체가 아니면(배열·숫자) 한 말이다: "[0.3] 문단의 … 바꿀까요?" 를 배열 [0.3] 으로 읽어 말이 사라지고 "끝났습니다" 만 떴다
-  if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return { text: r.restore(r.text.trim()), calls: [], redacted: r.redacted };
+  if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return { text: said(r.text.trim()), calls: [], redacted: r.redacted };
   // 외부 AI 로 보내며 가린 값이 도구 인자에 실려 오면 되돌린다: 편집기 AI 의 고쳐 쓰기·칸 채우기가 문서의 연락처를 ● 로 바꿨다
-  const keepMasks = asksToMask(p.events);
-  const unmask = (v: unknown, writes: boolean, keep = false): unknown => typeof v === 'string' ? (keep ? v : r.restore(v))
+  const unmask = (v: unknown, writes: boolean, keep = false): unknown => typeof v === 'string' ? (keep ? restoreWith(typed, v) : r.restore(v))
     : Array.isArray(v) ? v.map((x) => unmask(x, writes, keep))
     : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unmask(x, writes, writes && (WRITES.has(k) || (keep && !LOCATES.has(k))))])) : v;
   const byName = new Map(p.tools.map((t) => [t.name, t]));
@@ -290,5 +304,5 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
     }
     return { id, name, input };
   });
-  return { text: typeof reply.say === 'string' ? r.restore(reply.say) : '', calls, redacted: r.redacted, ...(dropped ? { dropped } : {}) };
+  return { text: typeof reply.say === 'string' ? said(reply.say) : '', calls, redacted: r.redacted, ...(dropped ? { dropped } : {}) };
 }

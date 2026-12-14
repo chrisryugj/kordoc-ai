@@ -5,7 +5,7 @@
  * 인용 검증(verify.ts): 문장마다 숫자·날짜·금액·비율이 그 문장이 단 조각 원문에 있는지 대조해 verified·mismatch·unsupported 로.
  */
 
-import { asksToMaskText } from './agent-step.js';
+import { asksToMaskTurn } from './agent-step.js';
 import type { ChatMessage, Citation } from '../../types/rpc-contract.js';
 import { ask, contextCharBudget, UNRESOLVED_NOTE } from '../../infra/llm/index.js';
 import { sendProgress } from '../../infra/progress.js';
@@ -114,7 +114,8 @@ export async function chatWithDocs(params: ChatParams, signal: AbortSignal): Pro
 
   // 보여 주는 답의 가린 값(●)은 원래 값으로 (근거 조각은 원문이라 맞춰 찾을 수 있게). 사용자가 가려 달라고 한 차례는 그대로:
   // "게시판에 올릴 거라 가려서 요약해 줘" 에 주민번호 전체를 보였다
-  const keepMasks = asksToMaskText(question);
+  // 가려 요약한 뒤 "더 짧게" 처럼 이어 물은 차례도 가리는 차례다 (앞 질문까지 본다)
+  const keepMasks = asksToMaskTurn([...(params.history ?? []).filter((m) => m?.role === 'user' && m.content).map((m) => m.content), question]);
   const shown = keepMasks ? r.text.trim() : r.restore(r.text.trim());
   const extracted = extractCitations(shown, selected);
   const answer = extracted.answer;
