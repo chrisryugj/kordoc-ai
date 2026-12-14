@@ -324,7 +324,8 @@ async function rescan(w: Watcher): Promise<void> {
  *  결과 파일은 사용자 폴더의 파일이라 지우지 않는다(옮겨 쓰거나 고쳐 둔 결과일 수 있다) */
 async function forgetGone(w: Watcher, docs: Map<string, string>): Promise<void> {
   const gone: string[] = [];
-  for (const path of new Set([...w.seen.keys(), ...w.done.keys()])) {
+  // locked 도: 다시 해 보기를 기다리는 원본은 seen 에 없어, 그사이 지우면 들고 있던 문서 글(unsaved)과 알린 기록이 그만 보기까지 남았다
+  for (const path of new Set([...w.seen.keys(), ...w.done.keys(), ...w.locked])) {
     if (docs.has(path) || w.timers.has(path) || w.queue.includes(path) || converting.has(path)) continue;
     const missing = await stat(path).then(() => false, (err: NodeJS.ErrnoException) => err.code === 'ENOENT');
     if (!missing) continue;

@@ -2,7 +2,7 @@
  *  문서를 처음부터 다시 읽었다(1쪽 HWPX 60초에 12번, 5쪽 스캔 PDF 는 CPU 168초). 쓸 수 있는지 먼저 보고, 읽은 글은 들고 있는다 */
 
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 const h = vi.hoisted(() => ({ reads: [] as string[], notes: [] as Array<{ path: string; ok: boolean; error?: string }>, writeFails: 0, writes: 0 }));
@@ -85,5 +85,18 @@ describe('65차: 결과를 쓸 수 없는 지켜보기', () => {
     expect(h.reads).toHaveLength(2);
     expect(existsSync(join(out, '공문_hwpx.md'))).toBe(true);
     expect(readFileSync(join(out, '공문_hwpx.md'), 'utf-8')).not.toContain('도민체육대회');
+  }, 60_000);
+
+  it('쓰기를 기다리다 원본이 지워지면 들고 있던 글과 알린 기록을 버린다: 같은 이름으로 다시 온 문서가 막히면 또 알린다', async () => {
+    h.writeFails = 99;
+    const { doc } = await start('removed');
+    copyFileSync(SRC, doc);
+    await until(() => h.notes.length > 0, 15_000);
+    rmSync(doc); // 다시 해 보기를 기다리는 사이 (다음 훑기 전)
+    await sleep(7000);
+    copyFileSync(SRC, doc);
+    await until(() => h.notes.length > 1, 15_000);
+    expect(h.notes.map((n) => n.ok)).toEqual([false, false]);
+    expect(h.reads).toHaveLength(2);
   }, 60_000);
 });
