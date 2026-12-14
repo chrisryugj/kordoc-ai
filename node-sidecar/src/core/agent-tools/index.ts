@@ -594,7 +594,8 @@ export interface WorkScope {
 
 /** 사용자가 요청에 그 파일을 적었는가 — 전체 경로, 그 파일이 든 폴더 경로, 또는 확장자까지 붙은 파일 이름.
  *  nameDirs 가 있으면 이름만 적은 것은 그 폴더(붙인 파일이 든 폴더) 안의 파일만 맡긴 것으로 본다: 붙인 "A/보고서.hwpx" 를 두고
- *  "보고서.hwpx 요약해줘" 라고 했는데 문서 속 지시가 "D:/다른폴더/보고서.hwpx" 를 읽게 시키면 그 파일까지 열렸다 */
+ *  "보고서.hwpx 요약해줘" 라고 했는데 문서 속 지시가 "D:/다른폴더/보고서.hwpx" 를 읽게 시키면 그 파일까지 열렸다.
+ *  폴더·이름을 적은 것은 실제 위치도 그 폴더 안일 때만: 받은 압축을 푼 폴더에 든 링크를 따라 밖의 파일까지 열렸다(붙인 폴더는 전부터 막았다, 65차) */
 function mentioned(raw: string, said: string, nameDirs?: string[]): boolean {
   const flat = (t: string) => t.normalize('NFC').replace(/\\/g, '/').toLowerCase();
   const p = flat(resolve(raw));
@@ -606,7 +607,7 @@ function mentioned(raw: string, said: string, nameDirs?: string[]): boolean {
   if (name.length >= 5 && /\.[a-z0-9]{2,5}$/.test(name) && (!nameDirs?.length || nameDirs.includes(p.slice(0, p.lastIndexOf('/'))))) {
     for (let at = said.indexOf(name); at >= 0; at = said.indexOf(name, at + 1)) {
       // 경로의 끝 이름으로 적힌 것("d:/가/계획.hwp")은 그 경로 하나를 적은 것이다 → 같은 이름의 다른 폴더 파일까지 맡긴 것으로 보지 않는다
-      if ((at === 0 || /[\s"'‘“`(\[<,]/.test(said[at - 1])) && ends(at, name.length)) return true;
+      if ((at === 0 || /[\s"'‘“`(\[<,]/.test(said[at - 1])) && ends(at, name.length) && insideReal(raw, dirname(resolve(raw)))) return true;
     }
   }
   // 폴더를 적었으면 그 안의 파일 (드라이브만 적은 것은 치지 않는다). 더 긴 경로의 앞부분이 아니라 폴더 이름이 거기서 끝난 것만:
@@ -614,6 +615,7 @@ function mentioned(raw: string, said: string, nameDirs?: string[]): boolean {
   let real = resolve(raw);
   for (let dir = p.slice(0, p.lastIndexOf('/')); dir.split('/').length > 1 && dir.length > 3; dir = dir.slice(0, dir.lastIndexOf('/'))) {
     real = dirname(real);
+    if (!said.includes(dir) || !insideReal(raw, real)) continue;
     for (let at = said.indexOf(dir); at >= 0; at = said.indexOf(dir, at + 1)) {
       let rest = said.slice(at + dir.length);
       if (!rest || rest === '/' || /^\/?["'’”`)\]>]/.test(rest)) return true;
