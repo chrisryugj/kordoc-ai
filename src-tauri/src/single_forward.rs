@@ -2,7 +2,7 @@
 //!
 //! single-instance 플러그인(2.5.5)은 앞 실행 창에 WM_COPYDATA 를 10초(FORWARD_TIMEOUT_MS) 한 번만 보내고, 앞 실행의 주 스레드가
 //! 그보다 오래 바쁘면 경고 한 줄만 남기고 끝난다: 우클릭·파일 열기로 넘긴 문서 경로·kordoc:// 주소가 말없이 버려졌다.
-//! 플러그인보다 먼저 같은 창·같은 꼴로 보내되, 앞 실행이 살아 있는 동안은 받을 때까지 다시 보낸다.
+//! 플러그인보다 먼저 같은 창에 보내되, 앞 실행이 살아 있는 동안은 받을 때까지 다시 보낸다.
 //! 앞 실행이 끝나면(뮤텍스 없음) 이 실행이 처음 실행으로 켜져 제 인자를 연다
 
 use std::time::{Duration, Instant};
@@ -13,6 +13,17 @@ pub const SEND_TIMEOUT_MS: u32 = 10_000;
 pub const GIVE_UP: Duration = Duration::from_secs(600);
 /// 앞 실행 창을 아직 못 찾았을 때(막 켜는 중) 다시 볼 간격
 pub const POLL: Duration = Duration::from_millis(100);
+
+/// 앞 실행에 보내는 글 (dwData, 바이트). parts: 작업 폴더와 인자들.
+/// 앞 실행이 옛 판일 수 있다(알림 영역에 남은 2.3.3 옆에 다른 폴더로 깐 새 판): 그 플러그인(2.4.0)은 1542('|' 로 잇고 끝에 NUL)만 알고
+/// 2.5.5 의 1543(NUL 로 잇기)은 버리면서 받았다고 답해, 창도 문서도 열리지 않았다. 2.5.5 도 1542 를 받으므로 그 꼴로 보낸다.
+/// Windows 파일 이름에는 '|' 가 올 수 없다: '|' 가 든 주소만 1543 으로 (1542 로는 잘린다)
+pub fn payload(parts: &[String]) -> (usize, Vec<u8>) {
+    if parts.iter().any(|p| p.contains('|')) {
+        return (1543, parts.join("\0").into_bytes());
+    }
+    (1542, (parts.join("|") + "\0").into_bytes())
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -60,6 +71,39 @@ pub fn run<W: Copy>(
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    /// 앞 실행이 받은 글 → 작업 폴더와 인자들. 플러그인 2.4.0(앱 2.3.3)은 1542 만 알고 나머지는 버리면서 받았다고 답한다.
+    /// 2.5.5 는 1543(NUL 로 이은 것)도 안다
+    fn received(knows_nul: bool, (kind, bytes): &(usize, Vec<u8>)) -> Option<Vec<String>> {
+        let split = |b: &[u8], by: char| String::from_utf8_lossy(b).split(by).map(String::from).collect();
+        match kind {
+            1542 => Some(split(bytes.split(|b| *b == 0).next().unwrap(), '|')),
+            1543 if knows_nul => Some(split(bytes, '\0')),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn an_older_running_app_gets_the_document_too() {
+        // 65차 rust-shell-3: 알림 영역에 2.3.3 이 켜져 있으면 새 판은 그 앱이 모르는 번호로 보내고 "받았다"는 답에 끝나, 창도 문서도 열리지 않았다
+        let to = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for parts in [
+            to(&["C:\\Windows\\system32", "C:\\Program Files\\KorDoc AI\\kordoc-ai.exe", "D:\\가온시\\보고 초안.hwpx"]),
+            to(&["C:\\", "kordoc-ai.exe", "--shell", "convert", "\\\\공유\\문서\\가 나.hwp"]),
+            to(&["C:\\", "kordoc-ai.exe", "kordoc://convert?path=C%3A%5Ca%7Cb.hwp"]),
+            to(&["C:\\", "kordoc-ai.exe"]),
+            to(&["C:\\", "kordoc-ai.exe", ""]),
+        ] {
+            let data = payload(&parts);
+            assert_eq!(received(false, &data).as_ref(), Some(&parts), "2.3.3");
+            assert_eq!(received(true, &data).as_ref(), Some(&parts), "지금 판");
+            // 옛 앱은 NUL 이 나올 때까지 읽는다: 끝에 없으면 남의 메모리까지 읽는다
+            assert_eq!(data.1.last(), Some(&0));
+        }
+        // '|' 가 든 주소는 옛 꼴로 보내면 잘린다: 지금 판끼리는 온전히
+        let bar = to(&["C:\\", "kordoc-ai.exe", "kordoc://convert?path=a|b.hwp"]);
+        assert_eq!(received(true, &payload(&bar)), Some(bar));
+    }
 
     // 시계는 가짜(clock): 보내기 한 번에 10초, 쉬기는 준 만큼 지난다
 

@@ -605,14 +605,14 @@ mod tests {
 
     #[test]
     fn windows_forwards_args_before_the_plugin_gives_up() {
-        // 64차 W2: 플러그인 2.5.5 는 앞 실행 창에 10초 한 번만 보내고 끝나 인자가 버려졌다. 플러그인을 걸기 전에 같은 창·같은 꼴로
-        // 받을 때까지 보낸다 (기다리는 순서 시험은 single_forward)
+        // 64차 W2: 플러그인 2.5.5 는 앞 실행 창에 10초 한 번만 보내고 끝나 인자가 버려졌다. 플러그인을 걸기 전에 같은 창에
+        // 받을 때까지 보낸다 (보내는 꼴과 기다리는 순서 시험은 single_forward)
         let lib = include_str!("lib.rs").replace("\r\n", "\n");
         let fwd = lib.find("windows_startup::forward_to_running(").expect("앞 실행에 넘기기");
         assert!(fwd < lib.find("tauri_plugin_single_instance::init(").unwrap());
         let win = include_str!("windows_startup.rs");
-        for s in ["\"{app_id}-sim\"", "\"{app_id}-sic\"", "\"{app_id}-siw\"", "dwData: 1543", "data.push('\\0')"] {
-            assert!(win.contains(s), "플러그인 2.5.5 와 같은 창·꼴이 아니다: {s}");
+        for s in ["\"{app_id}-sim\"", "\"{app_id}-sic\"", "\"{app_id}-siw\"", "= payload(&parts)", "dwData: kind"] {
+            assert!(win.contains(s), "플러그인 2.5.5 와 같은 창이 아니거나 single_forward 의 꼴로 보내지 않는다: {s}");
         }
         let toml = include_str!("../Cargo.toml");
         assert!(toml.contains("tauri-plugin-single-instance = { version = \"=2.5.5\""), "플러그인 판이 바뀌면 창 이름·자료 꼴을 다시 맞출 것");
