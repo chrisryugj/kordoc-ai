@@ -259,6 +259,14 @@ mod tests {
         d
     }
 
+    /// 닫은 소켓이 정말 죽을 때까지: 다른 시험이 바로 그때 자식 프로세스를 띄우면 열린 파일이 자식에 잠깐 옮겨져 10ms 쯤 더 산다
+    /// (산 소켓으로 보고 넘기다 끊겨 시험이 열 번에 한두 번 실패했다)
+    fn wait_dead(path: &Path) {
+        while UnixStream::connect(path).is_ok() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn never_uses_the_shared_tmp_and_keeps_paths_short() {
         let home = Path::new("/Users/gaon");
@@ -342,6 +350,7 @@ mod tests {
         let path = tmp_dir("stale").join("s.sock");
         // 꺼진 실행이 남긴 소켓: 파일은 있는데 듣는 쪽이 없다
         drop(UnixListener::bind(&path).unwrap());
+        wait_dead(&path);
         assert!(path.exists());
         assert!(matches!(claim(&path, "/a", &[]), Some(Start::First(_))));
     }
@@ -353,6 +362,7 @@ mod tests {
         let Some(Start::First(old)) = claim(&path, "/a", &[]) else { panic!() };
         let old_bound = old.bound();
         drop(old);
+        wait_dead(&path);
         let Some(Start::First(later)) = claim(&path, "/b", &[]) else { panic!("뒤 실행이 남은 소켓을 쥐지 못했다") };
         release(&old_bound);
         assert!(path.exists(), "앞 실행이 뒤 실행의 소켓을 지웠다");
@@ -370,6 +380,7 @@ mod tests {
         for round in 0..5 {
             let path = tmp_dir(&format!("race{round}")).join("s.sock");
             drop(UnixListener::bind(&path).unwrap());
+            wait_dead(&path);
             let n = 12;
             let gate = std::sync::Arc::new(std::sync::Barrier::new(n));
             let (tx, rx) = mpsc::channel();
@@ -399,6 +410,8 @@ mod tests {
             // 남은 소켓은 처음 실행 것
             let m = std::fs::metadata(&path).unwrap();
             assert_eq!((m.dev(), m.ino()), (firsts[0].dev, firsts[0].ino));
+            // 남은 소켓을 지우고 켜진 실행도, 듣기 시작한 뒤에도 주인 잠금을 쥐고 있다 (놓으면 대기 줄이 찰 때 앱이 또 켜진다)
+            assert!(own(&path).is_err(), "처음 실행이 주인 잠금을 쥐고 있지 않다");
         }
     }
 
