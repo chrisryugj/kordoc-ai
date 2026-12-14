@@ -45,5 +45,7 @@
 .kd-batch-plan { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--color-accent-subtle); color: var(--color-text-primary); font-size: var(--fs-body); font-weight: 600; }
 .kd-batch-plan svg { flex: none; color: var(--color-accent); }
 
+/* 더 보기 뒤에 있는 실패·확인할 파일 (목록 위) */
+.kd-batch-behind { margin: 10px 0 14px; padding: 10px 12px 2px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); }
 /* 파일 목록 더 보기 (한 번에 100줄) */
 .kd-batch-more-rows { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; padding: 10px 0 4px; }

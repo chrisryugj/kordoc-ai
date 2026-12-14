@@ -1,5 +1,6 @@
 /** 65차 여러 파일 화면. rpc 는 실제 것, 엔진 자리는 mock-sidecar
- *  - screens-7: 일괄 작업을 멈추고 다른 할 일로 바꾸면, 앞 일의 늦은 결과가 새 할 일의 줄에 "완료"로 적혔다(가리기를 시작도 안 했는데 1개 완료) */
+ *  - screens-7: 일괄 작업을 멈추고 다른 할 일로 바꾸면, 앞 일의 늦은 결과가 새 할 일의 줄에 "완료"로 적혔다(가리기를 시작도 안 했는데 1개 완료)
+ *  - screens-4: 100개를 넘는 목록에서 실패·확인할 파일이 "더 보기" 뒤에 있으면, 결과는 "2개 실패"라는데 어느 파일인지 보이지 않았다 */
 import { hasDom } from "../../test/dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -89,5 +90,46 @@ describe.skipIf(!hasDom)("멈춘 일의 늦은 결과", () => {
     await press(button("파일 추가"));
     await late();
     expect(rows()).toEqual(["a.jpg: 대기", "b.jpg: 대기", "c.jpg: 대기", "더.jpg: 대기"]);
+  });
+});
+
+describe.skipIf(!hasDom)("100개를 넘는 목록의 실패·확인할 파일", () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ path: `/가온/${i}.hwpx`, format: "hwpx" }));
+  const runRedact = async (n: number, item: (i: number) => Record<string, unknown>) => {
+    await open("redact", many(n));
+    await press(button("시작"));
+    const results = many(n).map((f, i) => ({ path: f.path, ok: true, output_path: `/결과/${i}_가림.hwpx`, total: 1, ...item(i) }));
+    await act(async () => eng.calls[0].done({ results, output_dir: "/결과" }));
+    await settle();
+  };
+
+  it("더 보기 뒤에 있어도 까닭과 함께 보이고, 더 보기를 누르면 제자리에 한 번만 보인다", async () => {
+    await runRedact(150, (i) => (i === 130 ? { ok: false, error: "열 수 없는 파일입니다" } : i === 141 ? { residual: 2 } : {}));
+    expect(document.body.textContent).toContain("149개 완료, 1개 실패");
+    expect(document.body.textContent).toContain("열 수 없는 파일입니다");
+    const of = (name: string) => rows().filter((r) => r.startsWith(`${name}:`));
+    expect(of("130.hwpx")).toEqual(["130.hwpx: 실패"]);
+    expect(of("141.hwpx")[0]).toContain("남은 의심 2곳");
+    expect(rows()).toHaveLength(102);
+    await press(button("50개 더 보기"));
+    expect(rows()).toHaveLength(150);
+    expect(of("130.hwpx")).toEqual(["130.hwpx: 실패"]);
+    // 새로 보인 첫 줄로 초점
+    expect(document.activeElement?.closest("li")?.textContent).toContain("100.hwpx");
+  });
+
+  it("거기서 빼도 초점이 본문으로 빠지지 않는다", async () => {
+    await runRedact(150, (i) => (i === 130 || i === 131 ? { ok: false, error: "열 수 없는 파일입니다" } : {}));
+    const x = document.querySelector<HTMLElement>('[aria-label="130.hwpx 빼기"]')!;
+    act(() => x.focus());
+    await press(x);
+    expect(rows().some((r) => r.startsWith("130.hwpx"))).toBe(false);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("131.hwpx 빼기");
+  });
+
+  it("모두 실패해도 한 번에 그리는 줄은 늘지 않게 묶는다", async () => {
+    await runRedact(2000, () => ({ ok: false, error: "열 수 없는 파일입니다" }));
+    expect(rows()).toHaveLength(200);
+    expect(document.body.textContent).toContain("1,900개 가운데 100개");
   });
 });

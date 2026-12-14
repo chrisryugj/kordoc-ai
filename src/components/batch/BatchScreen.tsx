@@ -104,7 +104,7 @@ export function BatchScreen({ active }: { active: boolean }) {
   const rowAct = useMemo<RowAct>(() => {
     const fail = (err: unknown) => rowLive.current.toast(errorText(err), "error");
     const remove = (path: string) => {
-      refocus.current = filesRef.current.findIndex((x) => x.path === path);
+      refocus.current = viewRef.current.findIndex((x) => x.path === path);
       setFiles((prev) => prev.filter((x) => x.path !== path));
     };
     const reveal = (path: string) => void rpc("reveal_file", { path }).catch(fail);
@@ -128,6 +128,13 @@ export function BatchScreen({ active }: { active: boolean }) {
   }, []);
   const filesRef = useRef(files);
   filesRef.current = files;
+  // "더 보기" 뒤에 있는 실패·확인할 파일: 결과가 "2개 실패"라는데 그린 100줄에 없으면 어느 파일인지(덜 가린 사본이 무엇인지) 모른다.
+  // 목록 위에 따로 보인다. 모두 실패해도 그리는 줄이 다시 수천이 되지 않게 이것도 100줄까지
+  const behind = files.slice(limit).filter((f) => rows[f.path]?.status === "fail" || rows[f.path]?.warn);
+  const behindShown = behind.slice(0, PAGE);
+  /** 화면에 그린 줄 차례 (뺀 줄 자리로 초점을 옮길 때) */
+  const viewRef = useRef<FileEntry[]>([]);
+  viewRef.current = [...behindShown, ...files.slice(0, limit)];
   // 뺀 줄 자리: 다시 그린 뒤 그 자리에 온 줄(마지막 줄이었으면 앞 줄)의 빼기로, 다 빠졌으면 파일 고르기(·추가)로 초점을 옮긴다
   // (누른 빼기·모두 빼기 단추가 사라져 초점이 본문으로 빠졌다)
   const refocus = useRef<number | null>(null);
@@ -136,7 +143,7 @@ export function BatchScreen({ active }: { active: boolean }) {
   useEffect(() => {
     const at = refocus.current;
     refocus.current = null;
-    if (at !== null) focusAfterRemove(fileBox.current?.querySelector(".kd-filetable, .kd-order")?.children, at, pickBtn.current);
+    if (at !== null) focusAfterRemove(fileBox.current?.querySelectorAll(".kd-filetable > *, .kd-order > *"), at, pickBtn.current);
   }, [files]);
   const busyRef = useRef(false);
   busyRef.current = run.busy;
@@ -327,7 +334,7 @@ export function BatchScreen({ active }: { active: boolean }) {
   useEffect(() => {
     const at = moreAt.current;
     moreAt.current = null;
-    if (at !== null) fileBox.current?.querySelector(".kd-filetable")?.children[at]?.querySelector<HTMLElement>("button")?.focus();
+    if (at !== null) fileBox.current?.querySelector(".kd-filetable[data-main]")?.children[at]?.querySelector<HTMLElement>("button")?.focus();
   }, [limit]);
   const showFiles = def.min > 0;
   const ordered = task === "bundle" || task === "join" || task === "imghwpx";
@@ -413,7 +420,15 @@ export function BatchScreen({ active }: { active: boolean }) {
                       }} /></div>
                     ) : (
                       <>
-                        <ul className="kd-filetable">
+                        {behind.length > 0 && (
+                          <div className="kd-batch-behind">
+                            <p id="batch-behind-t" className="kd-label kd-num">아래 목록에서 아직 안 보이는 실패·확인할 파일 {behind.length > PAGE ? `${num(behind.length)}개 가운데 ${num(PAGE)}개` : `${num(behind.length)}개`}</p>
+                            <ul className="kd-filetable" aria-labelledby="batch-behind-t">
+                              {behindShown.map((f) => <FileRow key={f.path} f={f} s={rows[f.path]} off={!accepts(def, f.format)} busy={run.busy} act={rowAct} />)}
+                            </ul>
+                          </div>
+                        )}
+                        <ul className="kd-filetable" data-main="">
                           {files.slice(0, limit).map((f) => <FileRow key={f.path} f={f} s={rows[f.path]} off={!accepts(def, f.format)} busy={run.busy} act={rowAct} />)}
                         </ul>
                         {files.length > limit && (
