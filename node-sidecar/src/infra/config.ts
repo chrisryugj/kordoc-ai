@@ -629,12 +629,17 @@ async function applyUpdate(patch: Record<string, unknown>, by: SaveBy): Promise<
   const clean = dropBadShapes(sanitized, DEFAULT_SETTINGS as unknown as Obj, '', tooBig);
   if (tooBig.length) throw new Error(`설정을 저장하지 않았습니다. ${tooBig.slice(0, 3).join(' ')}${tooBig.length > 3 ? ` 외 ${tooBig.length - 3}건.` : ''}`);
   for (const k of Object.keys(sanitized)) if (k in clean) sanitized[k] = clean[k]; else delete sanitized[k];
-  // AI 서버 주소를 바꾸면서 키는 새로 넣지 않았으면(가린 키가 돌아와 버려짐) 옛 키를 지운다: 남기면 옛 키가 새 주소로 나갔다
+  // AI 서버 주소를 바꾸면서 키는 새로 넣지 않았으면(가린 키가 돌아와 버려짐, 빈 칸) 옛 키를 지운다: 남기면 옛 키가 새 주소로 나갔다.
+  // 이번 실행에 암호 키가 없어 못 푼 옛 키(빈 칸으로 보임)도: 파일의 암호문이 남아 다음 실행에 새 주소의 키로 살아났다(65차)
+  const stale: Array<[string, string]> = [];
   const norm = (u: unknown) => String(u ?? '').trim().replace(/\/+$/, '');
   for (const slot of ['openai', 'local'] as const) {
     const p = isObj(sanitized.ai) && isObj(sanitized.ai[slot]) ? sanitized.ai[slot] as Obj : undefined;
     const old = (shown.ai as Obj)[slot] as Obj;
-    if (p && typeof p.base_url === 'string' && !Object.hasOwn(p, 'api_key') && old.api_key && norm(p.base_url) !== norm(old.base_url)) p.api_key = '';
+    if (!p || typeof p.base_url !== 'string' || p.api_key || norm(p.base_url) === norm(old.base_url)) continue;
+    if (old.api_key) p.api_key = '';
+    const sealed = unreadable.get(slot);
+    if (sealed !== undefined) stale.push([slot, sealed]);
   }
 
   const next = structuredClone(user);
@@ -643,7 +648,11 @@ async function applyUpdate(patch: Record<string, unknown>, by: SaveBy): Promise<
   // 화면이 다시 읽으려고 보내는 빈 저장({})은 남긴다: 지출조서 서식 학습 한 번에 사용자가 안내를 보기 전에 꺼졌다
   const seen = by.dismissBroken || (by.byUser && Object.keys(sanitized).length > 0);
   if (seen) delete next.broken;
-  await persist(next);
+  for (const [slot] of stale) unreadable.delete(slot);
+  try { await persist(next); } catch (err) {
+    for (const [slot, sealed] of stale) unreadable.set(slot, sealed);
+    throw err;
+  }
 
   user = next;
   if (seen) brokenMark = null;
