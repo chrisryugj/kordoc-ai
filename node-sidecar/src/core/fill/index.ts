@@ -24,6 +24,7 @@ import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import { errorText, toUserError } from '../errors.js';
 import { choiceCells, eachTable, hasBox, writeChoiceCells } from './cells.js';
+import { asksOther, isPrintedLabel, keepsLabel } from './labels.js';
 import JSZip from 'jszip';
 
 /** HWPX = ZIP 매직 (PK\x03\x04) — fillHwpx/patchBlocks가 지원하는 유일한 컨테이너 */
@@ -255,10 +256,15 @@ async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, plac
       const beside = next < (before.tables[t]?.[r]?.length ?? 0) && !squashed(before.tables[t][r][next]);
       const own = before.fields.find((x) => x.table === t && x.row === r && normLabel(x.label) === normLabel(f.label));
       const wide = !!own && (before.spans[t]?.[own.row]?.[own.col] ?? 1) >= 3;
-      if (!labels.has(was) && !(valueLabels.has(was) && (beside || wide))) continue;
+      // 줄 끝 칸은 오른쪽이 없고 이름 칸이 두 열이면 둘 다 아니다: 글이 이름표뿐이면("전화번호 | 주민등록번호(법인의 경우 법인등록번호)") 자리와
+      // 상관없이 이름으로 본다(전화번호 값이 그 이름을 지우고 "다시 읽어 확인함"이었다). "성명 : (서명 또는 인)" 에 들어간 직위도
+      const other = asksOther(name, raw);
+      const printed = isPrintedLabel(raw);
+      if (!other && !printed && !labels.has(was) && !(valueLabels.has(was) && (beside || wide))) continue;
       // 그 이름이 채운 뒤에도 칸에 남았으면 지운 것이 아니다("주소 | (전화번호: )" 칸에 주소를 앞에 넣는 것, "(서명 또는 인)" 앞에 이름)
       after ??= (await readBack(checked.fill.buffer)).tables;
-      if (!normLabel(after[f.target.table]?.[f.target.row]?.[f.target.col] ?? '').includes(was)) {
+      const now = after[f.target.table]?.[f.target.row]?.[f.target.col] ?? '';
+      if (other || !(printed ? keepsLabel(raw, now) : normLabel(now).includes(was))) {
         labelCells.push({ key: name, label: raw.replace(/\s+/g, ' ').trim() });
         delete sent[name];
         dropped = true;
