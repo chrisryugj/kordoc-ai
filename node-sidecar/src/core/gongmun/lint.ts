@@ -223,6 +223,19 @@ function isDuration(f: { rule: string; match: string; line?: number; column?: nu
   return !!pos && /^간/.test(lines[pos.row].slice(pos.at + f.match.length));
 }
 
+/** 금액이 아닌 '금': 엔진 규칙은 '금' 뒤에 빈칸과 숫자가 오는 곳을 모두 잡는다. 낱말 끝 글자("보조금 2차"·"지금 3층", '일금'은 금액이라 뺀다)나
+ *  요일("화·금 14시")이면 붙여 쓰라는 지적이 틀렸다. 자동으로 고치기가 "보조금2차"·"계약보증금280,430,700원"으로 바꿨다(65차, 실제 공문 2건) */
+function isNotMoneyGeum(f: { rule: string; match: string; line?: number; column?: number }, lines: string[]): boolean {
+  if (f.rule !== 'MONEY_GEUM_SP') return false;
+  const pos = locate(lines, f.line, f.match, f.column);
+  if (!pos) return false;
+  const before = lines[pos.row].slice(0, pos.at);
+  return (/[가-힣]$/.test(before) && !/(?:^|[^가-힣])일$/.test(before)) || !/^금\s+(?:\d{1,3}(?:,\d{3})+|\d[\d,.]*\s*[십백천만억조]*\s*원)/.test(lines[pos.row].slice(pos.at));
+}
+
+/** 엔진 지적 가운데 거짓인 것: 점검·AI 검토가 같이 뺀다 */
+export const isFalseFinding = (f: { rule: string; match: string; line?: number; column?: number }, lines: string[]): boolean => isDuration(f, lines) || isNotMoneyGeum(f, lines);
+
 const ORDER = { error: 0, warning: 1, info: 2 } as const;
 /** 심각한 것부터, 같은 심각도는 문서 순서 */
 export function sortFindings<T extends { severity: LintFinding['severity']; line?: number }>(list: T[]): T[] {
@@ -313,7 +326,7 @@ export async function lintFix(p: { path: string; fixes: Array<{ from: string; to
 /** 글 검사 — document: 완성 원고 규칙("끝."·붙임) 포함, parsed: 문서를 파싱한 글(원고 전용 규칙 제외) */
 export function lintText(text: string, opts: { document?: boolean; parsed?: boolean } = {}): LintFinding[] {
   const lines = text.split('\n');
-  const findings = lintGongmunText(text, { document: opts.document ?? true, parsed: opts.parsed }).filter((f) => !isDuration(f, lines)).map((f) => toFinding(f, lines));
+  const findings = lintGongmunText(text, { document: opts.document ?? true, parsed: opts.parsed }).filter((f) => !isFalseFinding(f, lines)).map((f) => toFinding(f, lines));
   dropSpreadingFixes(findings, text);
   return findings;
 }
@@ -360,7 +373,7 @@ export async function lintWithText(
     const j = parseCliJson<CliLint>(res, '표기법 검사를 하지 못했습니다.');
     const lines = md.split('\n');
     findings = [
-      ...j.findings.filter((f) => !isDuration(f, lines)).map((f) => toFinding(f, lines)),
+      ...j.findings.filter((f) => !isFalseFinding(f, lines)).map((f) => toFinding(f, lines)),
       ...(j.numbers?.review ?? []).map((r): LintFinding => ({
         rule: 'NUMBER_CHECK',
         severity: 'info',
