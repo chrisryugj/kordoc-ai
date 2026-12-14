@@ -286,6 +286,9 @@ async function leftovers(src: ArrayBuffer, plan: MailMergePlan, blocked: Set<str
   const pii = [...new Set(redactText(before.markdown).hits.map((h) => before.markdown.slice(h.index, h.index + h.length)))];
   const click = (await extractClickHereFields(src)).length > 0;
   const sq = (s: string) => s.replace(/\s+/g, '');
+  // 양식에 이미 적힌 내 기관 값은 앞 사람 값이 아니다: 기관 정보로 채운 칸이 원본과 같은 글이라 "남은 값"으로 보고 내 이메일·팩스를 지웠다
+  const org = orgValues(plan);
+  const ours = new Set(Object.values(org).map(sq));
   /** 칸 이름마다 값 칸들 (칸 목록 자리 줄에서 그 열부터 오른쪽으로 같은 글인 첫 칸) */
   const at = new Map<string, CellAt[]>();
   for (const f of click ? [] : before.fields) {
@@ -293,7 +296,7 @@ async function leftovers(src: ArrayBuffer, plan: MailMergePlan, blocked: Set<str
     const row = before.tables[f.table]?.[f.row] ?? [];
     const col = row.findIndex((c, k) => k >= f.col && sq(c) === sq(f.value));
     const name = f.label.replace(/\s*\n\s*/g, ' ').trim();
-    if (col >= 0) at.set(name, [...(at.get(name) ?? []), { table: f.table, row: f.row, col, was: row[col] }]);
+    if (col >= 0 && !ours.has(sq(row[col]))) at.set(name, [...(at.get(name) ?? []), { table: f.table, row: f.row, col, was: row[col] }]);
   }
   // 빈 양식이면(개인정보로 보이는 글도, 사람 값이 든 칸도 없음) 채워 보지 않는다
   const used = before.fields.some((f) => holdsPerson(f.label, f.value));
@@ -301,7 +304,6 @@ async function leftovers(src: ArrayBuffer, plan: MailMergePlan, blocked: Set<str
   /** 남으면 알릴 값인가: 개인정보로 보이거나, 사람 값이 든 문서의 칸 글 가운데 이름표·값 자리·선택지가 아닌 것("이한결"·"가온시 한빛로 12") */
   const isValue = (v: string) => looksPersonal(v) || (used && !isPrintedLabel(v) && !VALUE_SLOT.test(normLabel(v)) && !hasBox(v));
 
-  const org = orgValues(plan);
   const fill = { ...clear, ...org, ...Object.fromEntries(usedColumns(plan).map((name, i) => [name, `명부${i + 1}`])) };
   const sim = await fillGuarded(src, fill, blocked);
   let after = await readBack(sim.buffer);
@@ -312,6 +314,11 @@ async function leftovers(src: ArrayBuffer, plan: MailMergePlan, blocked: Set<str
     const list = at.get(f.name) ?? [];
     const left = [...new Set(list.filter((c) => stays(c) && isValue(c.was)).map((c) => c.was.replace(/\s+/g, ' ').trim()))];
     if (cells.some((c) => list.includes(c) && !stays(c))) f.clears = true;
+    // 칸 안 이름표가 있으면 번호만 지운다: 이름표("자택:") 말고 글이 남으면("성명: 이한결 전화:") 남는 값으로 알린다
+    for (const c of cells) {
+      const rest = list.includes(c) ? (after.tables[c.table]?.[c.row]?.[c.col] ?? '').replace(/\s+/g, ' ').trim() : '';
+      if (rest && !stays(c) && /[가-힣A-Za-z0-9]/.test(rest.replace(/[^\s:：]+\s*[:：]/g, ''))) left.push(rest);
+    }
     // 표 밖 줄("전화: 010-…")은 자리로 지울 수 없다: 같은 이름 줄이 둘이라 공백 채우기가 거절됐으면 남는 값으로 알린다
     const loose = f.clears && !list.length ? valueOf(f.name) ?? '' : '';
     if (loose && sq(after.markdown).includes(sq(loose))) left.push(loose);
