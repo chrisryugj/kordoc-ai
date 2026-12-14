@@ -56,6 +56,9 @@ describe("65차 상자 하나와 글이 든 칸", () => {
     expect(pickChoice("□ 남 □ 여", "여")).toBe("□ 남 ☑ 여");
     expect(pickChoice("[ ] 개인 [ ] 법인", "법 인")).toBe("[ ] 개인 [√] 법인");
     expect(pickChoice("□ 남 □ 여", "여성")).toBeNull();
+    // 앞 사람 표시가 남은 양식: 둘 다 표시된 칸("☑ 남 ☑ 여")이 되지 않게 고르지 않는다
+    expect(pickChoice("☑ 남 □ 여", "여")).toBeNull();
+    expect(pickChoice("□ 남 ☑ 여", "여")).toBe("□ 남 ☑ 여");
     expect(pickChoice("본인 □예 □아니오 대리인 □예 □아니오", "아니오")).toBeNull();
   });
 });

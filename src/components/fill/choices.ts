@@ -37,9 +37,10 @@ export function toggleChoice(v: string, i: number, on: boolean): string {
 }
 
 /** 명부 값("여")과 글이 같은 선택지를 고른 칸 글 전체. 같은 선택지가 없으면 null: 글을 그대로 보내면 선택지가 지워지고 체크를 눌러도 안 바뀐다.
- *  같은 글로 시작하는 선택지가 또 있어도 null: "본인 □예 □아니오 대리인 □예 □아니오" 는 어느 사람의 답인지 모른다 */
+ *  같은 글로 시작하는 선택지가 또 있어도 null: "본인 □예 □아니오 대리인 □예 □아니오" 는 어느 사람의 답인지 모른다.
+ *  다른 선택지가 이미 표시된 칸(값이 든 양식 "☑ 남 □ 여")도 null: 하나를 더 켜면 둘 다 고른 문서가 된다 */
 export function pickChoice(v: string, text: string): string | null {
   const key = (s: string) => s.replace(/\s+/g, "");
   const hits = choicesOf(v).flatMap((c, i) => (key(text) && key(c).startsWith(key(text)) ? [i] : []));
-  return hits.length === 1 && key(choicesOf(v)[hits[0]]) === key(text) ? toggleChoice(v, hits[0], true) : null;
+  return hits.length === 1 && key(choicesOf(v)[hits[0]]) === key(text) && !marksOf(v).some((on, i) => on && i !== hits[0]) ? toggleChoice(v, hits[0], true) : null;
 }

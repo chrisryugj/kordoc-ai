@@ -424,7 +424,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         });
         mapped++;
       }
-      const note = unpicked.length ? `명부 값과 같은 선택지가 없어 넣지 않은 칸: ${unpicked.join(", ")}. 직접 고르세요` : "";
+      const note = unpicked.length ? `명부 값과 같은 선택지가 없거나 다른 선택지가 이미 표시되어 넣지 않은 칸: ${unpicked.join(", ")}. 직접 고르세요` : "";
       showToast(mapped > 0 ? `명부에서 값 ${mapped}개를 가져왔습니다${note ? `. ${note}` : ""}` : note || "칸 이름과 같은 열이 없습니다", mapped > 0 ? "success" : "info");
     } catch (e) {
       showToast(`명부를 가져오지 못했습니다: ${errorText(e)}`, "error");
