@@ -22,7 +22,7 @@ import { pdfPageCount, renderPdfPage, withPdfFile } from '../pdf-pages/work.js';
 import { rhwpPages, tooBigForRhwp } from '../render/rhwp.js';
 import { kordocPages } from '../render/kordoc-preview.js';
 import { BrowserError, htmlToPdf, pagesToPdf, withAssetDir, withBrowserSession } from './chromium.js';
-import { stampPdf } from './stamp.js';
+import { pageBox, stampPdf } from './stamp.js';
 import { markLinkTargets, relink } from '../pdf-pages/links.js';
 import { checkPageTree, MAX_WORK_BYTES, tooManyPagesOutside } from '../pdf-pages/tree.js';
 
@@ -97,7 +97,7 @@ export const FALLBACK_NOTE = '쪽을 원본대로 그리지 못해 다른 방식
 /** 워드·엑셀·파워포인트·옛 한글 형식은 쪽 모양 그대로가 아니라 글·표·그림을 뽑아 A4 로 다시 짠다 (화면은 "인쇄 모양 그대로"라고 적혀 있다) */
 export const OFFICE_NOTE = '이 형식(워드·엑셀·파워포인트·옛 한글 HWP 3.0·HML 등)은 쪽 모양 그대로가 아니라 글·표·그림만 옮겨 A4 쪽으로 다시 짠 PDF입니다. 쪽 나눔·배치가 원본과 다를 수 있습니다.';
 /** 보안 설정 PDF 를 쪽 그림으로 넣었다는 알림 */
-export const securedNote = (names: string[]) => `보안 설정이 걸렸거나 쪽을 그대로 옮길 수 없는 PDF는 쪽을 그림으로 넣어 글자 찾기·복사가 되지 않습니다: ${[...new Set(names)].join(', ')}`;
+export const securedNote = (names: string[]) => `보안 설정이 걸렸거나 꺼 둔 레이어가 있거나 쪽을 그대로 옮길 수 없는 PDF는 쪽을 그림으로 넣어 글자 찾기·복사가 되지 않습니다: ${[...new Set(names)].join(', ')}`;
 
 /** 비워 둔 누름틀의 안내 글자("붙임을 입력하세요")를 공백으로 채운 사본. 한/글은 인쇄에 안내 글자를 찍지 않는데 rhwp 는 찍어서
  *  명부로 만든 공문 100장이 빨간 안내 글자째 인쇄됐다. 못 읽으면 받은 그대로 */
@@ -148,6 +148,16 @@ export async function docToPdf(path: string, signal?: AbortSignal, note?: (warni
 /** 쪽 그림으로 바꿔 넣을 보안 설정 PDF 의 쪽 수 상한 (쪽마다 그리고 JPEG 로 만들어 엔진 스레드에서 쪽당 수백 ms) */
 const SECURED_MAX_PAGES = 500;
 
+/** 쪽 그림의 폭(px): A4 세로에서 1300(약 157dpi). 크기를 아는 문서의 더 큰 쪽은 같은 해상도로 늘린다
+ *  (레이어를 꺼 둔 PDF 는 대개 도면이라 A1 한 쪽이 1300px = 39dpi 면 치수를 읽을 수 없다. 화소 상한은 그리는 쪽이 본다) */
+function rasterWidth(doc: PDFDocument | null, i: number): number {
+  if (!doc) return 1300;
+  const page = doc.getPage(i);
+  const box = pageBox(page);
+  const width = page.getRotation().angle % 180 ? box.height : box.width;
+  return Math.max(1300, Math.round((width / A4[0]) * 1300));
+}
+
 /** pdf-lib 으로 열기 — 보안 설정 PDF 는 쪽 그림(약 150dpi JPEG)으로 다시 만든다.
  *  pages(0부터): 그 쪽만 그리고 나머지 쪽은 쪽 번호만 맞추는 빈 자리로 둔다 (한 쪽만 쓰는데 수백 쪽을 다 그리지 않게).
  *  signal: 쪽마다 취소를 본다. onSecured: 쪽 그림으로 바꿀 때 부른다 (결과에 알리게) */
@@ -161,12 +171,12 @@ export async function loadPdf(bytes: Uint8Array, opt: { pages?: ReadonlySet<numb
   // 쪽 나무를 펼치기 전에 본다: 순환 나무는 영어 "Maximum call stack", 같은 가지를 겹쳐 가리킨 4KB 파일은 9만 쪽으로 펼쳐졌다
   if (doc) checkPageTree(doc, tooManyPagesOutside);
   if (doc && !opt.copy) return doc;
-  // copy: 쪽을 옮겨 새 PDF 를 만든다. 그대로 옮길 수 없는 객체를 쓰는 쪽은 보안 PDF 처럼 쪽 그림으로 (옮기면 글자가 깨진다, pdf-safe.ts).
+  // copy: 쪽을 옮겨 새 PDF 를 만든다. 그대로 옮길 수 없는 쪽은 보안 PDF 처럼 쪽 그림으로 (옮기면 글자가 깨지거나 꺼 둔 레이어가 드러난다, pdf-safe.ts).
   // 나머지 쪽은 그대로 옮긴다(글자 복사·찾기가 되게)
   const bad = doc ? unreadablePages(doc) : null;
   if (doc && !bad!.size) return doc;
   const raster = (i: number) => !bad || bad.has(i);
-  logger.info(`[pdf] ${doc ? `그대로 옮길 수 없는 객체를 쓰는 ${bad!.size}쪽` : '보안 설정 PDF'} → 쪽 그림으로`);
+  logger.info(`[pdf] ${doc ? `그대로 옮길 수 없는 ${bad!.size}쪽` : '보안 설정 PDF'} → 쪽 그림으로`);
   opt.onSecured?.();
   // 쪽 그림은 작업자(pdf-work)의 PDFium 으로: 엔진 스레드에서 열면 WASM 힙이 원본을 품고 줄지 않았다
   return withPdfFile(bytes, async (src) => {
@@ -174,13 +184,13 @@ export async function loadPdf(bytes: Uint8Array, opt: { pages?: ReadonlySet<numb
     const count = await pdfPageCount(src, undefined, opt.signal);
     const total = [...Array(count).keys()].filter((i) => raster(i) && (!opt.pages || opt.pages.has(i))).length;
     const kept = doc ? await out.copyPages(doc, doc.getPageIndices().filter((i) => !raster(i))) : [];
-    if (total > SECURED_MAX_PAGES) throw new Error(`${doc ? '그대로 옮길 수 없는 객체가 든' : '보안 설정이 걸린'} PDF는 쪽을 그림으로 바꿔 넣는데, ${total.toLocaleString('ko-KR')}쪽은 너무 많습니다(${SECURED_MAX_PAGES}쪽까지). ${doc ? 'PDF 프로그램에서 다시 저장한' : '보안을 푼'} 사본을 넣거나 쪽을 나눠 넣으세요.`);
+    if (total > SECURED_MAX_PAGES) throw new Error(`${doc ? '꺼 둔 레이어가 있거나 그대로 옮길 수 없는 내용이 든' : '보안 설정이 걸린'} PDF는 쪽을 그림으로 바꿔 넣는데, ${total.toLocaleString('ko-KR')}쪽은 너무 많습니다(${SECURED_MAX_PAGES}쪽까지). ${doc ? 'PDF 프로그램에서 PDF로 인쇄한' : '보안을 푼'} 사본을 넣거나 쪽을 나눠 넣으세요.`);
     let done = 0;
     for (let n = 1; n <= count; n++) {
       opt.signal?.throwIfAborted();
       if (!raster(n - 1)) { out.addPage(kept.shift()!); continue; }
       if (opt.pages && !opt.pages.has(n - 1)) { out.addPage([1, 1]); continue; }
-      const r = (await renderPdfPage({ path: src, n, width: 1300, format: 'jpeg' }, opt.signal)).page!;
+      const r = (await renderPdfPage({ path: src, n, width: rasterWidth(doc, n - 1), format: 'jpeg' }, opt.signal)).page!;
       const pic = await out.embedJpg(r.data);
       out.addPage([r.width, r.height]).drawImage(pic, { x: 0, y: 0, width: r.width, height: r.height });
       if (++done % 10 === 0) sendProgress({ current: done, total, message: `PDF 쪽을 그림으로 (${done}/${total})` });

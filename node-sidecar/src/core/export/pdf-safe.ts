@@ -7,16 +7,45 @@
  * 2. 그대로 옮길 수 없는 객체(unreadablePages): pdf-lib 이 읽지 못한 객체(이름에 빈칸이 든 글꼴 "/BaseFont /G마켓 산스 Bold")는
  *    날 바이트로 남아, 옮길 때 그 안의 참조 번호를 새 번호로 바꾸지 못해 결과의 글자가 엉뚱한 글자로 깨졌다.
  *    문서를 통째로 다시 쓰는 길(용량 줄이기·쪽번호)은 번호가 그대로라 괜찮다 → 쪽을 옮기는 길에서 그 객체를 쓰는 쪽만 쪽 그림으로 넣는다.
+ * 3. 꺼 둔 레이어(hiddenLayers): 레이어의 켜짐·꺼짐은 문서 카탈로그(/OCProperties)에 있어 쪽만 옮기면 꺼 둔 검토 메모·다른 안이
+ *    결과에서 보이고 인쇄됐다 → 꺼진 레이어를 쓰는 쪽도 unreadablePages 가 함께 골라 보이는 그대로 쪽 그림으로 넣는다.
  */
 
 import { PDFArray, PDFDict, PDFDocument, PDFInvalidObject, PDFName, PDFNull, PDFRef, PDFStream, type PDFObject } from 'pdf-lib';
 
-/** pdf-lib 이 읽지 못해 날 바이트로 든 객체를 쓰는 쪽(0부터). 쪽 사전·물려받은 자원에서 닿는 객체만 본다
+/** 처음 열 때 꺼져 있는 레이어(OCG)의 참조 (ISO 32000 8.11.4: 바탕 BaseState → ON → OFF 차례로 정한다) */
+function hiddenLayers(doc: PDFDocument): Set<string> {
+  const ctx = doc.context;
+  const dictOf = (d: PDFDict | undefined, key: string) => { const v = d?.lookup(PDFName.of(key)); return v instanceof PDFDict ? v : undefined; };
+  const refs = (d: PDFDict | undefined, key: string): string[] => {
+    const v = d?.lookup(PDFName.of(key));
+    return v instanceof PDFArray ? v.asArray().filter((o) => o instanceof PDFRef).map(String) : [];
+  };
+  const props = dictOf(doc.catalog, 'OCProperties');
+  const conf = dictOf(props, 'D');
+  const hidden = new Set<string>();
+  if (!props || !conf) return hidden;
+  if (conf.lookup(PDFName.of('BaseState')) === PDFName.of('OFF')) for (const r of refs(props, 'OCGs')) hidden.add(r);
+  for (const r of refs(conf, 'ON')) hidden.delete(r);
+  for (const r of refs(conf, 'OFF')) hidden.add(r);
+  // 자동 상태(/AS)가 있으면 레이어마다 적힌 화면 상태(/Usage /View)를 따른다: OFF 목록에 없어도 꺼진다
+  const auto = conf.lookup(PDFName.of('AS'));
+  if (auto instanceof PDFArray && auto.size()) {
+    for (const [ref, o] of ctx.enumerateIndirectObjects()) {
+      if (!(o instanceof PDFDict) || o.get(PDFName.of('Type')) !== PDFName.of('OCG')) continue;
+      if (dictOf(dictOf(o, 'Usage'), 'View')?.lookup(PDFName.of('ViewState')) === PDFName.of('OFF')) hidden.add(ref.toString());
+    }
+  }
+  return hidden;
+}
+
+/** 그대로 옮길 수 없는 쪽(0부터): pdf-lib 이 읽지 못해 날 바이트로 든 객체나 꺼 둔 레이어를 쓰는 쪽. 쪽 사전·물려받은 자원에서 닿는 객체만 본다
  *  (다른 쪽으로 가는 /Parent·/P 는 따라가지 않는다: 그 쪽은 그 쪽대로 본다) */
 export function unreadablePages(doc: PDFDocument): Set<number> {
   const ctx = doc.context;
   const bad = new Set<number>();
-  if (!ctx.enumerateIndirectObjects().some(([, o]) => o instanceof PDFInvalidObject)) return bad;
+  const hidden = hiddenLayers(doc);
+  if (!hidden.size && !ctx.enumerateIndirectObjects().some(([, o]) => o instanceof PDFInvalidObject)) return bad;
   const skip = new Set([PDFName.of('Parent'), PDFName.of('P')]);
   doc.getPages().forEach((page, i) => {
     const seen = new Set<string>();
@@ -31,7 +60,7 @@ export function unreadablePages(doc: PDFDocument): Set<number> {
         if (seen.has(key)) continue;
         seen.add(key);
         const v = ctx.lookup(o);
-        if (v instanceof PDFInvalidObject) { bad.add(i); return; }
+        if (hidden.has(key) || v instanceof PDFInvalidObject) { bad.add(i); return; }
         if (v) stack.push(v);
       } else if (o instanceof PDFInvalidObject) { bad.add(i); return; }
       else if (o instanceof PDFStream) stack.push(o.dict);
