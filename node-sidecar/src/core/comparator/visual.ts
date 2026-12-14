@@ -6,14 +6,16 @@
  * 좌표는 쪽 폭·높이에 대한 비율(0~1)이라 화면 배율과 상관없다.
  */
 
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { blocksToMarkdown, type BlockDiff, type IRBlock } from 'kordoc';
 import type { CompareVisualResult, VisualChange, VisualMark, VisualSide } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
 import { formatOf } from '../files/format.js';
 import { tooBigForRhwp } from '../render/rhwp.js';
 import { kordocPages } from '../render/kordoc-preview.js';
-import { openPdf } from '../render/pdfium.js';
+import { MAX_GLYPHS, TOO_MANY_GLYPHS } from '../pdf-pages/glyphs.js';
+import { MAX_WORK_BYTES } from '../pdf-pages/tree.js';
+import { pdfGlyphs } from '../pdf-pages/work.js';
 import { blockText, compareRows, diffFiles, imageChanged, INLINE_LINK, wordDiff } from './index.js';
 
 /** 쪽 위 글자 하나 (쪽 단위 좌표: rhwp 는 px, PDF 는 pt) */
@@ -129,89 +131,27 @@ async function hangulLayout(bytes: Uint8Array, signal?: AbortSignal): Promise<La
   return { pages, glyphs, images };
 }
 
-/** @hyzyla/pdfium 은 글자 상자 함수를 감싸 두지 않아 모듈 함수를 바로 부른다 (getText 와 같은 방식) */
-interface PdfMod {
-  _FPDFText_LoadPage(page: number): number;
-  _FPDFText_ClosePage(tp: number): void;
-  _FPDFText_CountChars(tp: number): number;
-  _FPDFText_GetUnicode(tp: number, i: number): number;
-  _FPDFText_GetCharBox(tp: number, i: number, l: number, r: number, b: number, t: number): number;
-  _FPDF_ClosePage(page: number): void;
-  _FPDF_PageToDevice(page: number, sx: number, sy: number, w: number, h: number, rot: number, px: number, py: number, dx: number, dy: number): number;
-  HEAPF64: Float64Array;
-  HEAPU8: Uint8Array;
-  wasmExports: { malloc(n: number): number; free(p: number): void };
-}
-
-/** PDF 글자 상자를 읽는 쪽 수 한도 (엔진 스레드에서 돈다. 넘으면 대조표로) */
-const PDF_MAX_PAGES = 600;
-/** 한 문서의 글자 상자 수 한도 — 글자마다 객체 하나라, 한 쪽에 글자 수백만 개를 적은 PDF 하나로 엔진 메모리가 바닥난다. 넘으면 대조표로
- *  (빽빽한 600쪽도 쪽당 3천 자면 180만) */
-const MAX_GLYPHS = 2_000_000;
-const TOO_MANY_GLYPHS = '글자가 아주 많은 문서라 나란히 보기를 만들지 않았습니다. 대조표로 보세요.';
-/** 이만큼 쪽마다 한 번 숨을 돌린다 (멈추기·진행 알림·다른 요청이 끼어들게) */
-const PDF_YIELD_EVERY = 8;
-
-async function pdfLayout(bytes: Uint8Array, signal?: AbortSignal): Promise<Layout | string> {
-  const doc = await openPdf(bytes);
-  const pages: Layout['pages'] = [];
-  const glyphs: Glyph[] = [];
-  try {
-    const count = doc.getPageCount();
-    if (count > PDF_MAX_PAGES) return '쪽이 아주 많은 문서라 나란히 보기를 만들지 않았습니다. 대조표로 보세요.';
-    for (let n = 0; n < count; n++) {
-      if (n % PDF_YIELD_EVERY === PDF_YIELD_EVERY - 1) await new Promise((r) => setImmediate(r));
-      signal?.throwIfAborted();
-      const page = doc.getPage(n);
-      const { originalWidth: W, originalHeight: H } = page.getOriginalSize();
-      pages.push({ width: W, height: H });
-      const raw = page as unknown as { module: PdfMod; pageIdx: number };
-      const mod = raw.module;
-      const tp = mod._FPDFText_LoadPage(raw.pageIdx);
-      if (!tp) { mod._FPDF_ClosePage(raw.pageIdx); continue; }
-      // 글자 상자(쪽 좌표) → 그린 쪽 위 자리: PDFium 이 쪽 회전(/Rotate)·CropBox 를 반영해 바꾼다(가리기와 같은 방식).
-      // 정수로 돌려주므로 10배 크게 잡아 바꾼 뒤 나눈다
-      const Q = 10;
-      const buf = mod.wasmExports.malloc(48);
-      const toDev = (px: number, py: number): [number, number] => {
-        mod._FPDF_PageToDevice(raw.pageIdx, 0, 0, Math.round(W * Q), Math.round(H * Q), 0, px, py, buf + 32, buf + 36);
-        const v = new Int32Array(mod.HEAPU8.buffer, buf + 32, 2);
-        return [v[0] / Q, v[1] / Q];
-      };
-      try {
-        const total = mod._FPDFText_CountChars(tp);
-        if (glyphs.length + total > MAX_GLYPHS) return TOO_MANY_GLYPHS;
-        for (let i = 0; i < total; i++) {
-          const c = String.fromCodePoint(mod._FPDFText_GetUnicode(tp, i) || 32);
-          if (SPACE.test(c) || c < ' ') continue;
-          if (!mod._FPDFText_GetCharBox(tp, i, buf, buf + 8, buf + 16, buf + 24)) continue;
-          const [l, r, b, t] = mod.HEAPF64.subarray(buf / 8, buf / 8 + 4);
-          const [ax, ay] = toDev(l, t);
-          const [bx, by] = toDev(r, b);
-          const x0 = Math.min(ax, bx);
-          const y0 = Math.min(ay, by);
-          const h = Math.max(Math.max(ay, by) - y0, 1);
-          glyphs.push({ c, p: n, x: x0, y: y0 - h * 0.1, w: Math.max(Math.max(ax, bx) - x0, 1), h: h * 1.2 });
-        }
-      } finally {
-        mod.wasmExports.free(buf);
-        mod._FPDFText_ClosePage(tp);
-        mod._FPDF_ClosePage(raw.pageIdx);
-      }
-    }
-  } finally {
-    doc.destroy();
-  }
-  return { pages, glyphs, pdf: true };
+/** PDF 글자 상자는 작업자(pdf-work)의 PDFium 으로: 엔진 스레드에서 열면 원본을 품은 WASM 힙이 줄지 않아 157MB PDF 두 개를 비교한 뒤
+ *  V8·WASM 메모리 237MB 가 앱을 끌 때까지 남았다(작업자로는 쉰 뒤 72MB). 쪽 그림도 같은 작업자가 그려 연 문서를 같이 쓴다. 크기 상한도 다른 PDF 길과 같게 본다 */
+async function pdfLayout(path: string, signal?: AbortSignal): Promise<Layout | string> {
+  const size = (await stat(path)).size;
+  if (size > MAX_WORK_BYTES) return `${Math.round(size / 1048576).toLocaleString('ko-KR')}MB PDF라 나란히 보기를 만들지 않았습니다(${MAX_WORK_BYTES / 1048576}MB까지). 대조표로 보세요.`;
+  const r = await pdfGlyphs(path, signal);
+  if (typeof r === 'string') return r;
+  const glyphs: Glyph[] = Array.from(r.codes, (c, i) => {
+    const [p, x, y, w, h] = r.boxes.subarray(i * 5, i * 5 + 5);
+    return { c: String.fromCodePoint(c), p, x, y, w, h };
+  });
+  return { pages: r.pages, glyphs, pdf: true };
 }
 
 /** 쪽 모양이 있는 형식만 (화면이 쪽을 그리는 형식과 같다). 없으면 그 까닭 */
 export async function layoutOf(path: string, signal?: AbortSignal): Promise<Layout | string> {
   const fmt = formatOf(path);
   if (fmt !== 'hwp' && fmt !== 'hwpx' && fmt !== 'pdf') return '이 형식은 쪽 모양이 없어 대조표로만 볼 수 있습니다.';
-  const bytes = new Uint8Array(await readFile(path));
+  const bytes = fmt === 'pdf' ? null : new Uint8Array(await readFile(path));
   try {
-    if (fmt === 'pdf') return await pdfLayout(bytes, signal);
+    if (!bytes) return await pdfLayout(path, signal);
     if (await tooBigForRhwp(bytes)) return '쪽이 아주 많은 문서라 나란히 보기를 만들지 않았습니다. 대조표로 보세요.';
     return await hangulLayout(bytes, signal);
   } catch (err) {

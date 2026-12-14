@@ -11,6 +11,7 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
+import { readGlyphs, type PdfGlyphs } from './glyphs.js';
 import { checkPageTree, MAX_WORK_BYTES, MAX_WORK_PAGES, tooManyPages } from './tree.js';
 import type { PDFiumDocument } from '@hyzyla/pdfium';
 import type { PdfWorkSource } from '../../types/rpc-contract.js';
@@ -202,11 +203,22 @@ async function texts(cache: Holder, path: string, stop: () => void): Promise<str
   }
 }
 
+/** 쪽마다 글자 상자 (나란히 비교) */
+async function glyphs(cache: Holder, path: string, stop: () => void): Promise<PdfGlyphs | string> {
+  const h = await cache.hold(path);
+  try {
+    return await readGlyphs(h.doc, stop);
+  } finally {
+    cache.release(h);
+  }
+}
+
 type Req =
   | { op: 'inspect'; id: number; path: string }
   | ({ op: 'thumbs'; id: number } & ThumbsReq)
   | ({ op: 'render'; id: number } & RenderReq)
   | { op: 'texts'; id: number; path: string }
+  | { op: 'glyphs'; id: number; path: string }
   | { op: 'cancel'; id: number };
 type Reply = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string; code?: string };
 
@@ -222,7 +234,8 @@ registerJob(JOB, async (_data: unknown, port) => {
     const run = req.op === 'inspect' ? inspect(cache, req.path)
       : req.op === 'render' ? render(cache, req)
         : req.op === 'texts' ? texts(cache, req.path, stop)
-          : thumbs(cache, req, stop);
+          : req.op === 'glyphs' ? glyphs(cache, req.path, stop)
+            : thumbs(cache, req, stop);
     void (run as Promise<unknown>).then(
       (value) => port.send({ id: req.id, ok: true, value } satisfies Reply),
       // 오류 code(그림이 너무 큰 쪽 등)도 넘긴다: 받는 쪽이 code 로 가른다
@@ -326,6 +339,8 @@ export async function pdfPageTexts(path: string, signal?: AbortSignal): Promise<
   await checkBytes(path);
   return ask<string[]>({ op: 'texts', path }, signal);
 }
+/** 글자 상자. 크기 상한은 부르는 쪽(comparator/visual)이 대조표 안내와 함께 본다 */
+export const pdfGlyphs = (path: string, signal?: AbortSignal) => ask<PdfGlyphs | string>({ op: 'glyphs', path }, signal);
 
 /** 바이트로만 있는 PDF(한글을 바꾼 PDF·쪽 조립 결과)를 작업자가 열 수 있게 임시 파일로 두고 run 뒤 지운다 */
 export async function withPdfFile<T>(bytes: Uint8Array, run: (path: string) => Promise<T>): Promise<T> {
