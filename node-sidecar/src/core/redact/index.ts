@@ -467,11 +467,13 @@ registerJob('redact-finish', (d: FinishIn, port) => finishHangul(d, (message) =>
 
 async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskChar: string, stem: string, signal?: AbortSignal): Promise<RedactResult & { plain?: string | null }> {
   const format = formatOf(p.path) as 'hwp' | 'hwpx';
+  // 작업 사본과 손질은 이름이 아니라 실제 형식으로: kordoc 4.25.87 부터 내용과 다른 확장자로는 쓰지 않아(HWPX 를 .hwp 이름으로 저장한 파일) 가리기가 실패한다
+  const real = await sniffHangul(p.path, format);
   const keep = keepMatcher(p.keep);
   // 엔진(CLI)과 뒤 손질(남길 글 되살리기·주소 마저 가리기)은 임시 폴더의 작업 사본에서 하고, 다 끝난 뒤에야 결과 이름을 잡아 옮긴다.
   // 결과 폴더에 이름을 먼저 빈 파일로 잡고 숨은 작업 사본을 두었더니, 도중에 엔진이 꺼지면 0바이트 "_가림" 파일과 덜 가린 사본이 결과 폴더에 남았다
   const workDir = p.dry_run ? undefined : await mkdtemp(join(tmpdir(), REDACT_WORK + process.pid + '-'));
-  const work = workDir ? join(workDir, `work.${format}`) : undefined;
+  const work = workDir ? join(workDir, `work.${real}`) : undefined;
   const dropWork = () => (workDir ? rm(workDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => undefined) : undefined);
   let outPath: string | undefined;
   const args = ['redact', p.path, '--json', '--silent', `--rules=${rules.join(',')}`, `--mask-char=${maskChar}`, ...(work ? [`--output=${work}`] : ['--dry-run'])];
@@ -509,7 +511,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
   report.fileHits = [];
   // 엔진이 남길 글을 받아 처리했으면(--keep) 되살리기를 건너뛴다
   const engineKept = keepArgs.length && cliKeeps && typeof report.kept === 'number' ? report.kept : undefined;
-  const job: FinishIn = { path: p.path, format, rules, maskChar, keep: p.keep, dryRun: !!p.dry_run, names: !p.output_path, work, cli: { listed, marks, residual: report.residual.length, output: report.output, ...(engineKept !== undefined ? { kept: engineKept } : {}) } };
+  const job: FinishIn = { path: p.path, format: real, rules, maskChar, keep: p.keep, dryRun: !!p.dry_run, names: !p.output_path, work, cli: { listed, marks, residual: report.residual.length, output: report.output, ...(engineKept !== undefined ? { kept: engineKept } : {}) } };
   const finish = runJob<FinishOut>('redact-finish', job, { signal, onMessage: (m: string | { cli: string[] }) => {
     // 멈춘 뒤에도 끝낸 작업자가 앞서 보낸 메시지가 도착한다: 여기서 던지면 처리 안 된 오류로 엔진이 꺼진다
     if (signal?.aborted) return;
