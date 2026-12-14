@@ -228,7 +228,10 @@ export function alignText(b?: IRBlock): string {
   if (b.type === 'paragraph' || b.type === 'heading') return pageText(b.text ?? '');
   if (b.type === 'image' || b.type === 'separator') return '';
   if (b.type === 'table' && b.table) {
-    return b.table.cells.map((row) => row.map((c) => (c.blocks?.length ? c.blocks.map(alignText).join('\n') : pageText(c.text))).join(' \u0001 ')).join('\n');
+    const body = b.table.cells.map((row) => row.map((c) => (c.blocks?.length ? c.blocks.map(alignText).join('\n') : pageText(c.text))).join(' \u0001 ')).join('\n');
+    // 칸 안 표의 캡션 (본문 표의 캡션은 liftCaptions 가 문단으로 풀어 여기 없다)
+    const cap = pageText(b.table.caption ?? '');
+    return !cap ? body : b.table.captionBelow ? `${body}\n${cap}` : `${cap}\n${body}`;
   }
   if (b.children?.length) return b.children.map(alignText).join('\n');
   // 줄 머리의 목록 기호·번호만 뺀다 (본문의 "2026. 11. 5." 같은 날짜는 이스케이프돼 있어 남는다), 그다음 이스케이프를 푼다
