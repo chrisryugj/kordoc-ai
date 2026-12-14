@@ -130,6 +130,16 @@ describe.skipIf(!hasDom)("100개를 넘는 목록의 실패·확인할 파일", 
     expect(document.activeElement?.getAttribute("aria-label")).toBe("131.hwpx 빼기");
   });
 
+  it("아래 목록에서 빼면 모아 둔 줄이 제자리로 내려와도 초점은 바로 다음 줄로 간다", async () => {
+    // 100번 파일이 실패해 위에 모여 있다가, 5번을 빼면 아래 100줄 안으로 들어와 위 목록이 사라진다
+    await runRedact(150, (i) => (i === 100 ? { ok: false, error: "열 수 없는 파일입니다" } : {}));
+    const x = document.querySelector<HTMLElement>('[aria-label="5.hwpx 빼기"]')!;
+    act(() => x.focus());
+    await press(x);
+    expect(rows()).toHaveLength(100);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("6.hwpx 빼기");
+  });
+
   it("모두 실패해도 한 번에 그리는 줄은 늘지 않게 묶는다", async () => {
     await runRedact(2000, () => ({ ok: false, error: "열 수 없는 파일입니다" }));
     expect(rows()).toHaveLength(200);

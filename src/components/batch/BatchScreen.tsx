@@ -104,7 +104,9 @@ export function BatchScreen({ active }: { active: boolean }) {
   const rowAct = useMemo<RowAct>(() => {
     const fail = (err: unknown) => rowLive.current.toast(errorText(err), "error");
     const remove = (path: string) => {
-      refocus.current = viewRef.current.findIndex((x) => x.path === path);
+      const view = viewRef.current;
+      refocus.current = view.findIndex((x) => x.path === path);
+      refocusTo.current = view[refocus.current + 1]?.path ?? "";
       setFiles((prev) => prev.filter((x) => x.path !== path));
     };
     const reveal = (path: string) => void rpc("reveal_file", { path }).catch(fail);
@@ -138,12 +140,16 @@ export function BatchScreen({ active }: { active: boolean }) {
   // 뺀 줄 자리: 다시 그린 뒤 그 자리에 온 줄(마지막 줄이었으면 앞 줄)의 빼기로, 다 빠졌으면 파일 고르기(·추가)로 초점을 옮긴다
   // (누른 빼기·모두 빼기 단추가 사라져 초점이 본문으로 빠졌다)
   const refocus = useRef<number | null>(null);
+  /** 뺀 줄의 다음 줄. 위에 모아 둔 실패 줄이 빈자리만큼 아래 목록으로 내려오면 차례 번호가 하나 밀려 그다음 줄로 갔다 */
+  const refocusTo = useRef("");
   const fileBox = useRef<HTMLElement>(null);
   const pickBtn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const at = refocus.current;
+    const next = viewRef.current.findIndex((x) => x.path === refocusTo.current);
     refocus.current = null;
-    if (at !== null) focusAfterRemove(fileBox.current?.querySelectorAll(".kd-filetable > *, .kd-order > *"), at, pickBtn.current);
+    refocusTo.current = "";
+    if (at !== null) focusAfterRemove(fileBox.current?.querySelectorAll(".kd-filetable > *, .kd-order > *"), next >= 0 ? next : at, pickBtn.current);
   }, [files]);
   const busyRef = useRef(false);
   busyRef.current = run.busy;
