@@ -7,6 +7,7 @@
  */
 
 import { DEFAULT_REDACT_RULES, redactMarkdown as kordocMarkdown, redactText as kordocText, type RedactHit, type RedactRule } from 'kordoc';
+import { headTracker, type HeadCell } from './heads.js';
 
 /** breaks: 표 칸 안 줄바꿈(<br>)도 주소 사이 빈칸으로 본다 (외부 AI 로 보낼 글만. 문서 가리기는 kordoc 이 칸 글을 고쳐 쓰는 길이라 그대로) */
 interface Opts { rules?: readonly RedactRule[]; maskChar?: string; breaks?: boolean }
@@ -246,7 +247,7 @@ function rowHits(text: string, cells: Array<{ index: number; text: string }>, op
 }
 
 type HtmlCell = { index: number; text: string; head: string };
-/** HTML 표(<table>)의 줄마다 칸: 글 안 자리·칸 글·그 열의 첫 줄 칸 글(머리). kordoc 은 칸을 합친 표를 HTML 로 낸다.
+/** HTML 표(<table>)의 줄마다 칸: 글 안 자리·칸 글·그 열의 머리 칸 글(heads.ts). kordoc 은 칸을 합친 표를 HTML 로 낸다.
  *  합친 칸(colspan·rowspan)은 열 자리를 맞춰 머리를 찾는다. 안쪽 표를 품은 칸은 글 없는 칸으로 두고 안쪽 표를 따로 본다 */
 let lastRows: { text: string; rows: HtmlCell[][] } | null = null;
 function htmlRows(text: string): HtmlCell[][] {
@@ -260,30 +261,31 @@ function htmlRows(text: string): HtmlCell[][] {
 function readHtmlRows(text: string): HtmlCell[][] {
   const rows: HtmlCell[][] = [];
   if (!/<t[dhr]\b/i.test(text)) return rows;
-  type Table = { heads: string[]; headed: boolean; spans: number[]; row: HtmlCell[] | null; col: number };
+  type Table = { track: ReturnType<typeof headTracker>; spans: number[]; row: HtmlCell[] | null; at: HeadCell[]; col: number };
+  const open = (): Table => ({ track: headTracker(), spans: [], row: null, at: [], col: 0 });
   const stack: Table[] = [];
   const endRow = (t: Table) => {
     if (!t.row) return;
     for (let k = 0; k < t.spans.length; k++) if (t.spans[k] > 0) t.spans[k]--;
     if (t.row.length) rows.push(t.row);
+    for (const [i, head] of t.track(t.at).entries()) t.row[i].head = head;
     t.row = null;
-    t.headed = true;
   };
   const close = /<\/t[dh]\s*>|<table\b/gi;
   for (const m of text.matchAll(/<(\/?)(table|tr|td|th)\b([^>]*)>/gi)) {
     const tag = m[2].toLowerCase();
     // <table> 없이 붙여 넣은 칸 조각("<td>010</td><td>1234</td>…")도 한 표·한 줄로 본다
-    if (!m[1] && tag !== 'table' && !stack.length) stack.push({ heads: [], headed: false, spans: [], row: null, col: 0 });
-    if (!m[1] && (tag === 'td' || tag === 'th') && !stack.at(-1)!.row) { stack.at(-1)!.row = []; stack.at(-1)!.col = 0; }
+    if (!m[1] && tag !== 'table' && !stack.length) stack.push(open());
+    if (!m[1] && (tag === 'td' || tag === 'th') && !stack.at(-1)!.row) Object.assign(stack.at(-1)!, { row: [], at: [], col: 0 });
     const t = stack.at(-1);
     if (tag === 'table') {
-      if (!m[1]) { stack.push({ heads: [], headed: false, spans: [], row: null, col: 0 }); continue; }
+      if (!m[1]) { stack.push(open()); continue; }
       if (t) endRow(t);
       stack.pop();
     } else if (tag === 'tr') {
       if (!t) continue;
       endRow(t);
-      if (!m[1]) { t.row = []; t.col = 0; }
+      if (!m[1]) { t.row = []; t.at = []; t.col = 0; }
     } else if (!m[1] && t?.row) {
       while ((t.spans[t.col] ?? 0) > 0) t.col++;
       const span = Math.min(64, Math.max(1, Number(/colspan\s*=\s*"?(\d+)/i.exec(m[3])?.[1] ?? 1)));
@@ -293,11 +295,9 @@ function readHtmlRows(text: string): HtmlCell[][] {
       const end = close.exec(text);
       // 칸 글은 닫는 태그까지. 안쪽 표가 먼저 열리면 글 없는 칸
       const cellText = end && end[0].startsWith('</') ? text.slice(index, end.index) : '';
-      t.row.push({ index, text: cellText, head: t.headed ? t.heads[t.col] ?? '' : '' });
-      for (let k = 0; k < span; k++) {
-        t.spans[t.col + k] = down;
-        if (!t.headed) t.heads[t.col + k] = cellText;
-      }
+      t.row.push({ index, text: cellText, head: '' });
+      t.at.push({ col: t.col, span, text: cellText });
+      for (let k = 0; k < span; k++) t.spans[t.col + k] = down;
       t.col += span;
     }
   }
@@ -344,10 +344,14 @@ function pipeCells(markdown: string): Array<{ index: number; text: string; head:
   const starts = lines.map((l) => { const s = start; start += l.length + 1; return s; });
   for (let i = 0; i + 1 < lines.length; i++) {
     if (!isRow(lines[i]) || !isSep(lines[i + 1])) continue;
-    const heads = cells(lines[i]).map((c) => c.text);
+    const track = headTracker();
+    const headsOf = (row: Array<{ text: string }>) => track(row.map((c, col) => ({ col, span: 1, text: c.text })));
+    headsOf(cells(lines[i]));
     let j = i + 2;
     for (; j < lines.length && isRow(lines[j]); j++) {
-      for (const [k, c] of cells(lines[j]).entries()) out.push({ index: starts[j] + c.from, text: c.text, head: heads[k] ?? '' });
+      const row = cells(lines[j]);
+      const heads = headsOf(row);
+      for (const [k, c] of row.entries()) out.push({ index: starts[j] + c.from, text: c.text, head: heads[k] });
     }
     i = j - 1;
   }
