@@ -79,6 +79,14 @@ export function BatchScreen({ active }: { active: boolean }) {
   const [task, setTask] = useState<BatchTaskId>("collect");
   const [opts, setOpts] = useState<BatchOpts>(DEFAULT_OPTS);
   const [rows, setRows] = useState<Record<string, RowState>>({});
+  /** 지금 줄 상태의 주인인 실행 번호. 멈춘 뒤에도 엔진이 하던 파일을 끝내 알려 오므로, 할 일을 바꾸거나 새로 시작한 뒤에 온 앞 실행의 알림은 적지 않는다
+   *  (그림 크기 바꾸기를 멈추고 개인정보 가리기를 고르면, 시작도 안 한 가리기의 줄이 "완료"가 됐다) */
+  const runNo = useRef(0);
+  const clearRows = useCallback(() => { runNo.current++; setRows({}); }, []);
+  const rowsOfRun = () => {
+    const mine = ++runNo.current;
+    return (p: string, s: RowState) => { if (mine === runNo.current) setRows((r) => ({ ...r, [p]: s })); };
+  };
   const [dialog, setDialog] = useState<"" | "merge">("");
   const [watchCount, setWatchCount] = useState(0);
   // 문서 수합: 앞서 만든 엑셀 + 그 뒤에 더 넣은 파일 수 (다시 만들 때 같은 파일을 바꿀지 묻는다)
@@ -189,13 +197,13 @@ export function BatchScreen({ active }: { active: boolean }) {
       if (!replace && t === "collect" && prev && added) setLate((n) => n + added);
       if (replace) { setGatherPrev(""); setLate(0); }
       // 목록이 실제로 바뀌었을 때만 앞 결과를 지운다 (이미 있는 파일을 다시 놓았다고 고치던 영수증 표가 사라지면 안 된다)
-      if (replace || added) { run.reset(); setRows({}); }
+      if (replace || added) { run.reset(); clearRows(); }
       return replace ? r.files : merged;
     } catch (e) {
       toast(`파일 목록을 만들지 못했습니다: ${errorText(e)}`, "error");
       return [];
     }
-  }, [toast, run, dropEdits]);
+  }, [toast, run, dropEdits, clearRows]);
 
   useEffect(() => registerDrop("batch", (p) => {
     if (busyRef.current) { toast("작업 중에는 파일을 넣을 수 없습니다. 끝나거나 멈춘 뒤 넣으세요.", "info"); return; }
@@ -224,7 +232,8 @@ export function BatchScreen({ active }: { active: boolean }) {
       if (a !== "go") return;
     }
     const gather = { ai: !!ai?.configured, ...(again && gatherPrev ? { previous: gatherPrev, overwrite: again.overwrite } : {}) };
-    const outcome = await run.run((ctx) => runTask(t, { ...ctx, files: list, opts, gather, keep: keepFromSettings(settings?.org), receiptAi: !!ai?.configured && !ai.is_cloud, defaultDir: settings?.convert.output_dir || undefined, setRow: (p, s) => setRows((r) => ({ ...r, [p]: s })) }));
+    const setRow = rowsOfRun();
+    const outcome = await run.run((ctx) => runTask(t, { ...ctx, files: list, opts, gather, keep: keepFromSettings(settings?.org), receiptAi: !!ai?.configured && !ai.is_cloud, defaultDir: settings?.convert.output_dir || undefined, setRow }));
     if (outcome?.kind === "gather") { setGatherPrev(outcome.result.output_path); setLate(0); }
     // 결과는 맨 위에 나온다: 작은 화면에서도 보이게 올린다
     if (outcome) mainRef.current?.scrollTo({ top: 0, behavior: "smooth" });
@@ -269,6 +278,7 @@ export function BatchScreen({ active }: { active: boolean }) {
     // PDF 끼리 합치기는 합본 PDF 와 같은 길 하나로. 다만 "그대로" 합친다: 이 일의 옵션 칸에는 쪽 번호·워터마크가 없으니
     // 합본 PDF 에서 골라 둔 값(쪽 번호 추가)이 몰래 찍히면 안 된다
     if (ext === "pdf") { void bundle(ordered.map((f) => f.path), outDir, true); return; }
+    runNo.current++; // 앞서 멈춘 일의 늦은 알림이 이 줄들에 섞이지 않게
     void run.run(async ({ signal, onProgress }) => {
       // 파일마다 읽는 진행은 엔진 알림으로 (넘기지 않아 끝없는 막대만 보였다)
       const r = (await rpc("merge_files", { files: ordered.map((f) => f.path), output_path: out, mode }, { signal, onProgress })) as { output_path?: string } | null;
@@ -280,7 +290,8 @@ export function BatchScreen({ active }: { active: boolean }) {
 
   const bundle = (paths: string[], outDir?: string, plain = false) => {
     const list = paths.map((p) => files.find((f) => f.path === p)!).filter(Boolean);
-    return run.run((ctx) => runTask("bundle", { ...ctx, files: list, opts: { ...opts, outDir: outDir || opts.outDir, ...(plain ? { pageNumbers: false, watermark: "" } : {}) }, setRow: (p, s) => setRows((r) => ({ ...r, [p]: s })) }));
+    const setRow = rowsOfRun();
+    return run.run((ctx) => runTask("bundle", { ...ctx, files: list, opts: { ...opts, outDir: outDir || opts.outDir, ...(plain ? { pageNumbers: false, watermark: "" } : {}) }, setRow }));
   };
 
   const needAi = !!def.ai && !ai?.configured;
@@ -302,14 +313,14 @@ export function BatchScreen({ active }: { active: boolean }) {
     if (!(await dropEdits())) return;
     setTask(t);
     run.reset();
-    setRows({});
+    clearRows();
   };
   const done = Object.values(rows).filter((r) => r.status === "ok").length;
   const failed = Object.values(rows).filter((r) => r.status === "fail").length;
 
   const pickIn = () => void pickFiles().then((p) => add(p));
   const pickDir = () => void pickFolder().then((d) => { if (d) void add([d]); });
-  const clearAll = () => void dropEdits().then((ok) => { if (ok) { refocus.current = 0; setFiles([]); setRows({}); run.reset(); setGatherPrev(""); setLate(0); setCapped(0); setLimit(PAGE); } });
+  const clearAll = () => void dropEdits().then((ok) => { if (ok) { refocus.current = 0; setFiles([]); clearRows(); run.reset(); setGatherPrev(""); setLate(0); setCapped(0); setLimit(PAGE); } });
   // 더 보기: 키보드로 누른 사람이 새로 보인 첫 줄부터 이어 가게 그 줄의 첫 단추로 (마지막 더 보기는 단추가 사라져 초점이 본문으로 빠졌다)
   const moreAt = useRef<number | null>(null);
   const showMore = () => { moreAt.current = limit; setLimit((n) => n + PAGE); };
