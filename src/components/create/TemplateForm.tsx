@@ -12,6 +12,8 @@ import { pickFiles } from "../../lib/native";
 import { baseName } from "../../lib/format";
 import { useTask } from "../../hooks/useTask";
 import { Button } from "../ui/Button";
+import { askQuit, useAsk } from "../ui/useAsk";
+import { onQuitGuard } from "../../lib/quit";
 import { Field } from "../common/Field";
 import { ErrorLine } from "../common/Status";
 import { ActionBar } from "./ActionBar";
@@ -30,10 +32,13 @@ const CORE = new Set(["행정기관명", "기관명", "작성기관", "수신자
 /** 접은 칸이 결재·시행 정보인지 (묶음 이름을 고른다) */
 const APPROVAL = /기안|검토|결재|협조|시행|접수|우편|주소|홈페이지|전화|팩스|전송|메일|공개|등록|생산/;
 
-export function TemplateForm({ fields, initial, onFinish, finishLabel, busy, error, compact }: {
+export function TemplateForm({ name, fields, initial, onFinish, finishLabel, busy, error, compact }: {
+  /** 끄기 전 물음에 어느 칸인지 적을 이름 */
+  name: string;
   fields: FormField[];
   initial?: Record<string, string>;
-  onFinish: (values: Record<string, string>) => void;
+  /** 편집기로 넘겼으면 true (그 값은 더 묻지 않는다) */
+  onFinish: (values: Record<string, string>) => Promise<boolean | null>;
   finishLabel: string;
   busy?: boolean;
   /** 마무리(onFinish) 오류 — 고정 줄에 보인다 */
@@ -74,6 +79,14 @@ export function TemplateForm({ fields, initial, onFinish, finishLabel, busy, err
     return next;
   });
   const edit = (k: string, v: string) => setForm((prev) => ({ values: { ...prev.values, [k]: v }, source: { ...prev.source, [k]: "me" } }));
+
+  /** 편집기로 넘긴 값. 이와 같은 칸은 끄더라도 잃는 게 없다 */
+  const [handed, setHanded] = useState<Record<string, string>>({});
+  const finish = async () => { if (await onFinish(values)) setHanded(values); };
+  // 트레이 "완전 종료" 전: 직접 적거나 AI 제안을 받은 값은 편집기로 넘기기 전에는 이 화면에만 있다 (기관 정보로 채운 칸은 다시 채우면 된다)
+  const unsent = names.some((n) => (source[n] === "me" || source[n] === "ai") && !!values[n]?.trim() && values[n] !== handed[n]);
+  const { ask, dialog } = useAsk();
+  useEffect(() => onQuitGuard(async () => !unsent || askQuit(ask, "편집기로 넘기지 않은 칸", `${name}에 넣은 값을 아직 편집기로 넘기지 않았습니다. 앱을 끄면 넣은 값은 사라집니다.`)), [unsent, ask, name]);
 
   const autofill = () => void org.run(async () => { fill((await rpc("org_autofill", { fields: names })).values, "org", true); });
 
@@ -153,13 +166,14 @@ export function TemplateForm({ fields, initial, onFinish, finishLabel, busy, err
 
       {compact ? (
         <div>
-          <Button size="lg" onClick={() => onFinish(values)} disabled={busy} data-tip="넣은 값을 편집기의 칸에 넣습니다. 실행 취소 한 번이면 되돌립니다">{finishLabel}</Button>
+          <Button size="lg" onClick={() => void finish()} disabled={busy} data-tip="넣은 값을 편집기의 칸에 넣습니다. 실행 취소 한 번이면 되돌립니다">{finishLabel}</Button>
         </div>
       ) : (
         <ActionBar error={error} status={!empty.length ? "칸을 모두 채웠습니다" : mainEmpty ? "다 채우지 않아도 됩니다. 남은 칸은 편집기에서 채워도 됩니다" : "필요한 칸은 채웠습니다. 나머지는 편집기에서 채워도 됩니다"}>
-          <Button size="lg" onClick={() => onFinish(values)} disabled={busy} data-tip="넣은 값으로 새 문서를 만들어 한글 편집기에서 엽니다. 서식 원본은 그대로입니다">{busy ? "편집기로 넘기는 중" : finishLabel}</Button>
+          <Button size="lg" onClick={() => void finish()} disabled={busy} data-tip="넣은 값으로 새 문서를 만들어 한글 편집기에서 엽니다. 서식 원본은 그대로입니다">{busy ? "편집기로 넘기는 중" : finishLabel}</Button>
         </ActionBar>
       )}
+      {dialog}
     </div>
   );
 }

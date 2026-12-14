@@ -58,8 +58,8 @@ function FieldsTab() {
       <ErrorLine message={load.error} />
       {fields && fields.length === 0 && <Note tone="info">이 문서에는 이름 붙은 칸(누름틀)이 없습니다. 편집기에서 바로 쓰세요.</Note>}
       {fields && fields.length > 0 && (
-        <TemplateForm key={nonce} compact fields={fields} initial={initial} finishLabel="편집기에 넣기" busy={put.busy}
-          onFinish={(values) => void put.run(async () => {
+        <TemplateForm key={nonce} name="편집 보조의 칸 채우기" compact fields={fields} initial={initial} finishLabel="편집기에 넣기" busy={put.busy}
+          onFinish={async (values) => (await put.run(async () => {
             // 이 탭에서 바꾼 칸만 넣는다. 손대지 않은 칸까지 보내면, 그사이 편집기에서 직접 쓴 글이 문서를 열 때 읽어 둔 값(빈 값)으로 덮인다
             // 기준은 이 탭이 그 칸에 마지막으로 넣은 값(없으면 문서를 열 때 값): 넣은 뒤 지우거나 처음 값으로 되돌린 것도 "바꾼 칸"이다
             const all = Object.entries(values).map(([k, v]) => [k, v ?? ""] as const);
@@ -75,7 +75,7 @@ function FieldsTab() {
             const r = await call("put_fields", { values: Object.fromEntries(Object.entries(changed).map(([k, v]) => [k, v || " "])) });
             for (const k of r.applied) sent.current[k] = changed[k] ?? "";
             return r;
-          })} />
+          })) !== null} />
       )}
       <ErrorLine message={put.error} />
       {put.result && (
