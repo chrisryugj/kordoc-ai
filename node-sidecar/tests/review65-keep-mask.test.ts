@@ -39,6 +39,16 @@ describe('가리라는 말이 있으면 되돌리지 않는다', () => {
     expect((await go({ instruction: '접수 대장' })).values).toEqual({ 신청인: '홍길동', 연락처: '010-1234-5678', 주민등록번호: '900101-1234567' });
   });
 
+  it('서식 칸 채우기: 가리라고 해도 내 기관 연락처는 되돌린다 ("공개용 공고문" 의 문의처가 ● 로 들어갔다)', async () => {
+    await updateSettings({ org: { name: '가온시', phone: '02-450-1234' } });
+    const go = (out: string, references?: string[]) => { reply = JSON.stringify({ 문의처: out }); return suggestFill({ fields: ['문의처'], references, instruction: '누리집 공개용 공고문' }, sig()); };
+    expect((await go('02-●●●-1234')).values).toEqual({ 문의처: '02-450-1234' });
+    // 같은 모양으로 가려진 다른 번호가 문서에 있으면 누구 것인지 모르니 둔다
+    const other = `${path}.2.md`;
+    writeFileSync(other, '신청인 홍길동 02-777-1234');
+    expect((await go('02-●●●-1234', [other])).values).toEqual({ 문의처: '02-●●●-1234' });
+  });
+
   it('문서와 대화: 가려 요약한 뒤 "더 짧게" 라고 이어 물은 답도', async () => {
     reply = '신청인 연락처는 010-●●●●-5678 입니다 [1].';
     const history = [{ role: 'user' as const, content: '게시판에 올릴 거라 개인정보를 가려서 요약해 줘' }, { role: 'assistant' as const, content: reply }];

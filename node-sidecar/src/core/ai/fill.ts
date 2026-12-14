@@ -116,7 +116,8 @@ export async function suggestFill(params: FillParams, signal: AbortSignal): Prom
   // 가려서 채우라는 지시·메모면 모델이 쓴 ● 를 둔다 (고쳐 쓰기·초안과 같다. 되돌리면 공개용 대장에 원래 주민등록번호가 들어갔다).
   // 줄마다 본다: 메모 한 줄의 "제외하고" 와 다른 줄의 연락처를 묶어 가리라는 말로 보지 않게
   const keepMasks = asked.split('\n').some(asksToMaskText);
-  const table = r.redacted && !keepMasks ? maskTable(content) : [];
+  // 내 기관 정보의 연락처는 가릴 개인정보가 아니다: 가리라는 차례에도 되돌린다("공개용 공고문" 의 문의처가 02-●●●-1234 로 들어갔다)
+  const table = r.redacted ? maskTable(content).filter(([, value]) => !keepMasks || org.includes(value)) : [];
   let unsure = false;
   for (const f of fields) {
     const s = cellText(raw[f]);
