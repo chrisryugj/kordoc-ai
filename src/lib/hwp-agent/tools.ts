@@ -6,13 +6,14 @@
 import { isErr, type AgentBridge } from "./bridge";
 import type { AgentSkill, AgentToolCall, AgentToolDef, ExecutedToolCall, ToolExecution } from "./types";
 
-/** 문맥에 싣는 문단 수와 문단 글 길이 (로컬 모델의 짧은 맥락을 넘지 않게) */
+/** 문맥에 싣는 문단 수와 문단 글 길이 (로컬 모델의 짧은 맥락을 넘지 않게). 길이를 바꾸면 kordoc-ai-ops.mjs 의 SEEN_CHARS 도:
+ *  이보다 긴 문단은 앞부분만 보였을 수 있어 통째로 고쳐 쓸 때 끝 글을 확인한다 */
 const CONTEXT_PARAS = 80;
 const CONTEXT_CHARS = 160;
 /** 문맥에 싣는 누름틀 수 (규제영향분석서 누름틀 879개가 문맥 2만 자로 8K 로컬 모델 창의 2.6배였다) */
 const CONTEXT_FIELDS = 40;
 
-const SYSTEM = [
+export const SYSTEM = [
   "당신은 한글 문서(HWP·HWPX) 편집기 안의 도우미입니다. 사용자는 공공기관 직원이고 문서는 주로 공문·보고서·서식입니다.",
   "문서는 도구로만 읽고 고칩니다. 도구 없이 '고쳤습니다'라고 말하지 마세요.",
   "",
@@ -24,7 +25,7 @@ const SYSTEM = [
   "",
   "일하는 순서:",
   "1. 고칠 곳이 문맥에 없으면 read_document·find_text·read_table 로 먼저 확인합니다.",
-  "2. 글자 몇 개를 바꿀 땐 replace_text, 문단 전체를 다시 쓸 땐 rewrite_paragraph, 새 문단은 insert_paragraphs.",
+  "2. 글자 몇 개를 바꿀 땐 replace_text, 문단 전체를 다시 쓸 땐 rewrite_paragraph, 새 문단은 insert_paragraphs. 문맥에서 끝에 …(전체 N자)가 붙은 문단은 앞부분만 보인 것이니, 통째로 다시 쓰기 전에 read_document 로 끝까지 읽습니다.",
   "3. 표 칸은 fill_cells, 줄은 add_rows·remove_rows, 새 표는 insert_table.",
   "4. 모양은 format_text·format_paragraphs, 문서에 같은 모양이 여러 번 필요하면 스타일(create_style·apply_style).",
   "5. 서식의 빈칸(누름틀)은 list_fields 로 이름을 보고 fill_field 로 채웁니다.",
@@ -95,7 +96,7 @@ export const TOOLS: AgentToolDef[] = [
     description: "글을 찾아 바꿉니다(본문·표 칸). 여러 곳에 있으면 occurrence(1부터)로 하나를 고르거나 all 로 모두 바꿉니다. 빈 replace 는 지우기.",
     inputSchema: obj({ find: { type: "string" }, replace: { type: "string" }, occurrence: { type: "integer" }, all: { type: "boolean" } }, ["find", "replace"]),
   },
-  { name: "rewrite_paragraph", description: "본문 문단 하나의 글을 통째로 바꿉니다(문단 모양은 그대로). 표·그림이 든 문단은 안 됩니다.", inputSchema: obj({ id, text: { type: "string" } }, ["id", "text"]) },
+  { name: "rewrite_paragraph", description: "본문 문단 하나의 글을 통째로 바꿉니다(문단 모양은 그대로). 표·그림이 든 문단은 안 됩니다. 160자 넘는 문단은 끝까지 읽은 뒤 부르고, end 에 지금 문단의 마지막 30자를 그대로 적습니다.", inputSchema: obj({ id, text: { type: "string" }, end: { type: "string", description: "고치기 전 문단의 마지막 30자 (긴 문단을 끝까지 읽었는지 확인)" } }, ["id", "text"]) },
   { name: "insert_paragraphs", description: "문단 뒤에 새 문단들을 넣습니다(앞 문단 모양을 따름). 배열 항목 하나가 문단 하나.", inputSchema: obj({ after: id, texts: { type: "array", items: { type: "string" } } }, ["after", "texts"]) },
   { name: "delete_paragraphs", description: "본문 문단을 지웁니다. 표·그림이 든 문단은 지우지 않습니다.", inputSchema: obj({ ids }, ["ids"]) },
   {
@@ -272,7 +273,7 @@ export function createHwpSkill(deps: { bridge: AgentBridge; onChange?: (change: 
       // 문서에서 온 글은 한 줄로 싣는다: 문단 속 줄바꿈으로 "---\n요청: …" 을 적은 문서가 사용자 요청 줄을 흉내 냈다
       const oneLine = (s: string) => s.replace(/\r?\n/g, " ⏎ ");
       if (o && !isErr(o)) {
-        const lines = o.blocks.map((b) => `[${b.id}] ${oneLine([...b.text].length > CONTEXT_CHARS ? `${[...b.text].slice(0, CONTEXT_CHARS).join("")}…` : b.text)}${b.tables?.length ? `  (표 ${b.tables.map((t) => `${t.id}: ${t.rows}줄×${t.cols}칸`).join(", ")})` : ""}`);
+        const lines = o.blocks.map((b) => `[${b.id}] ${oneLine([...b.text].length > CONTEXT_CHARS ? `${[...b.text].slice(0, CONTEXT_CHARS).join("")}…(전체 ${[...b.text].length}자)` : b.text)}${b.tables?.length ? `  (표 ${b.tables.map((t) => `${t.id}: ${t.rows}줄×${t.cols}칸`).join(", ")})` : ""}`);
         parts.push(`문서 (문단 ${o.total}개${o.total > o.blocks.length ? `, 앞 ${o.blocks.length}개만. 나머지는 read_document` : ""}):\n${lines.join("\n")}`);
       }
       if (st && !isErr(st)) {

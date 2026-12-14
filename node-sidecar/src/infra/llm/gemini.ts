@@ -5,6 +5,7 @@
  */
 
 import { assertAllowed } from '../net-guard.js';
+import { patientFetch } from './http.js';
 import { aiTimeoutMs, httpError, sendRetrying, sseData, type ChatRequest, type LlmProvider } from './types.js';
 
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
@@ -49,7 +50,7 @@ export function createGeminiProvider(cfg: { api_key: string; model: string }, ti
         touch();
         const res = await sendRetrying(() => {
           touch();
-          return fetch(url, {
+          return patientFetch(url, {
             method: 'POST',
             headers: { 'content-type': 'application/json', 'x-goog-api-key': cfg.api_key },
             signal,

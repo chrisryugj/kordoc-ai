@@ -246,8 +246,8 @@ export interface RpcMethods {
   ai_fill_suggest: [{ fields: string[]; references: string[]; note?: string; instruction?: string; guides?: Record<string, string> }, { values: Record<string, string>; redacted: number; note?: string }];
   /** 여러 문서에서 같은 항목을 뽑아 표(xlsx, output_path 가 .csv 면 csv)로. rows 맨 앞에 "파일"(문서 이름) 칸이 붙는다.
    *  partial = 길어서 항목과 가까운 대목만 읽은 문서(빈칸이 "보지 못함"일 수 있다) */
-  /** masked: 되돌리지 못한 가림 꼴(●)이 칸에 남은 문서 */
-  ai_extract: [{ paths: string[]; columns: string[]; output_path?: string }, { rows: Array<Record<string, string>>; output_path: string; failed: BatchItemResult[]; partial?: string[]; masked?: string[] }];
+  /** masked: 되돌리지 못한 가림 꼴(●)이 칸에 남은 문서. blanked: AI 가 글자가 아닌 값을 줘 비운 칸(빈칸이 "문서에 없음"이 아니다) */
+  ai_extract: [{ paths: string[]; columns: string[]; output_path?: string }, { rows: Array<Record<string, string>>; output_path: string; failed: BatchItemResult[]; partial?: string[]; masked?: string[]; blanked?: Array<{ path: string; columns: string[] }> }];
   /** 장평·자간으로도 마지막 줄이 몇 글자 넘치는 문단만 AI 가 줄여 쓴다 — generate_hwpx 와 같은 옵션 */
   ai_fit_lines: [GenerateParams, { markdown: string; changes: Array<{ before: string; after: string }>; remaining: number }];
 

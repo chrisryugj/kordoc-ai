@@ -15,7 +15,7 @@ import type { ReceiptColumn, ReceiptTemplateInfo } from '../../types/rpc-contrac
 import { dataDir, getSettings, updateSettings } from '../../infra/config.js';
 import { aiConfigured, ask, parseJsonLoose } from '../../infra/llm/index.js';
 import { logger } from '../../infra/logger.js';
-import { errorText } from '../errors.js';
+import { aiErrorText } from '../errors.js';
 import { atomicWriteFile } from '../files/io.js';
 import { entryText } from '../files/zip-read.js';
 import { sampleBytes } from '../style/extract.js';
@@ -214,7 +214,7 @@ const empty = (): ReceiptTemplateInfo => ({ name: '', columns: [], rows: 0, tota
 async function aiColumns(headers: string[], signal: AbortSignal): Promise<Array<ReceiptColumn | ''>> {
   const system = `지출조서 표의 칸 이름마다 넣을 값을 고르세요. 고를 수 있는 값: ${FIELDS.join(', ')} (seq=연번, date=지출일자, vendor=거래처, brn=사업자등록번호, purpose=적요·품목, amount=금액, supply=공급가액, vat=부가세, payment=결제방법, approval=승인번호, owner=대표자, address=주소, note=비고). 맞는 것이 없으면 "". JSON 으로만: {"fields":["…"]} (칸 차례·개수 그대로)`;
   const { text } = await ask({ system, messages: [{ role: 'user', content: JSON.stringify({ headers }) }], json: true, signal, stream: false });
-  const out = parseJsonLoose<{ fields?: unknown[] }>(text).fields ?? [];
+  const out = parseJsonLoose<{ fields?: unknown[] } | null>(text)?.fields ?? [];
   return headers.map((_, i) => (FIELDS.includes(out[i] as ReceiptColumn) ? (out[i] as ReceiptColumn) : ''));
 }
 
@@ -244,7 +244,7 @@ export async function templateLearn(p: { path: string; save?: boolean; ai?: bool
       info.columns.forEach((c, i) => { if (c.by === 'none' && got[i] && !seen.has(got[i])) { c.field = got[i]; c.by = 'ai'; seen.add(got[i]); } });
     } catch (err) {
       if (signal.aborted) throw err;
-      info.warnings.push(`AI가 칸을 맞추지 못했습니다: ${errorText(err)}`);
+      info.warnings.push(`AI가 칸을 맞추지 못했습니다: ${aiErrorText(err)}`);
     }
   }
   const body = bodyRows(at.table, at.header);

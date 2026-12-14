@@ -416,7 +416,12 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
         }
         const got = r.rows[j++] ?? {};
         // 가린 꼴(●)이 남았거나 길어서 일부만 읽었으면 그렇게 적는다 ("AI로 뽑음"만으로는 빈칸·● 를 문서 값으로 읽었다)
-        const how = r.masked?.includes(d.path) ? 'AI로 뽑음, 가린 개인정보 ● 남음 (원문에서 고칠 것)' : r.partial?.includes(d.path) ? 'AI로 뽑음, 길어서 일부만 읽음 (빈칸은 원문 확인)' : 'AI로 뽑음 (원문과 대조 필요)';
+        const blank = r.blanked?.find((b) => b.path === d.path);
+        const notes = [
+          blank ? `값을 읽지 못해 비운 칸: ${blank.columns.join(', ')} (원문에서 옮길 것)` : '',
+          r.masked?.includes(d.path) ? '가린 개인정보 ● 남음 (원문에서 고칠 것)' : r.partial?.includes(d.path) ? '길어서 일부만 읽음 (빈칸은 원문 확인)' : '',
+        ].filter(Boolean);
+        const how = notes.length ? `AI로 뽑음, ${notes.join(', ')}` : 'AI로 뽑음 (원문과 대조 필요)';
         pushDoc(d, new Map(required.map((c) => [c.key, (got[c.label] ?? '').trim()])), how);
         aiCount++;
       }

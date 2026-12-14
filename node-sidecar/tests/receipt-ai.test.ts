@@ -56,6 +56,13 @@ describe('receipt_read ai', () => {
     expect(r.warnings[0]).toMatch(/AI가 적요를 정리하지 못해/);
   });
 
+  it.each([['null', 'null'], ['목록이 아닌 receipts', '{"receipts":{"i":0}}'], ['빈 항목', '{"receipts":[null]}']])('꼴이 다른 답(%s)이어도 영어 오류를 알림에 내지 않는다 (65차)', async (_n, text) => {
+    reply = () => text;
+    const r = await receiptRead({ paths: [PDF], ai: true }, signal());
+    expect(r.receipts[0].purpose.value).toBe('공문서 작성 실무 외 1건');
+    expect(r.warnings.join(' ')).not.toMatch(/Cannot read|not iterable/);
+  });
+
   it('ai 를 안 켜면 AI 를 부르지 않는다', async () => {
     const n = fake.chats().length;
     const r = await receiptRead({ paths: [PDF] }, signal());

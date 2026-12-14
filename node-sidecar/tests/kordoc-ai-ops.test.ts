@@ -206,8 +206,9 @@ describe('고치기', () => {
     expect(ops.readTable(e, { table: r.table }).cells[0][1]).toBe('0');
     expect(() => ops.removeRows(e, { table: r.table, rows: ['1', 1] })).toThrow(/정수/);
 
+    // 본문 문단은 자르지 않고 끝까지 싣는다 (65차: 앞 400자만 받은 모델이 본 만큼으로 통째로 고쳐 썼다)
     const long = blank([`${'가'.repeat(399)}👍뒤`]);
-    expect(ops.outline(long).blocks[0].text.endsWith('👍…')).toBe(true);
+    expect(ops.outline(long).blocks[0].text.endsWith('👍뒤')).toBe(true);
   });
 
   it('칸 안의 표: 바깥 표가 자리를 알려 주고, 읽기·채우기·찾아 바꾸기가 되고, 저장해도 남는다 (rhwp 샘플 inner-table-01)', () => {

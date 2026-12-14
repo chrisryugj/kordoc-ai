@@ -217,7 +217,9 @@ export function restoreWith(table: MaskTable, answer: string): string {
   const shapes = shapesOf(table);
   const joined = /[\s,()]/;
   const dotBefore = (i: number) => { for (let j = i - 1; j >= 0; j--) { if (answer[j] === '●') return true; if (!joined.test(answer[j])) return false; } return false; };
-  const dotAfter = (i: number) => { for (let j = i; j < answer.length; j++) { if (answer[j] === '●') return true; if (!joined.test(answer[j])) return false; } return false; };
+  // 다음 줄 첫머리의 ● 글머리표는 같은 덩이가 아니다: "● 장소: 종로구 ●●●● ●●●⏎● 문의 …" 의 주소·주민등록번호(끝이 ●)를 되돌리지 않아 문서 만들기를 거절했다
+  const bullets = new Set([...answer.matchAll(DOT_BULLET)].map((m) => m.index + m[1].length));
+  const dotAfter = (i: number) => { for (let j = i; j < answer.length; j++) { if (answer[j] === '●') return !bullets.has(j); if (!joined.test(answer[j])) return false; } return false; };
   // 모두 ● 인 꼴(띄어 쓰지 않은 주소 "시청로1" → "●●●●")은 앞뒤가 숫자·줄표·숫자 옆 점이면 번호의 가린 자리다:
   // 되돌리지 못한 전화 "010-●●●●-5678" 의 가운데를 같은 길이 주소로 바꿔 "010-시청로1-5678" 이 되었다
   const numberSide = (a: string | undefined, b: string | undefined) => /[\d-]/.test(a ?? '') || (a === '.' && /\d/.test(b ?? ''));
@@ -251,6 +253,11 @@ export function restoreWith(table: MaskTable, answer: string): string {
 export function restoreMasked(source: string, answer: string): string {
   return answer.includes('●') ? restoreWith(maskTable(source), answer) : answer;
 }
+
+/** 줄 첫머리의 ● 하나 + 빈칸은 글머리표다("● 추진 배경" · "- ● 문의"). 뒤가 또 ● 면 띄어 쓴 주소의 가린 꼴("● ●●")일 수 있어 빼지 않는다 */
+const DOT_BULLET = /^([ \t>#*-]*)●[ \t]+(?!●)(?=\S)/gm;
+/** 글에 든 가린 덩이(● 이어진 것). 글머리표까지 세면 전화를 다 되돌린 글도 "되돌릴 수 없다"며 문서 만들기를 거절했다 */
+export const dotRuns = (text: string): string[] => text.replace(DOT_BULLET, '$1').match(/●+/g) ?? [];
 
 export interface AskOptions {
   system?: string;
@@ -335,7 +342,7 @@ export async function ask(opts: AskOptions): Promise<{ text: string; redacted: n
   /** 되돌린 글에 원래 값으로 바꾸지 못한 가림 꼴이 남았다. 그 글을 문서에 쓰면 개인정보 자리가 ● 로 바뀐다(부르는 쪽이 거절·알림).
    *  같은 모양이 둘인 것뿐 아니라, 모델이 꼴을 조금 바꿔 옮긴 것("０１０－●●●●"·"●●●●-6789")도: 사용자 글에 없던 ● 덩이가 남으면 */
   const unresolved = (restored: string) => redacted > 0 && restored.includes('●')
-    && ((unsure ??= ambiguousMasks(source, literal)).some((m) => restored.includes(m)) || (restored.match(/●+/g) ?? []).some((run) => !literal.includes(run)));
+    && ((unsure ??= ambiguousMasks(source, literal)).some((m) => restored.includes(m)) || dotRuns(restored).some((run) => !literal.includes(run)));
   return { text, redacted, restore, unresolved, ...(truncated ? { truncated: true } : {}) };
 }
 

@@ -19,6 +19,9 @@ vi.mock('node:dns/promises', () => ({
   default: {},
 }));
 
+// 채팅 요청은 patientFetch(node:http), 서버 종류 묻기는 내장 fetch: 둘 다 가짜로
+vi.mock('../src/infra/llm/http.js', () => ({ patientFetch: (url: string, init?: RequestInit) => fetch(url, init) }));
+
 describe('느린 DNS', () => {
   it('첫 이름 풀기가 3초를 넘어도 gpu01 을 내부로 짐작하지 않고 가려서 보낸다', async () => {
     const { updateSettings } = await import('../src/infra/config.js');

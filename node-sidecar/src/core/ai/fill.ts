@@ -45,6 +45,15 @@ function groundNumbers(value: string, known: Set<number>): string {
 // 줄 머리 번호 뒤에 날짜가 이어지면("3. 14.(토)") 그 번호는 월이다 → 값 숫자로 본다. 회차는 "제1회"만 뼈대로 본다("제15회"는 값)
 const FRAME_NUMBER = /^[ \t]*(?:\d{1,2}[.)]|\(\d{1,2}\))(?=\s)(?!\s*\d{1,2}\s*(?:\.|\(|일))|(?:붙임|별첨|별지)\s*\d{1,2}(?=[.\s]|$)|제\s?1\s?(?:회|차|기)|\d{1,2}\s?(?:부|매)(?=[\s.,)]|$)/gm;
 
+const plain = (x: unknown) => typeof x === 'string' || typeof x === 'number';
+/** AI 가 준 값 → 칸에 넣을 글 (빠진 값·null 은 빈 글). 글·숫자와 그 배열이 아니면(객체·참거짓) undefined: 글로 바꾸면 "[object Object]" 가 된다.
+ *  칸 채우기·항목 뽑기·작업 도구 서식 채우기가 같이 쓴다 */
+export function cellText(v: unknown, sep = '\n'): string | undefined {
+  if (v == null) return '';
+  if (plain(v)) return String(v);
+  return Array.isArray(v) && v.every(plain) ? v.join(sep) : undefined;
+}
+
 export async function suggestFill(params: FillParams, signal: AbortSignal): Promise<{ values: Record<string, string>; redacted: number; note?: string }> {
   const fields = [...new Set((params.fields ?? []).map((f) => String(f).trim()).filter(Boolean))];
   if (!fields.length) throw new Error('채울 칸 이름이 없습니다.');
@@ -97,7 +106,6 @@ export async function suggestFill(params: FillParams, signal: AbortSignal): Prom
   if (shapeOff) raw = {};
   /** 글자·숫자(와 그 배열)가 아닌 칸 값: 객체는 "[object Object]" 로 칸에 들어갔다 → 빈칸 */
   const odd: string[] = [];
-  const plain = (x: unknown) => typeof x === 'string' || typeof x === 'number';
   const sources = [instruction, note, org, today, refs, received?.ref ?? '', ...Object.values(guides)].join('\n');
   const known = new Set((sources.match(/\d+/g) ?? []).map(Number));
   const asked = `${instruction}\n${note}`;
@@ -107,8 +115,7 @@ export async function suggestFill(params: FillParams, signal: AbortSignal): Prom
   const table = r.redacted ? maskTable(content) : [];
   let unsure = false;
   for (const f of fields) {
-    const v = raw[f];
-    const s = typeof v === 'string' ? v : v == null ? '' : typeof v === 'number' ? String(v) : Array.isArray(v) && v.every(plain) ? v.join('\n') : undefined;
+    const s = cellText(raw[f]);
     if (s === undefined) { odd.push(f); values[f] = ''; continue; }
     // 보내기 전에 가린 값(기관 전화·전자우편)은 답에서 원래 값으로 되돌린 뒤 본다
     const got = restoreWith(table, s);
