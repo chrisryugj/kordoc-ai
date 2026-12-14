@@ -99,7 +99,9 @@ function live<T extends { path: string }>(env: RunEnv, row: (item: T) => RowStat
       if (!env.signal.aborted) env.onProgress(p);
       const item = p.item as T | undefined;
       if (item && typeof item.path === "string") {
-        env.setRow(item.path, row(item));
+        const done = row(item);
+        // 수합은 읽은 줄을 엑셀을 쓸 때까지 "하는 중"으로 둔다. 멈춘 뒤에 온 것이면 되돌릴 곳이 없어 그 줄만 계속 돌았다
+        env.setRow(item.path, env.signal.aborted && done.status === "run" ? { status: "wait" } : done);
         // 엔진은 파일을 차례로 한다: 끝난 다음 파일만 "하는 중"으로 (모든 줄을 한꺼번에 돌리면 200개 중 199개가 몇 분 동안 "하는 중"이었다)
         const order = env.files.map((f) => f.path);
         const next = order[order.indexOf(item.path) + 1];
