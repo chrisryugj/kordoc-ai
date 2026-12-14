@@ -209,15 +209,17 @@ async function fillChoices(src: ArrayBuffer, values: Record<string, string>, pla
   };
 }
 
-/** "년 월 일" 같은 날짜 자리 글: 칸 찾기가 이름으로 잡기도 하지만 값을 넣을 자리다 */
-const DATE_SLOT = /^\d*년\d*월\d*일$/;
+/** "년 월 일"·"년 월 일 시 분"·"제   호"·"총   명" 같은 값 자리 글: 칸 찾기가 이름으로 잡기도 하지만 값을 넣을 자리다
+ *  (명부로 여러 장에도 막이를 넣으면서 송달보고서 "송달일시"·인가대장 "인가번호" 열이 빠지지 않게 넓혔다) */
+const VALUE_SLOT = /^(?:\d*년\d*월\d*일(?:\d*시\d*분)?|제호|총[명실개건])$/;
 
 /** 양식 채우기 자리 막이: fillChecked 로 채운 뒤 값이 들어간 표 칸을 보고, 넣지 않을 이름을 빼고 다시 채운다.
  *  - places(칸 목록의 표·행)를 받은 이름이 다른 줄 칸에 들어갔으면 misplaced: kordoc 은 띄어쓰기를 지운 이름으로 칸을 찾아
  *    신고인 줄의 "성 명" 값이 사망자 줄 "성명" 칸에, 경력 줄 "구 분" 값이 교육 줄 "구분" 칸에 들어갔는데 다시 읽어 확인함으로 나왔다
  *  - 넣을 칸에 원래 있던 글이 다른 칸 이름이고 채우면 그 이름이 지워지면 labelCells: 칸 찾기가 옆 칸 이름을 기존 값으로 잡아
- *    ("연락처" 기존 값 "국적") 값이 그 이름 칸을 지웠다(법령 서식 249개에서 134칸) */
-async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, places?: FillPlaces, signal?: AbortSignal) {
+ *    ("연락처" 기존 값 "국적") 값이 그 이름 칸을 지웠다(법령 서식 249개에서 134칸).
+ *  서식함·AI 칸 채우기(template_fill)와 명부로 여러 장(planMerge)도 places 없이 이것으로 채운다 */
+export async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, places?: FillPlaces, signal?: AbortSignal) {
   const byKey = new Map(Object.keys(values).map((l) => [normLabel(l), l]));
   const sent = { ...values };
   const misplaced: string[] = [];
@@ -249,7 +251,7 @@ async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, plac
       const { table: t, row: r, col: c } = f.target;
       const raw = before.tables[t]?.[r]?.[c] ?? '';
       const was = normLabel(raw);
-      if (!was || was === f.key || was === normLabel(f.label) || DATE_SLOT.test(was)) continue;
+      if (!was || was === f.key || was === normLabel(f.label) || VALUE_SLOT.test(was)) continue;
       // 기존 값으로 잡힌 이름 꼴 글은 칸 이름 자리일 때만 칸 이름으로 본다: 바로 오른쪽 칸이 비었거나("국적 | (빈칸)"),
       // 넣으려는 칸의 이름 칸이 여러 열에 걸친 글 칸이다("연락처       | 국적": 이름 뒤 빈 자리에 적는 칸). "담당자 | 이가람" 의 이름은 값이다
       const next = c + (before.spans[t]?.[r]?.[c] ?? 1);

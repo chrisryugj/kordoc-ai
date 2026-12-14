@@ -309,6 +309,7 @@ export const WORK_TOOLS: WorkTool[] = [
       const notes = [
         r.unmatched.length ? `서식에 없는 이름: ${r.unmatched.join(', ')}` : '',
         r.rejected?.length ? `같은 이름 칸이 여러 곳이라 넣지 않음: ${r.rejected.join(', ')}` : '',
+        r.label_cells?.length ? `넣을 칸에 다른 칸 이름이 적혀 있어 넣지 않음(편집기에서 직접 채우라고 알릴 것): ${r.label_cells.map((c) => `${c.key}("${c.label}" 칸)`).join(', ')}` : '',
         r.elsewhere?.length ? `이름이 다른 칸에 넣음(자리가 맞는지 확인): ${r.elsewhere.map((e) => `${e.key} → ${e.label}`).join(', ')}` : '',
       ].filter(Boolean);
       return saved(r.output_path, `빈칸 ${r.filled.length}개 채움`, notes.join('\n'));
@@ -332,7 +333,7 @@ export const WORK_TOOLS: WorkTool[] = [
       }
       const r = await d('mail_merge', { template_path: s(a.template_path), data_path: s(a.data_path), ...(s(a.name_column) ? { name_column: s(a.name_column) } : {}) });
       const fail = r.failed.map((f) => `- ${f.seq}번째(명부 ${f.row}행) 실패: ${f.error}`).join('\n');
-      return { output: `만든 문서 ${r.outputs.length}개 (폴더 ${r.output_dir})${fail ? `\n${fail}` : ''}${r.rejected?.length ? `\n넣지 않은 열: ${r.rejected.join(', ')}` : ''}`, summary: `문서 ${r.outputs.length}장 만듦`, files: r.outputs };
+      return { output: `만든 문서 ${r.outputs.length}개 (폴더 ${r.output_dir})${fail ? `\n${fail}` : ''}${r.rejected?.length ? `\n넣지 않은 열: ${r.rejected.join(', ')}` : ''}${r.label_cells?.length ? `\n넣을 칸에 다른 칸 이름이 적혀 있어 넣지 않은 열: ${r.label_cells.map((c) => `${c.key}("${c.label}" 칸)`).join(', ')}` : ''}`, summary: `문서 ${r.outputs.length}장 만듦`, files: r.outputs };
     },
   },
   {

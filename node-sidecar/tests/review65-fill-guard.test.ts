@@ -1,11 +1,11 @@
 /** 65차 리뷰: 다른 칸 이름 막이
  *  줄 끝 칸에 인쇄된 이름표("주민등록번호(법인의 경우 법인등록번호)")를 옆 칸 값이 지우고 "다시 읽어 확인함" · "성명 : (서명 또는 인)" 칸에 들어간 직위
- *  명부로 여러 장(mail_merge)·AI 칸 채우기(template_fill)·지출조서 표 밖 칸에는 그 막이가 없었다 */
+ *  명부로 여러 장(mail_merge)·AI 칸 채우기(template_fill)에는 그 막이가 없었다 */
 
 import { describe, it, expect, beforeAll, vi } from 'vitest';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { markdownToHwpx } from 'kordoc';
+import { markdownToHwpx, parse } from 'kordoc';
 import { asksOther, isPrintedLabel } from '../src/core/fill/labels.js';
 import { call, setupEnv } from './doc-helpers.js';
 
@@ -43,4 +43,50 @@ describe('양식 채우기: 줄 끝에 인쇄된 이름표', () => {
     expect(asksOther('연락처', '전화번호 :')).toBe(false);
     expect(asksOther('주소', '전화번호 :')).toBe(true);
   });
+});
+
+describe('명부로 여러 장 · AI 칸 채우기도 같은 막이', () => {
+  /** 이름 칸 안에 적게 된 서식: "성명(법인명)" 옆이 바로 주민등록번호 이름 칸 */
+  const INSIDE = '| 주소 | | |\n| --- | --- | --- |\n| 건축주 | 성명(법인명) | 주민등록번호(법인의 경우 법인등록번호) |\n';
+  const text = async (p: string) => ((await parse(readFileSync(p))) as { markdown: string }).markdown;
+
+  it('명부 "성명(법인명)" 열이 옆 칸 이름을 지우지 않고 미리보기와 결과가 알린다', async () => {
+    const p = await form('축조신고서.hwpx', INSIDE);
+    const csv = join(env.work, '건축주.csv');
+    writeFileSync(csv, '성명(법인명),주소\n박누리,가온시 중앙로 1\n최다온,가온시 북로 2\n');
+    const want = [{ key: '성명(법인명)', label: '주민등록번호(법인의 경우 법인등록번호)' }];
+    const plan = await call('mail_merge_plan', { template_path: p, data_path: csv });
+    expect(plan.label_cells).toEqual(want);
+    expect(plan.fields.find((f: { name: string }) => f.name === '성명(법인명)')?.column).toBeUndefined();
+    const r = await call('mail_merge', { template_path: p, data_path: csv, output_dir: join(env.out, 'label') });
+    expect(r.label_cells).toEqual(want);
+    for (const [i, o] of r.outputs.entries()) {
+      const md = await text(o);
+      expect(md).toContain('주민등록번호(법인의 경우 법인등록번호)');
+      expect(md).toContain(['가온시 중앙로 1', '가온시 북로 2'][i]);
+    }
+    // 그 열뿐인 명부는 만들지 않고 까닭을 알린다
+    writeFileSync(csv, '성명(법인명)\n박누리\n');
+    await expect(call('mail_merge', { template_path: p, data_path: csv, output_dir: join(env.out, 'label2') })).rejects.toThrow(/다른 칸 이름이 적혀/);
+  }, 60_000);
+
+  it('"년 월 일 시 분"·"제 호" 는 값 자리라 명부 열을 그대로 넣는다', async () => {
+    const p = await form('송달보고서.hwpx', '| 주소 | |\n| --- | --- |\n| 송달일시 | 년 월 일 시 분 |\n| 인가번호 | 제 호 |\n');
+    const csv = join(env.work, '송달.csv');
+    writeFileSync(csv, '송달일시,인가번호\n2026. 12. 14. 10:00,제2026-3호\n');
+    const r = await call('mail_merge', { template_path: p, data_path: csv, output_dir: join(env.out, 'slot') });
+    expect(r.label_cells).toBeUndefined();
+    const md = await text(r.outputs[0]);
+    expect(md).toContain('2026. 12. 14. 10:00');
+    expect(md).toContain('제2026-3호');
+  }, 60_000);
+
+  it('template_fill 도 이름 칸을 지우지 않고 label_cells 로 알린다', async () => {
+    const p = await form('축조신고서2.hwpx', INSIDE);
+    const r = await call('template_fill', { path: p, values: { '성명(법인명)': '박누리', 주소: '가온시' }, output_path: join(env.out, '축조_채움.hwpx') });
+    expect(r.label_cells).toEqual([{ key: '성명(법인명)', label: '주민등록번호(법인의 경우 법인등록번호)' }]);
+    expect(r.filled).toEqual(['주소']);
+    expect(await text(r.output_path)).toContain('주민등록번호(법인의 경우 법인등록번호)');
+    await expect(call('template_fill', { path: p, values: { '성명(법인명)': '박누리' }, output_path: join(env.out, '축조_채움2.hwpx') })).rejects.toThrow(/다른 칸 이름이 적혀/);
+  }, 60_000);
 });

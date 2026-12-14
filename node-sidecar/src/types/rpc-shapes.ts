@@ -606,6 +606,8 @@ export interface MailMergePlan {
    *  이름이 앞부분만 같은 명부 열이 그 칸의 글을 지워 막은 칸은 열·기관 정보·clears 없이 value 만(만든 문서에서도 그대로 남는다) */
   fields: Array<{ name: string; column?: string; org?: string; clears?: boolean; value?: string }>;
   rejected: string[];
+  /** 넣을 칸에 다른 칸 이름(label)이 적혀 있어 넣지 않는 명부 열(key). form_fill 의 label_cells 와 같다 */
+  label_cells?: Array<{ key: string; label: string }>;
   /** 엑셀에서 숨긴 행이라 건너뛴 줄 수 (없으면 빠짐) */
   hidden_rows?: number;
   /** 칸 밖 본문 문단에 남은 개인정보로 보이는 글 (지우지 않는다: 양식에서 고치라고 알린다) */
