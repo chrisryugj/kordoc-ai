@@ -74,6 +74,17 @@ describe('앞부분만 본 문단은 통째로 고쳐 쓰지 않는다', () => {
     expect(d.para(0)).toBe('지원금은 확인 뒤 지급한다.');
   });
 
+  it.each([
+    ['띄어 쓴 문장이 되풀이되는 끝', `앞부분 ${'지 원 금 은 확 인 한 뒤 신 청 인 계 좌 로 바 로 지 급 한 다 . '.repeat(8).trim()}`],
+    ['끝에 빈칸이 긴 문단', `${'가나다라마바사 '.repeat(25)}끝맺음 글${' '.repeat(60)}`],
+  ])('거절이 알려 준 글자 수만큼 end 에 적으면 된다: %s', async (_n, text) => {
+    const d = await open([text]);
+    const r = await d.run('rewrite_paragraph', { id: '0.0', text: '새 글', end: [...text].slice(-30).join('') });
+    const n = Number(/마지막 (\d+)자/.exec(r.output)?.[1]);
+    expect((await d.run('rewrite_paragraph', { id: '0.0', text: '새 글', end: [...text].slice(-n).join('') })).isError).toBeUndefined();
+    expect(d.para(0)).toBe('새 글');
+  });
+
   it('문맥에 다 실린 짧은 문단(160자까지)은 종전대로 바로 고쳐 쓴다', async () => {
     const d = await open(['제목', LONG.slice(0, 160)]);
     expect(d.line(d.h.skill.buildContext!(), '0.1')).toBe(LONG.slice(0, 160));

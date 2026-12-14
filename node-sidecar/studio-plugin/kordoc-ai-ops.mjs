@@ -474,12 +474,16 @@ export function setParagraph(doc, { id, text, end }) {
   // 문맥은 문단 앞 160자만 싣고, 길이가 모자라는지로는 앞부분만 보고 쓴 것을 가릴 수 없다(400자 넘고 60%보다 짧을 때만 막았더니 340자 → 160자,
   // 593자 → 392자가 통과해 뒷문장이 말없이 사라졌다). 무엇을 읽었는지 세는 대신 끝 글로 확인한다: 읽은 결과가 맥락에 맞춰 잘렸거나
   // 그새 사용자가 뒤를 더 썼어도 걸린다
-  const body = squash(paraText(doc, p.sec, p.para).replace(CTRL_CHAR, ''));
-  const tail = ownTail(body);
+  const raw = paraText(doc, p.sec, p.para).replace(CTRL_CHAR, '');
+  const tail = ownTail(squash(raw));
   if (len > SEEN_CHARS && !squash(end).endsWith(tail) && !squash(text).includes(tail)) {
     let from = p.para;
     for (let s = 0; s < p.sec; s++) from += doc.getParagraphCount(s);
-    fail(`문단 ${id} 는 ${len}자인데 끝까지 봤는지 확인하지 못해 바꾸지 않았습니다(앞부분만 보고 고쳐 쓰면 뒷글이 사라집니다). read_document 를 from=${from} 으로 불러 끝까지 읽은 뒤 end 에 지금 문단의 마지막 ${Math.ceil(tail.length / 10) * 10 + 20}자를 그대로 적어 다시 부르세요. 일부만 바꿀 땐 replace_text 를 쓰세요.`);
+    // 적을 글자 수는 빈칸까지 세어 알린다: 빈칸을 뺀 길이로 알렸더니 띄어쓰기가 많거나 끝에 빈칸이 긴 문단은 시킨 대로 적어도 거듭 거절됐다
+    const cs = [...raw];
+    let need = 0;
+    for (let left = [...tail].length; left > 0; need++) if (/\S/.test(cs[cs.length - 1 - need])) left--;
+    fail(`문단 ${id} 는 ${len}자인데 끝까지 봤는지 확인하지 못해 바꾸지 않았습니다(앞부분만 보고 고쳐 쓰면 뒷글이 사라집니다). read_document 를 from=${from} 으로 불러 끝까지 읽은 뒤 end 에 지금 문단의 마지막 ${Math.ceil(need / 10) * 10 + 20}자를 그대로 적어 다시 부르세요. 일부만 바꿀 땐 replace_text 를 쓰세요.`);
   }
   if (len) doc.deleteText(p.sec, p.para, 0, len);
   if (text) doc.insertText(p.sec, p.para, 0, text);
