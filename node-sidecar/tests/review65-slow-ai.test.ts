@@ -90,6 +90,17 @@ describe('Claude API 가 답 도중에 멈추면', () => {
     expect(await claude().chat(ask())).toBe('첫 문단');
   });
 
+  it('붐빔 거절(529) 뒤 다시 보낸 요청은 시간 상한을 처음부터 잰다', async () => {
+    // 거절 → 0.6초 쉼 → 0.6초 뒤 답: 거절이 온 때부터 재면 상한 1초를 넘어 올 답을 끊었다
+    let n = 0;
+    local.base = await serve((_q, res) => {
+      if (n++ === 0) { res.writeHead(529, { 'retry-after-ms': '600' }); res.end('{}'); return; }
+      setTimeout(() => { res.writeHead(200, SSE); res.end(head + tail); }, 600);
+    });
+    expect(await createAnthropicProvider({ api_key: 'fake', model: 'claude-opus-5-5' }, 1000).chat(ask())).toBe('첫 문단');
+    expect(n).toBe(2);
+  });
+
   it('사용자가 멈추면 시간 초과가 아니라 멈춤이다', async () => {
     local.base = await serve((_q, res) => { res.writeHead(200, SSE); res.write(head); });
     const ac = new AbortController();

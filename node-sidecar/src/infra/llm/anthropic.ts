@@ -27,13 +27,14 @@ export function createAnthropicProvider(cfg: { api_key: string; model: string },
       delete process.env.ANTHROPIC_CUSTOM_HEADERS;
       // SDK 의 timeout 은 응답 머리까지만 잰다: 답 도중에 멈춘 흐름은 시간 상한이 걸리지 않았다(상한 2초로 시험, 20초 뒤에도 기다림).
       // 온 조각마다 시계를 다시 맞춘다. 생각하는 동안 오는 ping 도 조각이라 살아 있는 답은 끊지 않는다
+      // SDK 가 붐빔 거절 뒤 다시 보낼 때는 시계를 끈다(머리까지는 SDK 가 잰다): 앞 거절이 온 때부터 재면 쉰 시간만큼 일찍 끊었다
       const idle = new AbortController();
       let timer: NodeJS.Timeout | undefined;
       const touch = () => {
         clearTimeout(timer);
         timer = setTimeout(() => idle.abort(new Error('idle')), timeoutMs);
       };
-      const client = new Anthropic({ apiKey: cfg.api_key, authToken: null, baseURL: 'https://api.anthropic.com', timeout: timeoutMs, maxRetries: 2, fetchOptions: { redirect: 'error' }, fetch: (u, init) => patientFetch(String(u), init as RequestInit, touch) });
+      const client = new Anthropic({ apiKey: cfg.api_key, authToken: null, baseURL: 'https://api.anthropic.com', timeout: timeoutMs, maxRetries: 2, fetchOptions: { redirect: 'error' }, fetch: (u, init) => { clearTimeout(timer); return patientFetch(String(u), init as RequestInit, touch); } });
 
       const messages: Anthropic.Beta.BetaMessageParam[] = req.messages.map((m) => ({
         role: m.role,
