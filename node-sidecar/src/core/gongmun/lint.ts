@@ -244,13 +244,14 @@ function isDuration(f: { rule: string; match: string; line?: number; column?: nu
 }
 
 /** 금액이 아닌 '금': 엔진 규칙은 '금' 뒤에 빈칸과 숫자가 오는 곳을 모두 잡는다. 낱말 끝 글자("보조금 2차"·"지금 3층", '일금'은 금액이라 뺀다)나
- *  요일("화·금 14시")이면 붙여 쓰라는 지적이 틀렸다. 자동으로 고치기가 "보조금2차"·"계약보증금280,430,700원"으로 바꿨다(65차, 실제 공문 2건) */
+ *  요일("화·금 14시")이면 붙여 쓰라는 지적이 틀렸다. 자동으로 고치기가 "보조금2차"·"계약보증금280,430,700원"으로 바꿨다(65차, 실제 공문 2건).
+ *  금액은 "1억 2천만원"·"100만 5천원"처럼 단위가 여러 번 나오고 띄어 쓴 것도 금액이다(단위를 한 번만 받아 맞는 지적이 사라졌다) */
 function isNotMoneyGeum(f: { rule: string; match: string; line?: number; column?: number }, lines: string[]): boolean {
   if (f.rule !== 'MONEY_GEUM_SP') return false;
   const pos = locate(lines, f.line, f.match, f.column);
   if (!pos) return false;
   const before = lines[pos.row].slice(0, pos.at);
-  return (/[가-힣]$/.test(before) && !/(?:^|[^가-힣])일$/.test(before)) || !/^금\s+(?:\d{1,3}(?:,\d{3})+|\d[\d,.]*\s*[십백천만억조]*\s*원)/.test(lines[pos.row].slice(pos.at));
+  return (/[가-힣]$/.test(before) && !/(?:^|[^가-힣])일$/.test(before)) || !/^금\s+(?:\d{1,3}(?:,\d{3})+|\d[\d,.\s십백천만억조]*원)/.test(lines[pos.row].slice(pos.at));
 }
 
 /** 엔진 지적 가운데 거짓인 것: 점검·AI 검토가 같이 뺀다 */
