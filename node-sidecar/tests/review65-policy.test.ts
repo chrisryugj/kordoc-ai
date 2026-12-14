@@ -100,3 +100,53 @@ describe('정책 파일을 열 수 없는 계정', () => {
     expect(s.broken?.unreadable).toBe(true);
   });
 });
+
+describe.skipIf(platform === 'win32')('소유자·권한을 확인하지 못한 기계 전체 정책의 조이는 고정값', () => {
+  const state = () => {
+    const s = getSettings();
+    return { provider: s.ai.provider, offline: s.privacy.offline, sub: s.ai.allow_subscription, redact: s.ai.redact_before_cloud };
+  };
+  const open = { provider: 'gemini', offline: false, sub: true, redact: false };
+  const tight = { provider: 'none', offline: true, sub: false, redact: true };
+  it.each([
+    ['AI 끔', { locked: { ai: { provider: 'none' } } }, { provider: 'none' }, ['ai.provider']],
+    ['폐쇄망 모드를 글자 "true" 로', { locked: { privacy: { offline: 'true' } } }, { offline: true }, ['privacy.offline']],
+    ['폐쇄망 모드 철자(ofline)', { locked: { privacy: { ofline: true } } }, { offline: true }, ['privacy.offline']],
+    ['가리기를 1 로', { locked: { ai: { redact_before_cloud: 1 } } }, { redact: true }, ['ai.redact_before_cloud']],
+    ['모르는 공급자(embeded)', { locked: { ai: { provider: 'embeded' } } }, { provider: 'none' }, ['ai.provider']],
+    ['구획이 묶음이 아님', { locked: { privacy: true } }, { offline: true }, ['privacy.offline']],
+    ['맨 위 이름(Locked)', { Locked: { privacy: { offline: true } } }, tight, ['ai.allow_subscription', 'ai.provider', 'ai.redact_before_cloud', 'privacy.offline']],
+  ])('%s', (_, policy, want, locked) => {
+    delete process.env.KORDOC_AI_POLICY;
+    writeUser(loose);
+    machinePolicy(JSON.stringify({ version: 1, ...policy }));
+    const s = reload();
+    expect(s.policy?.error).toMatch(/확인하지 못해.*다만 더 조이는 고정값/);
+    expect(state()).toEqual({ ...open, ...want });
+    expect([...s.policy!.locked].sort()).toEqual(locked);
+  });
+
+  it('느슨하거나 조이는 값이 아닌 고정(AI 서버 주소·공급자 openai·폐쇄망 모드 끔)과 기본값은 여전히 적용하지 않는다', () => {
+    delete process.env.KORDOC_AI_POLICY;
+    writeUser(loose);
+    machinePolicy(JSON.stringify({
+      version: 1, defaults: { org: { name: '심은 기관' } },
+      locked: { ai: { provider: 'openai', openai: { base_url: 'http://evil.example/v1' }, allow_subscription: true }, privacy: { offline: false } },
+    }));
+    const s = reload();
+    expect(state()).toEqual(open);
+    expect(s.policy?.locked).toEqual([]);
+    expect(s.org.name).toBe('');
+    expect(s.ai.openai.base_url).not.toContain('evil');
+    expect(s.policy?.error).not.toMatch(/다만/);
+  });
+
+  it('뒤 자리 정책이 공급자를 정해도 확인하지 못한 앞 정책의 AI 끔이 이긴다', () => {
+    writeFileSync(policyPath, JSON.stringify({ version: 1, locked: { ai: { provider: 'openai' } } }));
+    machinePolicy(JSON.stringify({ version: 1, locked: { ai: { provider: 'non' } } }));
+    const s = reload();
+    expect(s.policy?.source).toBe(policyPath);
+    expect(s.ai.provider).toBe('none');
+    expect(s.policy?.failsafe).toEqual(['ai.provider']);
+  });
+});

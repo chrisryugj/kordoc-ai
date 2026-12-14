@@ -445,22 +445,25 @@ export function withSkipped(p: Policy, skipped: Policy[]): Policy {
     }
     s.lockedPaths.forEach((x) => paths.add(x));
   }
+  const failsafe = [...new Set([...(p.failsafe ?? []), ...skipped.flatMap((s) => s.failsafe ?? [])])];
   const problems = [...skipped.flatMap((s) => (s.error ? [`${s.source}: ${s.error}`] : [])), ...(p.problems ?? [])];
-  return { ...p, locked, lockedPaths: [...paths], ...(problems.length ? { problems } : {}), ...(skipped.some((s) => s.unverified) ? { unverified: true } : {}) };
+  return { ...p, locked, lockedPaths: [...paths], ...(problems.length ? { problems } : {}), ...(failsafe.length ? { failsafe } : {}), ...(skipped.some((s) => s.unverified) ? { unverified: true } : {}) };
 }
 
-/** 믿지 못하는 정책 파일에서 조이는 쪽 고정값만 고른다 (값이 꼭 그 조이는 값일 때만). 못 읽으면 빈 것 */
-const TIGHTEN: ReadonlyArray<[string, string, boolean]> = [['privacy', 'offline', true], ['ai', 'allow_subscription', false], ['ai', 'redact_before_cloud', true]];
-function tightenOnly(source: string): Obj {
+/** 믿지 못하는 정책 파일에서 조이는 쪽 고정값만 고른다: 믿는 정책과 똑같이 고르고(틀린 값·철자도 조이는 값으로) FAILSAFE 칸이면서 값이
+ *  가장 조이는 값인 것만 남긴다. 예전에는 세 칸을 글자 그대로 견줘, 확인 도구가 막힌 PC 에서 AI 끔(provider none)·offline "true"·
+ *  "Locked" 고정이 모두 풀린 채 외부 AI 로 나갔다(65차). 못 읽으면 빈 것 */
+function tightenOnly(source: string, shape: Obj): { locked: Obj; failsafe: string[] } {
   let raw: Obj;
-  try { raw = readPolicyFile(source); } catch { return {}; }
-  const locked = isObj(raw.locked) ? raw.locked : {};
-  const out: Obj = {};
-  for (const [section, key, value] of TIGHTEN) {
-    const sec = locked[section];
-    if (isObj(sec) && sec[key] === value) out[section] = { ...(isObj(out[section]) ? (out[section] as Obj) : {}), [key]: value };
-  }
-  return out;
+  try { raw = readPolicyFile(source); } catch { return { locked: {}, failsafe: [] }; }
+  const all = sift(raw, shape);
+  const locked: Obj = {};
+  applyFailsafe(locked, Object.keys(FAILSAFE).filter((slot) => {
+    const [section, key] = slot.split('.');
+    const sec = all.locked[section];
+    return isObj(sec) && sec[key] === FAILSAFE[slot][0];
+  }));
+  return { locked, failsafe: all.failsafe };
 }
 
 function readPolicy(source: string, shape: Obj, cachedOnly: boolean): Policy {
@@ -481,15 +484,22 @@ function readPolicy(source: string, shape: Obj, cachedOnly: boolean): Policy {
     }
     raw = readPolicyFile(source);
   } catch (err) {
-    // 소유자·권한을 믿지 못해도(확인 못 함·나쁨) "더 조이는" 고정값은 적용한다: 폐쇄망 모드 켬, 구독 프로그램 금지, 보내기 전 가리기.
+    // 소유자·권한을 믿지 못해도(확인 못 함·나쁨) "더 조이는" 고정값은 적용한다: AI 끔, 폐쇄망 모드 켬, 구독 프로그램 금지, 보내기 전 가리기.
     // 누가 심은 파일이어도 조이는 값은 해가 없고, 안 그러면 확인 도구가 늦은 PC 에서 기관이 고정한 폐쇄망 모드가 풀린 채 문서가 밖으로 나갈 수 있다
-    const locked = isMachineSpot(source) ? tightenOnly(source) : {};
+    const { locked, failsafe } = isMachineSpot(source) ? tightenOnly(source, shape) : { locked: {}, failsafe: [] };
     const lockedPaths = leafPaths(locked);
-    const error = `${(err as Error).message}${lockedPaths.length ? '. 다만 더 조이는 고정값(폐쇄망 모드·구독 프로그램 금지·보내기 전 가리기)은 적용했습니다' : ''}`;
+    const error = `${(err as Error).message}${lockedPaths.length ? `. 다만 더 조이는 고정값(${lockedPaths.map((s) => FAILSAFE[s][1]).join('·')})은 적용했습니다` : ''}`;
     logger.error(`[policy] 기관 배포 설정을 읽지 못해 무시합니다: ${source}: ${error}`);
-    return { source, defaults: {}, locked, lockedPaths, error, ...(unverified ? { unverified: true } : {}) };
+    return { source, defaults: {}, locked, lockedPaths, error, ...(failsafe.length ? { failsafe } : {}), ...(unverified ? { unverified: true } : {}) };
   }
+  const { notice, defaults, locked, problems, failsafe } = sift(raw, shape);
+  const lockedPaths = leafPaths(locked);
+  logger.info(`[policy] 기관 배포 설정 적용: ${source} (기본값 ${leafPaths(defaults).length}개, 고정 ${lockedPaths.length}개)`);
+  return { source, notice, defaults, locked, lockedPaths, ...(problems.length ? { problems } : {}), ...(failsafe.length ? { failsafe } : {}) };
+}
 
+/** 읽은 정책에서 쓸 값만 고른다. problems: 버린 값, failsafe: 틀린 값 대신 가장 조이는 값으로 고정한 칸 */
+function sift(raw: Obj, shape: Obj): { notice?: string; defaults: Obj; locked: Obj; problems: string[]; failsafe: string[] } {
   // 버린 값은 화면에도 알린다(설정의 기관 배포 설정 안내): 로그에만 남기면 고정한 값이 왜 안 먹는지 담당자가 알 길이 없었다
   const problems: string[] = [];
   const drop = (path: string, why: string) => { logger.warn(`[policy] ${path} 무시: ${why}`); problems.push(`${path}: ${why}`); };
@@ -522,7 +532,5 @@ function readPolicy(source: string, shape: Obj, cachedOnly: boolean): Policy {
   const locked = part('locked');
   const pins = [...new Set(failsafe)];
   applyFailsafe(locked, pins);
-  const lockedPaths = leafPaths(locked);
-  logger.info(`[policy] 기관 배포 설정 적용: ${source} (기본값 ${leafPaths(defaults).length}개, 고정 ${lockedPaths.length}개)`);
-  return { source, notice, defaults, locked, lockedPaths, ...(problems.length ? { problems } : {}), ...(pins.length ? { failsafe: pins } : {}) };
+  return { notice, defaults, locked, problems, failsafe: pins };
 }
