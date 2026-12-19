@@ -11,7 +11,7 @@ use tokio::time::timeout;
 use tauri::{Emitter, Manager};
 
 use super::diagnostics::{summarize_response, summarize_value};
-use super::hung::{fingerprint, HangBook, ENGINE_HUNG, ENGINE_KILLER};
+use super::hung::{fingerprint, Ended, HangBook, ENGINE_HUNG, ENGINE_KILLER, ENGINE_RESET_CALL};
 use super::protocol::{JsonRpcRequest, JsonRpcResponse};
 use crate::error::{AppError, AppResult};
 
@@ -448,7 +448,15 @@ impl SidecarManager {
                 Ok(resp)
             }
             // 멈춤 감시가 이 호출을 멈춤의 탓으로 표시했으면 화면이 다시 보내지 않는 문장으로 (spawn_watchdog)
-            Ok(Err(_)) => Err(AppError::Sidecar(if tracked && self.hang.finished(id, fp, false) { ENGINE_HUNG } else { ENGINE_STOPPED }.into())),
+            // 멈춤 감시가 다시 켤 때 걸려 있었으나 탓을 정하지 못한 호출도 다시 보내지 않는 문장으로
+            Ok(Err(_)) => Err(AppError::Sidecar(
+                match if tracked { self.hang.finished(id, fp, false) } else { Ended::Plain } {
+                    Ended::Hung => ENGINE_HUNG,
+                    Ended::Restarted => ENGINE_RESET_CALL,
+                    Ended::Plain => ENGINE_STOPPED,
+                }
+                .into(),
+            )),
             Err(_) => {
                 if tracked {
                     self.hang.finished(id, fp, false);

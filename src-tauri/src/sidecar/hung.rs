@@ -10,6 +10,21 @@ use std::time::Instant;
 /// 엔진을 멈추게 했을 호출이 받는 오류. "프로세스 종료" 표지(화면이 다시 보내는 표지)를 넣지 않는다
 pub(super) const ENGINE_HUNG: &str = "이 문서를 처리하다 문서 엔진이 멈춰 엔진을 다시 켰습니다. 같은 문서로 다시 하면 또 멈출 수 있습니다. 한글에서 열어 다른 이름으로 저장한 뒤 그 파일로 해 보세요.";
 
+/// 멈춤 감시가 엔진을 다시 켤 때 걸려 있던 호출 가운데 탓을 하나로 정하지 못한 것이 받는 오류. 화면이 다시 보내지 않는 문장이다
+/// (탓을 정하지 못한 호출 가운데 멈춤을 부른 호출이 있을 수 있다: 다시 보내면 새 엔진도 같은 자리에서 멈췄다)
+pub(super) const ENGINE_RESET_CALL: &str = "문서 엔진이 오래 답하지 않아 다시 켰습니다. 하던 일을 다시 해 보세요. 같은 문서에서 또 그러면 한글에서 열어 다른 이름으로 저장한 뒤 그 파일로 해 보세요.";
+
+/// 끝난 호출이 멈춤 감시의 다시 켜기와 어떤 사이였나
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Ended {
+    /// 다시 켜기와 상관없다
+    Plain,
+    /// 다시 켤 때 걸려 있었다 (탓을 하나로 정하지 못함)
+    Restarted,
+    /// 멈춤의 탓으로 정해졌다
+    Hung,
+}
+
 /// 같은 요청을 하다 엔진이 잇달아 멈췄다: 엔진에 보내지 않고 바로 끝낸다 (그 요청이 한 번이라도 끝까지 답을 받으면 풀린다)
 pub(super) const ENGINE_KILLER: &str = "이 문서를 처리하다 문서 엔진이 잇달아 멈춰 이 작업은 다시 하지 않았습니다. 한글에서 열어 다른 이름으로 저장한 뒤 그 파일로 해 보거나, 앱을 다시 켠 뒤 해 보세요.";
 
@@ -70,6 +85,8 @@ struct Book {
     calls: HashMap<u64, (u64, Instant)>,
     /// 멈춤 감시가 멈춤의 탓으로 표시한 호출 id
     hung: HashSet<u64>,
+    /// 멈춤 감시가 다시 켤 때 걸려 있던 호출 id (탓을 하나로 정하지 못한 것)
+    restarted: HashSet<u64>,
     /// 요청 지문 → 그 요청을 하다 엔진을 다시 켠 횟수
     killers: HashMap<u64, u32>,
     /// 엔진이 마지막으로 답한 ping 을 보낸 때 (엔진을 켠 때 포함)
@@ -92,14 +109,21 @@ impl HangBook {
     }
 
     /// 호출이 끝났다. answered: 엔진이 답을 줬다(그 요청은 엔진을 멈추게 하는 요청이 아니다: 셈을 지운다).
-    /// 돌려주는 값: 멈춤 감시가 이 호출을 멈춤의 탓으로 표시했나
-    pub fn finished(&self, id: u64, fp: u64, answered: bool) -> bool {
+    /// 돌려주는 값: 멈춤 감시가 이 호출을 멈춤의 탓으로 표시했나, 다시 켤 때 걸려 있었나
+    pub fn finished(&self, id: u64, fp: u64, answered: bool) -> Ended {
         let mut b = self.book();
         b.calls.remove(&id);
         if answered {
             b.killers.remove(&fp);
         }
-        b.hung.remove(&id)
+        let restarted = b.restarted.remove(&id);
+        if b.hung.remove(&id) {
+            Ended::Hung
+        } else if restarted {
+            Ended::Restarted
+        } else {
+            Ended::Plain
+        }
     }
 
     /// 엔진이 ping 에 답했다 (그 ping 을 보낸 때)
@@ -107,18 +131,24 @@ impl HangBook {
         self.book().last_answered = Some(at);
     }
 
-    /// 엔진이 멈춰 다시 켠다: 답하지 않은 ping 을 보낸 때(asked) 전에 보낸 호출 가운데 탓을 정해 표시하고 센다 (그 뒤에 보낸 호출은 멈춘 엔진이
+    /// 엔진이 멈춰 다시 켠다: 답하지 않은 ping 을 보낸 때(asked) 전에 보낸 호출 가운데 탓을 정한다 (그 뒤에 보낸 호출은 멈춘 엔진이
     /// 읽지도 않았다). 마지막으로 답한 ping 뒤에 보낸 호출이 있으면 그것만(그 앞의 호출은 엔진이 ping 에 답할 때까지 읽고 넘어갔다),
-    /// 없으면 멈춤 전에 보낸 호출 모두(일을 하다 멈췄을 수 있다). 표시한 수를 돌려준다
+    /// 없으면 멈춤 전에 보낸 호출 모두(일을 하다 멈췄을 수 있다). 후보가 하나일 때만 탓으로 표시하고 센다: 몇 분 ping 에 답하던 긴 호출이
+    /// 나중에 엔진을 막으면 그사이 들어온 짧은 호출(받기 화면의 1.5초 확인·복구 사본 쓰기)이 후보가 되어, 엉뚱한 호출이 탓을 받고 진짜 원인은
+    /// "프로세스 종료" 로 끝나 화면이 다시 보냈다. 그래서 asked 전에 보낸 호출은 탓이 아니어도 모두 다시 보내지 않는 문장으로 끝낸다.
+    /// 후보 수를 돌려준다
     pub fn blame(&self, asked: Instant) -> usize {
         let mut b = self.book();
         let before: Vec<(u64, u64, Instant)> = b.calls.iter().filter(|(_, (_, at))| *at < asked).map(|(id, (fp, at))| (*id, *fp, *at)).collect();
         let since = b.last_answered;
         let fresh: Vec<(u64, u64, Instant)> = before.iter().copied().filter(|(_, _, at)| since.is_none_or(|s| *at > s)).collect();
-        let suspects = if fresh.is_empty() { before } else { fresh };
-        for (id, fp, _) in &suspects {
+        let suspects = if fresh.is_empty() { before.clone() } else { fresh };
+        if let [(id, fp, _)] = suspects.as_slice() {
             b.hung.insert(*id);
             *b.killers.entry(*fp).or_insert(0) += 1;
+        }
+        for (id, _, _) in &before {
+            b.restarted.insert(*id);
         }
         suspects.len()
     }
@@ -156,15 +186,33 @@ mod tests {
         std::thread::sleep(Duration::from_millis(2));
         book.sent(3, 300);
         assert_eq!(book.blame(asked), 1);
-        assert!(!book.finished(1, 100, false), "답한 ping 앞에 보낸 호출은 탓이 아니다");
-        assert!(book.finished(2, 200, false), "멈춤을 부른 호출");
-        assert!(!book.finished(3, 300, false), "멈춘 뒤에 보낸 호출은 엔진이 읽지도 않았다");
+        assert_eq!(book.finished(1, 100, false), Ended::Restarted, "답한 ping 앞에 보낸 호출은 탓이 아니지만 다시 보내지 않는다");
+        assert_eq!(book.finished(2, 200, false), Ended::Hung, "멈춤을 부른 호출");
+        assert_eq!(book.finished(3, 300, false), Ended::Plain, "멈춘 뒤에 보낸 호출은 엔진이 읽지도 않았다");
         // 마지막 답 뒤에 보낸 호출이 없으면 멈춤 전에 보낸 호출 모두
         book.sent(4, 400);
         let asked = Instant::now();
         std::thread::sleep(Duration::from_millis(2));
         assert_eq!(book.blame(asked), 1);
-        assert!(book.finished(4, 400, false));
+        assert_eq!(book.finished(4, 400, false), Ended::Hung);
+    }
+
+    #[test]
+    fn several_suspects_blame_none_and_none_is_resent() {
+        // 오래 도는 호출(1)이 ping 에 답하다 나중에 엔진을 막고, 그사이 짧은 호출 둘(2·3)이 들어왔다: 탓을 하나로 못 정한다
+        let book = HangBook::default();
+        book.sent(1, 100);
+        std::thread::sleep(Duration::from_millis(2));
+        book.answered(Instant::now());
+        std::thread::sleep(Duration::from_millis(2));
+        book.sent(2, 200);
+        book.sent(3, 300);
+        std::thread::sleep(Duration::from_millis(2));
+        assert_eq!(book.blame(Instant::now()), 2);
+        for (id, fp) in [(1, 100), (2, 200), (3, 300)] {
+            assert_eq!(book.finished(id, fp, false), Ended::Restarted);
+            assert!(!book.blocked(fp), "탓을 정하지 못한 호출은 세지 않는다");
+        }
     }
 
     #[test]
@@ -175,7 +223,7 @@ mod tests {
             book.sent(id, 7);
             std::thread::sleep(Duration::from_millis(2));
             book.blame(Instant::now());
-            assert!(book.finished(id, 7, false));
+            assert_eq!(book.finished(id, 7, false), Ended::Hung);
         }
         assert!(book.blocked(7));
         // 다른 요청은 막지 않는다
@@ -192,7 +240,7 @@ mod tests {
         let at = rpc.find("const DEAD = /").expect("rpc.ts DEAD") + "const DEAD = /".len();
         let words: Vec<String> = rpc[at..at + rpc[at..].find("/i;").unwrap()].split('|').map(|w| w.to_lowercase()).collect();
         assert!(words.len() >= 3, "{words:?}");
-        for msg in [ENGINE_HUNG, ENGINE_KILLER] {
+        for msg in [ENGINE_HUNG, ENGINE_KILLER, ENGINE_RESET_CALL] {
             assert!(words.iter().all(|w| !msg.to_lowercase().contains(w.as_str())), "{msg}");
             assert!(!msg.contains('—') && !msg.contains('–'));
         }

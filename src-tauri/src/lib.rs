@@ -242,9 +242,15 @@ fn second_instance(app: &tauri::AppHandle, args: Vec<String>, cwd: String) {
     });
 }
 
+/// 실행 인자 (유니코드가 아닌 인자는 고쳐 읽는다: `std::env::args()` 는 그런 인자에서 패닉해, 짝 없는 UTF-16 이 든 파일 이름을
+/// 우클릭하면 창도 알림도 없이 꺼졌다. `windows_startup::forward_to_running` 과 같은 방식)
+fn cli_args() -> Vec<String> {
+    std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    if let Some(code) = shell::cli_shell_menu(&std::env::args().collect::<Vec<_>>()) {
+    if let Some(code) = shell::cli_shell_menu(&cli_args()) {
         std::process::exit(code);
     }
     let context = tauri::generate_context!();
@@ -281,7 +287,7 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| second_instance(app, args, cwd)));
     #[cfg(target_os = "macos")]
     let mac_lock = {
-        let args: Vec<String> = std::env::args().collect();
+        let args: Vec<String> = cli_args();
         let cwd = std::env::current_dir().unwrap_or_default().to_string_lossy().into_owned();
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         let paths = mac_single::socket_paths(home.as_deref(), &std::env::temp_dir(), &context.config().identifier);
@@ -384,7 +390,7 @@ pub fn run() {
 
             // 첫 실행 인자 (우클릭 메뉴 `--shell <동작> <파일>` · 파일을 앱으로 열기).
             // 빠른 동작(창 없이 돌고 알림만)으로 켜졌으면 창을 띄우지 않는다
-            let args: Vec<String> = std::env::args().collect();
+            let args: Vec<String> = cli_args();
             // 창을 띄울지는 --shell 동작 이름만 보고 정한다 (파일만 준 실행은 "열기"라 빠른 동작·카드가 아니다). 파일 있는지 보기는 아래에서 주 스레드 밖에서
             let first = shell::shell_action(&args);
             // macOS: 주소는 RunEvent::Opened 로 오고 플러그인이 그것을 아래 on_open_url 로 다시 쏜다. 구독을 걸기 전에 Opened 가 먼저 왔으면
