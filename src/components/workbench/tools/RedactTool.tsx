@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { EyeOff, ScanSearch } from "lucide-react";
 import type { ToolProps } from "../ToolPanel";
+import { takeAutoRun } from "../auto-run";
 import type { RedactResult, RedactRule } from "../../../lib/contract";
 import { rpc } from "../../../lib/rpc";
 import { useApp } from "../../../state/app";
@@ -82,7 +83,6 @@ export function RedactTool({ doc, info, autoPreview }: ToolProps & { autoPreview
   // 찾아보기는 문서를 닫으면 끊는다. 가린 사본 만들기는 끝까지 하고 알린다(아래)
   const preview = useTask<RedactResult>({ stopOnUnmount: true });
   const save = useTask<RedactResult>();
-  const lastAuto = useRef(0);
   const savedRef = useRef<HTMLDivElement>(null);
   const keepDefault = keepFromSettings(settings?.org).join(", ");
   // 쉬운 화면은 세부 칸(가릴 것·남길 것·가림 글자)을 숨기고 기본값으로 한다
@@ -120,7 +120,7 @@ export function RedactTool({ doc, info, autoPreview }: ToolProps & { autoPreview
   const changed = () => preview.reset();
 
   useEffect(() => {
-    if (autoPreview && autoPreview !== lastAuto.current) { lastAuto.current = autoPreview; runPreview(); }
+    if (takeAutoRun(autoPreview)) runPreview();
     // 예제 흐름에서 넘어오면 미리 찾아보기까지
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoPreview]);

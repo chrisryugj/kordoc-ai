@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Send, Sparkles, Square } from "lucide-react";
 import type { ToolProps } from "../ToolPanel";
+import { takeAutoRun } from "../auto-run";
 import type { Citation } from "../../../lib/contract";
 import { useApp } from "../../../state/app";
 import { rpc } from "../../../lib/rpc";
@@ -27,7 +28,6 @@ export function AiTool({ doc, autoSummary, onGoPage }: ToolProps & { autoSummary
   const summary = useTask<{ summary: string; redacted: number }>();
   const paths = useMemo(() => [doc.path], [doc.path]);
   const chat = useChat(paths);
-  const lastAuto = useRef(0);
 
   const summarize = () => {
     setStream("");
@@ -37,7 +37,7 @@ export function AiTool({ doc, autoSummary, onGoPage }: ToolProps & { autoSummary
   };
 
   useEffect(() => {
-    if (autoSummary && autoSummary !== lastAuto.current) { lastAuto.current = autoSummary; summarize(); }
+    if (takeAutoRun(autoSummary)) summarize();
     // 우클릭 "AI 요약" 으로 들어왔을 때 한 번
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoSummary]);

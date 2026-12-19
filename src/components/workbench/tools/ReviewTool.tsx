@@ -3,6 +3,7 @@
 
 import { Check as CheckIcon, ChevronRight, ClipboardCheck, Ruler, Sparkles, Wand2 } from "lucide-react";
 import type { ToolProps } from "../ToolPanel";
+import { takeAutoRun } from "../auto-run";
 import type { LintFinding, ReviewIssue, RpcResult } from "../../../lib/contract";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "../../../state/app";
@@ -179,10 +180,8 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
   };
 
   // 홈 "결재 올리기 전 점검"처럼 다른 화면에서 점검을 바로 시작하라고 왔으면
-  const autoDone = useRef(0);
   useEffect(() => {
-    if (!autoRun || autoRun === autoDone.current) return;
-    autoDone.current = autoRun;
+    if (!takeAutoRun(autoRun)) return;
     fix.reset();
     fit.reset();
     runAll(doc.path);
