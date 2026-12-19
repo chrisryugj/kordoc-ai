@@ -56,6 +56,8 @@ export class HwpEditorClient {
       this.resolveReady = resolve;
       this.rejectReady = reject;
     });
+    // 아무도 기다리지 않는 채 닫으면(destroy) 처리되지 않은 거절로 남지 않게
+    this.readyPromise.catch(() => undefined);
     window.addEventListener("message", this.onMessage);
   }
 
@@ -109,6 +111,8 @@ export class HwpEditorClient {
 
   destroy(): void {
     window.removeEventListener("message", this.onMessage);
+    // 준비를 기다리던 쪽도 바로 끝낸다: 편집기가 뜨는 중에 멈추기를 누르면 45초 동안 저장·출력·다른 문서 열기가 막혔다
+    this.rejectReady(new Error("편집기를 닫았습니다"));
     for (const p of this.pending.values()) {
       clearTimeout(p.timer);
       p.reject(new Error("편집기를 닫았습니다"));

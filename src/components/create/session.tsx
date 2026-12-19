@@ -523,7 +523,11 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       choices: [{ id: "cancel", label: "취소", variant: "ghost" }, { id: "discard", label: "버리기", variant: "secondary" }, { id: "save", label: "저장" }],
     });
     if (a === "discard") {
+      // 버린 때의 변경 번호를 적어 둔다: 다음 문서를 여는 사이(그 문서의 사본 묻기 창 등) 주기 사본 쓰기가 버린 내용을 다시 써,
+      // 다음 실행 홈의 "저장하지 않고 꺼진 문서" 에 버린 문서가 나왔다. 새로 고치면 다시 쓴다
+      const st = await client.current?.call("state", {}).catch(() => null);
       dropRecovery(session.path);
+      if (st) recovery.current.seq = st.changeSeq;
       // 버린 문서는 편집기에서도 저장한 것으로 — 나중에 편집기를 내릴 때(열기 시간 초과) 스튜디오가 "사이트를 나가시겠습니까"를 띄우지 않게
       await client.current?.call("saved", { name: "" }).catch(() => undefined);
       return true;
@@ -582,7 +586,8 @@ export function CreateProvider({ children }: { children: ReactNode }) {
               ? [{ id: "cancel", label: "취소", variant: "ghost" }, { id: "recover", label: "옛 사본으로 열기", variant: "secondary" }, { id: "original", label: "원본 열기" }]
               : [{ id: "cancel", label: "취소", variant: "ghost" }, { id: "original", label: "원본 열기", variant: "secondary" }, { id: "recover", label: "고친 내용으로 열기" }],
           });
-          if (a === "cancel") return false;
+          // 열기를 그만두고 앞 문서로 돌아간다: 앞 문서를 버리며 막은 사본 쓰기를 다시 건다
+          if (a === "cancel") { recovery.current.seq = -1; return false; }
           discardAfterOpen = a === "original";
           recover = a === "recover";
         }
