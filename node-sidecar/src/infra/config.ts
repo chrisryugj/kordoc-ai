@@ -540,10 +540,28 @@ function dropAdminOnly(layer: Obj): Obj {
   return layer;
 }
 
+/** 기관이 주소만 고정했으면, 사용자가 다른 주소에 쓰려고 넣은 키는 그 고정 주소로 보내지 않는다 (기관 기본값에 키가 있으면 그것으로).
+ *  주소만 고정값으로 바뀌고 키는 사용자 것이 남아, 사용자의 개인 API 키가 기관 서버로(http 면 평문으로) 나갔다 */
+function keepUserKeysHome(s: Obj): void {
+  const norm = (u: unknown) => (typeof u === 'string' ? u.trim().replace(/\/+$/, '').toLowerCase() : '');
+  for (const slot of ['openai', 'local'] as const) {
+    const locked = policy?.locked ? aiSection(policy.locked, slot) : undefined;
+    const mine = aiSection(user, slot);
+    if (typeof locked?.base_url !== 'string' || typeof locked.api_key === 'string' || typeof mine?.api_key !== 'string' || !mine.api_key) continue;
+    const orgDefaults = policy?.defaults ? aiSection(policy.defaults, slot) : undefined;
+    const keyedFor = typeof mine.base_url === 'string' ? mine.base_url : orgDefaults?.base_url ?? DEFAULT_SETTINGS.ai[slot].base_url;
+    if (norm(keyedFor) === norm(locked.base_url)) continue;
+    const org = orgDefaults?.api_key;
+    const sec = aiSection(s, slot);
+    if (sec) sec.api_key = typeof org === 'string' ? org : '';
+  }
+}
+
 /** 기본값 < 기관 기본값 < 사용자 값 < 기관 고정값, 그리고 화면용 policy 표지 */
 function compose(): Settings {
   let s = structuredClone(DEFAULT_SETTINGS) as unknown as Obj;
   for (const layer of [policy?.defaults, dropAdminOnly(structuredClone(user)), policy?.locked]) if (layer) s = deepMerge(s, structuredClone(layer));
+  keepUserKeysHome(s);
   // 이 판이 모르는 구획은 화면에 보내지 않는다(파일에는 그대로 남겨 다음 판이 읽는다): 손으로 넣은 20만 칸 묶음이 설정 화면까지 갔다.
   // settings.json 을 손으로 고쳐 넣은 표지(policy·broken)도 버린다
   for (const k of Object.keys(s)) if (!Object.hasOwn(DEFAULT_SETTINGS, k)) delete s[k];
