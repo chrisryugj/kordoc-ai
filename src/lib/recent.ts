@@ -12,6 +12,9 @@ export interface RecentDoc {
 
 const KEY = "kordoc-recent";
 const MAX = 12;
+/** 최근 문서를 적지 않는다 (여럿이 쓰는 PC: 설정 › 보안에서 끔) */
+export const RECENT_OFF = "kordoc-recent-off";
+export const recentOff = (): boolean => readPref<boolean>(RECENT_OFF, false) === true;
 
 export function loadRecent(): RecentDoc[] {
   try {

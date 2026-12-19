@@ -8,7 +8,7 @@ import type { AiStatus, DeepPartial, DocFormat, DocInfo, Settings, SystemInfo } 
 import { rpc, errorText, invokeCmd, isAbort, isEngineDead, listenEvent, onNotify } from "../lib/rpc";
 import { baseName, formatOf, pathKey } from "../lib/format";
 import { notifySystem } from "../lib/native";
-import { loadRecent, pushRecent, readPref, saveRecent, writePref, type RecentDoc } from "../lib/recent";
+import { loadRecent, pushRecent, readPref, recentOff, saveRecent, writePref, type RecentDoc } from "../lib/recent";
 import { useSidecar, type SidecarStatus } from "../hooks/useSidecar";
 import type { ToastType } from "../components/ui/Toast";
 
@@ -414,7 +414,7 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
         return [...kept, ...clean.filter((p) => !have.has(p)).map((p) => ({ path: p, name: baseName(p), format: formatOf(p), ...(p === clean[0] && copyOf ? { copyOf } : {}) }))];
       });
       setActivePath(clean[0]);
-      setRecent((prev) => {
+      if (!recentOff()) setRecent((prev) => {
         const next = pushRecent(prev, clean.map((p) => ({ path: p, name: baseName(p), format: formatOf(p), at: Date.now() })));
         saveRecent(next);
         return next;

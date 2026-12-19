@@ -13,6 +13,7 @@ import { useApp } from "../../state/app";
 import { useSectionMark } from "./marks";
 import { rpc, errorText } from "../../lib/rpc";
 import { num } from "../../lib/format";
+import { RECENT_OFF, recentOff, writePref } from "../../lib/recent";
 import { Button } from "../ui/Button";
 import { Section, Switch } from "../common/Field";
 import { ErrorLine } from "../common/Status";
@@ -30,7 +31,8 @@ function clock(iso: string) {
 
 export function SecuritySection({ active }: { active: boolean }) {
   const mark = useSectionMark("set-sec");
-  const { settings, saveSettings, uiMode } = useApp();
+  const { settings, saveSettings, uiMode, clearRecent } = useApp();
+  const [keepRecent, setKeepRecent] = useState(() => !recentOff());
   const [st, setSt] = useState<SecurityStatus | null>(null);
   const [error, setError] = useState("");
   const [checkedAt, setCheckedAt] = useState(0);
@@ -114,6 +116,10 @@ export function SecuritySection({ active }: { active: boolean }) {
           </details>
         </div>
       )}
+      <div className="mt-5">
+        <Switch label="최근 문서 기록 남기기" desc="끄면 연 문서를 홈의 최근 문서에 적지 않고, 지금까지 적은 목록도 지웁니다. 여럿이 같이 쓰는 PC에서 끕니다."
+          checked={keepRecent} onChange={(v) => { writePref(RECENT_OFF, !v); setKeepRecent(v); if (!v) clearRecent(); }} />
+      </div>
       <div className="flex flex-wrap items-center gap-3 mt-5">
         <div className="min-w-0 flex-1">
           <h3 className="kd-label">이 PC의 작업 흔적</h3>
