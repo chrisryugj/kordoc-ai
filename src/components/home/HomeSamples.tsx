@@ -78,7 +78,7 @@ export function HomeSamples({ collapsed = false }: { collapsed?: boolean }) {
   // 문서를 한 번 연 뒤에도 예제는 접어서 남긴다 (AI 가 필요한 예제를 먼저 눌러 본 사람이 AI 없이 되는 예제로 돌아갈 길이 사라졌다)
   if (collapsed) {
     return (
-      <details className="kd-home-block kd-adv">
+      <details className="kd-home-block">
         <summary className="kd-h2 flex items-center gap-2"><FlaskConical size={16} className="kd-muted" /> 예제로 해 보기{samples ? ` (${samples.scenarios.length})` : ""}</summary>
         {body}
       </details>
