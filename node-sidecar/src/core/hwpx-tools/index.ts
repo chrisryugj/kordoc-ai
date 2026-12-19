@@ -48,10 +48,14 @@ const SIGN_ANCHORS = ['(서명 또는 인)', '(서명)'];
 /** 발신명의 끝말 (행정기관의 장) — "가온시장"·"가온도지사"·"가온교육청 교육감" 같은 한 줄 */
 const HEAD_TITLE = /(?:도지사|시장|군수|구청장|교육감|교육장|청장|장관|처장|위원장|원장|총장|이사장|본부장|센터장|관장|소장|사장)$/;
 
+/** 받는 쪽 줄 ("수 신 ○○위원장"·"○○소장 귀하"·바로 다음 줄이 "귀하") — 발신명의가 아니다 (그 줄에 관인을 찍었다, 66차) */
+const TO_LINE = /^(?:수신자?|경유|참조)|귀하$/;
+
 /** 문단 가운데 발신명의로 보이는 마지막 줄 (짧은 한 줄, 기관 이름 + 장의 직함) */
 function senderIndex(texts: string[]): number {
   for (let i = texts.length - 1; i >= 0; i--) {
     const t = texts[i].replace(/\s+/g, '');
+    if (TO_LINE.test(t) || /^귀하/.test(texts[i + 1]?.trim() ?? '')) continue;
     const m = HEAD_TITLE.exec(t);
     if (m && t.length <= 20 && t.length > m[0].length && /^[가-힣○◯]+$/.test(t)) return i;
   }
@@ -103,8 +107,18 @@ export async function seal(p: { path: string; image_path: string; anchor: string
   const anchor = p.anchor?.trim() || '(인)';
   const [doc, image] = await Promise.all([readFile(p.path), readFile(p.image_path)]);
   const texts = await sealTexts(doc);
-  const picks = pickAnchor(texts, anchor);
-  if (!picks.length) {
+  let picks = pickAnchor(texts, anchor);
+  const place = (list: Pick[]) => placeSealHwpx(toAB(doc), list.map((pick) => ({ anchor: pick.anchor, occurrence: pick.occurrence, ...(pick.mode ? { mode: pick.mode } : {}), image: new Uint8Array(image), ext: ext as 'png' | 'jpg' | 'jpeg' | 'bmp' | 'gif' })));
+  let r: Awaited<ReturnType<typeof placeSealHwpx>> | undefined;
+  // 한컴 기호(사설 영역 글자)로 적은 "(인)" 은 우리가 읽은 글에 "(인)" 글자가 없다. kordoc 은 그 기호를 글자로 바꿔 찾으므로
+  // 글자 "(인)" 을 못 찾았으면 kordoc 에 먼저 맡긴다(법령 서식 (인)의 약 40%. 못 찾아 찍지 않거나 "(서명 또는 인)"·받는 쪽 줄에 찍었다, 66차)
+  if (IN_ANCHOR.test(anchor) && !(picks[0] && IN_ANCHOR.test(picks[0].anchor))) {
+    const symbol: Pick[] = [{ anchor: '(인)', occurrence: 0 }];
+    const tried = await place(symbol).catch((err: unknown) => (/앵커 .*찾지 못했습니다/.test(err instanceof Error ? err.message : String(err)) ? undefined : sealError(err)));
+    if (tried === null) return { ...NOT_PLACED };
+    if (tried) { r = tried; picks = symbol; }
+  }
+  if (!r && !picks.length) {
     return {
       output_path: '',
       placed: 0,
@@ -113,19 +127,27 @@ export async function seal(p: { path: string; image_path: string; anchor: string
         : `문서에서 "${anchor}" 글자를 찾지 못해 찍지 않았습니다. 문서에 쓰인 글자 그대로 넣어 보세요.`,
     };
   }
-  let r: Awaited<ReturnType<typeof placeSealHwpx>>;
-  try {
-    r = await placeSealHwpx(toAB(doc), picks.map((pick) => ({ anchor: pick.anchor, occurrence: pick.occurrence, ...(pick.mode ? { mode: pick.mode } : {}), image: new Uint8Array(image), ext: ext as 'png' | 'jpg' | 'jpeg' | 'bmp' | 'gif' })));
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (/매직|형식이 아닙니다/.test(msg)) throw new Error('도장 그림 파일의 내용이 PNG·JPG 그림이 아닙니다. 그림 파일을 다시 골라 넣으세요.');
-    if (/^place_seal:/.test(msg)) return { output_path: '', placed: 0, reason: '도장 찍을 자리에 그림을 넣지 못해 찍지 않았습니다. 편집기에서 도장 찍을 곳에 (인)을 넣고 다시 하세요.' };
-    throw err;
+  const viaSymbol = !!r;
+  if (!r) {
+    const placed = await place(picks).catch(sealError);
+    if (!placed) return { ...NOT_PLACED };
+    r = placed;
   }
   const outPath = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_날인.hwpx` });
   await atomicWriteFile(outPath, await withVersionXml(new Uint8Array(r.buffer)));
-  const others = Math.max(0, signSpots(texts, anchor) - r.placed.length);
+  // 기호로 적은 (인)은 우리 글로 셀 수 없어 남은 자리 수를 알리지 않는다
+  const others = viaSymbol ? 0 : Math.max(0, signSpots(texts, anchor) - r.placed.length);
   return { output_path: outPath, placed: r.placed.length, anchor: picks[0].anchor, ...(others ? { others } : {}) };
+}
+
+const NOT_PLACED = { output_path: '', placed: 0, reason: '도장 찍을 자리에 그림을 넣지 못해 찍지 않았습니다. 편집기에서 도장 찍을 곳에 (인)을 넣고 다시 하세요.' };
+
+/** kordoc 도장 넣기 오류: 그림이 아닌 파일은 할 일 문장으로 던지고, 자리에 넣지 못함은 null */
+function sealError(err: unknown): null {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/매직|형식이 아닙니다/.test(msg)) throw new Error('도장 그림 파일의 내용이 PNG·JPG 그림이 아닙니다. 그림 파일을 다시 골라 넣으세요.');
+  if (/^place_seal:/.test(msg)) return null;
+  throw err;
 }
 
 export async function patchDocument(p: { path: string; markdown: string; output_path?: string }): Promise<{ output_path: string; applied: number; skipped: Array<{ reason: string; excerpt?: string }> }> {
