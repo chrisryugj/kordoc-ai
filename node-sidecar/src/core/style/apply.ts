@@ -125,6 +125,9 @@ export function tableProfile(f: StyleFormat, tables: Array<{ rows: number; cols:
   const charOf = (c: StyleTableCell) => ({ ...(c.pt ? { height_hwpunit: String(Math.round(c.pt * 100)) } : {}), ...(c.bold ? { bold: true } : {}), ...(c.font ? { fontName_hangul: c.font } : {}) });
   chars.h = charOf(t.header);
   chars.b = charOf(t.body);
+  // 견본 칸이 비어 글자 모양을 잴 수 없으면(빈 양식 표·결재 칸) 그 칸은 생성기 기본 모양으로 둔다: 빈 정의를 주면 kordoc 이
+  // 10pt·첫 글꼴(함초롬바탕)로 써서 결과의 모든 표 본문이 그 모양이 됐다(66차)
+  for (const k of ['h', 'b'] as const) if (!Object.keys(chars[k]).length) delete chars[k];
   const fillKey = (head: boolean, top: boolean, bottom: boolean, left: boolean, right: boolean) => {
     const key = `${head ? 'h' : 'b'}${+top}${+bottom}${+left}${+right}`;
     if (!fills[key]) {
@@ -148,10 +151,11 @@ export function tableProfile(f: StyleFormat, tables: Array<{ rows: number; cols:
       for (let r = 0; r < tb.rows; r++) {
         for (let c = 0; c < tb.cols; c++) {
           const head = r === 0 && tb.rows > 1;
-          cells.push({ row: r, col: c, borderFillIDRef: fillKey(head, r === 0, r === tb.rows - 1, c === 0, c === tb.cols - 1), charPrIDRef: head ? 'h' : 'b' });
+          const ref = head ? 'h' : 'b';
+          cells.push({ row: r, col: c, borderFillIDRef: fillKey(head, r === 0, r === tb.rows - 1, c === 0, c === tb.cols - 1), ...(chars[ref] ? { charPrIDRef: ref } : {}) });
         }
       }
-      return { table_index, rows: tb.rows, cols: tb.cols, cells, used_border_fills: fills, used_char_prs: chars };
+      return { table_index, rows: tb.rows, cols: tb.cols, cells, used_border_fills: fills, ...(Object.keys(chars).length ? { used_char_prs: chars } : {}) };
     }),
   };
 }
