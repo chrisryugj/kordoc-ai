@@ -97,8 +97,10 @@ export function LocalServerPanel({ value, onChange, keyInput, onKey, masked, key
           </div>
         </div>
       </Advanced>
-      {/* PC 밖으로 나가지 않는다는 말은 주소가 이 PC 일 때만 (다른 컴퓨터 주소를 넣으면 문서가 그 컴퓨터로 간다) */}
-      {!value.base_url.trim() || isThisPcUrl(value.base_url)
+      {/* PC 밖으로 나가지 않는다는 말은 주소가 이 PC 이고 모델도 이 PC 에서 돌 때만 (다른 컴퓨터 주소면 그 컴퓨터로, Ollama 클라우드 모델이면 ollama.com 으로 간다) */}
+      {isCloudModelName(value.model)
+        ? <Note tone="warn">고른 모델({value.model})은 Ollama 클라우드에서 돌아 문서 내용이 인터넷(ollama.com)으로 나갑니다. 보내기 전 자동 가림을 거치고, 폐쇄망 모드에서는 쓸 수 없습니다. 문서를 이 PC 안에 두려면 이름 끝에 cloud 가 없는 모델을 고르세요.</Note>
+        : !value.base_url.trim() || isThisPcUrl(value.base_url)
         ? <Note tone="ok">이 PC 안(127.0.0.1)으로만 묻고 답해 문서가 PC 밖으로 나가지 않습니다. 폐쇄망 모드에서도 됩니다.</Note>
         : <Note tone="warn">이 PC 주소(http://127.0.0.1 또는 http://localhost 로 시작)가 아닙니다. 다른 컴퓨터의 주소라면 문서 내용이 그 컴퓨터로 갑니다. 기관이 운영하는 서버는 기관 AI 서버 갈래에 넣으세요.</Note>}
     </>

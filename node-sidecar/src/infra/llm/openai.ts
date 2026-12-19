@@ -11,7 +11,7 @@
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { patientFetch } from './http.js';
-import { assertAllowed, isFakeLoopback, isPrivateAddress } from '../net-guard.js';
+import { assertAllowed, assertProgramEgress, isFakeLoopback, isPrivateAddress } from '../net-guard.js';
 import { aiTimeoutMs, createThinkFilter, httpError, readCapped, sendRetrying, sseData, type ChatRequest, type LlmProvider } from './types.js';
 
 /** 흐름(SSE)으로도 JSON 답으로도 읽지 못한 응답 */
@@ -168,6 +168,9 @@ export function createOpenAiProvider(cfg: OpenAiConfig, timeoutMs: number): LlmP
       if (!model) throw new Error('AI 모델 이름이 비어 있습니다. 설정 › AI 연결에서 모델을 고르세요.');
       const url = `${base}/chat/completions`;
       await assertAllowed(url);
+      // Ollama 클라우드 모델은 이 PC 주소로 불러도 글이 ollama.com 으로 간다: 통신 기록에 외부 요청으로 남긴다
+      // (127.0.0.1 만 적어 보안 화면이 "허용한 외부 요청 0건"으로 보였다. 폐쇄망이면 여기서도 막는다)
+      if (isOllamaCloudModel(model)) assertProgramEgress('ollama.com', `Ollama 클라우드 모델 ${model}`);
 
       const messages: unknown[] = [];
       if (req.system) messages.push({ role: 'system', content: req.system });
