@@ -106,7 +106,10 @@ export async function listServerModels(params: { base_url?: string; api_key?: st
   // 저장된 키는 저장된 주소에만 — 다른 주소를 시험할 때 키가 그쪽으로 새지 않게
   const norm = (u: string) => u.trim().replace(/\/+$/, '');
   const typed = params.api_key && !params.api_key.includes('****') ? params.api_key.trim() : '';
-  const key = typed || (norm(baseUrl) === norm(saved.base_url) ? saved.api_key : '');
+  // 이 PC 서버는 저장한 주소도 같은 꼴로 맞춰 견준다: /v1 없이 저장한 주소는 대화가 /v1 을 붙여 쓰는데 여기서는 다른 주소로 보아
+  // 저장한 키를 싣지 않았다(키를 요구하는 서버에서 불러오기만 401)
+  const savedBase = params.slot === 'local' && saved.base_url ? normalizeLocalBase(saved.base_url) : saved.base_url;
+  const key = typed || (norm(baseUrl) === norm(savedBase) ? saved.api_key : '');
   // 폐쇄망 모드면 listModels 안의 관문(assertAllowed)이 외부 주소를 막는다
   const p = createOpenAiProvider({ base_url: baseUrl, api_key: key, model: '', vision_model: '' }, getSettings().ai.timeout_ms);
   try {
