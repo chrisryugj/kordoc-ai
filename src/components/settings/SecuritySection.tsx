@@ -117,7 +117,7 @@ export function SecuritySection({ active }: { active: boolean }) {
         </div>
       )}
       <div className="mt-5">
-        <Switch label="최근 문서 기록 남기기" desc="끄면 연 문서를 홈의 최근 문서에 적지 않고, 지금까지 적은 목록도 지웁니다. 여럿이 같이 쓰는 PC에서 끕니다."
+        <Switch label="최근 문서 기록 남기기" desc="여럿이 같이 쓰는 PC에서 끄면 연 문서를 홈의 최근 문서에 적지 않고, 지금까지 적은 목록도 지웁니다."
           checked={keepRecent} onChange={(v) => { writePref(RECENT_OFF, !v); setKeepRecent(v); if (!v) clearRecent(); }} />
       </div>
       <div className="flex flex-wrap items-center gap-3 mt-5">

@@ -63,7 +63,12 @@ export async function openUi({ relay, width = 1280, height = 800, dark = false, 
     },
     shot: (path) => page.screenshot({ path }),
     /** 글자가 보이는 요소를 눌러 (button·a·summary·[role=tab] 가운데 글이 정확히 같거나 포함) */
-    async click(text, { exact = false, within = 'body' } = {}) {
+    async click(text, { exact = false, within = 'body', wait = 5000 } = {}) {
+      // 화면 코드는 처음 갈 때 불러온다(App.tsx later): 화면을 바꾼 바로 뒤에는 단추가 아직 없을 수 있어 나타날 때까지 잠깐 기다린다
+      await page.waitForFunction((t, ex, sel) => {
+        const root = document.querySelector(sel) ?? document.body;
+        return [...root.querySelectorAll('button, a, summary, [role=tab], label')].some((e) => e.offsetParent !== null && (ex ? e.textContent.trim() === t : e.textContent.includes(t)));
+      }, { timeout: wait, polling: 100 }, text, exact, within).catch(() => undefined);
       const ok = await page.evaluate((t, ex, sel) => {
         const root = document.querySelector(sel) ?? document.body;
         const els = [...root.querySelectorAll('button, a, summary, [role=tab], label')].filter((e) => e.offsetParent !== null);
