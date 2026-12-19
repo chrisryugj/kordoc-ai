@@ -669,6 +669,17 @@ async function applyUpdate(patch: Record<string, unknown>, by: SaveBy): Promise<
 
   const next = structuredClone(user);
   applyPatch(next, sanitized, shown, new Set(policy?.lockedPaths), '');
+  // 주소를 기관 기본 주소로 되돌렸으면 떠날 때 비운 키(빈 칸)와 그 주소를 사용자 값에서 지워 기관 기본 키가 다시 쓰이게 한다(66차:
+  // 빈 키가 기관 키를 계속 가려 키를 요구하는 기관 서버에 인증이 실패했다. 같은 주소에서 키 지우기를 누른 것은 그대로 둔다)
+  for (const slot of ['openai', 'local'] as const) {
+    const p = isObj(sanitized.ai) && isObj(sanitized.ai[slot]) ? sanitized.ai[slot] as Obj : undefined;
+    const orgUrl = policy?.defaults ? aiSection(policy.defaults, slot)?.base_url : undefined;
+    const mine = aiSection(next, slot);
+    if (!p || !mine || typeof p.base_url !== 'string' || typeof orgUrl !== 'string' || mine.api_key !== '') continue;
+    if (norm(p.base_url) !== norm(orgUrl) || norm(p.base_url) === norm(((shown.ai as Obj)[slot] as Obj).base_url)) continue;
+    delete mine.api_key;
+    if (typeof mine.base_url === 'string' && norm(mine.base_url) === norm(orgUrl)) delete mine.base_url;
+  }
   // 깨진 설정 파일 표지는 사용자가 값을 넣어 저장했거나 안내를 닫았을 때만 지운다. 내부 저장(학습·키 암호화)과
   // 화면이 다시 읽으려고 보내는 빈 저장({})은 남긴다: 지출조서 서식 학습 한 번에 사용자가 안내를 보기 전에 꺼졌다
   const seen = by.dismissBroken || (by.byUser && Object.keys(sanitized).length > 0);
