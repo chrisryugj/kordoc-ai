@@ -17,7 +17,7 @@ import { aiStatus } from '../ai/status.js';
 import { extractTable } from '../ai/extract.js';
 import { parseDoc, readTextFile } from '../converter/index.js';
 import { errorText } from '../errors.js';
-import { parseCsv } from '../excel/csv.js';
+import { csvDelimiter, parseCsv } from '../excel/csv.js';
 import { headerNames, tableGrid, tableMerges } from '../excel/index.js';
 import { buildXlsx } from '../excel/xlsx.js';
 import { readFormDoc } from '../extract/index.js';
@@ -26,7 +26,7 @@ import { formatOf } from '../files/format.js';
 import { atomicWriteFile, READ_ONLY } from '../files/io.js';
 import { entryText } from '../files/zip-read.js';
 import { outputFile, safeFileName, stemOf } from '../output/index.js';
-import { buildBook, buildStatus, reminderText, type Column, type GatherRow } from './book.js';
+import { buildBook, buildStatus, numberOf, reminderText, type Column, type GatherRow } from './book.js';
 import { matchDept, norm, rosterFromFile, rosterFromText } from './dept.js';
 import { splitName } from '../versions/index.js';
 
@@ -72,29 +72,37 @@ export function fileKeys(labels: string[], splitSame: boolean): Array<{ key: str
 }
 
 interface DocSub { kind: 'doc'; path: string; fields: Array<{ label: string; value: string }>; text: string; title: string }
-/** dropped: 자료가 있는데 넣지 않은 시트 이름 (머리 줄이 다르거나 총괄·집계 시트) */
-interface ExcelSub { kind: 'excel'; path: string; header: string[]; rows: string[][]; text?: string; dropped?: string[] }
+/** dropped: 자료가 있는데 넣지 않은 시트 이름(머리 줄이 다르거나 총괄·집계 시트), 한글 제출물이면 머리가 다른 명단 표("2번째 표") */
+interface ExcelSub { kind: 'excel'; path: string; header: string[]; rows: string[][]; text?: string; dropped?: string[]; droppedTables?: boolean }
 
 /** 한글 제출물 속 명단형 표(머리 줄 + 자료 줄 둘 이상, 첫 칸이 연번·번호): 엑셀 제출물처럼 줄마다 한 행으로 읽는다.
- *  "이름: 값" 서식으로 읽으면 첫 줄만, 그것도 머리 칸끼리 짝을 지어("연번 → 성명") 엉뚱한 열·값이 나왔다 */
-function listTable(tables: Awaited<ReturnType<typeof readFormDoc>>['tables']): { header: string[]; rows: string[][] } | null {
-  let best: { header: string[]; rows: string[][] } | null = null;
-  for (const t of tables) {
+ *  "이름: 값" 서식으로 읽으면 첫 줄만, 그것도 머리 칸끼리 짝을 지어("연번 → 성명") 엉뚱한 열·값이 나왔다.
+ *  머리가 두 줄(희망인원 > 남·여)이면 합친 칸이 덮은 자리가 빈 글이라 머리 이름으로 본다(빈칸으로 보아 명단을 통째로 놓쳤다).
+ *  명단 표가 여럿이면 줄이 가장 많은 표와 머리가 같은 표를 문서 차례로 이어 붙이고, 머리가 다른 표는 dropped 로 알린다
+ *  (가장 긴 표만 읽어 사업소 명단이 말없이 빠졌다) */
+function listTable(tables: Awaited<ReturnType<typeof readFormDoc>>['tables']): { header: string[]; rows: string[][]; dropped?: string[] } | null {
+  const found: Array<{ header: string[]; rows: string[][]; at: number }> = [];
+  tables.forEach((t, at) => {
     const grid = tableGrid(t);
-    if (grid.length < 2 || grid[0].length < 3 || grid[0].some((c) => !c.trim())) continue;
-    const data = grid.slice(1).filter((r) => r.some((c) => c.trim()));
+    const merges = tableMerges(t) ?? [];
+    const head = grid.length >= 2 ? headerNames(grid, merges, 0) : null;
+    if (!head || grid.length < head.depth + 1 || head.names.length < 3 || head.names.some((c) => !c)) return;
+    const data = grid.slice(head.depth).filter((r) => r.some((c) => c.trim()));
     // 첫 머리 칸이 연번·번호면 자료가 한 줄이어도 명단(한 명만 낸 부서), 아니면 첫 칸이 번호인 자료 줄이 둘 이상일 때만
-    const headed = /^(연번|번호|순번|no\.?)$/i.test(norm(grid[0][0]));
+    const headed = /^(연번|번호|순번|no\.?)$/i.test(norm(head.names[0]));
     const numbered = data.length >= 2 && data.every((r) => /^\d{1,4}\.?$/.test((r[0] ?? '').trim()));
     // 연번 없는 명단(성명|직급|희망과정|인원)도: 머리 줄 하나에 자료 줄이 둘 이상이고 칸이 다 차 있으면 명단이다.
     // "이름: 값" 짝으로 읽어 5명이 2줄로 줄고 열이 한 칸씩 밀렸다 (짝 읽기는 2열 표와 누름틀에만)
-    const listy = data.length >= 2 && !grid[0].some((c) => /[:：]/.test(c)) && data.filter((r) => r.filter((c) => c.trim()).length >= Math.ceil(grid[0].length / 2)).length >= 2;
-    if (!data.length || !(headed || numbered || listy)) continue;
-    let read: { header: string[]; rows: string[][] };
-    try { read = sheetRows(grid, tableMerges(t) ?? []); } catch { continue; }
-    if (!best || read.rows.length > best.rows.length) best = read;
-  }
-  return best;
+    const listy = data.length >= 2 && !head.names.some((c) => /[:：]/.test(c)) && data.filter((r) => r.filter((c) => c.trim()).length >= Math.ceil(head.names.length / 2)).length >= 2;
+    if (!data.length || !(headed || numbered || listy)) return;
+    try { found.push({ ...sheetRows(grid, merges), at }); } catch { /* 머리를 못 정한 표는 명단으로 보지 않는다 */ }
+  });
+  if (!found.length) return null;
+  const key = (h: string[]) => h.map((c) => norm(c)).join('\u0000');
+  const main = found.reduce((b, x) => (x.rows.length > b.rows.length ? x : b));
+  const same = found.filter((x) => key(x.header) === key(main.header));
+  const dropped = found.filter((x) => key(x.header) !== key(main.header) && x.rows.length).map((x) => `${x.at + 1}번째 표`);
+  return { header: main.header, rows: same.flatMap((x) => x.rows), ...(dropped.length ? { dropped } : {}) };
 }
 
 /** 마크다운 첫 제목 (없으면 표가 아닌 첫 줄) */
@@ -130,8 +138,9 @@ function sheetRows(grid: string[][], merges: NonNullable<ReturnType<typeof table
   // 세로로 합친 자료 칸(부서 칸 등)은 아래 줄에도 그 값: 빈칸으로 남아 아래 줄 부서를 엉뚱하게 짐작했다
   const from = hi + head.depth;
   const body = grid.map((r) => [...r]);
+  // 숫자 칸은 채우지 않는다: 부서 3명을 세로로 합친 "신청 인원 3" 을 세 줄에 다 적어 합계가 몇 배가 됐다
   for (const m of merges) {
-    if (m.r < from || m.rs < 2) continue;
+    if (m.r < from || m.rs < 2 || numberOf(body[m.r]?.[m.c] ?? '') !== null) continue;
     for (let rr = m.r + 1; rr < Math.min(body.length, m.r + m.rs); rr++) if (!(body[rr][m.c] ?? '').trim()) body[rr][m.c] = body[m.r][m.c] ?? '';
   }
   const rows = body.slice(from).filter((r) => filled(r) > 0 && !r.some((c) => TOTAL_CELL.test(norm(c))));
@@ -139,7 +148,8 @@ function sheetRows(grid: string[][], merges: NonNullable<ReturnType<typeof table
 }
 
 async function readExcel(path: string, signal: AbortSignal): Promise<{ header: string[]; rows: string[][]; dropped?: string[] }> {
-  if (formatOf(path) === 'csv') return sheetRows(parseCsv(await readTextFile(path)), []);
+  // 탭·세미콜론으로 나눈 CSV(엑셀 "유니코드 텍스트" 등)도: 쉼표로만 읽어 첫 자료 줄이 열 이름이 되고 그 부서가 빠졌다
+  if (formatOf(path) === 'csv') { const text = await readTextFile(path); return sheetRows(parseCsv(text, csvDelimiter(text)), []); }
   // 백분율 서식 칸은 엑셀 화면 그대로 ("85.5%"): 원래 값으로 옮기면 집행률 85.5% 가 0.855 로 들어갔다
   const r = await parseDoc(path, { images: false, ocr: 'off', signal, xlsxPercent: true });
   // 시트마다(쪽 번호) 이름과 첫 표 — 첫 시트만 읽으면 팀별로 나눠 낸 둘째 시트가 말없이 빠졌다
@@ -181,7 +191,9 @@ export async function collectRoster(p: { text?: string; path?: string }, signal?
   return { names };
 }
 
-const droppedNote = (names: string[]) => `넣지 않은 시트: ${names.map((n) => `"${n}"`).join(', ')} (머리 줄이 다르거나 총괄 시트)`;
+const droppedNote = (names: string[], tables?: boolean) => tables
+  ? `넣지 않은 표: ${names.map((n) => `"${n}"`).join(', ')} (위 명단과 머리 줄이 다른 표)`
+  : `넣지 않은 시트: ${names.map((n) => `"${n}"`).join(', ')} (머리 줄이 다르거나 총괄 시트)`;
 
 /** 앞 결과로 다시 만들기(output_path)가 쓰지 못했을 때: "다른 이름으로 저장"·"설정 › 저장 위치" 안내는 이 일에서 할 수 없다 */
 function againError(err: unknown, overwrite: boolean): unknown {
@@ -273,7 +285,7 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
           // 위 정보 표의 부서·담당자·연락처 칸은 명단 줄마다 붙인다 (명단 표만 읽어 그 칸이 빠졌다)
           // 부서 칸은 붙이지 않는다(수합이 맞춘 부서 열과 겹친다)
           const extra = d.fields.filter((f) => ['담당자', '연락처'].includes(colKey(f.label)) && f.value.trim() && !list.header.some((h) => colKey(h) === colKey(f.label)));
-          subs.push({ kind: 'excel', path, header: [...list.header, ...extra.map((f) => f.label)], rows: list.rows.map((r) => [...r, ...extra.map((f) => f.value)]), text: d.markdown });
+          subs.push({ kind: 'excel', path, header: [...list.header, ...extra.map((f) => f.label)], rows: list.rows.map((r) => [...r, ...extra.map((f) => f.value)]), text: d.markdown, ...(list.dropped ? { dropped: list.dropped, droppedTables: true } : {}) });
         } else subs.push({ kind: 'doc', path, fields: d.fields.filter((f) => !HEADER_VALUE.test(norm(f.value))), text: d.markdown, title: docTitle(d.markdown) });
       }
       // 파일마다 알린다: 화면은 끝날 때까지 모든 파일을 "하는 중"으로 두었다
@@ -380,7 +392,7 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
       keys.forEach((k, i) => { if ((r[i] ?? '').trim()) cells.set(k.key, r[i].trim()); });
       const own = deptCol >= 0 && r[deptCol]?.trim() ? matchDept(roster, { path: '', values: [r[deptCol]], text: '' }) : null;
       const m = own?.in_roster ? own : fileM.dept ? fileM : own ?? fileM;
-      const row: GatherRow = { file, dept: m.dept, cells, ...(x.dropped?.length && !mine.length ? { note: droppedNote(x.dropped) } : {}) };
+      const row: GatherRow = { file, dept: m.dept, cells, ...(x.dropped?.length && !mine.length ? { note: droppedNote(x.dropped, x.droppedTables) } : {}) };
       rows.push(row);
       rowPath.set(row, x.path);
       mine.push(row);

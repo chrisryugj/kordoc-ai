@@ -7,7 +7,7 @@
 
 import { basename, extname } from 'node:path';
 import { parseDoc, readTextFile } from '../converter/index.js';
-import { parseCsv } from '../excel/csv.js';
+import { csvDelimiter, parseCsv } from '../excel/csv.js';
 import { tableGrid } from '../excel/index.js';
 import { formatOf } from '../files/format.js';
 import { norm, rosterFromText, SUFFIX } from './roster-text.js';
@@ -55,7 +55,7 @@ function rosterFromGrid(grid: string[][]): string[] {
 /** 명단 파일 → 부서 이름 (엑셀·CSV 는 부서 열, 한글·워드·PDF 는 첫 표의 부서 열이나 줄마다 하나) */
 export async function rosterFromFile(path: string, signal?: AbortSignal): Promise<string[]> {
   const fmt = formatOf(path);
-  if (fmt === 'csv') return rosterFromGrid(parseCsv(await readTextFile(path)));
+  if (fmt === 'csv') { const text = await readTextFile(path); return rosterFromGrid(parseCsv(text, csvDelimiter(text))); }
   if (fmt === 'txt' || fmt === 'md') return rosterFromText(await readTextFile(path));
   const r = await parseDoc(path, { images: false, ocr: 'off', signal });
   const table = r.blocks.find((b) => b.type === 'table' && b.table && b.table.rows >= 2)?.table;

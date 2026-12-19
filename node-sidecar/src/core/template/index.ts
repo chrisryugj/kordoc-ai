@@ -14,7 +14,7 @@ import {
 import { sendProgress } from '../../infra/progress.js';
 import { errorText } from '../errors.js';
 import { parseDoc, readTextFile } from '../converter/index.js';
-import { parseCsv } from '../excel/csv.js';
+import { csvDelimiter, parseCsv } from '../excel/csv.js';
 import { headerNames, tableGrid, tableMerges } from '../excel/index.js';
 import { formatOf } from '../files/format.js';
 import { dropPartial, outputDir, outputFile, safeFileName, stemOf, uniquePath } from '../output/index.js';
@@ -124,7 +124,7 @@ async function readRoster(dataPath: string): Promise<{ header: string[]; rows: A
   // 표 줄 → 명부 줄 번호 (엑셀은 글 없는 줄이 표에서 빠지므로 시트 줄 번호로)
   let rowNo = (i: number) => i + 1;
   let isHidden = (_i: number) => false;
-  if (fmt === 'csv' || fmt === 'txt') grid = parseCsv(await readTextFile(dataPath));
+  if (fmt === 'csv' || fmt === 'txt') { const text = await readTextFile(dataPath); grid = parseCsv(text, csvDelimiter(text)); }
   else if (fmt === 'xlsx' || fmt === 'xls') {
     const r = await parseDoc(dataPath, { images: false, ocr: 'off' });
     // 시트마다 이름(제목 블록) 뒤에 표가 온다. 작성 예시·요령 시트는 건너뛴다: 첫 시트가 "작성요령"이면 안내 글을 사람 목록으로 읽었다
