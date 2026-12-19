@@ -59,28 +59,36 @@ export function ComparePane({ id, label, path, side, active, onPick, scrollTo, f
 
   /** 지금 보이는 쪽 (가까운 순) — 들고 있는 쪽 그림이 상한을 넘으면 여기서 먼 쪽부터 버린다 */
   const wanted = useRef<number[]>([]);
+  /** 쪽 그림을 받는 고리 하나 (그 고리가 받는 문서). 부를 때마다 따로 돌던 때는 스크롤로 지나친 범위를 다 받은 뒤에야 멈춘 자리를 받았다(문서 보기와 같은 고침) */
+  const pumping = useRef<string | null>(null);
   const need = useCallback(async (nums: number[]) => {
     wanted.current = nums;
-    const todo = nums.filter((n) => !inflight.current.has(n));
-    if (!todo.length) return;
-    todo.forEach((n) => inflight.current.add(n));
+    if (pumping.current === path) return;
+    pumping.current = path;
     const maxWidth = Math.round(Math.min(1800, 900 * (window.devicePixelRatio || 1)));
-    for (let i = 0; i < todo.length; i += 4) {
-      const chunk = todo.slice(i, i + 4);
-      try {
-        const r = await rpc("render_pages", { path, pages: toRanges(chunk), max_width: maxWidth });
-        setPages((prev) => {
-          const next = { ...prev };
-          for (const p of r.pages) next[p.page] = p;
-          // 버린 쪽은 다시 보이면 또 그려 달라고 한다
-          for (const n of pagesToDrop(new Map(Object.values(next).map((p) => [p.page, p.data_url.length])), wanted.current)) { delete next[n]; inflight.current.delete(n); }
-          return next;
-        });
-      } catch (e) {
-        chunk.forEach((n) => inflight.current.delete(n));
-        setError(errorText(e));
-        return;
+    try {
+      for (;;) {
+        // 지금 보이는 쪽(가까운 순) 가운데 아직 받지 않은 것부터 4쪽씩
+        const chunk = wanted.current.filter((n) => !inflight.current.has(n)).slice(0, 4);
+        if (!chunk.length || pumping.current !== path) return;
+        chunk.forEach((n) => inflight.current.add(n));
+        try {
+          const r = await rpc("render_pages", { path, pages: toRanges(chunk), max_width: maxWidth });
+          setPages((prev) => {
+            const next = { ...prev };
+            for (const p of r.pages) next[p.page] = p;
+            // 버린 쪽은 다시 보이면 또 그려 달라고 한다
+            for (const n of pagesToDrop(new Map(Object.values(next).map((p) => [p.page, p.data_url.length])), wanted.current)) { delete next[n]; inflight.current.delete(n); }
+            return next;
+          });
+        } catch (e) {
+          chunk.forEach((n) => inflight.current.delete(n));
+          setError(errorText(e));
+          return;
+        }
       }
+    } finally {
+      if (pumping.current === path) pumping.current = null;
     }
   }, [path]);
 
