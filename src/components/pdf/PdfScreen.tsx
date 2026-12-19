@@ -258,7 +258,10 @@ export function PdfScreen({ active }: { active: boolean }) {
           if (finder.current === ac) setFinding({ done, total });
         }
       }
-      const found = b.items.filter((it) => { const f = fileOf(b, it); return it.blank || (f && seen.get(`${f.source}\0${it.page}`)); }).map((it) => it.key);
+      if (finder.current !== ac) return;
+      // 지금 책상에서 고른다: 찾는 사이 쪽을 지우거나 파일을 빼거나 되돌리면, 시작할 때의 책상으로 고른 없는 쪽이 고른 수와 저장 쪽 수에 섞였다
+      const now = boardRef.current;
+      const found = now.items.filter((it) => { const f = fileOf(now, it); return it.blank || (f && seen.get(`${f.source}\0${it.page}`)); }).map((it) => it.key);
       setSel(selectKeys(found, found[0] ?? null));
       toast(found.length ? `빈 쪽 ${num(found.length)}개를 골랐습니다. 지우려면 Delete를 누르세요.` : "빈 쪽이 없습니다.", "info");
     } catch (e) {
@@ -471,7 +474,8 @@ export function PdfScreen({ active }: { active: boolean }) {
         { label: "자른 곳 모두 풀기", icon: <Scissors size={14} />, disabled: !boardRef.current.cuts.length, onClick: () => commit({ ...boardRef.current, cuts: [] }) },
         // 다른 일과 떼어 놓는다 (잘못 눌러도 되돌릴 수 있음을 밝힌다)
         SEP,
-        { label: "책상 비우기", icon: <X size={14} />, danger: true, hint: "되돌리기(Ctrl+Z)로 다시 놓을 수 있습니다", onClick: () => { stopOpening(); commit(EMPTY); setSel(NO_SELECTION); setFocus(null); save.reset(); } },
+        // 저장하는 동안은 비우지 않는다: 비우면 저장을 말없이 끊어 파일이 생기지 않았다(넘어온 파일도 저장 중엔 받지 않는다)
+        { label: "책상 비우기", icon: <X size={14} />, danger: true, disabled: save.busy, hint: save.busy ? "저장이 끝난 뒤 비울 수 있습니다" : "되돌리기(Ctrl+Z)로 다시 놓을 수 있습니다", onClick: () => { stopOpening(); commit(EMPTY); setSel(NO_SELECTION); setFocus(null); save.reset(); } },
       ],
     });
   };
