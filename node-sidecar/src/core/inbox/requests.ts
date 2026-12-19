@@ -4,7 +4,7 @@
  *   → "참가 신청서와 선수 명단을 공문으로 제출" (기한 2026-10-23)
  */
 
-import { dateAtStart, labeledDue, stripUntil, untilHits } from './dates.js';
+import { dueInCell, labeledDue, stripUntil, untilHits } from './dates.js';
 import { outOfNumber } from '../redact/cut.js';
 
 export interface Found {
@@ -158,7 +158,7 @@ function tableDeadlines(lines: string[], ref: string, items: number[]): Deadline
     }
     const found: Array<{ label: string; name: string; due: string }> = [];
     const add = (label: string, cell?: string, name = '') => {
-      const due = cell ? dateAtStart(cell, ref) : undefined;
+      const due = cell ? dueInCell(cell, ref) : undefined;
       if (due) found.push({ label: label.replace(/\s+/g, ''), name, due });
     };
     // 행마다 서류 이름이 있으면 이름표에 붙인다: "사업계획서 제출기한"

@@ -272,7 +272,8 @@ async function textHead(path: string): Promise<string> {
 /** 이진 내용인가 (그림·압축 파일의 이름만 .txt): 글 파일에 없는 제어 글자·못 읽은 글자가 1% 넘게. 그대로 받으면 깨진 글이 공문 제목이 됐다 */
 const binaryText = (t: string) => (t.match(/[\u0000-\u0008\u000b\u000e-\u001f\u007f�]/g)?.length ?? 0) > Math.max(2, t.length * 0.01);
 
-async function readOne(path: string, signal?: AbortSignal) {
+/** today: 시행일을 못 읽은 공문의 연도 없는 날짜를 짐작할 기준일(넣은 날) */
+async function readOne(path: string, signal?: AbortSignal, today = todayIso()) {
   const format = formatOf(path);
   if (!READABLE.has(format)) throw new Error('받은 공문으로 읽을 수 없는 형식입니다. HWP·HWPX·PDF(스캔본 포함) 파일을 넣으세요.');
   // PDF 는 붙임까지 합친 긴 파일이 있어 앞 10쪽만 (공문 본문·시행 줄은 앞에 있다). 글 파일은 앞 TEXT_HEAD 바이트만
@@ -288,7 +289,7 @@ async function readOne(path: string, signal?: AbortSignal) {
   }
   // 읽은 글의 지문: 문서번호 없는 공문이 같은 경로에 다시 들어왔을 때 같은 공문인지 가른다
   const fp = createHash('sha256').update(r.markdown.replace(/\s+/g, '')).digest('hex').slice(0, 16);
-  const ex = { ...extractInbox(r.markdown, todayIso()), fp };
+  const ex = { ...extractInbox(r.markdown, today), fp };
   if (!hangulPictures) return ex;
   // 한글 공문 속 그림(기한 안내·붙임 표를 그림으로 넣은 것)은 OCR 모델이 있을 때만 다시 읽어 요청·기한을 보탠다.
   // 보낸 곳·문서번호·제목은 글로 읽은 값을 그대로 쓴다 (기관 상징·캠페인 그림 글자가 끼어들어 발신명의를 흐린다).
@@ -298,7 +299,7 @@ async function readOne(path: string, signal?: AbortSignal) {
   const lines = r.markdown.split('\n');
   const endAt = lines.findIndex((l) => END_LINE.test(l));
   const withTexts = endAt >= 0 ? [...lines.slice(0, endAt), texts, ...lines.slice(endAt)].join('\n') : `${r.markdown}\n\n${texts}`;
-  const more = extractInbox(withTexts, todayIso());
+  const more = extractInbox(withTexts, today);
   const have = new Set(ex.requests.map((q) => q.text));
   const requests = [...ex.requests, ...more.requests.filter((q) => !have.has(q.text) && (q.due || !ex.requests.length))];
   if (!requests.length && r.markdown.replace(/\s/g, '').length < 20) return { ...more, fp };
@@ -315,7 +316,14 @@ export async function inboxAdd(paths: string[], signal?: AbortSignal): Promise<{
     signal?.throwIfAborted();
     sendProgress({ current: i + 1, total: paths.length, message: `${basename(path)} 읽는 중 (${i + 1}/${paths.length})` });
     try {
-      const ex = await readOne(path, signal);
+      let ex = await readOne(path, signal);
+      // 같은 공문을 다른 날 다시 넣으면 처음 넣은 날을 기준일로 다시 뽑는다(시행일을 못 읽은 공문만): 오늘 기준으로 뽑아 "1. 8.(금)까지" 가
+      // 한 해 뒤로 가고 기한 지남에서 빠졌다. 문서를 다시 읽는 일은 잠금 밖에서 한다
+      if (!ex.sent_date) {
+        const was = (await load()).items.find((x) => inboxId(x.path) === inboxId(path) && sameLetter(x, ex));
+        const day = was?.added_at ? todayIso(new Date(was.added_at)) : undefined;
+        if (day && day !== todayIso()) ex = await readOne(path, signal, day);
+      }
       items.push(await mutate(async () => {
         const { items: list, broken } = await load();
         const here = inboxId(path);

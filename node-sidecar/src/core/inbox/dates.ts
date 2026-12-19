@@ -30,7 +30,11 @@ const WDAY_C = String.raw`(?:\s*[(（]\s*(${WD})(?:요일)?\s*[)）]|\s*([월화
 /** 18:00 · 오후 6시 · 18시 30분. 날짜와 시각 사이 쉼표("12. 18.(금), 18:00까지")도 받는다: 실제 문서 490건 가운데 11건이 이렇게 쓰는데
  *  못 받으면 "…까지" 가 통째로 기한에서 빠졌다(65차) */
 const COMMA = String.raw`\s*(?:[,，]\s*)?`;
-const TIME = String.raw`(?:${COMMA}(?:(?:오전|오후)\s*)?\d{1,2}\s*(?::\s*\d{2}|시(?!간)(?:\s*\d{1,2}\s*분)?))?`;
+/** 시각 하나: 18:00 · 18:00시 · 오후 6시 · 18시 30분 · 자정 · 정오 */
+const ONE_TIME = String.raw`(?:(?:오전|오후)\s*)?\d{1,2}\s*(?::\s*\d{2}(?:\s*시(?!간))?|시(?!간)(?:\s*\d{1,2}\s*분)?)|자정|정오`;
+/** 기한 날짜 뒤 시각. 여는 시각부터의 범위("09:00~18:00까지"·"오전 9시부터 오후 6시까지")와 "18:00 이전까지" 도 받는다:
+ *  시각 하나만 받아 날짜와 "까지" 사이에 범위가 끼면 기한이 통째로 빠졌다(줄로 쓴 "제출기한: … 09:00~18:00" 은 잡혔다) */
+const TIME = String.raw`(?:${COMMA}(?:(?:${ONE_TIME})\s*(?:부터|[~∼～-])\s*)?(?:${ONE_TIME})(?:\s*이전)?)?`;
 /** 범위의 앞 날짜(9월 28일~ · 10. 1.부터) — 지울 때 같이 지운다 */
 // 앞 날짜 뒤 시각(10. 5.(월) 09:00 ~)도 받는다: 안 받으면 기간 끝 날짜를 기한으로 못 읽었다
 const RANGE_HEAD = String.raw`(?:${DATE_NC}${WDAY}${TIME}\s*(?:부터|[~∼～-])\s*)?`;
@@ -97,6 +101,9 @@ function guessYear(month: number, day: number, refRaw: string, wday?: string): n
     return dt.getUTCMonth() === month - 1 && WEEKDAYS[dt.getUTCDay()] === wday;
   };
   if (fits(year)) return year;
+  // 넣은 날 기준으로 지난 날짜라 다음 해로 올렸는데 요일은 올해와 맞으면 올해(지난 기한): 시행일을 못 읽은 공문의 "10. 16.(금)까지" 를
+  // 12월에 넣으면 다음 해 토요일이 기한이 되어 "기한 지남"에서 빠졌다
+  if (around && year !== refYear && fits(refYear)) return refYear;
   // 기본 해의 날짜가 기준일 뒤(앞으로 올 날)면 요일이 달라도 그 해를 둔다. 날짜만 하루 당기고 요일을 안 고친 공문이 흔하다
   // ("11. 19.(금)", 실제는 목요일): 요일에 맞추면 기한이 다음 해로 가서 접수함에서 한 해 뒤 일로 밀린다.
   // 요일로 해를 고르는 것은 기본 해의 날짜가 이미 지났을 때만 한다
@@ -130,6 +137,13 @@ export function isIsoDate(s: string): boolean {
   return Boolean(m && isoOf(m[1], undefined, m[2], m[3], s) === s);
 }
 
+/** 표의 기한 칸 값: 기간("12. 14.(월) ~ 12. 18.(금)")이면 끝 날짜, 물결로 시작하면("~12. 18.(금)") 물결 뒤 날짜.
+ *  칸의 첫 날짜만 읽어 기간의 시작일이 기한이 되거나, 물결로 시작하는 칸은 기한을 못 잡았다 */
+export function dueInCell(text: string, ref: string): string | undefined {
+  const m = new RegExp(`^\\s*(?:${DATE_NC}${WDAY}${TIME}\\s*(?:부터|[~∼～-])\\s*|[~∼～]\\s*)?${DATE}${WDAY_C}`).exec(text);
+  return m ? isoOf(m[1], m[2], m[3], m[4], ref, m[5] ?? m[6]) : undefined;
+}
+
 /** 글 첫머리의 날짜 (표 칸·시행일) — 연도가 꼭 있어야 하면 needYear */
 export function dateAtStart(text: string, ref: string, needYear = false): string | undefined {
   const m = new RegExp(`^\\s*${DATE}${WDAY_C}`).exec(text);
@@ -137,9 +151,11 @@ export function dateAtStart(text: string, ref: string, needYear = false): string
   return isoOf(m[1], m[2], m[3], m[4], ref, m[5] ?? m[6]);
 }
 
-const CLOCK = String.raw`(오전|오후)?\s*(\d{1,2})\s*(?::\s*(\d{2})|시(?!간)(?:\s*(\d{1,2})\s*분)?)`;
-/** 기한 글 끝(까지 앞)의 시각 */
-const CLOCK_END = new RegExp(`${CLOCK}\\s*(?:까\\s?지|한|限)?$`);
+const CLOCK = String.raw`(오전|오후)?\s*(\d{1,2})\s*(?::\s*(\d{2})(?:\s*시(?!간))?|시(?!간)(?:\s*(\d{1,2})\s*분)?)`;
+/** 기한 글 끝(까지 앞)의 시각 ("18:00 이전까지" 의 이전도) */
+const CLOCK_END = new RegExp(`${CLOCK}\\s*(?:이전\\s*)?(?:까\\s?지|한|限)?$`);
+/** 자정·정오로 적은 기한 시각 */
+const NOON_END = /(자정|정오)\s*(?:이전\s*)?(?:까\s?지|한|限)?$/;
 /** 기한 날짜 바로 뒤의 시각 ("제출기한: 2026. 10. 23.(금) 18:00"). "접수기간: … ~ 12. 18.(금), 09:00~18:00"은 끝 시각이 기한이다:
  *  쉼표 뒤 시각을 받으면서 여는 시각이 기한 시각("09:00까지")이 됐다. "24시간 접수"의 24시는 시각이 아니다(65차 재검토) */
 const CLOCK_HEAD = new RegExp(`^${COMMA}(?:(?:(?:오전|오후)\\s*)?\\d{1,2}\\s*(?::\\s*\\d{2}|시(?:\\s*\\d{1,2}\\s*분)?)\\s*(?:부터|[~∼～-])\\s*)?${CLOCK}`);
@@ -152,7 +168,8 @@ function clockIn(re: RegExp, s: string): string | undefined {
   let hour = Number(m[2]);
   if (m[1] === '오후' && hour < 12) hour += 12;
   else if (m[1] === '오전' && hour === 12) hour = 0;
-  else if (!m[1] && min === undefined && hour >= 1 && hour <= 6) hour += 12;
+  // "5시 30분까지" 도 오후로 (쌍점 꼴 "05:30" 만 적힌 그대로: 분이 있으면 오전으로 읽어 05:30 이었다)
+  else if (!m[1] && m[3] === undefined && hour >= 1 && hour <= 6) hour += 12;
   if (hour > 24 || Number(min ?? 0) > 59 || (hour === 24 && Number(min ?? 0) > 0)) return undefined;
   return `${pad(hour)}:${pad(Number(min ?? 0))}`;
 }
@@ -168,7 +185,8 @@ export function untilHits(text: string, ref: string): DueHit[] {
   const out: DueHit[] = [];
   const push = (iso: string | undefined, whole: string) => {
     if (!iso) return;
-    const time = clockIn(CLOCK_END, whole);
+    const noon = NOON_END.exec(whole)?.[1];
+    const time = noon ? (noon === '자정' ? '24:00' : '12:00') : clockIn(CLOCK_END, whole);
     out.push(time ? { due: iso, time } : { due: iso });
   };
   for (const src of [UNTIL_SRC, TILDE_SRC]) {
