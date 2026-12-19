@@ -62,3 +62,27 @@ function countOf(doc: PDFDocument): number {
   const v = Number(doc.catalog.lookupMaybe(PDFName.of('Pages'), PDFDict)?.get(PDFName.of('Count'))?.toString());
   return Number.isFinite(v) ? v : 0;
 }
+
+/** 쪽 나무의 /Count 를 실제 쪽 수로 고친다 (고친 것이 있으면 true). PDFium 은 뿌리 /Count 를 그대로 믿어, 3쪽인데 /Count 2 인 PDF 의
+ *  셋째 쪽을 쪽 그림·용량 줄이기·그림 저장에서 말없이 뺐다. 겹치거나 도는 나무는 checkPageTree 가 먼저 거른다 */
+export function fixPageCounts(doc: PDFDocument): boolean {
+  const ctx = doc.context;
+  let changed = false;
+  const seen = new Set<PDFObject>();
+  const count = (o: PDFObject | undefined): number => {
+    const node = o instanceof PDFRef ? ctx.lookup(o) : o;
+    if (!(node instanceof PDFDict) || seen.has(node)) return 0;
+    seen.add(node);
+    if (node.get(PDFName.of('Type')) === PDFName.of('Page')) return 1;
+    const kids = node.lookupMaybe(PDFName.of('Kids'), PDFArray);
+    let n = 0;
+    if (kids) for (let i = 0; i < kids.size(); i++) n += count(kids.get(i));
+    if (Number(node.get(PDFName.of('Count'))?.toString()) !== n) {
+      node.set(PDFName.of('Count'), ctx.obj(n));
+      changed = true;
+    }
+    return n;
+  };
+  count(doc.catalog.get(PDFName.of('Pages')));
+  return changed;
+}

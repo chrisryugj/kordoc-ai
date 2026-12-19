@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import { readGlyphs, type PdfGlyphs } from './glyphs.js';
-import { checkPageTree, MAX_WORK_BYTES, MAX_WORK_PAGES, tooManyPages } from './tree.js';
+import { checkPageTree, fixPageCounts, MAX_WORK_BYTES, MAX_WORK_PAGES, tooManyPages } from './tree.js';
 import type { PDFiumDocument } from '@hyzyla/pdfium';
 import type { PdfWorkSource } from '../../types/rpc-contract.js';
 import { registerJob, runJob, type JobHandle } from '../../infra/worker.js';
@@ -29,6 +29,21 @@ const HOLD_MAX = 4;
 /** 들고 있는 원본 크기 합의 상한: PDFium WASM 힙은 2GB 에서 abort 하고 원본을 통째로 품는다(450MB PDF 여섯 번 열기에 RSS 3.2GB 뒤 abort).
  *  넘으면 새 문서를 열기 전에 쉬는 문서를 오래된 것부터 놓는다 */
 const HOLD_BYTES = 1024 * 1024 * 1024;
+/** 쪽 수(/Count)를 실제 쪽 나무와 견줘 볼 PDF 크기 상한 */
+const COUNT_CHECK_BYTES = 64 * 1024 * 1024;
+
+/** /Count 가 실제 쪽 수(pdf-lib 이 나무를 센 수)와 다르면 고친 PDF 바이트, 같거나 못 읽으면 null */
+async function countFixed(bytes: Uint8Array, pdfiumCount: number): Promise<Uint8Array | null> {
+  try {
+    const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+    checkPageTree(doc);
+    if (doc.getPageCount() === pdfiumCount || !fixPageCounts(doc)) return null;
+    return await doc.save({ useObjectStreams: false });
+  } catch {
+    return null;
+  }
+}
+
 /** PDFium 이 WASM 안에서 죽은 꼴: 그 뒤로는 같은 라이브러리의 모든 문서가 틀리거나 멈춘다 → 작업자째 새로 띄운다 */
 const PDFIUM_BROKEN = /Aborted\(|abort\(\)|table index is out of bounds|memory access out of bounds|unreachable|RuntimeError/i;
 const BROKEN_NOTE = '큰 PDF 의 쪽을 그리다 PDF 처리 메모리가 모자랐습니다. 열어 둔 큰 PDF 를 몇 개 빼고 다시 해 보세요.';
@@ -73,7 +88,14 @@ function holder() {
       let h = held.get(key);
       if (!h) {
         fitBytes(Math.max(0, HOLD_BYTES - st.size));
-        const doc = await openPdf(bytes ?? new Uint8Array(await readFile(path)), password);
+        const src = bytes ?? new Uint8Array(await readFile(path));
+        let doc = await openPdf(src, password);
+        // 쪽 나무의 /Count 가 실제 쪽 수와 다르면 고친 사본으로 다시 연다 (PDFium 은 /Count 만 믿어 쪽이 빠졌다).
+        // pdf-lib 으로 한 번 더 읽어야 해서 크지 않은 PDF 만 (드문 손상이라 큰 파일까지 늘 두 번 읽지 않는다)
+        if (!password && st.size <= COUNT_CHECK_BYTES) {
+          const fixed = await countFixed(src, doc.getPageCount());
+          if (fixed) { doc.destroy(); doc = await openPdf(fixed); }
+        }
         h = held.get(key);
         if (h) doc.destroy();
         else {
