@@ -208,7 +208,16 @@ export async function previewOpen(p: { path?: string; data_b64?: string; passwor
     const fresh: Held = { key, refs: 0, settled: false, meta: Promise.resolve(null as unknown as Meta), bytes: bytes.length };
     fresh.openId = ++seq;
     fresh.meta = ask<Meta>({ op: 'open', key, bytes, ...(p.password ? { password: p.password } : {}) }, undefined, fresh.openId)
-      .then((m) => { fresh.ok = true; return m; })
+      .then((m) => {
+        fresh.ok = true;
+        // 짜는 사이 표에서 빠졌으면(짜다 끊은 문서를 다시 열었다 줄에 선 채 또 끊음) 작업자에만 남은 조판을 놓는다:
+        // 놓으라고 보내는 곳이 없어 4개·64MB 상한 밖에서 작업자에 남았다(66차)
+        if (!held.has(key)) {
+          job?.next({ op: 'drop', key } satisfies Req);
+          if (!held.size && !waits.size && job) forget(new Error('PREVIEW_GONE'));
+        }
+        return m;
+      })
       .finally(() => { fresh.settled = true; });
     fresh.meta.catch(() => {
       if (held.get(key) !== fresh) return;
