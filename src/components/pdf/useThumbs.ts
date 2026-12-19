@@ -20,6 +20,8 @@ export interface Thumbs {
   get: (source: string, page: number) => string | undefined;
   /** 보이는 쪽: 그림이 없거나 작으면 받아 온다 */
   want: (source: string, page: number) => void;
+  /** 더는 보이지 않는 쪽: 아직 보내지 않은 청을 거둔다 */
+  unwant: (source: string, page: number) => void;
   /** 쪽 그림을 다 받을 때까지 (빈 쪽 찾기) */
   ensure: (list: Array<{ source: string; page: number }>) => Promise<void>;
   /** 그림이 새로 올 때마다 바뀐다 (다시 그리기 신호) */
@@ -53,7 +55,8 @@ export function useThumbs(cssWidth: number): Thumbs {
   const pump = useCallback(() => {
     while (busy.current < PARALLEL && queue.current.size) {
       const [source, set] = queue.current.entries().next().value as [string, Set<number>];
-      const pages = [...set].sort((a, b) => a - b).slice(0, BATCH);
+      // 가장 늦게 청한 쪽(지금 보이는 쪽)부터: 쪽 번호 차례로 받아 5,000쪽을 훑고 멈춘 자리의 그림이 맨 나중에 왔다
+      const pages = [...set].slice(-BATCH).sort((a, b) => a - b);
       pages.forEach((p) => set.delete(p));
       if (!set.size) queue.current.delete(source);
       const w = widthRef.current;
@@ -98,6 +101,14 @@ export function useThumbs(cssWidth: number): Thumbs {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pump]);
 
+  /** 스크롤로 지나친 카드의 청을 거둔다 (줄에 남기면 지나친 쪽을 다 받은 뒤에야 보이는 쪽을 받았다). 저장 등이 기다리는 쪽(ensure)은 둔다 */
+  const unwant = useCallback((source: string, page: number) => {
+    if (pinned.current.has(key(source, page))) return;
+    const set = queue.current.get(source);
+    if (!set?.delete(page)) return;
+    if (!set.size) queue.current.delete(source);
+  }, []);
+
   const ensure = useCallback((list: Array<{ source: string; page: number }>) => {
     const keys = list.map((x) => key(x.source, x.page));
     keys.forEach((k) => pinned.current.set(k, (pinned.current.get(k) ?? 0) + 1));
@@ -135,5 +146,5 @@ export function useThumbs(cssWidth: number): Thumbs {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return { get, want, ensure, version };
+  return { get, want, unwant, ensure, version };
 }

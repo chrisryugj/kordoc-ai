@@ -23,7 +23,7 @@ const board: Board = {
   items: Array.from({ length: N }, (_, i) => ({ key: `k${i}`, file: "f1", page: i + 1, rotate: 0 })),
   cuts: [],
 };
-const thumbs: Thumbs = { get: () => undefined, want: () => {}, ensure: async () => {}, version: 0 };
+const thumbs: Thumbs = { get: () => undefined, want: () => {}, unwant: () => {}, ensure: async () => {}, version: 0 };
 let setBoard: (b: Board) => void = () => {};
 
 function Harness() {

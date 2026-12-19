@@ -133,24 +133,30 @@ export function PageGrid(p: Props) {
     const f = it && fileOf(b, it);
     if (it && f) props.current.thumbs.want(f.source, it.page);
   }, []);
+  const unwantKey = useCallback((key: string) => {
+    const b = props.current.board;
+    const it = b.items.find((x) => x.key === key);
+    const f = it && fileOf(b, it);
+    if (it && f) props.current.thumbs.unwant(f.source, it.page);
+  }, []);
   useEffect(() => {
     const io = new IntersectionObserver((entries) => {
       for (const e of entries) {
         const key = (e.target as HTMLElement).dataset.key!;
-        if (e.isIntersecting) { visible.current.add(key); wantKey(key); } else visible.current.delete(key);
+        if (e.isIntersecting) { visible.current.add(key); wantKey(key); } else { visible.current.delete(key); unwantKey(key); }
       }
     }, { root: deskRef.current, rootMargin: `${OVERSCAN}px 0px` });
     observer.current = io;
     gridRef.current?.querySelectorAll<HTMLElement>(".kd-pg").forEach((el) => io.observe(el));
     return () => io.disconnect();
-  }, [wantKey]);
+  }, [wantKey, unwantKey]);
   // 칸이 커지거나 쪽이 바뀌면 보이는 쪽을 다시 본다
   useEffect(() => { visible.current.forEach(wantKey); }, [thumbs.version, size, board, wantKey]);
   const observe = useCallback((el: HTMLElement | null) => {
     if (!el) return;
     observer.current?.observe(el);
     // 그리지 않게 된 카드(스크롤로 보이는 줄 밖)는 보이는 쪽에서 뺀다: 남기면 그림이 올 때마다 먼 쪽 그림을 다시 받았다
-    return () => { observer.current?.unobserve(el); visible.current.delete(el.dataset.key!); };
+    return () => { observer.current?.unobserve(el); visible.current.delete(el.dataset.key!); unwantKey(el.dataset.key!); };
   }, []);
 
   // 카드에 넘기는 함수는 늘 같은 것으로 (memo 가 듣게)
