@@ -14,7 +14,7 @@ import { getSettings } from '../../infra/config.js';
 import { orgDocFoot } from '../template/org.js';
 import { sendProgress } from '../../infra/progress.js';
 import { cleanMessage, errorText } from '../errors.js';
-import { parseDoc } from '../converter/index.js';
+import { ocrAsked, parseDoc, parseWarnings } from '../converter/index.js';
 import { formatOf, TEXT_FORMATS } from '../files/format.js';
 import { AUTO_FIT } from '../gongmun/index.js';
 import { rhwpCompat } from '../gongmun/rhwp-compat.js';
@@ -205,13 +205,15 @@ export async function restyle(path: string, f: StyleFormat, signal?: AbortSignal
   let titleHint: string | undefined;
   if (fmt === 'hwpx' || fmt === 'hwp') {
     const raw = new Uint8Array(await readFile(path));
-    const bytes = fmt === 'hwp' ? await rhwpConvert(raw, 'hwpx', signal).catch(() => null) : raw;
+    // 제목 줄 찾기는 없어도 되지만 멈춤까지 삼키면 멈춘 뒤에도 결과를 썼다
+    const bytes = fmt === 'hwp' ? await rhwpConvert(raw, 'hwpx', signal).catch((err) => { if (signal?.aborted) throw err; return null; }) : raw;
     if (bytes) titleHint = titleText(await readHwpx(bytes).catch(() => null));
   }
   // 글 파일은 줄마다 한 문단 (마크다운으로 읽으면 빈 줄 없는 줄들이 한 문단으로 붙었다). 항목 기호는 그대로 두어 정리 단계가 읽는다
   const md = fmt === 'txt' ? r.markdown.replace(/\r?\n/g, '\n\n') : r.markdown;
   const r2 = await generateStyled(f, md, { titleHint, textSource: TEXT_FORMATS.has(fmt) || fmt === 'docx', images: Object.fromEntries((r.images ?? []).map((i) => [i.filename, i.data])) });
-  return r2;
+  // 읽기 경고도 같이 (한글로 바꾸기와 같은 문장): 버리면 스캔 쪽이 빠져도 "완료"로 나왔다(66차)
+  return { ...r2, warnings: [...new Set([...parseWarnings(r, ocrAsked()), ...r2.warnings])] };
 }
 
 /** 글(kordoc 마크다운) → 그 서식의 HWPX (미리보기도 같은 길로) */
@@ -252,6 +254,8 @@ export async function applyStyle(
     sendProgress(step);
     try {
       const r = await restyle(path, p.format, signal);
+      // 멈췄으면 쓰지 않는다 (글을 만드는 도중 멈춰도 _우리서식.hwpx 를 쓰고 완료로 끝났다)
+      signal?.throwIfAborted();
       // 이름은 빈 파일로 잡는다(claim): 서식 맞추기 둘이 함께 돌면(doc 차선은 둘씩) 같은 이름을 골라 뒤 결과가 앞 결과를 덮었다. 못 쓰면 잡은 빈 파일을 지운다
       const out = outputFile({ output_dir: p.output_dir, source: path, name: `${safeFileName(stemOf(path))}_우리서식.hwpx`, claim: true });
       await atomicWriteFile(out, r.bytes).catch(async (err) => { await rm(out, { force: true }).catch(() => undefined); throw err; });
