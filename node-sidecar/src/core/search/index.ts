@@ -44,7 +44,6 @@ export async function textOf(path: string, signal?: AbortSignal): Promise<Entry>
 }
 
 const isSpace = (ch: string) => /\s/.test(ch);
-const fold = (ch: string) => (ch >= 'A' && ch <= 'Z' ? ch.toLowerCase() : ch);
 
 /** 표 칸에 나눠 적은 주민·전화번호: 발췌는 표 줄이 아니라서 칸을 이어 보는 가리기(splitCellHits)를 지난다 → 칸 경계를 빼 한 번호로 적는다 */
 const SPLIT_NO = /(?<!\d)(?:0\d{1,2} ?\| ?(?:- ?\| ?)?\d{3,4} ?\| ?(?:- ?\| ?)?\d{4}|\d{6} ?\| ?(?:- ?\| ?)?\d{7})(?!\d)/g;
@@ -59,25 +58,26 @@ const ENTITY: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', 
 /** 마크다운 이스케이프(\~ \* \_ …)와 HTML 엔티티를 글자로 */
 const plainMarks = (s: string) => s.replace(/\\([\\`*_{}[\]()#+\-.!|~<>])/g, '$1').replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_m, k: string) => ENTITY[k]);
 
-/** 공백을 뺀 글에서 찾고 원래 위치로 되돌려 앞뒤 문맥을 붙인다 */
+/** 찾을 글 → 글자 사이의 빈칸(줄바꿈 포함)을 건너뛰고 영문 대소문자만 가리지 않는 정규식. 빈칸뿐이면 null */
+function queryPattern(query: string): RegExp | null {
+  const chars = [...query].filter((ch) => !isSpace(ch));
+  if (!chars.length) return null;
+  return new RegExp(chars.map((ch) => (/[a-z]/i.test(ch) ? `[${ch.toLowerCase()}${ch.toUpperCase()}]` : ch.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'))).join('\\s*'), 'g');
+}
+
+/** 글자 사이 빈칸을 건너뛰며 원문에서 바로 찾아 앞뒤 문맥을 붙인다. 빈칸을 뺀 사본을 글자마다 이어 만들고 글자 자리를 숫자 배열에
+ *  두던 때는 글 한 자에 약 57바이트가 쌓여 30MB 한글 CSV 한 파일에 힙이 1GB 를 넘었다(66차) */
 export function findHits(chunks: Entry['chunks'], query: string, max: number): Array<{ page?: number; excerpt: string }> {
-  const q = [...query].filter((ch) => !isSpace(ch)).map(fold).join('');
+  const re = queryPattern(query);
   const hits: Array<{ page?: number; excerpt: string }> = [];
-  if (!q) return hits;
+  if (!re) return hits;
   for (const c of chunks) {
     // 찾는 글은 마크다운이다: "10:00\~17:00" · "&lt;KTX 이용 안내&gt;" · "R&amp;D" 처럼 적혀 있어, 그대로 찾으면
     // 물결·꺾쇠·& 가 든 낱말은 문서에 있어도 0건이 된다 → 표기를 풀고 찾는다
     const text = plainMarks(c.text);
-    let compact = '';
-    const pos: number[] = [];
-    for (let i = 0; i < text.length; i++) {
-      const ch = text[i];
-      if (isSpace(ch)) continue;
-      compact += fold(ch);
-      pos.push(i);
-    }
-    for (let at = compact.indexOf(q); at >= 0 && hits.length < max; at = compact.indexOf(q, at + q.length)) {
-      hits.push({ ...(c.page ? { page: c.page } : {}), excerpt: excerpt(text, pos[at], pos[at + q.length - 1] + 1) });
+    re.lastIndex = 0;
+    for (let m = re.exec(text); m && hits.length < max; m = re.exec(text)) {
+      hits.push({ ...(c.page ? { page: c.page } : {}), excerpt: excerpt(text, m.index, m.index + m[0].length) });
     }
     if (hits.length >= max) break;
   }
