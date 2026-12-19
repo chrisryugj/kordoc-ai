@@ -62,9 +62,11 @@ describe('OCR 을 켠 호출이 못 읽었을 때', () => {
     expect(shown).toEqual(['표가 잘렸습니다']);
   });
 
-  it('변환(convert)에 OCR 을 켜고 그림 PDF 를 넣으면 화면 경고에 CLI 안내가 없다 (실제 kordoc, 폐쇄망·빈 모델 캐시)', async () => {
-    const cache = join(dir, 'empty-models');
-    mkdirSync(cache, { recursive: true });
+  // 66차부터 빈·상한 모델 캐시는 kordoc 에 맡기기 전에 설치본의 모델로 채우고, 못 채우면(쓸 수 없는 캐시) 앱이 할 일을 적어 멈춘다
+  it('변환(convert)에 OCR 을 켜고 그림 PDF 를 넣으면 화면에 CLI 안내가 없다 (실제 kordoc, 폐쇄망·채울 수 없는 빈 모델 캐시)', async () => {
+    // 모델 캐시 자리가 폴더가 아니라 채울 수 없다 (권한으로 막으면 Windows 는 폴더 쓰기를 못 막는다)
+    const cache = join(dir, 'models-not-a-folder');
+    writeFileSync(cache, 'x');
     const env = { cache: process.env.KORDOC_MODEL_CACHE, off: process.env.KORDOC_OFFLINE };
     process.env.KORDOC_MODEL_CACHE = cache;
     process.env.KORDOC_OFFLINE = '1';
@@ -77,11 +79,10 @@ describe('OCR 을 켠 호출이 못 읽었을 때', () => {
       doc.addPage([400, 560]).drawImage(img, { x: 0, y: 0, width: 400, height: 560 });
       const path = join(dir, '스캔.pdf');
       writeFileSync(path, await doc.save());
-      const r = await convert({ path, format: 'md', save: false, ocr: 'force' });
-      expect(r.warnings?.length).toBeGreaterThan(0);
-      expect(r.warnings!.join('\n')).not.toMatch(DEV);
-      expect(r.warnings!.join('\n')).not.toMatch(/켜고 다시/);
-      expect(r.warnings!.join('\n')).toMatch(/엔진과 모델/);
+      const message = await convert({ path, format: 'md', save: false, ocr: 'force' }).then(() => '', (e: Error) => e.message);
+      expect(message).not.toMatch(DEV);
+      expect(message).not.toMatch(/켜고 다시/);
+      expect(message).toMatch(/엔진과 모델/);
     } finally {
       if (env.cache === undefined) delete process.env.KORDOC_MODEL_CACHE; else process.env.KORDOC_MODEL_CACHE = env.cache;
       if (env.off === undefined) delete process.env.KORDOC_OFFLINE; else process.env.KORDOC_OFFLINE = env.off;

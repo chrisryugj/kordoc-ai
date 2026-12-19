@@ -17,7 +17,7 @@ import { parseInWorker } from '../converter/index.js';
 import { runJob } from '../../infra/worker.js';
 import '../comparator/index.js';
 import { pdfCompose, pdfThumbs } from '../pdf-pages/index.js';
-import { gatedOcr, handwritingPath, handwritingReady, HANDWRITING_REC, modelCacheDir } from '../ocr/models.js';
+import { ensureBaseOcr, gatedOcr, handwritingPath, handwritingReady, HANDWRITING_REC, modelCacheDir } from '../ocr/models.js';
 
 export { modelCacheDir };
 
@@ -33,7 +33,8 @@ export const FORMULA_MODEL_FILES = ['mfd.onnx', 'encoder_model.onnx', 'decoder_m
 export async function modelsStatus(): Promise<RpcResult<'models_status'>> {
   const formulaDir = join(modelCacheDir(), 'pix2text');
   return {
-    ocr: { ready: ocrModelsReady(), dir: join(modelCacheDir(), 'ppocr') },
+    // 있기만 보면 잘린·상한 파일도 준비됨으로 보였다: 검사값까지 맞춰 보고, 상했으면 설치본의 것으로 바꿔 넣는다
+    ocr: { ready: !(await ensureBaseOcr()).length, dir: join(modelCacheDir(), 'ppocr') },
     formula: { ready: FORMULA_MODEL_FILES.every((f) => existsSync(join(formulaDir, f))), dir: formulaDir },
     handwriting: { ready: await handwritingReady(), path: handwritingPath(), size_mb: HANDWRITING_REC.size_mb },
   };

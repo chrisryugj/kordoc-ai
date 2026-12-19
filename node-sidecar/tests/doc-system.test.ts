@@ -63,7 +63,8 @@ describe('models_status·models_import', () => {
     const prev = process.env.KORDOC_MODEL_CACHE;
     process.env.KORDOC_MODEL_CACHE = join(env.base, 'models');
     try {
-      expect((await call('models_status')).ocr.ready).toBe(false);
+      // 빈 캐시에서 상태를 보면 설치본의 모델로 채우므로(66차) 가져오기 전에는 상태를 묻지 않는다
+      expect(existsSync(join(env.base, 'models', 'ppocr', 'det.onnx'))).toBe(false);
       const r = await call('models_import', { dir: BUNDLED_MODELS });
       expect(r.imported).toEqual(expect.arrayContaining(['ppocr/det.onnx', 'ppocr/rec_korean.onnx', 'ppocr/rec_korean.yml']));
       const s = await call('models_status');

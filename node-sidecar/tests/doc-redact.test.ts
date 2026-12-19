@@ -24,11 +24,11 @@ beforeAll(async () => {
   raw = redactMarkdown(r.markdown).hits.map((h) => r.markdown.slice(h.index, h.index + h.length));
 });
 
-/** 글자 읽기 모델을 넣지 않은 폐쇄망 PC 에서 돌린다: 빈 모델 폴더 + 내려받기 막힘.
- *  엔진은 이때 실패 대신 경고만 남기고 글자층 결과(그림이면 빈 글)를 돌려준다 */
+/** 글자 읽기 모델을 넣을 수 없는 폐쇄망 PC 에서 돌린다: 모델 캐시 자리가 폴더가 아니고 내려받기 막힘.
+ *  (빈 폴더면 66차부터 설치본의 모델로 채운다) 엔진은 이때 실패 대신 경고만 남기고 글자층 결과(그림이면 빈 글)를 돌려준다 */
 async function withoutOcrModels<T>(run: () => Promise<T>): Promise<T> {
   const empty = join(env.base, 'no-models');
-  mkdirSync(empty, { recursive: true });
+  writeFileSync(empty, 'x');
   const prev = { cache: process.env.KORDOC_MODEL_CACHE, offline: process.env.KORDOC_OFFLINE };
   process.env.KORDOC_MODEL_CACHE = empty;
   process.env.KORDOC_OFFLINE = '1';
