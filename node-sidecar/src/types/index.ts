@@ -57,6 +57,8 @@ export interface Settings {
     output_dir: string;
     /** 스캔 쪽 OCR: auto(필요한 쪽만) · force(전 쪽) · off */
     ocr: 'auto' | 'force' | 'off';
+    /** 덮어쓰기 전 백업(.bak)을 둘 폴더. 비면 원본 옆 (공유 폴더에 .bak 이 쌓이지 않게 고른다) */
+    backup_dir: string;
   };
   general: {
     log_level: 'debug' | 'info' | 'warn' | 'error';

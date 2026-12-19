@@ -78,7 +78,7 @@ const settings: Settings = {
     email: "minji@gaon.example", address: "가온시 한빛로 100", homepage: "www.gaon.example",
     approval_line: ["담당", "팀장", "과장"], agency: "", seal_image: "", doc_number_prefix: "총무과-", holidays: [],
   },
-  convert: { output_dir: "", ocr: "auto" },
+  convert: { output_dir: "", ocr: "auto", backup_dir: "" },
   general: { log_level: "info" },
   impact: { baselines: {} },
   law: { oc: "" },

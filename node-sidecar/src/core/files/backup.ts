@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
 import { copyFile, constants, link, mkdir, readFile, rm, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { dataDir } from '../../infra/config.js';
+import { dataDir, getSettings } from '../../infra/config.js';
 import { serial } from '../../infra/list-file.js';
 import { logger } from '../../infra/logger.js';
 import { fitFileName } from '../output/index.js';
@@ -94,9 +94,25 @@ async function copyNew(from: string, to: string): Promise<boolean> {
   }
 }
 
+export const BACKUP_DIR_FAILED = (dir: string) => `설정한 백업 폴더(${dir})에 백업(.bak)을 만들지 못해 저장하지 않았습니다. 지금 파일은 그대로 있습니다. 설정 › 저장과 연결에서 백업 위치를 확인하세요.`;
+
+/** 백업을 둘 자리: 설정한 백업 폴더가 있으면 그 안에, 이름 끝에 원본 폴더 표지(폴더 경로 해시 6자리)를 붙여 다른 폴더의 같은 이름 문서와 섞이지 않게.
+ *  없으면 원본 옆 원래 이름 그대로 */
+function backupBase(path: string): { dir: string; tag: string; chosen?: string } {
+  const chosen = getSettings().convert.backup_dir?.trim();
+  if (!chosen) return { dir: dirname(path), tag: '' };
+  return { dir: resolve(chosen), tag: `.${createHash('sha256').update(pathKey(dirname(path))).digest('hex').slice(0, 6)}`, chosen };
+}
+
 /** 백업 하나 만들기. 같은 초에 이미 남긴 판이 있으면 번호를 붙인다. */
 async function makeBackup(path: string): Promise<string> {
-  const bak = `${path}.bak`;
+  const base = backupBase(path);
+  if (base.chosen) {
+    // 고른 폴더가 없거나(빠진 USB·끊긴 네트워크 드라이브) 쓸 수 없으면 원본 옆으로 몰래 두지 않고 저장을 멈춘다
+    try { await mkdir(base.dir, { recursive: true }); } catch { throw new Error(BACKUP_DIR_FAILED(base.chosen)); }
+  }
+  const failed = (code?: string) => new Error(code === 'ENOSPC' ? BACKUP_NO_SPACE : base.chosen ? BACKUP_DIR_FAILED(base.chosen) : BACKUP_FAILED);
+  const bak = join(base.dir, `${basename(path)}${base.tag}.bak`);
   try {
     // 이미 있으면 처음 원본이라 두고 날짜 백업으로
     if (await copyNew(path, bak)) return bak;
@@ -109,14 +125,14 @@ async function makeBackup(path: string): Promise<string> {
   // 줄이는 것은 원래 이름(확장자 앞)뿐이고 원래 확장자·날짜는 꼬리로 남긴다: 다 붙인 뒤 줄였더니 .hwp 와 "1차·2차" 같은 이름 끝이 빠졌다
   const at = stamp();
   for (let n = 1; ; n++) {
-    const tail = `.${at}${n === 1 ? '' : ` (${n})`}.bak`;
-    const candidate = join(dirname(path), fitFileName(basename(path), Buffer.byteLength(tail)) + tail);
+    const tail = `${base.tag}.${at}${n === 1 ? '' : ` (${n})`}.bak`;
+    const candidate = join(base.dir, fitFileName(basename(path), Buffer.byteLength(tail)) + tail);
     try {
       if (await copyNew(path, candidate)) return candidate;
     } catch (err) {
       logger.warn(`[backup] ${basename(candidate)} 도 만들지 못함: ${(err as NodeJS.ErrnoException).code ?? err}`);
       // 디스크가 찼으면 그렇다고 알린다: "다른 이름으로 저장" 만 보고 같은 디스크에 또 저장하다 실패했다
-      throw new Error((err as NodeJS.ErrnoException).code === 'ENOSPC' ? BACKUP_NO_SPACE : BACKUP_FAILED);
+      throw failed((err as NodeJS.ErrnoException).code);
     }
   }
 }

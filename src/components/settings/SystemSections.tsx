@@ -131,6 +131,7 @@ export function StorageSection() {
   const lk = useLocked();
   const dirLocked = lk("convert.output_dir");
   const ocrLocked = lk("convert.ocr");
+  const bakLocked = lk("convert.backup_dir");
   const [mcp, setMcp] = useState(false);
   const [shell, setShell] = useState<{ supported: boolean; installed: boolean; kind: string } | null>(null);
   const [shellErr, setShellErr] = useState("");
@@ -174,6 +175,16 @@ export function StorageSection() {
           {!dirLocked && <button type="button" className="kd-link kd-small" onClick={() => void pickFolder().then((d) => { if (d) void saveSettings({ convert: { output_dir: d } }); })}>바꾸기</button>}
         </div>
       </Field>
+      <div className="mt-4">
+        <Field label={lockProps("덮어쓰기 전 백업 위치", bakLocked).label} hint="한글 편집기 저장·문서 수합이 있는 파일을 덮기 전에 지금 파일을 .bak 으로 남기는 곳. 공유 폴더에 .bak 이 쌓이지 않게 하려면 폴더를 고르세요. 고른 폴더에 쓸 수 없으면 저장하지 않고 알립니다.">
+          <div className="kd-inset flex items-center gap-2 px-3 py-2">
+            <FolderOpen size={14} className="kd-muted flex-none" />
+            <span className="kd-path flex-1">{settings!.convert.backup_dir || "원본 파일 옆"}</span>
+            {!bakLocked && settings!.convert.backup_dir && <button type="button" className="kd-link kd-small" onClick={() => void saveSettings({ convert: { backup_dir: "" } })}>원본 옆으로</button>}
+            {!bakLocked && <button type="button" className="kd-link kd-small" onClick={() => void pickFolder().then((d) => { if (d) void saveSettings({ convert: { backup_dir: d } }); })}>바꾸기</button>}
+          </div>
+        </Field>
+      </div>
       <div className="mt-4">
         <Field label={lockProps("스캔한 쪽 글자 읽기 기본값", ocrLocked).label}>
           <Seg label="글자 읽기 기본값" disabled={ocrLocked} value={settings!.convert.ocr} onChange={(v) => void saveSettings({ convert: { ocr: v } })}

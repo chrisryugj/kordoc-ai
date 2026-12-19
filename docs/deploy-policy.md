@@ -90,6 +90,7 @@ UTF-8 로 저장한 JSON 파일. 메모장이 붙이는 BOM 은 읽음.
 | `org.holidays` | 글자 목록 | 받은 공문 기한의 근무일 셈에서 더 뺄 날(선거일·임시공휴일·기관 휴무일. 공휴일·대체공휴일은 앱이 계산함), 예: `["2026-06-03 지방선거"]`. 100개까지 |
 | `convert.output_dir` | 글자 | 결과 저장 폴더 (빈 글자면 원본 옆) |
 | `convert.ocr` | 글자 | 스캔 쪽 글자 읽기: `auto`·`force`·`off` |
+| `convert.backup_dir` | 글자 | 덮어쓰기 전 백업(.bak) 폴더 (빈 글자면 원본 옆. 이 폴더에 쓸 수 없으면 저장하지 않음) |
 | `general.log_level` | 글자 | `debug`·`info`·`warn`·`error` |
 | `impact.baselines.<일 종류>` | 숫자 | 효과 집계 기준 시간(분) |
 | `law.oc` | 글자 | 법제처 Open API 아이디 |

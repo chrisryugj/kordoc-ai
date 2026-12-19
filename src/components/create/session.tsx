@@ -389,7 +389,8 @@ export function CreateProvider({ children }: { children: ReactNode }) {
             if (a !== "overwrite") throw new Error("저장하지 않았습니다. 다른 이름으로 저장하면 두 판을 모두 남길 수 있습니다.");
           },
         });
-        if (r.backup_path) toast(`덮어쓰기 전 파일을 ${baseName(r.backup_path)} 이름으로 남겼습니다`, "info");
+        // 설정한 백업 폴더에 남겼으면 어디인지도 (원본 옆에서 찾다가 없다고 여겼다)
+        if (r.backup_path) toast(`덮어쓰기 전 파일을 ${dirName(r.backup_path) !== dirName(path) ? `백업 폴더(${dirName(r.backup_path)})에 ` : ""}${baseName(r.backup_path)} 이름으로 남겼습니다`, "info");
         // 쓰는 사이 편집기에 다른 문서를 열었으면 그 문서의 세션·저장 표시를 이 저장으로 바꾸지 않는다: 바꾸면 B 문서가 A 의 저장 경로·형식을
         // 물려받아 다음 저장이 B 내용을 A_수정.hwp 에 덮었다
         if (recovery.current !== rec) {
