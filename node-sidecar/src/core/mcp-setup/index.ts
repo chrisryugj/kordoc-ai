@@ -213,8 +213,46 @@ function valueEnd(lines: string[], at: number): number {
   return at;
 }
 
-/** "A = \"1\", B = 'x'" 꼴의 열쇠·값 (기본·리터럴 문자열만, 못 읽는 값은 뺀다) */
-function tomlPairs(text: string): Array<[string, string]> {
+/** 한 줄 표·쉼표로 이은 "k = v" 들을 맨 위 쉼표로 나눈다 (따옴표·괄호 안의 쉼표는 건너뛴다) */
+function tomlItems(text: string): string[] {
+  const t = text.trim();
+  const body = t.startsWith('{') ? t.slice(1, t.lastIndexOf('}') < 0 ? undefined : t.lastIndexOf('}')) : t;
+  const out: string[] = [];
+  let cur = '';
+  let q = '';
+  let d = 0;
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (q) { cur += c; if (c === '\\' && q === '"') cur += body[++i] ?? ''; else if (c === q) q = ''; continue; }
+    if (c === '"' || c === "'") q = c;
+    else if (c === '{' || c === '[') d++;
+    else if (c === '}' || c === ']') d--;
+    else if (c === ',' && d === 0) { if (cur.trim()) out.push(cur.trim()); cur = ''; continue; }
+    cur += c;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+/** "A = \"1\", 'B' = 'x'" 꼴의 열쇠·값 (기본·리터럴 문자열). 못 읽는 쌍은 raw 에 글 그대로 둔다: 말없이 빼면 다시 연결할 때
+ *  사용자 env 가 사라졌다 ("hi \\U0001F600" 같은 TOML 이스케이프·작은따옴표 열쇠) */
+function tomlPairs(text: string): { pairs: Array<[string, string]>; raw: string[] } {
+  const pairs: Array<[string, string]> = [];
+  const raw: string[] = [];
+  for (const item of tomlItems(text)) {
+    const m = /^([A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')$/.exec(item);
+    try {
+      if (!m) throw new Error('못 읽는 쌍');
+      const key = m[1].startsWith('"') ? JSON.parse(m[1]) as string : m[1].replace(/^'(.*)'$/, '$1');
+      const value = m[2].startsWith("'") ? m[2].slice(1, -1) : JSON.parse(m[2].replace(/\\U([0-9A-Fa-f]{8})/g, (_s, h: string) => String.fromCodePoint(parseInt(h, 16)))) as string;
+      pairs.push([key, value]);
+    } catch { raw.push(item); }
+  }
+  return { pairs, raw };
+}
+
+/** 줄 어디에 있든 "A = \"1\"" 꼴의 열쇠·값을 모두 찾는다 (등록을 읽어 폴더 제한 KORDOC_ROOT 를 볼 때: 표·점 키·한 줄 표 어느 꼴이든) */
+function looseTomlPairs(text: string): Array<[string, string]> {
   const out: Array<[string, string]> = [];
   for (const m of text.matchAll(/([A-Za-z0-9_-]+|"[^"]*")\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')/g)) {
     try { out.push([m[1].replace(/^"(.*)"$/, '$1'), m[2].startsWith("'") ? m[2].slice(1, -1) : JSON.parse(m[2]) as string]); } catch { /* 못 읽는 값 */ }
@@ -222,7 +260,42 @@ function tomlPairs(text: string): Array<[string, string]> {
   return out;
 }
 
-const tomlEnvLine = (env: Record<string, string>) => `env = { ${Object.entries(env).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(', ')} }`;
+/** TOML 열쇠: 맨 글자·숫자·_·- 가 아니면 따옴표로 ("ProgramFiles(x86)" 을 따옴표 없이 써서 Codex 가 설정 파일을 못 읽었다) */
+const tomlKey = (k: string) => (/^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k));
+const tomlEnvLine = (env: Record<string, string>, raw: string[] = []) => `env = { ${[...Object.entries(env).map(([k, v]) => `${tomlKey(k)} = ${JSON.stringify(v)}`), ...raw].join(', ')} }`;
+
+/** 표 밖에 적힌 우리 서버 정의([mcp_servers] 안의 kordoc-ai = { … } 한 줄 표, mcp_servers.kordoc-ai.X 점 키)에서 옮길 것:
+ *  command·args 밖의 설정 줄과 env (우리 열쇠는 뺀다) */
+function carriedSettings(lines: string[]): { lines: string[]; env: Record<string, string>; raw: string[] } {
+  const out = { lines: [] as string[], env: {} as Record<string, string>, raw: [] as string[] };
+  const takeEnv = (text: string) => {
+    const { pairs, raw } = tomlPairs(text);
+    for (const [k, v] of pairs) if (!OUR_ENV.has(k)) out.env[k] = v;
+    out.raw.push(...raw);
+  };
+  let table: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const h = TOML_HEADER.exec(lines[i]);
+    if (h) { table = tomlParts(h[1]); continue; }
+    const k = TOML_KEY.exec(lines[i]);
+    if (!k || isOurs(table)) continue;
+    const full = [...table, ...tomlParts(k[1])];
+    if (!isOurs(full)) continue;
+    const end = valueEnd(lines, i);
+    const value = lines.slice(i, end + 1).join('\n').slice(lines[i].indexOf('=') + 1).trim();
+    const rest = full.slice(2);
+    if (!rest.length) {
+      for (const item of tomlItems(value)) {
+        const name = tomlParts(item.slice(0, item.indexOf('=')).trim())[0];
+        if (name === 'env') takeEnv(item.slice(item.indexOf('=') + 1));
+        else if (name && name !== 'command' && name !== 'args') out.lines.push(item);
+      }
+    } else if (rest[0] === 'env') takeEnv(rest.length === 1 ? value : `${tomlKey(rest[1])} = ${value}`);
+    else if (rest[0] !== 'command' && rest[0] !== 'args') out.lines.push(`${rest.join('.')} = ${value}`);
+    i = end;
+  }
+  return out;
+}
 
 /** Codex config.toml 에 우리 서버를 쓴다. JSON 문자열은 TOML 기본 문자열과 같은 꼴이라 그대로 쓴다.
  *  [mcp_servers.kordoc-ai] 표가 있으면 그 자리에서 command·args·env 만 바꾼다: 표를 통째로 빼고 끝에 새로 붙이면 사용자가 넣은
@@ -241,15 +314,20 @@ export function withTomlServer(text: string, env: Record<string, string>): strin
   const fresh = [`command = ${q(process.execPath)}`, `args = [${serverArgs().map(q).join(', ')}]`];
   const main = heads.find((h) => isOurs(h.parts) && h.parts.length === 2 && !/^\s*\[\[/.test(lines[h.i]));
   if (!main) {
+    // 표 밖에 적힌 우리 서버([mcp_servers] 안의 kordoc-ai = { … }·점 키)의 command·args 밖 설정과 사용자 env 는 새 표로 옮긴다
+    // (통째로 새로 써서 startup_timeout_sec·HTTPS_PROXY 가 사라졌다)
+    const carry = carriedSettings(lines);
     const keep = stripTomlServer(text).kept;
     while (keep.length && !keep[keep.length - 1].trim()) keep.pop();
-    const block = [`[mcp_servers.${SERVER_NAME}]`, ...fresh, ...(Object.keys(env).length ? [tomlEnvLine(env)] : [])];
+    const allEnv = { ...carry.env, ...env };
+    const block = [`[mcp_servers.${SERVER_NAME}]`, ...fresh, ...carry.lines, ...(Object.keys(allEnv).length || carry.raw.length ? [tomlEnvLine(allEnv, carry.raw)] : [])];
     return `${keep.length ? `${keep.join('\n')}\n\n` : ''}${block.join('\n')}\n`;
   }
   const endOf = (i: number) => heads.find((h) => h.i > i)?.i ?? lines.length;
   const envHead = heads.find((h) => isOurs(h.parts) && h.parts.length === 3 && h.parts[2] === 'env');
   const drop = new Set<number>();
   const userEnv: Record<string, string> = {};
+  const userRaw: string[] = [];
   // 표 밖에 따로 적힌 우리 서버(맨 위 mcp_servers.kordoc-ai.… 점 키, [mcp_servers] 안의 kordoc-ai = { … })는 뺀다: 표와 함께 있으면 두 번 적은 것이다
   for (let i = 0, table: string[] = []; i < lines.length; i++) {
     const h = TOML_HEADER.exec(lines[i]);
@@ -267,7 +345,9 @@ export function withTomlServer(text: string, env: Record<string, string>): strin
     const end = valueEnd(lines, i);
     if (key[0] === 'env') {
       const value = lines.slice(i, end + 1).join('\n').slice(lines[i].indexOf('=') + 1);
-      for (const [ek, ev] of key.length === 1 ? tomlPairs(value) : tomlPairs(`${key[1]} = ${value.trim()}`)) if (!OUR_ENV.has(ek)) userEnv[ek] = ev;
+      const { pairs, raw } = key.length === 1 ? tomlPairs(value) : tomlPairs(`${key[1]} = ${value.trim()}`);
+      for (const [ek, ev] of pairs) if (!OUR_ENV.has(ek)) userEnv[ek] = ev;
+      userRaw.push(...raw);
     }
     for (let j = i; j <= end; j++) drop.add(j);
     i = end;
@@ -283,8 +363,8 @@ export function withTomlServer(text: string, env: Record<string, string>): strin
   lines.forEach((l, i) => {
     if (drop.has(i)) return;
     out.push(l);
-    if (i === main.i) out.push(...fresh, ...(!envHead && Object.keys(merged).length ? [tomlEnvLine(merged)] : []));
-    if (i === envHead?.i) out.push(...Object.entries(env).map(([k, v]) => `${k} = ${q(v)}`));
+    if (i === main.i) out.push(...fresh, ...(!envHead && (Object.keys(merged).length || userRaw.length) ? [tomlEnvLine(merged, userRaw)] : []));
+    if (i === envHead?.i) out.push(...Object.entries(env).map(([k, v]) => `${tomlKey(k)} = ${q(v)}`));
   });
   return `${out.join('\n').replace(/\n+$/, '')}\n`;
 }
@@ -351,7 +431,7 @@ function tomlCommand(text: string): { command?: unknown; args?: unknown; root?: 
     ours.push(value);
     if (key.length === 3 && (key[2] === 'command' || key[2] === 'args')) got[key[2]] = tomlValue(value.slice(value.indexOf('=') + 1).trim());
   }
-  const root = ours.flatMap(tomlPairs).filter(([k]) => k === 'KORDOC_ROOT').at(-1)?.[1];
+  const root = ours.flatMap(looseTomlPairs).filter(([k]) => k === 'KORDOC_ROOT').at(-1)?.[1];
   const empty = /KORDOC_ROOT\s*=\s*(?:""|'')\s*(?:[,}\n]|$)/;
   return { ...got, ...(root ? { root } : {}), ...(!root && ours.some((v) => v.includes('KORDOC_ROOT') && !empty.test(v)) ? { rootUnread: true } : {}) };
 }
