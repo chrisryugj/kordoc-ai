@@ -167,11 +167,13 @@ jobs:
             bash scripts/verify-dmg.sh "$dmg"
           done
 
+      # 공개 저장소의 Actions 아티팩트는 GitHub 에 로그인한 누구나 받을 수 있다: 올리기 잡이 다 쓰면 지우고, 못 지워도 하루 뒤 사라지게
       - uses: actions/upload-artifact@v4
         with:
           name: kordoc-ai-${{ matrix.os }}
           path: ${{ matrix.artifacts }}
           if-no-files-found: error
+          retention-days: 1
 
   upload:
     name: Upload to Release
@@ -179,6 +181,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -197,8 +200,22 @@ jobs:
           VERSION: ${{ github.event.inputs.version }}
           OVERWRITE: ${{ github.event.inputs.overwrite }}
         run: |
+          # 설치 파일은 공개하지 않는다: 초안(draft) 릴리스에만 올린다. 공개된 릴리스면 올리지 않고 끝낸다
+          draft=$(gh release view "v$VERSION" --repo ${{ github.repository }} --json isDraft --jq .isDraft)
+          if [ "$draft" != "true" ]; then
+            echo "::error::릴리스 v$VERSION 이 초안이 아닙니다. 설치 파일은 초안 릴리스에만 올립니다"; exit 1
+          fi
           # 같은 이름 파일이 이미 있으면 기본은 실패: 받아 간 설치 파일을 말없이 다른 빌드로 바꾸지 않는다
           clobber=""
           if [ "$OVERWRITE" = "true" ]; then clobber="--clobber"; fi
           find out -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" \) -print0 \
             | xargs -0 gh release upload "v$VERSION" --repo ${{ github.repository }} $clobber
+      # 올리기가 실패해도 지운다: 공개 저장소의 아티팩트는 로그인한 누구나 받는다(다시 만들려면 이 워크플로를 다시 돌린다)
+      - name: 빌드 아티팩트 지우기
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq '.artifacts[].id'); do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"
+          done
