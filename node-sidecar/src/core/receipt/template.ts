@@ -397,14 +397,20 @@ function cellAt(row: ScanCell[], col: number): ScanCell | undefined {
   return row.find((c) => (c.colAddr ?? -1) === col);
 }
 
-/** 칸 글 바꾸기 (첫 문단에 쓰고 나머지 문단은 비움) */
+/** 칸 글 바꾸기 (첫 문단에 쓰고 나머지 문단은 비움).
+ *  글이 바뀐 문단의 줄 배치 캐시(linesegarray)는 지운다: 한글이 저장한 서식이면 옛 글 길이의 줄 하나가 남아,
+ *  긴 품목 이름이 한 줄에 눌려 그려졌다(양식 채우기 clearCells 와 같은 처리) */
 function setCell(xml: string, cell: ScanCell | undefined, text: string, edits: SpliceEdit[]): void {
   if (!cell?.paragraphs.length) return;
   cell.paragraphs.forEach((p, i) => {
     const want = i === 0 ? text : '';
     if (p.text === want) return;
     const s = buildParagraphSplices(p, want, xml);
-    if (s) edits.push(...s);
+    if (!s) return;
+    edits.push(...s);
+    const end = xml.indexOf('</hp:p>', p.start);
+    const seg = /<((?:\w+:)?linesegarray)\b[^>]*?(?:\/>|>[\s\S]*?<\/\1>)/.exec(xml.slice(p.start, end < 0 ? undefined : end));
+    if (seg) edits.push({ start: p.start + seg.index, end: p.start + seg.index + seg[0].length, replacement: '' });
   });
 }
 
