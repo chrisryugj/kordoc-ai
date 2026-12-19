@@ -24,6 +24,9 @@ export async function openPdf(bytes: Uint8Array, password?: string): Promise<PDF
       throw new Error(password ? 'PDF 암호가 맞지 않습니다. 다시 확인하세요.' : '암호가 걸린 PDF입니다. 암호를 넣고 다시 시도하세요.');
     }
     if (/format|corrupt/i.test(msg)) throw new Error('PDF가 손상되어 열 수 없습니다. 원본을 다시 받아 시도하세요.');
+    // 인증서(공개 키)로 잠근 보안 PDF·PDFium 이 까닭을 모르는 실패: 영어 문장이 그대로 나갔다
+    if (/security scheme/i.test(msg)) throw new Error('인증서로 잠근 보안 PDF라 열 수 없습니다. 보낸 곳에 잠금을 푼 사본을 달라고 하세요.');
+    if (/unknown error/i.test(msg)) throw new Error('PDF를 열지 못했습니다. PDF 보기 프로그램에서 열리면 다른 이름으로 저장하거나 PDF로 인쇄한 사본을 넣으세요.');
     throw err;
   }
 }

@@ -3,6 +3,7 @@
 import { closeSync, openSync, readSync } from 'node:fs';
 import { extname } from 'node:path';
 import type { DocFormat } from '../../types/rpc-contract.js';
+import { MAX_PIXELS } from '../render/pdfium.js';
 
 const EXT_FORMAT: Record<string, DocFormat> = {
   '.hwp': 'hwp',
@@ -63,6 +64,11 @@ export function isJunkName(name: string): boolean {
 /** 그림을 PDF 쪽으로 낼 때의 장 수: 여러 장짜리 TIFF(스캐너·팩스)만 장마다, 그 밖(GIF 의 움직이는 장 포함)은 1 */
 export async function tiffPages(buf: Buffer): Promise<number> {
   const sharp = (await import('sharp')).default;
-  const meta = await sharp(buf).metadata();
+  // 머리만 읽으니 화소 상한은 풀어 둔다: 기본 상한(약 2억 6천만)이면 A1 600dpi 스캔에서 "Input image exceeds pixel limit" 영어 오류였다.
+  // 너무 큰 그림은 여기서 할 일과 함께 막는다(images 의 상한과 같은 문장)
+  const meta = await sharp(buf, { limitInputPixels: false }).metadata();
+  const w = meta.width ?? 0;
+  const h = meta.height ?? 0;
+  if (w * h > MAX_PIXELS) throw new Error(`그림이 너무 큽니다(가로 ${w.toLocaleString('ko-KR')} × 세로 ${h.toLocaleString('ko-KR')} 화소, 약 ${(MAX_PIXELS / 1e8).toFixed(1)}억 화소까지). 그림 프로그램에서 크기를 줄여 저장한 뒤 넣으세요.`);
   return meta.format === 'tiff' ? Math.max(1, meta.pages ?? 1) : 1;
 }

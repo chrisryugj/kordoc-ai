@@ -26,6 +26,12 @@ const JOB = 'pdf-work';
 /** 연 문서를 들고 있는 시간: 화면은 쪽 그림을 몇십 쪽씩 여러 번 부른다. 작업자도 마지막 답 뒤 이만큼(+1초) 쉬면 끝낸다 */
 export const HOLD_MS = 30_000;
 const HOLD_MAX = 4;
+/** 들고 있는 원본 크기 합의 상한: PDFium WASM 힙은 2GB 에서 abort 하고 원본을 통째로 품는다(450MB PDF 여섯 번 열기에 RSS 3.2GB 뒤 abort).
+ *  넘으면 새 문서를 열기 전에 쉬는 문서를 오래된 것부터 놓는다 */
+const HOLD_BYTES = 1024 * 1024 * 1024;
+/** PDFium 이 WASM 안에서 죽은 꼴: 그 뒤로는 같은 라이브러리의 모든 문서가 틀리거나 멈춘다 → 작업자째 새로 띄운다 */
+const PDFIUM_BROKEN = /Aborted\(|abort\(\)|table index is out of bounds|memory access out of bounds|unreachable|RuntimeError/i;
+const BROKEN_NOTE = '큰 PDF 의 쪽을 그리다 PDF 처리 메모리가 모자랐습니다. 열어 둔 큰 PDF 를 몇 개 빼고 다시 해 보세요.';
 
 const isEncrypted = (err: unknown) => /encrypt/i.test(err instanceof Error ? `${err.name} ${err.message}` : String(err));
 const norm = (deg: number) => (((Math.round(deg / 90) * 90) % 360) + 360) % 360;
@@ -34,11 +40,21 @@ const DAMAGED_PAGES = 'PDF의 쪽 정보(쪽 목록·쪽 크기)가 손상되어
 
 // ── 작업자 쪽: 연 PDFium 문서를 잠깐 들고 있는다. 쓰는 중인 문서는 닫지 않는다 ──
 
-interface Held { key: string; doc: PDFiumDocument; users: number; used: number }
+interface Held { key: string; doc: PDFiumDocument; users: number; used: number; size: number }
 
 function holder() {
   const held = new Map<string, Held>();
   let sweepTimer: NodeJS.Timeout | null = null;
+  /** 쉬는 문서를 오래된 것부터 놓아 들고 있는 크기 합을 limit 아래로 */
+  const fitBytes = (limit: number) => {
+    let total = [...held.values()].reduce((n, h) => n + h.size, 0);
+    for (const h of [...held.values()].filter((x) => x.users === 0).sort((a, b) => a.used - b.used)) {
+      if (total <= limit) break;
+      held.delete(h.key);
+      h.doc.destroy();
+      total -= h.size;
+    }
+  };
   const closeIdle = (idleMs: number, keep = 0) => {
     const idle = [...held.values()].filter((h) => h.users === 0 && Date.now() - h.used >= idleMs).sort((a, b) => a.used - b.used);
     for (const h of idle.slice(0, Math.max(0, idle.length - keep))) {
@@ -56,11 +72,12 @@ function holder() {
       const key = `${path}\0${st.size}\0${st.mtimeMs}\0${st.ctimeMs}\0${st.ino}\0${password ?? ''}`;
       let h = held.get(key);
       if (!h) {
+        fitBytes(Math.max(0, HOLD_BYTES - st.size));
         const doc = await openPdf(bytes ?? new Uint8Array(await readFile(path)), password);
         h = held.get(key);
         if (h) doc.destroy();
         else {
-          h = { key, doc, users: 0, used: Date.now() };
+          h = { key, doc, users: 0, used: Date.now(), size: st.size };
           held.set(key, h);
           if (held.size > HOLD_MAX) closeIdle(0, HOLD_MAX - 1);
         }
@@ -239,7 +256,12 @@ registerJob(JOB, async (_data: unknown, port) => {
     void (run as Promise<unknown>).then(
       (value) => port.send({ id: req.id, ok: true, value } satisfies Reply),
       // 오류 code(그림이 너무 큰 쪽 등)도 넘긴다: 받는 쪽이 code 로 가른다
-      (err: unknown) => port.send({ id: req.id, ok: false, error: err instanceof Error ? err.message : String(err), code: (err as { code?: string })?.code } satisfies Reply),
+      (err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        // PDFium 이 WASM 안에서 죽었으면 영어 오류 대신 할 일을, 받는 쪽은 작업자를 새로 띄운다(그대로 두면 다음 요청이 4분 넘게 돌았다)
+        if (PDFIUM_BROKEN.test(msg)) port.send({ id: req.id, ok: false, error: BROKEN_NOTE, code: 'PDFIUM_BROKEN' } satisfies Reply);
+        else port.send({ id: req.id, ok: false, error: msg, code: (err as { code?: string })?.code } satisfies Reply);
+      },
     ).finally(() => cancelled.delete(req.id));
   }
 });
@@ -260,6 +282,7 @@ function worker(): JobHandle<unknown> {
       waits.delete(m.id);
       if (m.ok) w.resolve(m.value);
       else w.reject(Object.assign(new Error(m.error), m.code ? { code: m.code } : {}));
+      if (!m.ok && m.code === 'PDFIUM_BROKEN' && job === mine) endWorker(new Error(BROKEN_NOTE));
     },
   });
   job = mine;
