@@ -215,7 +215,9 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
       const until = ymd(asOf.date);
       const pickFrom = (rows: LawRow[]) => rows.filter((r) => r.id === row.id && r.ef && r.ef <= until).sort((x, y) => y.ef.localeCompare(x.ef))[0];
       const pick = pickFrom(await searchLaws('eflaw', '', o, { until, lid: row.id })) ?? pickFrom(await searchLaws('eflaw', name, o, { until }));
-      const then: Then = !pick ? { fail: 'none' } : { arts: pick.mst === row.mst ? await lawArticles(row.mst, o) : await lawArticles(pick.mst, o, { efYd: pick.ef }) };
+      // 현행 글을 쓰는 것은 같은 판(법령일련번호와 시행일이 같음)일 때만: 한 번 공포된 개정이 부칙으로 시행일 둘로 나뉘면 같은 일련번호에
+      // 시행일이 다른 판이 있어, 현행 글을 그 당시 글로 써서 그 뒤 개정·신설된 조문을 놓쳤다
+      const then: Then = !pick ? { fail: 'none' } : { arts: pick.mst === row.mst && pick.ef === row.ef ? await lawArticles(row.mst, o) : await lawArticles(pick.mst, o, { efYd: pick.ef }) };
       // 연혁 검색이 되고 조문은 막힌 때도 두 번에서 멈추게, 다 받았을 때만 0 으로
       fails.history = 0;
       return then;

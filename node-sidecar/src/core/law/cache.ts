@@ -1,4 +1,4 @@
-/** 법제처 조회 캐시 — 메모리 + 앱 데이터 폴더 law-cache.json (24시간)
+/** 법제처 조회 캐시 — 메모리 + 앱 데이터 폴더 law-cache.json (받은 날 자정까지, 길어야 24시간)
  *
  * 같은 법령을 문서마다 다시 묻지 않는다. MST(법령일련번호)는 개정마다 바뀌어 오래 두지 않는다.
  * 실패한 조회는 담지 않는다(다음 확인 때 다시 묻는다).
@@ -23,7 +23,10 @@ let mem: Map<string, Entry> | null = null;
 let dirty = false;
 
 const file = () => join(dataDir(), 'law-cache.json');
-const fresh = (e: Entry | undefined): e is Entry => !!e && typeof e.at === 'number' && Date.now() - e.at < TTL_MS;
+/** 받은 날(이 PC 시각) 자정까지만 믿는다: 법령 개정은 0시에 시행되어, 받은 때부터 24시간을 두면 다음 날 바뀐 현행판(법령일련번호)을
+ *  옛 것으로 물어 "조문을 받지 못함(연결 끊김)" 으로 안내하거나 전날 판으로 맞다고 했다 */
+const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
+const fresh = (e: Entry | undefined): e is Entry => !!e && typeof e.at === 'number' && Date.now() - e.at < TTL_MS && sameDay(e.at, Date.now());
 
 function load(): Map<string, Entry> {
   if (mem) return mem;
