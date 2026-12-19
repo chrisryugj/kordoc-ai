@@ -413,10 +413,36 @@ function maskedName(line: string, at: number, mark: string): boolean {
   return !/^[가-힣]/.test(after) || /^(?:씨|님|은|는|이|가|을|를|의|과|와|외|에게|께)(?![가-힣])/.test(after);
 }
 
-/** 채우지 않은 자리 표시 (○○○·OOO·□□) — 서식에서 옮겨 와 그대로 남은 곳 */
+/** 서식의 견본 글자: 날짜(YYYY. MM. DD.·20XX년·2026. 00. 00.)·전화(010-0000-0000)·(예시) 표시·견본 이름 홍길동.
+ *  "예: 홍길동"·"예시: YYYY" 처럼 쓰는 법을 보인 안내는 서식의 일부라 뺀다 */
+const SAMPLES: Array<{ re: RegExp; what: (m: string) => string }> = [
+  { re: /(?<![A-Za-z])(?:YYYY|yyyy)(?:\s*[.\-/년]\s*(?:MM|mm)\s*[.\-/월]?(?:\s*(?:DD|dd)\s*[.일]?)?)?(?![A-Za-z])/g, what: (m) => `'${m}'처럼 서식의 견본 날짜가 남아 있습니다. 실제 날짜로 바꾸세요.` },
+  { re: /(?<![\dA-Za-z])20[Xx]{2}(?=\s*[년.\-]|\s*$)/g, what: (m) => `'${m}'처럼 서식의 견본 연도가 남아 있습니다. 실제 연도로 바꾸세요.` },
+  { re: /(?<!\d)(?:(?:19|20)\d{2}|0000)\.\s*00\.\s*00\.?(?!\d)/g, what: (m) => `'${m}'처럼 서식의 견본 날짜가 남아 있습니다. 실제 날짜로 바꾸세요.` },
+  { re: /(?<![\d-])0\d{0,2}-0{3,4}-0{4}(?![\d-])/g, what: (m) => `'${m}'처럼 서식의 견본 전화번호가 남아 있습니다. 실제 번호로 바꾸세요.` },
+  { re: /[(（[［<〈《【]\s*예\s*시\s*[)）\]］>〉》】]/g, what: (m) => `'${m}' 표시가 남아 있습니다. 서식의 예시 글이면 실제 내용으로 바꾸고 표시를 지우세요.` },
+  { re: /홍길동/g, what: () => "'홍길동'은 서식 견본에 쓰는 이름입니다. 실제 이름으로 바꾸세요." },
+];
+
+/** "예: …"·"예시) …"·"(예 …" 처럼 쓰는 법을 보이는 안내 안인가 (바로 앞 12자) */
+function inUsageHint(line: string, at: number): boolean {
+  return /(?:^|[^가-힣])예(?:시)?\s*[:：)）]\s*[^\n]{0,8}$|[(（]\s*예(?:시)?\s+[^\n]{0,8}$/.test(line.slice(Math.max(0, at - 12), at));
+}
+
+/** 채우지 않은 자리 표시 (○○○·OOO·□□)와 서식 견본 글자 — 서식에서 옮겨 와 그대로 남은 곳 */
 export function placeholderFindings(text: string): LintFinding[] {
   const out: LintFinding[] = [];
   text.split('\n').forEach((line, i) => {
+    for (const s of SAMPLES) {
+      for (const m of line.matchAll(s.re)) {
+        if (inUsageHint(line, m.index!)) continue;
+        out.push({
+          rule: 'PLACEHOLDER', severity: 'warning', category: '채우지 않은 자리',
+          message: s.what(m[0].trim()),
+          line: i + 1, excerpt: m[0].trim(), context: contextOf(line, m.index!, m.index! + m[0].length),
+        });
+      }
+    }
     for (const m of line.matchAll(/(?<![○◯OＯ□])(?:[○◯]{2,}|[OＯ]{3,}|[□]{2,}|[XＸ]{3,})(?![○◯OＯ□])/g)) {
       if (maskedName(line, m.index!, m[0])) continue;
       // 옷 치수 "XXXL"·"XXXS" 처럼 앞뒤가 영문자면 자리 표시가 아니다

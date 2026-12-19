@@ -14,7 +14,7 @@ import type { LintFinding, PrecheckResult, RedactRule } from '../../types/rpc-co
 import { parseDoc } from '../converter/index.js';
 import { formatOf, TEXT_FORMATS } from '../files/format.js';
 import { ALL_RULES, RULE_LABELS, keepMatcher } from '../redact/index.js';
-import { contextOf, countFindings, lintWithText, replaceWords, sortFindings } from './lint.js';
+import { contextOf, countFindings, lintWithText, plainText, replaceWords, sortFindings } from './lint.js';
 import { endMarkFindings, placeholderFindings, recipientFindings, sumFindings, weekdayFindings } from './consistency.js';
 import { findPage, pageTexts } from './pages.js';
 import { pageFitScan } from '../page-fit/index.js';
@@ -130,6 +130,27 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
   if (hits.length > PRIVACY_MAX) {
     privacy.push({ rule: 'PRIVACY_MORE', severity: 'info', category: '개인정보', message: `그 밖에 개인정보로 보이는 곳이 ${hits.length - PRIVACY_MAX}곳 더 있습니다. 개인정보 가리기에서 한꺼번에 가릴 수 있습니다.`, needle: '' });
   }
+  // 다른 지적의 발췌도 그 줄의 개인정보는 가린 글로 (표기·자리 표시 지적 줄에 든 전화번호가 원문 그대로 화면과 작업 AI 로 갔다).
+  // 쪽 찾기는 원문 발췌로 한 뒤에 바꾼다. 고칠 값(fix)은 문서를 고치는 데 쓰여 그대로 둔다
+  const hitsByRow = new Map<number, Array<{ o: string; m: string }>>();
+  for (const h of hits) {
+    const r = rowOf(h.index);
+    const o = plainText(markdown.slice(h.index, h.index + h.length));
+    if (o) hitsByRow.set(r, [...(hitsByRow.get(r) ?? []), { o, m: plainText(h.masked) }]);
+  }
+  const maskContext = <T extends LintFinding>(f: T): T => {
+    const row = f.line ? hitsByRow.get(f.line - 1) : undefined;
+    if (!row || !f.context) return f;
+    let c = f.context;
+    for (const { o, m } of row) {
+      if (c.includes(o)) { c = c.split(o).join(m); continue; }
+      // 발췌가 낱말 경계에서 잘려 주소의 일부만 든 때: 낱말끼리 짝지어 바꾼다
+      const os = o.split(' ');
+      const ms = m.split(' ');
+      if (os.length > 1 && os.length === ms.length) os.forEach((w, k) => { if (w !== ms[k] && w.length > 1) c = c.split(w).join(ms[k]); });
+    }
+    return c === f.context ? f : { ...f, context: c };
+  };
 
   // ── 쪽 나눔 (kordoc 조판: 쪽 다듬기와 같은 기준) ──
   const pageItems: LintFinding[] = [];
@@ -155,8 +176,8 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
     return page ? { ...f, page } : f;
   };
   const items = sortFindings([
-    ...lint.findings.map((f) => withPage(f, f.context && f.rule !== 'NUMBER_CHECK' ? f.context : f.excerpt)),
-    ...extra.map((f) => withPage(f)),
+    ...lint.findings.map((f) => maskContext(withPage(f, f.context && f.rule !== 'NUMBER_CHECK' ? f.context : f.excerpt))),
+    ...extra.map((f) => maskContext(withPage(f))),
     ...fieldItems.map((f) => withPage(f)),
     ...privacy.map(({ needle, ...f }) => withPage(f, needle || undefined)),
     ...pageItems,
