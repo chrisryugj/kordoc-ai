@@ -53,8 +53,11 @@ const visible = (s: string) => s.replace(/\s/g, '').length;
 export function mdChunks(md: string): string[] {
   const out: string[] = [];
   let open = 0;
-  // 글 줄 바로 아래 빈 줄 없이 붙은 표는 따로 떼어 낸다
-  const pieces = md.replace(/\r\n?/g, '\n').split(/\n{2,}/).flatMap((c) => (/^\s*<table\b/i.test(c) ? [c] : c.split(/\n(?=<table\b)/i)));
+  // 글 줄 바로 아래 빈 줄 없이 붙은 표는 따로 떼어 낸다. 마크다운 표(머리 줄 다음 줄이 | --- |)도: 앞 글 줄에 이어져
+  // "표 1. … | 구분 | … | --- |" 한 문단이 되고 결과에 표가 없었다(66차)
+  const pieces = md.replace(/\r\n?/g, '\n').split(/\n{2,}/)
+    .flatMap((c) => (/^\s*<table\b/i.test(c) ? [c] : c.split(/\n(?=<table\b)/i)))
+    .flatMap((c) => (/^\s*<table\b/i.test(c) ? [c] : c.split(/\n(?=\|[^\n]*\n[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*\|)/)));
   for (const chunk of pieces) {
     if (open > 0) out[out.length - 1] += `\n\n${chunk}`;
     else out.push(chunk);
