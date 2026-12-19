@@ -5,7 +5,7 @@
  * 결과 글(output)은 모델이 읽고, summary 는 활동 줄·MCP 결과 첫 줄.
  */
 
-import { readdirSync, realpathSync } from 'node:fs';
+import { readdirSync, realpathSync, statSync } from 'node:fs';
 import { TOO_MANY_FILES } from '../files/index.js';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { RpcMethod, RpcParams, RpcResult, LintFinding } from '../../types/rpc-contract.js';
@@ -608,9 +608,14 @@ export interface WorkScope {
 function mentioned(raw: string, said: string, nameDirs?: string[]): boolean {
   const flat = (t: string) => t.normalize('NFC').replace(/\\/g, '/').toLowerCase();
   const p = flat(resolve(raw));
-  // 적은 글이 거기서 끝나야 한다: "계획서.hwpx" 를 적었다고 "계획서.hwp" 를 맡긴 것이 아니다 (뒤에 조사·빈칸·문장부호는 온다)
-  const ends = (at: number, len: number) => !/[a-z0-9]/.test(said[at + len] ?? '');
-  for (let at = said.indexOf(p); at >= 0; at = said.indexOf(p, at + 1)) if (ends(at, p.length)) return true;
+  // 적은 글이 거기서 끝나야 한다: "계획서.hwpx" 를 적었다고 "계획서.hwp" 를 맡긴 것이 아니고, 더 긴 경로의 앞부분도 아니다
+  // ("…/desktop/보고서/계획.hwpx" 를 적었다고 desktop 폴더를 맡긴 것이 아니다: 위 폴더가 통째로 열려 합본으로 외부 AI 에 나갔다).
+  // 뒤에 조사·빈칸·문장부호는 온다
+  const ends = (at: number, len: number) => !/^(?:[a-z0-9]|\/[^\s"'’”`)\]>,])/.test(said.slice(at + len, at + len + 2));
+  // 폴더는 아래 폴더 판정(조사·옆의 더 긴 이름까지 보는 것)으로만 본다
+  let isDir = false;
+  try { isDir = statSync(raw).isDirectory(); } catch { /* 없는 곳은 파일로 본다 */ }
+  if (!isDir) for (let at = said.indexOf(p); at >= 0; at = said.indexOf(p, at + 1)) if (ends(at, p.length)) return true;
   const name = p.slice(p.lastIndexOf('/') + 1);
   // 파일 이름은 낱말로 적혔을 때만 ("최종보고서.hwp" 를 적었다고 "보고서.hwp" 를 맡긴 것은 아니다)
   if (name.length >= 5 && /\.[a-z0-9]{2,5}$/.test(name) && (!nameDirs?.length || nameDirs.includes(p.slice(0, p.lastIndexOf('/'))))) {
@@ -621,9 +626,9 @@ function mentioned(raw: string, said: string, nameDirs?: string[]): boolean {
   }
   // 폴더를 적었으면 그 안의 파일 (드라이브만 적은 것은 치지 않는다). 더 긴 경로의 앞부분이 아니라 폴더 이름이 거기서 끝난 것만:
   // "d:/업무/2026 예산/계획.hwp" 를 적었다고 "d:/업무/2026" 폴더를 맡긴 것이 아니고, "v1.2" 를 적었다고 "v1" 폴더를 맡긴 것도 아니다
-  let real = resolve(raw);
-  for (let dir = p.slice(0, p.lastIndexOf('/')); dir.split('/').length > 1 && dir.length > 3; dir = dir.slice(0, dir.lastIndexOf('/'))) {
-    real = dirname(real);
+  // 폴더를 넘겼으면 그 폴더 자신부터 본다
+  let real = isDir ? resolve(raw) : dirname(resolve(raw));
+  for (let dir = isDir ? p : p.slice(0, p.lastIndexOf('/')); dir.split('/').length > 1 && dir.length > 3; dir = dir.slice(0, dir.lastIndexOf('/')), real = dirname(real)) {
     if (!said.includes(dir) || !insideReal(raw, real)) continue;
     for (let at = said.indexOf(dir); at >= 0; at = said.indexOf(dir, at + 1)) {
       let rest = said.slice(at + dir.length);
