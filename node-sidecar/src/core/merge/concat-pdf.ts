@@ -1,6 +1,6 @@
 /** PDF 유틸 — 병합 + 분리 */
 
-import { readFile, mkdir, access } from 'node:fs/promises';
+import { readFile, mkdir, access, stat } from 'node:fs/promises';
 import { dirname, basename, extname, join } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import { assertPageSpec, parsePageSpec } from '../render/index.js';
@@ -12,7 +12,7 @@ import { dropPartial, resultDir, stemOf } from '../output/index.js';
 import { loadPdf, securedNote } from '../export/index.js';
 import { errorText } from '../errors.js';
 import { lossNote, saveCopied, type PdfLoss } from '../export/pdf-safe.js';
-import { checkPageTree, tooManyPagesOutside } from '../pdf-pages/tree.js';
+import { checkPageTree, MAX_WORK_BYTES, pdfTooBig, tooManyPagesOutside } from '../pdf-pages/tree.js';
 
 /** 여러 PDF를 하나로 병합 */
 export async function concatPdf(
@@ -200,6 +200,9 @@ export async function splitPdf(
   signal: AbortSignal,
 ): Promise<SplitPdfResult> {
   const { file, mode = 'each', ranges } = params;
+  // 쪽 나누기는 원본을 통째로 엔진 메모리에 든다: PDF 작업 화면과 같은 상한 (2GB 넘는 파일은 영어 오류였다)
+  const size = (await stat(file)).size;
+  if (size > MAX_WORK_BYTES) throw new Error(pdfTooBig(size));
   const buffer = await readFile(file);
   // 보안 설정만 걸린 PDF(발급 서류)는 쪽 그림으로 바꿔 나눈다 — 합본·PDF 작업 화면과 같게
   const notes: string[] = [];

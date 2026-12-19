@@ -744,7 +744,11 @@ export async function concatDocx(
     }
   }
 
-  if (!baseZip || !baseDoc || !baseBody) throw new Error('합칠 수 있는 DOCX 파일이 없습니다');
+  if (!baseZip || !baseDoc || !baseBody) {
+    // 어느 파일을 왜 못 넣었는지와 할 일을 함께 (까닭 없이 "합칠 수 있는 DOCX 파일이 없습니다" 만 나왔다)
+    const why = failures.map((x) => `${basename(x.path)}: ${x.error}`).join(' / ');
+    throw new Error(`합칠 수 있는 워드(DOCX) 파일이 없습니다.${why ? ` 읽지 못한 파일 ${why}` : ' 고른 파일에 본문이 없습니다. 워드에서 열어 다른 이름으로 저장한 뒤 다시 넣으세요.'}`);
+  }
 
   if (lastSectPr) {
     // 쪽 설정은 마지막 문서 것, 머리글·바닥글 참조는 첫 문서 것 (그 부품만 합본에 있다)

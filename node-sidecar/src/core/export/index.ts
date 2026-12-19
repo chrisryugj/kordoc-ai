@@ -25,7 +25,7 @@ import { kordocPages } from '../render/kordoc-preview.js';
 import { BrowserError, htmlToPdf, pagesToPdf, withAssetDir, withBrowserSession } from './chromium.js';
 import { pageBox, stampPdf } from './stamp.js';
 import { markLinkTargets, relink } from '../pdf-pages/links.js';
-import { checkPageTree, MAX_WORK_BYTES, tooManyPagesOutside } from '../pdf-pages/tree.js';
+import { checkPageTree, MAX_READ_BYTES, MAX_WORK_BYTES, pdfTooBig, tooManyPagesOutside } from '../pdf-pages/tree.js';
 
 const A4: [number, number] = [595.28, 841.89];
 
@@ -109,9 +109,14 @@ export async function blankGuides(bytes: Uint8Array): Promise<Uint8Array> {
 }
 
 /** @param note 원본대로 그리지 못해 대체 렌더로 만들었을 때 부른다 (성공에 묻히지 않게 화면에 올릴 알림) */
-export async function docToPdf(path: string, signal?: AbortSignal, note?: (warning: string) => void): Promise<Uint8Array> {
+export async function docToPdf(path: string, signal?: AbortSignal, note?: (warning: string) => void, maxBytes = MAX_READ_BYTES): Promise<Uint8Array> {
   const fmt = formatOf(path);
-  if (fmt === 'pdf') return new Uint8Array(await readFile(path));
+  if (fmt === 'pdf') {
+    // 통째로 읽기 전에 크기를 본다 (쪽 번호 넣기는 PDF 작업 화면과 같은 상한, 용량 줄이기는 읽을 수 있는 데까지)
+    const size = (await stat(path)).size;
+    if (size > maxBytes) throw new Error(pdfTooBig(size, maxBytes));
+    return new Uint8Array(await readFile(path));
+  }
   if (fmt === 'hwp' || fmt === 'hwpx') {
     const raw = new Uint8Array(await readFile(path));
     // 쪽마다 취소를 본다: 안 보면 수백 쪽 문서는 취소한 뒤에도 끝까지 만들어 파일까지 쓴다
@@ -294,7 +299,7 @@ async function bundleInto(p: BundleParams, signal: AbortSignal): Promise<BundleR
 export async function pdfStamp(p: { path: string; watermark?: string; page_numbers?: boolean; output_path?: string }, signal?: AbortSignal): Promise<{ output_path: string; warnings?: string[] }> {
   if (!p.watermark?.trim() && !p.page_numbers) throw new Error('워터마크 글자나 쪽번호 중 하나를 고르세요.');
   const warnings: string[] = [];
-  const doc = await loadPdf(await docToPdf(p.path, signal, (w) => warnings.push(w)), { signal, onSecured: () => warnings.push(securedNote([basename(p.path)])), onLost: (k) => warnings.push(lossNote(k)) });
+  const doc = await loadPdf(await docToPdf(p.path, signal, (w) => warnings.push(w), MAX_WORK_BYTES), { signal, onSecured: () => warnings.push(securedNote([basename(p.path)])), onLost: (k) => warnings.push(lossNote(k)) });
   await stampPdf(doc, p);
   signal?.throwIfAborted();
   const bytes = await doc.save();

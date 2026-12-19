@@ -10,6 +10,13 @@ export const MAX_WORK_PAGES = 5000;
  *  합본 PDF(bundle_pdf)도 넣는 파일 합을 이것까지로 본다 (합본은 넣은 쪽을 모두 한 문서에 들고 있다) */
 export const MAX_WORK_BYTES = 500 * 1024 * 1024;
 
+/** 엔진이 파일을 통째로 읽을 수 있는 크기 (Node 의 readFile 은 2GB 를 넘으면 영어 오류) */
+export const MAX_READ_BYTES = 2 * 1024 * 1024 * 1024 - 1;
+
+/** PDF 가 너무 커서 한 번에 다루지 않을 때의 안내 (size 바이트) */
+export const pdfTooBig = (size: number, max = MAX_WORK_BYTES) =>
+  `PDF가 ${Math.round(size / 1048576).toLocaleString('ko-KR')}MB라 한 번에 다루지 않습니다(${Math.round(max / 1048576).toLocaleString('ko-KR')}MB까지). PDF 프로그램에서 쪽을 나눠 저장한 뒤 나눈 파일로 하세요.`;
+
 export const tooManyPages = (n: number) =>
   `${n.toLocaleString('ko-KR')}쪽 PDF는 PDF 작업에서 열지 않습니다(${MAX_WORK_PAGES.toLocaleString('ko-KR')}쪽까지). PDF 프로그램에서 쪽을 나눠 저장한 뒤 나눈 파일을 넣으세요.`;
 
