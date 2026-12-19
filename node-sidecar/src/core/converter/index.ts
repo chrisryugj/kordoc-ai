@@ -14,7 +14,7 @@ import { getSettings } from '../../infra/config.js';
 import { progressScope, sendProgress } from '../../infra/progress.js';
 import { registerJob, runJob } from '../../infra/worker.js';
 import { cleanMessage, DAMAGED, errorText, IMAGE_DAMAGED, parseFailure } from '../errors.js';
-import { parseCsv } from '../excel/csv.js';
+import { csvDelimiter, parseCsv } from '../excel/csv.js';
 import { formatOf, TEXT_FORMATS } from '../files/format.js';
 import { atomicWriteFile } from '../files/io.js';
 import { zipXmlBytes } from '../files/zip-read.js';
@@ -79,7 +79,8 @@ export function textAsMarkdown(text: string): string {
 
 /** CSV 는 글은 그대로 두고 표 블록도 만든다 (명부 고르기·표 뽑기가 blocks 의 표를 찾는다) */
 function csvBlocks(text: string): IRBlock[] {
-  const grid = parseCsv(text).filter((r) => r.some((c) => c.trim()));
+  // 탭·세미콜론 CSV 도 (쉼표로만 읽어 "1,000" 같은 금액이 칸 둘로 쪼개져 한글 표에 들어갔다)
+  const grid = parseCsv(text, csvDelimiter(text)).filter((r) => r.some((c) => c.trim()));
   if (!grid.length) return [];
   // 펼쳐 넘기면(Math.max(...)) 약 12.5만 줄 넘는 CSV 에서 RangeError
   const cols = grid.reduce((m, r) => Math.max(m, r.length), 0);

@@ -193,6 +193,8 @@ export function normalizeContent(md: string, opts: NormalizeOptions = {}): Norma
   const stack = new DepthStack();
   /** legalDepth: 법정 기호의 제 단계와 쌓기 단계의 차이 — 그 아래 다른 기호(○ -)도 같이 민다 */
   let legalShift = 0;
+  /** 마지막 법정 기호(1. 가.)가 놓인 원문 단계: 그보다 깊은 기호만 그 번호 아래로 옮긴다 */
+  let legalAt = -1;
   const sourceMarkers: string[] = [];
   const out: Block[] = [];
   // "N." 번호의 차례: "2. 15일까지 제출" 이 2번 항목인지 2월 15일인지는 앞 번호를 잇는지로 가른다 (markers.ts readMarker 의 inList)
@@ -234,6 +236,9 @@ export function normalizeContent(md: string, opts: NormalizeOptions = {}): Norma
     if (m.family === 'chapter') {
       if (opts.headingsAsItems) { out.push({ kind: 'item', depth: stack.depthOf('#2'), text: m.rest.trim() }); continue; }
       stack.reset();
+      // 장이 바뀌면 법정 번호 아래로 옮기던 단계도 되돌린다
+      legalShift = 0;
+      legalAt = -1;
       out.push({ kind: 'heading', level: 2, text: m.rest.trim() });
       continue;
     }
@@ -241,10 +246,16 @@ export function normalizeContent(md: string, opts: NormalizeOptions = {}): Norma
     // 마크다운 원문의 "-" 목록은 들여쓰기마다 다른 단계
     const key = m.key === '-' && opts.textSource ? `-@${Math.floor((/^\s*/.exec(b.text)?.[0].length ?? 0) / 2)}` : m.key;
     const sd = stack.depthOf(key);
-    let depth = sd + legalShift;
+    // 법정 번호 아래(그보다 깊은 원문 단계)의 기호만 그 번호의 단계로 옮긴다. 번호 목록 밖의 얕은 기호까지 옮기면
+    // "□ 개요 / ○ 목적 / 1. 대상 / ○ 기간" 의 둘째 ○ 가 음수 단계가 되어 문서 전체가 영어 오류로 실패했다
+    let depth = sd > legalAt ? sd + legalShift : sd;
     if (opts.legalDepth && m.family === 'legal') {
       depth = LEGAL_ORDER.indexOf(m.key);
       legalShift = depth - sd;
+      legalAt = sd;
+    } else if (sd <= legalAt) {
+      legalShift = 0;
+      legalAt = -1;
     }
     if (!sourceMarkers.includes(m.key) && sd === sourceMarkers.length) sourceMarkers.push(m.key);
     out.push({ kind: 'item', depth, text: m.rest.trim(), glyph: m.glyph });
@@ -284,7 +295,7 @@ export function normalizeContent(md: string, opts: NormalizeOptions = {}): Norma
     const isItem = b.kind === 'item';
     if (lines.length && !(isItem && prevItem)) lines.push('');
     if (b.kind === 'heading') lines.push(`## ${b.text}`);
-    else if (b.kind === 'item') lines.push(`${'  '.repeat(Math.min(b.depth + (opts.depthOffset ?? 0), 7))}- ${b.text}`);
+    else if (b.kind === 'item') lines.push(`${'  '.repeat(Math.max(0, Math.min(b.depth + (opts.depthOffset ?? 0), 7)))}- ${b.text}`);
     else if (b.kind === 'ref') lines.push(`※ ${b.text}`);
     // 둘째 줄부터 앞 6칸(= "붙임  " 폭) 띄워 같은 문단 안 다음 줄로 → 생성기가 붙임으로 이어 그리고 번호가 줄을 맞춘다
     else if (b.kind === 'attach') lines.push([`붙임  ${b.lines[0]}`, ...b.lines.slice(1).map((l) => `      ${l}`)].join('\n'));
