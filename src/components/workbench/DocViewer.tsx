@@ -63,35 +63,45 @@ export function DocViewer({ doc, info, scrollTo, live, onPageCount }: {
 
   /** 지금 보이는 쪽 (가까운 순) — 들고 있는 쪽 그림이 상한을 넘으면 여기서 먼 쪽부터 버린다 */
   const wanted = useRef<number[]>([]);
+  /** 쪽 그림을 받는 펌프 하나 (그 펌프를 시작한 gen). 부를 때마다 따로 돌던 때는 스크롤로 지나친 범위를 차례로 다 그린 뒤에야 멈춘 자리의 쪽을 그렸다 */
+  const pumping = useRef<number | null>(null);
   const need = useCallback(async (nums: number[]) => {
     wanted.current = nums;
-    const todo = nums.filter((n) => !inflight.current.has(n));
-    if (!todo.length) return;
-    todo.forEach((n) => inflight.current.add(n));
     const g = gen.current;
+    // 돌던 펌프가 다음 4쪽을 고를 때 이 목록을 본다
+    if (pumping.current === g) return;
+    pumping.current = g;
     const maxWidth = Math.round(Math.min(1800, 900 * (window.devicePixelRatio || 1)));
-    for (let i = 0; i < todo.length; i += 4) {
-      const chunk = todo.slice(i, i + 4);
-      try {
-        const r = await rpc("render_pages", { path: doc.path, pages: toRanges(chunk), max_width: maxWidth, ...pw });
+    try {
+      for (;;) {
         if (g !== gen.current) return;
-        setPageCount(r.page_count);
-        setPages((prev) => {
-          const next = { ...prev };
-          for (const p of r.pages) next[p.page] = p;
-          // 버린 쪽은 다시 보이면 또 그려 달라고 한다
-          for (const n of pagesToDrop(new Map(Object.values(next).map((p) => [p.page, p.data_url.length])), wanted.current)) { delete next[n]; inflight.current.delete(n); }
-          return next;
-        });
-      } catch (e) {
-        if (g !== gen.current) return;
-        const msg = errorText(e);
-        chunk.forEach((n) => inflight.current.delete(n));
-        if (msg.startsWith("NO_LAYOUT")) { setMode("text"); return; }
-        if (info.encrypted) { setPagesOff(true); setMode("text"); return; }
-        setRenderError(msg);
-        return;
+        // 지금 보이는 쪽(가까운 순) 가운데 아직 받지 않은 것부터 4쪽씩
+        const chunk = wanted.current.filter((n) => !inflight.current.has(n)).slice(0, 4);
+        if (!chunk.length) return;
+        chunk.forEach((n) => inflight.current.add(n));
+        try {
+          const r = await rpc("render_pages", { path: doc.path, pages: toRanges(chunk), max_width: maxWidth, ...pw });
+          if (g !== gen.current) return;
+          setPageCount(r.page_count);
+          setPages((prev) => {
+            const next = { ...prev };
+            for (const p of r.pages) next[p.page] = p;
+            // 버린 쪽은 다시 보이면 또 그려 달라고 한다
+            for (const n of pagesToDrop(new Map(Object.values(next).map((p) => [p.page, p.data_url.length])), wanted.current)) { delete next[n]; inflight.current.delete(n); }
+            return next;
+          });
+        } catch (e) {
+          if (g !== gen.current) return;
+          const msg = errorText(e);
+          chunk.forEach((n) => inflight.current.delete(n));
+          if (msg.startsWith("NO_LAYOUT")) { setMode("text"); return; }
+          if (info.encrypted) { setPagesOff(true); setMode("text"); return; }
+          setRenderError(msg);
+          return;
+        }
       }
+    } finally {
+      if (pumping.current === g) pumping.current = null;
     }
     // doc.password 는 문서마다 고정
     // eslint-disable-next-line react-hooks/exhaustive-deps
