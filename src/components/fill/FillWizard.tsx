@@ -29,6 +29,7 @@ import { pickSavePath } from "../../lib/native";
 import { choicesOf, isChoiceCell, marksOf, pickChoice, toggleChoice } from "./choices";
 import { clashGroups, placesByLabel, type Place } from "./places";
 import { usePreviewLabelKeys } from "./preview-keys";
+import { remainingOf } from "./remaining";
 import { errorText, isAbort } from "../../lib/rpc";
 
 // ── 사이드카 응답 타입 (node-sidecar/src/core/fill과 동기) ──
@@ -341,6 +342,8 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     input?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, []);
   const previewKeys = usePreviewLabelKeys(previewRef, [svg, shownFields], jumpToField, setFocusedLabel);
+  /** 아직 빈 칸(필수·그 밖)과 서명·날인 칸: 저장 전에 무엇이 남았는지 (묶어 넣지 않는 칸은 따로 알린다) */
+  const left = useMemo(() => remainingOf(shownFields, values, (l) => clash.has(l)), [shownFields, values, clash]);
 
   /** 값을 고친 횟수 — 저장이 끝났을 때 저장을 시작한 뒤 또 고쳤는지 본다 */
   const edits = useRef(0);
@@ -527,14 +530,14 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         // 저장하는 사이(경로 고른 뒤 채우기·다시 읽기 1~2초) 또 고친 값은 파일에 없다: 저장 전으로 남겨 닫을 때 묻게 한다
         if (edits.current === startedAt) setUnsaved(false);
         setAskClose(false);
-        showToast(`저장했습니다${res.output_path ? ` (${res.output_path.split(/[\\/]/).pop()})` : ""}: 칸 ${res.filled.length}개 채움${verified(res) ? " · 다시 읽어 확인함" : res.elsewhere?.length ? " · 이름이 다른 칸에 넣은 값은 자리를 확인하세요" : res.misplaced?.length || res.label_cells?.length ? " · 넣지 않은 값이 있습니다" : ""}`, "success");
+        showToast(`저장했습니다${res.output_path ? ` (${res.output_path.split(/[\\/]/).pop()})` : ""}: 칸 ${res.filled.length}개 채움${verified(res) ? " · 다시 읽어 확인함" : res.elsewhere?.length ? " · 이름이 다른 칸에 넣은 값은 자리를 확인하세요" : res.misplaced?.length || res.label_cells?.length ? " · 넣지 않은 값이 있습니다" : ""}${left.required.length ? ` · 꼭 채울 칸 ${left.required.length}곳이 비었습니다` : ""}`, "success");
       }
     } catch (e) {
       showToast(`저장하지 못했습니다: ${errorText(e)}`, "error");
     } finally {
       setBusy("");
     }
-  }, [fillValues, fillPlaces, file, outputDir, saveDir, sidecarCall, showToast, loadPreviewDoc, renderPage, page]);
+  }, [fillValues, fillPlaces, file, outputDir, saveDir, sidecarCall, showToast, loadPreviewDoc, renderPage, page, left.required.length]);
 
   /** 칸 이름 → 값이 들어간 곳 */
   const placeOf = useMemo(() => new Map((fillResult?.filled ?? []).map((f) => [norm(f.label), f])), [fillResult]);
@@ -779,6 +782,21 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                   {(fillResult.same_elsewhere?.length ?? 0) > 0 && (
                     <p className="kd-small" style={{ color: "var(--color-warning)" }}>
                       같은 이름 칸이 여러 곳에 있어 고른 칸에만 넣었습니다: {fillResult.same_elsewhere!.join(", ")}. 다른 칸(다른 사람 줄 등)도 고르려면 편집기에서 직접 고르세요.
+                    </p>
+                  )}
+                  {(left.required.length > 0 || left.empty.length > 0) && (
+                    <p className="kd-small" data-kd-left style={{ color: left.required.length ? "var(--color-error)" : "var(--color-warning)" }}>
+                      {left.required.length > 0 ? `꼭 채울 칸 ${left.required.length}곳` : ""}
+                      {left.required.length > 0 && left.empty.length > 0 ? " · " : ""}
+                      {left.empty.length > 0 ? `빈칸 ${left.empty.length}곳` : ""}이 남았습니다:{" "}
+                      {[...left.required, ...left.empty].map((l, i) => (
+                        <span key={l}>{i > 0 && ", "}<button type="button" className="kd-link" onClick={() => jumpToField(l)}>{l}</button></span>
+                      ))}
+                    </p>
+                  )}
+                  {left.sign.length > 0 && (
+                    <p className="kd-small kd-muted">
+                      직접 서명하거나 도장을 찍을 칸: {left.sign.join(", ")}. 인쇄한 뒤 손으로 채우세요.
                     </p>
                   )}
                   {fillResult.output_path && (
