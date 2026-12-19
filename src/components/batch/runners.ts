@@ -144,10 +144,13 @@ function imageOutcome(env: RunEnv, results: BatchItemResult[], dir: string, shri
 }
 
 /** 파일마다 차례로 — 하나가 실패해도 다음으로. 저장한 폴더(고른 곳, 없으면 첫 결과가 놓인 곳)도 돌려준다 */
-async function eachFile(env: RunEnv, work: (f: FileEntry, step: { signal: AbortSignal; onProgress: (p: Progress) => void }) => Promise<{ output?: string; note?: string; empty?: boolean; warn?: boolean }>) {
+/** emptyLabel: 만든 파일이 없는 줄을 결과 글에 부르는 이름 (나누기는 뽑을 것 없음, 용량 줄이기는 그대로 둠) */
+async function eachFile(env: RunEnv, work: (f: FileEntry, step: { signal: AbortSignal; onProgress: (p: Progress) => void }) => Promise<{ output?: string; note?: string; empty?: boolean; warn?: boolean }>, emptyLabel = "뽑을 것 없음") {
   let ok = 0;
   let empty = 0;
   let check = 0;
+  /** 만든 파일은 없는데 확인할 것이 있는 줄 (한도를 아직 넘어 그대로 둔 PDF) */
+  let emptyWarn = 0;
   let first = "";
   for (const [i, f] of env.files.entries()) {
     if (env.signal.aborted) break;
@@ -165,7 +168,7 @@ async function eachFile(env: RunEnv, work: (f: FileEntry, step: { signal: AbortS
     };
     try {
       const r = await work(f, step);
-      if (r.empty) { env.setRow(f.path, { status: "wait", note: r.note }); empty++; continue; }
+      if (r.empty) { env.setRow(f.path, { status: "wait", note: r.note, ...(r.warn ? { warn: true } : {}) }); empty++; if (r.warn) emptyWarn++; continue; }
       env.setRow(f.path, { status: "ok", output: r.output, note: r.note, ...(r.warn ? { warn: true } : {}) });
       if (r.warn) check++;
       if (!first && r.output) first = r.output;
@@ -182,9 +185,9 @@ async function eachFile(env: RunEnv, work: (f: FileEntry, step: { signal: AbortS
   // 만든 파일의 줄은 그대로 "완료"로 남는다
   if (env.signal.aborted) throw new DOMException("멈췄습니다", "AbortError");
   const fail = env.files.length - ok - empty;
-  const message = `${ok}개 완료${empty ? `, ${empty}개는 뽑을 것 없음` : ""}${fail ? `, ${fail}개 실패 또는 멈춤` : ""}${check ? `. ${check}개는 확인할 것이 있습니다(목록의 경고 줄)` : ""}`;
+  const message = `${ok}개 완료${empty ? `, ${empty}개는 ${emptyLabel}` : ""}${fail ? `, ${fail}개 실패 또는 멈춤` : ""}${check + emptyWarn ? `. ${check + emptyWarn}개는 확인할 것이 있습니다(목록의 경고 줄)` : ""}`;
   const dir = ok ? env.opts.outDir || dirName(first) : "";
-  return { message, ...(dir ? { dir } : {}), ...(fail ? { warn: true } : {}) };
+  return { message, ...(dir ? { dir } : {}), ...(fail || emptyWarn ? { warn: true } : {}) };
 }
 
 export async function runTask(task: BatchTaskId, env0: RunEnv): Promise<Outcome | null> {
@@ -251,13 +254,15 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
     case "shrink":
       return { kind: "files", ...(await eachFile(env, async (f, step) => {
         const r = await rpc("pdf_shrink", { path: f.path, ...shrinkParams(opts.shrink), ...outDirOf(opts) }, step);
-        if (!r.output_path) return { note: r.note };
+        // 사본을 만들지 않은 PDF(이미 한도 안·그림 없음·보안 PDF)는 완료가 아니라 그대로 둔 것: 한도를 아직 넘으면 경고 줄
+        // (초록 "완료"로 세어 한도를 넘는 PDF 를 그대로 첨부했다)
+        if (!r.output_path) return { empty: true, note: r.note, ...(r.under_target === false ? { warn: true } : {}) };
         const signed = /전자서명/.test(r.note ?? "");
         // 확인할 것(한도를 못 맞춤·서명이 풀림)은 앞에 적는다: 줄의 상태 칸은 좁아 뒤쪽 글이 잘린다
         const over = r.under_target === false;
         const heads = [over ? "한도를 아직 넘습니다" : "", signed ? "전자서명이 풀린 사본입니다" : ""].filter(Boolean);
         return { output: r.output_path, note: [...heads, shrinkSummary(r)].join(". "), ...(heads.length ? { warn: true } : {}) };
-      })) };
+      }, "그대로 둠")) };
     case "join": {
       // 모두 한글이면 서식 그대로 HWPX 한 파일, 아니면 PDF 한 권 (쪽 번호·워터마크 없이)
       const first = files[0];
