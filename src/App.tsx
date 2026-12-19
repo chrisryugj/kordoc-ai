@@ -3,7 +3,7 @@
  * 창 전체 끌어다 놓기·우클릭/파일 연결(deep-link·open-files)·붙여 넣기·Ctrl+O 를 여기서 받는다.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentType } from "react";
 import { ToastContainer } from "./components/ui/Toast";
 import { TipLayer } from "./components/ui/TipLayer";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
@@ -17,18 +17,7 @@ import { AppProvider, useApp, type Screen } from "./state/app";
 import { NavRail } from "./components/shell/NavRail";
 import { FirstRunWizard } from "./components/shell/FirstRunWizard";
 import { HomeScreen } from "./components/home/HomeScreen";
-import { InboxScreen } from "./components/inbox/InboxScreen";
-import { WorkbenchScreen } from "./components/workbench/WorkbenchScreen";
-import { CreateScreen } from "./components/create/CreateScreen";
-import { BatchScreen } from "./components/batch/BatchScreen";
-import { PdfScreen } from "./components/pdf/PdfScreen";
-import { CompareScreen } from "./components/compare/CompareScreen";
-import { AssistantScreen } from "./components/assistant/AssistantScreen";
-import { ChatScreen } from "./components/chat/ChatScreen";
-import { HelpScreen } from "./components/help/HelpScreen";
 import { ChatProvider } from "./state/chats";
-import { SettingsScreen } from "./components/settings/SettingsScreen";
-import { ImpactScreen } from "./components/impact/ImpactScreen";
 import { rpc, errorText, invokeCmd } from "./lib/rpc";
 import { pickFiles, watchFileDrop } from "./lib/native";
 import { readPref, writePref } from "./lib/recent";
@@ -36,20 +25,38 @@ import { applyZoom, currentZoom, nextZoom, savedZoom, zoomLabel, ZOOM_STEPS } fr
 import { useInboxReminder } from "./components/inbox/reminder";
 import { Working } from "./components/common/Status";
 
-const SCREENS: Array<{ id: Screen; render: (active: boolean) => React.ReactNode }> = [
-  { id: "home", render: (a) => <HomeScreen active={a} /> },
-  { id: "chat", render: (a) => <ChatScreen active={a} /> },
-  { id: "inbox", render: (a) => <InboxScreen active={a} /> },
-  { id: "workbench", render: (a) => <WorkbenchScreen active={a} /> },
-  { id: "create", render: (a) => <CreateScreen active={a} /> },
-  { id: "pdf", render: (a) => <PdfScreen active={a} /> },
-  { id: "batch", render: (a) => <BatchScreen active={a} /> },
-  { id: "compare", render: (a) => <CompareScreen active={a} /> },
-  { id: "assistant", render: (a) => <AssistantScreen active={a} /> },
-  { id: "settings", render: (a) => <SettingsScreen active={a} /> },
-  { id: "impact", render: (a) => <ImpactScreen active={a} /> },
-  { id: "help", render: (a) => <HelpScreen active={a} /> },
+type ScreenComponent = ComponentType<{ active: boolean }>;
+/** 홈 밖의 화면 코드는 처음 갈 때 불러온다: 켤 때와 문서 카드 창이 모든 화면 코드(1.5MB)를 읽지 않게.
+ *  켠 뒤 잠시 쉬면 미리 받아 두어(`preloadScreens`) 처음 갈 때도 기다리지 않는다 */
+const later = (load: () => Promise<ScreenComponent>) => ({ load, C: lazy(() => load().then((C) => ({ default: C }))) });
+const SCREENS: Array<{ id: Screen; load?: () => Promise<unknown>; C: ScreenComponent }> = [
+  { id: "home", C: HomeScreen },
+  { id: "chat", ...later(() => import("./components/chat/ChatScreen").then((m) => m.ChatScreen)) },
+  { id: "inbox", ...later(() => import("./components/inbox/InboxScreen").then((m) => m.InboxScreen)) },
+  { id: "workbench", ...later(() => import("./components/workbench/WorkbenchScreen").then((m) => m.WorkbenchScreen)) },
+  { id: "create", ...later(() => import("./components/create/CreateScreen").then((m) => m.CreateScreen)) },
+  { id: "pdf", ...later(() => import("./components/pdf/PdfScreen").then((m) => m.PdfScreen)) },
+  { id: "batch", ...later(() => import("./components/batch/BatchScreen").then((m) => m.BatchScreen)) },
+  { id: "compare", ...later(() => import("./components/compare/CompareScreen").then((m) => m.CompareScreen)) },
+  { id: "assistant", ...later(() => import("./components/assistant/AssistantScreen").then((m) => m.AssistantScreen)) },
+  { id: "settings", ...later(() => import("./components/settings/SettingsScreen").then((m) => m.SettingsScreen)) },
+  { id: "impact", ...later(() => import("./components/impact/ImpactScreen").then((m) => m.ImpactScreen)) },
+  { id: "help", ...later(() => import("./components/help/HelpScreen").then((m) => m.HelpScreen)) },
 ];
+
+/** 켠 뒤 쉬는 틈에 화면 코드를 하나씩 받아 둔다 (못 받으면 그 화면에 갈 때 다시 받는다) */
+let preloading = false;
+function preloadScreens() {
+  if (preloading) return;
+  preloading = true;
+  let i = 0;
+  const next = () => {
+    const s = SCREENS.slice(1)[i++];
+    if (!s?.load) return;
+    s.load().catch(() => {}).finally(() => setTimeout(next, 50));
+  };
+  setTimeout(next, 3000);
+}
 
 export default function App() {
   const { toasts, showToast, dismissToast } = useToast();
@@ -95,6 +102,7 @@ function Shell() {
   const workAsk = useWorkQuitGuard();
   const [visited, setVisited] = useState<Set<Screen>>(() => new Set<Screen>(["home"]));
   const [collapsed, toggleNav] = useNavCollapsed();
+  useEffect(preloadScreens, []);
   useInboxReminder();
   const screenRef = useRef(screen);
   screenRef.current = screen;
@@ -281,7 +289,11 @@ function Shell() {
       <NavRail collapsed={collapsed} onToggle={toggleNav} />
       <main id="main" className="kd-main">
         {SCREENS.map((s) => visited.has(s.id) && (
-          <ErrorBoundary key={s.id} hidden={screen !== s.id}>{s.render(screen === s.id)}</ErrorBoundary>
+          <ErrorBoundary key={s.id} hidden={screen !== s.id}>
+            <Suspense fallback={screen === s.id ? <Working label="화면을 여는 중" /> : null}>
+              <s.C active={screen === s.id} />
+            </Suspense>
+          </ErrorBoundary>
         ))}
       </main>
       {firstRun && <FirstRunWizard />}
