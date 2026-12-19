@@ -508,20 +508,21 @@ export async function fitBytes(bytes: Uint8Array, progress?: (message: string) =
   }
 
   // 넘친 줄을 먼저 당긴다 (당기면 쪽 끝 제목도 같이 풀리는 일이 많다), 그다음 쪽 끝 제목, 제목을 옮겨 새로 넘친 줄이 생기면 한 번 더
+  /** 줄 간격을 줄여도 못 당긴 덩어리 (안내는 마지막 조판의 쪽 번호로 한 줄에 모은다) */
   const failed = new Set<string>();
-  /** 줄 간격을 줄여도 못 당긴 쪽 (안내는 한 줄로 모은다) */
-  const unpulled: number[] = [];
-  L = await pullSpills(w, L, changes, failed, unpulled, progress);
+  L = await pullSpills(w, L, changes, failed, progress);
   // 제목을 옮겨 쪽이 늘고 그 넘친 줄도 못 당기면 제목은 그대로 둔다 (쪽 다듬기로 쪽이 늘지 않게)
   const snap = snapshot(w);
-  const kept = { changes: changes.length, notes: notes.length, unpulled: unpulled.length };
+  const kept = { changes: changes.length, notes: notes.length, failed: [...failed] };
   let moved = await settleHeadings(w, L, changes);
-  if (changes.length > kept.changes) moved = await pullSpills(w, moved, changes, failed, unpulled, progress);
+  if (changes.length > kept.changes) moved = await pullSpills(w, moved, changes, failed, progress);
   if (moved.pages > L.pages) {
     const grew = moved.pages - L.pages;
     changes.splice(kept.changes);
     notes.splice(kept.notes);
-    unpulled.splice(kept.unpulled);
+    // 되돌린 문서의 문단 번호로 적은 열쇠로 (되돌린 사이 빈 줄을 지웠으면 번호가 달랐다)
+    failed.clear();
+    kept.failed.forEach((k) => failed.add(k));
     restore(w, snap);
     // 같이 옮기면 쪽이 늘어도 하나씩은 늘지 않을 수 있다(건설업조사 30쪽: 9쪽 제목은 혼자 옮기면 30쪽 그대로, 17쪽 제목이 2쪽을 늘림).
     // 하나씩 다시 해 보고 쪽을 늘리지 않는 것만 남긴다 (조판을 제목마다 다시 하므로 6곳까지)
@@ -540,6 +541,8 @@ export async function fitBytes(bytes: Uint8Array, progress?: (message: string) =
 
   // 넘친 줄 당기기는 한 번에 5곳까지라 남은 곳은 알리고 다시 할 수 있게 한다 (말없이 두면 사본에 넘친 쪽이 남는데 화면은 단추를 숨겼다)
   // 사본을 만들지 않았으면(고친 곳 없음) "사본에서 한 번 더"·다시 하기를 내지 않는다: 원본을 다시 해도 같은 결과였다
+  // 쪽 번호는 마지막 조판에서 다시 찾는다: 처음 잰 번호를 적어 두면 앞 덩어리를 당겨 쪽이 줄어도 옛 번호가 나갔다(66차)
+  const unpulled = spills(L, w).filter((x) => failed.has(spillKey(x))).map((x) => x.page);
   if (unpulled.length) {
     const pages = [...new Set(unpulled)].sort((a, b) => a - b);
     notes.push(`${pages.slice(0, 8).join('·')}쪽${pages.length > 8 ? ' 등' : ''}에 넘어간 내용은 줄 간격과 빈 줄 간격을 줄여도 앞 쪽에 들어가지 않아 그대로 두었습니다. 내용이나 빈 줄을 조금 줄이면 쪽이 줄어듭니다.`);
@@ -556,6 +559,19 @@ export async function fitBytes(bytes: Uint8Array, progress?: (message: string) =
 }
 
 const spillKey = (x: Spill) => `${x.s}:${x.from}`;
+
+/** 덩어리 끝 빈 줄 n 개를 지우면 같은 구역에서 그 뒤(after 다음) 덩어리의 문단 번호가 n 씩 당겨진다: 열쇠도 같이 당긴다.
+ *  안 당기면 옛 열쇠가 다른 덩어리를 가리켜 당길 수 있는 덩어리를 말없이 건너뛰고 못 당긴 덩어리를 두 번 알렸다(66차) */
+function shiftKeys(sets: Set<string>[], s: number, after: number, n: number): void {
+  for (const set of sets) {
+    const keys = [...set].map((k) => {
+      const [ks, kf] = k.split(':').map(Number);
+      return ks === s && kf > after ? `${ks}:${kf - n}` : k;
+    });
+    set.clear();
+    keys.forEach((k) => set.add(k));
+  }
+}
 const spillRange = (x: Spill) => Array.from({ length: x.to - x.from + 1 }, (_, i) => x.from + i);
 
 /** 덩어리가 걸친 쪽 수 (자리를 아는 문단만) */
@@ -567,7 +583,7 @@ function spanOf(L: Layout, x: Spill): number {
 /** 가장 센 단계를 넘친 덩어리 모두에 한꺼번에 걸어 한 번 잰다. 덩어리는 쪽 나누기·구역으로 갈려 서로의 쪽에 영향이 없어
  *  덩어리마다 걸친 쪽 수가 줄었는지 보면 된다. 줄지 않은 덩어리는 약한 단계로도 안 되니 바로 못 당긴 것으로 둔다.
  *  돌려주는 것: 가장 센 단계로 줄어든 덩어리 (덩어리마다 따로 다시 재 보지 않는다) */
-async function strongestOnce(w: Work, L: Layout, failed: Set<string>, unpulled: number[], progress?: (message: string) => void): Promise<Set<string>> {
+async function strongestOnce(w: Work, L: Layout, failed: Set<string>, progress?: (message: string) => void): Promise<Set<string>> {
   const cands = spills(L, w).filter((x) => !x.blanks.length && !failed.has(spillKey(x)));
   const hopeful = new Set<string>();
   if (!cands.length) return hopeful;
@@ -579,10 +595,7 @@ async function strongestOnce(w: Work, L: Layout, failed: Set<string>, unpulled: 
   restore(w, snap);
   for (const x of cands) {
     if (edited.includes(x) && spanOf(next, x) < spanOf(L, x)) hopeful.add(spillKey(x));
-    else {
-      failed.add(spillKey(x));
-      unpulled.push(x.page);
-    }
+    else failed.add(spillKey(x));
   }
   return hopeful;
 }
@@ -591,9 +604,9 @@ async function strongestOnce(w: Work, L: Layout, failed: Set<string>, unpulled: 
  *  한 번에 당긴 곳 5곳까지(시도는 20곳까지): 당기지 못한 곳까지 세면 고칠 수 없는 덩어리에 한도를 다 써 사본 없이 "다시 하기"만 남았다.
  *  가장 센 단계로도 못 당기는 덩어리는 먼저 한 번에 걸러 20곳에 세지 않는다(못 당길 덩어리 25개가 앞에 있으면 뒤의 당길 수 있는
  *  덩어리를 끝내 보지 못해 55쪽 문서가 바뀐 곳 없이 그대로였다) */
-async function pullSpills(w: Work, L: Layout, changes: PageFitChange[], failed: Set<string>, unpulled: number[], progress?: (message: string) => void): Promise<Layout> {
+async function pullSpills(w: Work, L: Layout, changes: PageFitChange[], failed: Set<string>, progress?: (message: string) => void): Promise<Layout> {
   const tried = new Set<string>();
-  const hopeful = await strongestOnce(w, L, failed, unpulled, progress);
+  const hopeful = await strongestOnce(w, L, failed, progress);
   let pulled = 0;
   for (let pass = 0; pass < 20 && pulled < 5;) {
     const sp = spills(L, w).find((x) => !tried.has(spillKey(x)) && !failed.has(spillKey(x)));
@@ -612,6 +625,7 @@ async function pullSpills(w: Work, L: Layout, changes: PageFitChange[], failed: 
         changes.push({ kind: 'blank', page: sp.page, text: '', message: `끝에 있던 빈 줄 ${sp.blanks.length}개를 지워 ${sp.page}쪽을 없앴습니다.` });
         L = next;
         done = true;
+        shiftKeys([failed, hopeful, tried], sp.s, sp.to, sp.blanks.length);
       } else restore(w, snap);
     }
     // 단계는 갈수록 세다: 가장 센 단계로도 쪽이 줄지 않으면 약한 단계도 안 된다. 못 당길 덩어리에 단계 수만큼 조판하지 않게 먼저 한 번 본다
@@ -638,10 +652,7 @@ async function pullSpills(w: Work, L: Layout, changes: PageFitChange[], failed: 
       restore(w, snap);
     }
     if (done) pulled++;
-    else {
-      failed.add(spillKey(sp));
-      unpulled.push(sp.page);
-    }
+    else failed.add(spillKey(sp));
     // 가장 센 단계로도 안 되던 덩어리는 시도 20곳에 세지 않는다
     if (!hopeless) pass++;
   }
