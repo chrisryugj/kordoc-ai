@@ -13,7 +13,7 @@ import { cellText } from '../ai/fill.js';
 import { MARKDOWN_RULES, PRESET_GUIDE, PRESET_LABEL } from '../ai/draft-guides.js';
 import { PRESETS as GONGMUN_PRESETS } from '../gongmun/index.js';
 import { parsePageSpec } from '../render/index.js';
-import { insideReal, realOf } from '../../infra/pathGuard.js';
+import { insideReal, realOf, validatePath } from '../../infra/pathGuard.js';
 
 export type Dispatch = <M extends RpcMethod>(method: M, params: RpcParams<M>) => Promise<RpcResult<M>>;
 
@@ -715,6 +715,9 @@ function inputError(tool: WorkTool, input: Record<string, unknown>, root?: strin
   for (const [k, p] of all) {
     if (p.includes('\u0000')) return `${k} 의 경로에 쓸 수 없는 글자(NUL)가 들어 있습니다. 파일의 절대 경로를 다시 확인해 넣어 주세요.`;
     if (!isAbsolute(p)) return `${k} 의 "${p}" 는 상대 경로라 어느 폴더 기준인지 알 수 없어 받지 않습니다. 파일·폴더의 절대 경로로 다시 부르세요.${root ? ` 허용한 폴더 안이면 ${join(root, p)} 처럼 줍니다.` : ''}`;
+    // 네트워크 경로(UNC)·장치 경로·시스템 폴더는 폴더 제한·맡긴 범위를 보기 전에 글자로만 막는다: 범위 검사가 실제 위치를 풀려고
+    // realpath 를 부르면 Windows 가 그 서버에 접속해 NTLM 인증을 보냈다(더 안전한 폴더 제한을 고른 MCP 와 앱 대화만 그랬다)
+    try { validatePath(p); } catch (e) { return `${k} 의 "${p}": ${(e as Error).message}`; }
   }
   return undefined;
 }
