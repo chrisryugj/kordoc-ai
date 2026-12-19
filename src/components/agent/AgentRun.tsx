@@ -128,16 +128,27 @@ export function AgentRun({ turns, onSend, busy }: { turns: AgentTurn[]; onSend: 
                 {t.attachments.map((p) => <span key={p} title={p}><FormatBadge format={formatOf(p)} /> {baseName(p)}</span>)}
               </span>}
             </div>
-            {(t.steps.length > 0 || t.state === "running") && (
-              <ol className="kd-tl">
-                {/* 최근 줄만 그리고 앞은 접는다: 한 요청에 수백 줄이 쌓이면 줄마다 다시 그렸다 */}
-                {folded > 0 && <li className="kd-tl-item">앞 {folded}줄 접음</li>}
-                {t.steps.slice(folded).map((s, k) => (
-                  <li key={folded + k} className="kd-tl-item" data-err={s.isError}>{iconOf(s.tool)}{s.isError ? "못 함: " : ""}{s.summary}</li>
-                ))}
-                {t.state === "running" && <li className="kd-tl-item" data-live="true"><Loader2 size={15} className="kd-spin" />{t.steps.length ? "다음 일을 고르는 중" : "요청을 읽는 중"}</li>}
-              </ol>
-            )}
+            {(t.steps.length > 0 || t.state === "running") && (() => {
+              const list = (
+                <ol className="kd-tl">
+                  {/* 최근 줄만 그리고 앞은 접는다: 한 요청에 수백 줄이 쌓이면 줄마다 다시 그렸다 */}
+                  {folded > 0 && <li className="kd-tl-item">앞 {folded}줄 접음</li>}
+                  {t.steps.slice(folded).map((s, k) => (
+                    <li key={folded + k} className="kd-tl-item" data-err={s.isError}>{iconOf(s.tool)}{s.isError ? "못 함: " : ""}{s.summary}</li>
+                  ))}
+                  {t.state === "running" && <li className="kd-tl-item" data-live="true"><Loader2 size={15} className="kd-spin" />{t.steps.length ? "다음 일을 고르는 중" : "요청을 읽는 중"}</li>}
+                </ol>
+              );
+              // 지난 요청의 단계는 한 줄로 접는다(누르면 펼침): 대화가 길어지면 단계 줄이 화면을 덮어 결과와 다음 요청을 찾기 어려웠다
+              if (last || t.state === "running") return list;
+              const errs = t.steps.filter((s) => s.isError).length;
+              return (
+                <details className="kd-tl-fold">
+                  <summary className="kd-small kd-muted">한 일 {t.steps.length}단계{errs ? ` · 못 한 것 ${errs}` : ""} (눌러서 보기)</summary>
+                  {list}
+                </details>
+              );
+            })()}
             {t.text && <p className="kd-job-say" data-err={t.state === "error"}>{plain(t.text)}</p>}
             {t.files.length > 0 && <div className="kd-results">{t.files.map((f) => <ResultCard key={f} path={f} />)}</div>}
             {t.ms != null && t.state === "done" && <span className="kd-job-time">{Math.max(1, Math.round(t.ms / 1000))}초 걸림 · 도구 {t.steps.length}번{t.saved > 0 && <> · <b>손으로 하면 약 {t.saved >= 60 ? `${Math.round(t.saved / 6) / 10}시간` : `${Math.round(t.saved)}분`}</b> (가정치, 효과 화면에서 바꿈)</>}</span>}
