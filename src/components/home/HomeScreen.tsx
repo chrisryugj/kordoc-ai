@@ -1,6 +1,6 @@
 /** 오늘(홈) — 맨 위 "무엇을 할까요?" 말로 시키기(문서는 홈 어디에 놓아도 거기 붙음), 기한이 다가온 공문, 자주 하는 일, 최근 문서(처음 쓰는 날은 예제), 업무별 목차 */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, History, CalendarClock, LayoutGrid, LifeBuoy, X } from "lucide-react";
 import { useFileMenu } from "../common/file-menu";
 import { useApp, type ToolId } from "../../state/app";
@@ -179,6 +179,15 @@ function SettingsBroken() {
 function RecentDocs() {
   const { recent, openDocs, clearRecent, removeRecent } = useApp();
   const menu = useFileMenu();
+  // Delete(맥은 지우기 키)로 줄을 빼면 그 자리에 온 줄로 초점을 옮긴다 (빠진 단추와 함께 초점이 본문으로 빠지지 않게)
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const refocus = useRef<number | null>(null);
+  useEffect(() => {
+    if (refocus.current === null) return;
+    const rows = rowsRef.current?.querySelectorAll<HTMLElement>(".kd-row");
+    if (rows?.length) rows[Math.min(refocus.current, rows.length - 1)].focus();
+    refocus.current = null;
+  }, [recent]);
   return (
     <section className="kd-home-block" aria-labelledby="recent-t">
       <div className="kd-block-head">
@@ -187,9 +196,15 @@ function RecentDocs() {
           {(open) => <button type="button" className="kd-link kd-small" onClick={open}>최근 목록 지우기</button>}
         </ConfirmRemove>
       </div>
-      <div className="kd-rows">
-        {recent.slice(0, 4).map((d) => (
-          <button key={d.path} type="button" className="kd-row" onClick={() => openDocs([d.path])}
+      <div className="kd-rows" ref={rowsRef}>
+        {recent.slice(0, 4).map((d, i) => (
+          <button key={d.path} type="button" className="kd-row" onClick={() => openDocs([d.path])} aria-keyshortcuts="Delete"
+            onKeyDown={(e) => {
+              if ((e.key !== "Delete" && e.key !== "Backspace") || e.altKey || e.ctrlKey || e.shiftKey) return;
+              e.preventDefault();
+              refocus.current = i;
+              removeRecent(d.path);
+            }}
             onContextMenu={(e) => menu.open(e, d.path, { after: [{ label: "최근 목록에서 빼기", icon: <X size={14} />, onClick: () => removeRecent(d.path) }] })}>
             <FormatBadge format={d.format} />
             <span className="kd-row-main">
