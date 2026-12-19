@@ -78,7 +78,9 @@ function cutDocument(r: RpcResult<'convert'>, spec: string, max: number): { outp
   const wanted = spec ? parsePageSpec(spec, total) : Array.from({ length: total }, (_, i) => i + 1);
   if (total > 1 && per.length && wanted.length) {
     const parts: string[] = [];
-    let used = 0;
+    // 결과 머리 "(N쪽)" 도 상한에 센다: 빼고 세면 쪽 합이 상한 바로 아래일 때 결과가 머리만큼 넘쳐, 한 번 더 자르며 마지막 쪽 끝 줄이
+    // 말없이 빠졌다(안내는 다음 쪽부터 읽으라고 해 빠진 줄을 다시 읽을 길이 없었다)
+    let used = `(${total}쪽)\n`.length;
     let last = 0;
     let inside = false;
     for (const p of per) {
