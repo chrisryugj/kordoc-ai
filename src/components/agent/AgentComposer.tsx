@@ -79,6 +79,8 @@ export function AgentComposer({ paths, onPaths, onSend, onStop, busy, suggestion
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    // 일하는 중 Esc 는 멈추기 (멈추기 단추까지 손을 옮기지 않게)
+    if (e.key === "Escape" && busy) { e.preventDefault(); e.stopPropagation(); onStop(); return; }
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
   };
   /** 문장을 넣고 첫 채울 자리(○)를 골라 둔다 */
@@ -130,7 +132,7 @@ export function AgentComposer({ paths, onPaths, onSend, onStop, busy, suggestion
           <span className="kd-ask-where"><AiWhere /></span>
           {text.trim() && !busy && <button type="button" className="kd-icon-btn" onClick={saveText} aria-label="이 문장을 저장해 두기"><BookmarkPlus size={16} /></button>}
           {busy
-            ? <Button onClick={onStop} variant="secondary"><Square size={14} /> 멈추기</Button>
+            ? <Button onClick={onStop} variant="secondary" aria-keyshortcuts="Escape" data-tip="입력 칸에서 Esc 로도 멈춥니다"><Square size={14} /> 멈추기</Button>
             : <Button onClick={() => send()} disabled={!text.trim() || !aiOn || locked} data-tip={!aiOn ? "AI를 켜면 보낼 수 있습니다" : locked ? "하던 일이 끝나면 보낼 수 있습니다" : "Enter로도 보냅니다 (줄바꿈은 Shift+Enter)"}><Send size={14} /> 보내기</Button>}
         </div>
       </div>

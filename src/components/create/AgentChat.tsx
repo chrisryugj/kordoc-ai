@@ -162,6 +162,8 @@ export function AgentChat() {
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    // 일하는 중 Esc 는 멈추기 (멈추기 단추까지 손을 옮기지 않게)
+    if (e.key === "Escape" && busy) { e.preventDefault(); e.stopPropagation(); ctrl.current?.abort(); return; }
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(prompt); }
   };
 
@@ -208,7 +210,7 @@ export function AgentChat() {
         readOnly={busy} aria-busy={busy} style={busy ? { opacity: 0.55 } : undefined} title={busy ? "일이 끝나면 쓸 수 있습니다" : undefined} />
       <div className="flex gap-2">
         {busy
-          ? <Button variant="secondary" size="sm" onClick={() => ctrl.current?.abort()}><Square size={12} /> 멈추기</Button>
+          ? <Button variant="secondary" size="sm" onClick={() => ctrl.current?.abort()} aria-keyshortcuts="Escape" data-tip="입력 칸에서 Esc 로도 멈춥니다"><Square size={12} /> 멈추기</Button>
           : <Button size="sm" disabled={!prompt.trim()} onClick={() => void send(prompt)}><Send size={12} /> 보내기</Button>}
         {!busy && chat.length > 0 && (
           <Button size="sm" variant="ghost" data-tip="대화만 지우고 새로 시작합니다. 문서는 그대로입니다" onClick={() => { setChat([]); events.current = []; setError(""); }}><MessageSquarePlus size={12} /> 새 대화</Button>
