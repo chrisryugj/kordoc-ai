@@ -6,7 +6,7 @@
  * 엔진이 다시 켜지거나 오래 안 봐서 놓은 미리보기는 처음 연 것으로 한 번 다시 연다.
  */
 
-import { errorText, rpc } from "./rpc";
+import { errorText, isEngineDead, rpc } from "./rpc";
 import { bytesToB64 } from "./rhwp";
 import type { RhwpMeta } from "./rhwp-preview";
 
@@ -61,7 +61,9 @@ export class KordocPreview implements PageEngine {
     } catch (e) {
       // 엔진이 놓았다(다시 켜짐·오래 안 봄) → 한 번 다시 열고 다시 묻는다
       // 설치본(Tauri)은 오류 앞에 "JSON-RPC error: " 를 붙여 준다 → errorText 로 떼고 본다
-      if (!errorText(e).startsWith("PREVIEW_GONE") || this.disposed) throw e;
+      // 쪽을 받는 사이 엔진이 죽은 것도 같다: 그대로 던지면 그 문서 미리보기가 rhwp(1,000쪽 넘으면 글 보기)로 넘어가 그대로 남고,
+      // rhwp 가 센 쪽 수로 점검 지적의 "n쪽에서 보기"가 다른 쪽으로 갔다. 다시 여는 것은 한 번뿐이라 그 쪽이 엔진을 죽여도 고리가 되지 않는다
+      if (!(errorText(e).startsWith("PREVIEW_GONE") || isEngineDead(e)) || this.disposed) throw e;
       await this.reopen();
       svg = await ask();
     }
