@@ -182,6 +182,8 @@ export function OutputStep({ active }: { active: boolean }) {
     if (!p) return;
     const target = await askTarget(`${name}.${format}`, { name: format === "hwp" ? "HWP 문서" : "HWPX 문서", extensions: [format] });
     if (!target) return;
+    // 저장 창을 띄운 사이 다른 문서가 편집기에 열렸으면 저장하지 않는다 (지금 편집기 내용이 이 문서 이름으로 들어갔다)
+    const seen = session?.path;
     void save.run(async () => {
       await applyGuides(p);
       // 저장하면 지금 문서 경로가 저장한 파일로 바뀐다: 같은 문서이니 파일 이름 칸을 제안 이름으로 되돌리지 않는다
@@ -189,7 +191,7 @@ export function OutputStep({ active }: { active: boolean }) {
       const before = lastSession.current;
       lastSession.current = target.path;
       try {
-        const out = await saveTo(target.path, format, target.overwrite);
+        const out = await saveTo(target.path, format, target.overwrite, seen);
         lastSession.current = out;
         return out;
       } catch (e) {

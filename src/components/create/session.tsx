@@ -109,7 +109,8 @@ interface CreateValue {
   call: HwpEditorClient["call"];
   focusEditor: () => void;
   /** overwrite: 저장 창이 덮어쓰기를 확인한 자리인가 (아니면 있는 파일을 덮지 않고 실패로 알린다) */
-  saveTo: (path: string, format?: "hwp" | "hwpx", overwrite?: boolean) => Promise<string>;
+  /** expect: 부른 쪽이 본 문서 경로 (묻는 사이 편집기에 다른 문서가 열렸으면 저장하지 않는다) */
+  saveTo: (path: string, format?: "hwp" | "hwpx", overwrite?: boolean, expect?: string) => Promise<string>;
   /** 저장된 최신 파일 경로 — 고친 게 있으면 저장 대화상자부터 */
   ensureSaved: () => Promise<string | null>;
   /** 출력(PDF·인쇄 등)에 쓸 지금 문서 파일 — 사용자 파일을 덮지 않고 저장 창도 띄우지 않는다.
@@ -145,6 +146,11 @@ export function useCreate(): CreateValue {
 /** 칸 이름 중 kordoc 내부 표지는 숨긴다 */
 export const visibleField = (name: string) => !name.startsWith("__kordoc_");
 
+/** 저장 창의 처음 폴더: 저장한 적 있으면 그 폴더, 아니면 출력 폴더, 기존 파일이면 그 옆 */
+function saveDirOf(session: DocSession | null, outputDir?: string): string {
+  return !session ? "" : session.savedAt ? dirName(session.path) : outputDir || (session.existing ? dirName(session.path) : "");
+}
+
 export function CreateProvider({ children }: { children: ReactNode }) {
   const { settings, toast } = useApp();
   const [step, setStep] = useState<Step>("compose");
@@ -153,6 +159,9 @@ export function CreateProvider({ children }: { children: ReactNode }) {
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const [editorState, setEditorState] = useState<EditorState>("idle");
+  /** 부를 때의 편집기 상태 (오래 걸린 일 뒤에 부르는 저장·묻기가 누를 때의 값을 보지 않게: 아래 sessionRef 와 같은 까닭) */
+  const editorStateRef = useRef(editorState);
+  editorStateRef.current = editorState;
   const [editorError, setEditorError] = useState("");
   const [docState, setDocState] = useState<EditorDocState | null>(null);
   const [frameSrc, setFrameSrc] = useState("");
@@ -343,22 +352,29 @@ export function CreateProvider({ children }: { children: ReactNode }) {
     return client.current.call(op, args, transfer);
   }, []);
 
-  /** 편집기에 직접 물어 고친 게 있는지 — 주기 알림(1초쯤 늦고, 편집 화면을 떠나면 멈춘다)을 기다리지 않는다 */
+  /** 편집기에 직접 물어 고친 게 있는지 — 주기 알림(1초쯤 늦고, 편집 화면을 떠나면 멈춘다)을 기다리지 않는다.
+   *  아래 저장·묻기 함수들은 모두 부를 때의 세션(sessionRef)을 본다: 「한글로 바꿔 편집하기」처럼 몇 분 걸린 일이 끝난 뒤 부르면
+   *  누를 때 잡힌 세션(문서 없음·앞 문서)을 보아, 그사이 연 문서의 고친 내용을 묻지 않고 버리거나 그 내용을 앞 문서 경로에 썼다 */
   const syncDirty = useCallback(async (): Promise<boolean> => {
+    const session = sessionRef.current;
     if (!session) return false;
-    if (session.dirty || editorState !== "ready" || !client.current || opening.current) return session.dirty;
+    if (session.dirty || editorStateRef.current !== "ready" || !client.current || opening.current) return session.dirty;
     const st = await client.current.call("state", {}).catch(() => null);
     // 상태를 못 받은 경우에도 닫기 전에 묻는다. 아직 변경 알림이 오지 않았을 수 있다.
     if (st && !st.dirty) return false;
     setSession((s) => (s && !s.dirty ? { ...s, dirty: true } : s));
     return true;
-  }, [session, editorState]);
+  }, []);
 
-  const saveTo = useCallback(async (path: string, format?: "hwp" | "hwpx", overwrite = true) => {
+  /** expect: 부른 쪽이 본 문서 경로. 묻는 창·저장 창을 띄운 사이 편집기에 다른 문서가 열렸으면 저장하지 않는다 (그 문서 내용이 앞 문서 경로에 들어갔다) */
+  const saveTo = useCallback(async (path: string, format?: "hwp" | "hwpx", overwrite = true, expect?: string) => {
     saveFlights.current++;
     try {
       const fmt = format ?? (extOf(path) === "hwp" ? "hwp" : "hwpx");
+      const session = sessionRef.current;
+      const editorState = editorStateRef.current;
       if (!session) throw new Error("저장할 문서가 없습니다. 작성 단계에서 시작점을 고르세요.");
+      if (expect !== undefined && expect !== session.path) throw new Error("그사이 편집기에 다른 문서가 열려 저장하지 않았습니다. 저장할 문서를 다시 열고 저장하세요.");
       const ed = client.current;
       if (editorState === "ready" && ed && !opening.current) {
         // 이 문서의 복구 사본 상태 (내보내는 사이 다른 문서를 열면 바뀐다)
@@ -431,7 +447,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
     } finally {
       saveFlights.current--;
     }
-  }, [session, editorState, toast, dropRecovery, keepRecovery, askUser]);
+  }, [toast, dropRecovery, keepRecovery, askUser]);
 
   const suggestedName = useMemo(
     () => (session ? suggestFileName(session.title, settings?.org.dept ?? "") : ""),
@@ -439,18 +455,22 @@ export function CreateProvider({ children }: { children: ReactNode }) {
   );
 
   // 원본 보호: 사용자가 연 기존 파일은 처음 저장할 때 산출 폴더의 "이름_수정" 이 기본값 (원본을 덮으려면 저장 창에서 직접 고른다)
-  const saveDir = !session ? "" : session.savedAt ? dirName(session.path) : settings?.convert.output_dir || (session.existing ? dirName(session.path) : "");
+  const saveDir = saveDirOf(session, settings?.convert.output_dir);
 
   const ensureSaved = useCallback(async () => {
+    const session = sessionRef.current;
     if (!session) return null;
     if (!(await syncDirty()) && session.savedAt) return session.path;
-    const name = `${session.existing ? `${stem(session.name)}_수정` : suggestedName || stem(session.name)}.${session.format}`;
-    const target = await pickSavePath(saveDir ? joinPath(saveDir, name) : name, [{ name: "한글 문서", extensions: [session.format] }]);
+    const name = `${session.existing ? `${stem(session.name)}_수정` : suggestFileName(session.title, settings?.org.dept ?? "") || stem(session.name)}.${session.format}`;
+    const dir = saveDirOf(session, settings?.convert.output_dir);
+    const target = await pickSavePath(dir ? joinPath(dir, name) : name, [{ name: "한글 문서", extensions: [session.format] }]);
     if (!target) return null;
-    return saveTo(target.path, undefined, target.overwrite);
-  }, [session, suggestedName, saveTo, syncDirty, saveDir]);
+    return saveTo(target.path, undefined, target.overwrite, session.path);
+  }, [settings, saveTo, syncDirty]);
 
   const outputFile = useCallback(async () => {
+    const session = sessionRef.current;
+    const editorState = editorStateRef.current;
     if (!session) throw new Error("내보낼 문서가 없습니다. 작성 단계에서 시작점을 고르세요.");
     // PDF 를 가져와 연 문서(아직 한글 파일로 저장 전): 디스크 파일은 PDF 이고 문서는 편집기 안에만 있다.
     // 고치지 않았어도 늘 편집기 내용을 한글 형식 이름의 작업 사본으로 낸다 (PDF 경로·.pdf 이름으로 내면 PDF 저장·인쇄·합본이 깨진다)
@@ -463,19 +483,20 @@ export function CreateProvider({ children }: { children: ReactNode }) {
     const target = await workingFile(imported ? `${stem(session.name)}.${session.format}` : session.name);
     const r = await rpc("write_file", { path: target, data_b64: bytesToB64((await ed.save(session.format)).buffer as ArrayBuffer), overwrite: true });
     return r.path;
-  }, [session, syncDirty, saveTo, editorState]);
+  }, [syncDirty, saveTo]);
 
   const editorUsable = editorState === "ready" || ((editorState === "unavailable" || editorState === "error") && !session?.withFields);
   const canSave = !!session && !busyText && editorUsable;
   const saveBlock = !session || canSave ? "" : (editorState === "unavailable" || editorState === "error") && !busyText ? FIELDS_LOST : "한글 편집기가 열리면 저장하고 출력할 수 있습니다.";
 
   const saveCurrent = useCallback(async () => {
+    const session = sessionRef.current;
     if (!session || savingNow.current) return;
     if (!canSave) { toast(saveBlock, "info"); return; }
     savingNow.current = true;
     setSaving(true);
     try {
-      const path = session.savedAt ? await saveTo(session.path) : await ensureSaved();
+      const path = session.savedAt ? await saveTo(session.path, undefined, true, session.path) : await ensureSaved();
       if (path && !editedDuringSave.current) toast("저장했습니다", "success");
     } catch (e) {
       toast(`저장하지 못했습니다: ${errorText(e)}`, "error");
@@ -483,11 +504,12 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       savingNow.current = false;
       setSaving(false);
     }
-  }, [session, canSave, saveBlock, saveTo, ensureSaved, toast]);
+  }, [canSave, saveBlock, saveTo, ensureSaved, toast]);
   useEffect(() => { saveRequest.current = () => void saveCurrent(); }, [saveCurrent]);
 
   /** 고친 내용이 남은 지금 문서를 다른 문서로 바꾸기 전에 묻는다 — 바꿔도 되면 true */
   const settleCurrent = useCallback(async (before = "새 문서를 열기 전에"): Promise<boolean> => {
+    const session = sessionRef.current;
     if (!session) return true;
     if (saveFlights.current || savingNow.current) {
       toast("문서를 저장하는 중입니다. 저장이 끝난 뒤 다시 시도하세요.", "info");
@@ -508,7 +530,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
     }
     if (a !== "save") return false;
     try {
-      const saved = session.savedAt ? await saveTo(session.path) : await ensureSaved();
+      const saved = session.savedAt ? await saveTo(session.path, undefined, true, session.path) : await ensureSaved();
       if (editedDuringSave.current) return false;
       if (saved) toast("저장했습니다", "success");
       return !!saved;
@@ -516,7 +538,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       toast(`저장하지 못했습니다: ${errorText(e)}`, "error");
       return false;
     }
-  }, [session, syncDirty, askUser, saveTo, ensureSaved, toast, dropRecovery]);
+  }, [syncDirty, askUser, saveTo, ensureSaved, toast, dropRecovery]);
 
   const openInEditor = useCallback(async (path: string, opts?: OpenOpts): Promise<boolean> => {
     // 저장이 도는 동안 다른 문서를 열면 저장 결과가 새 문서 세션에 섞인다 (저장은 탭 폭 다시 재기로 1분 가까이 걸리기도 한다)
