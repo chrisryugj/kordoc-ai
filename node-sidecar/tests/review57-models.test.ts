@@ -132,8 +132,9 @@ describe('M3 받기 멈춤 감시', () => {
 
   it('바이트가 계속 오면 끊지 않는다 (느려도 받는 중이면 그대로)', async () => {
     const e = entry({ id: 'r57-cut2', file: 'r57-cut2.gguf' });
-    // 끊는 서버라 끊김 문장이 나와야 한다: 멈춤 문장이 아님
-    await expect(downloadModel(e, signal(), 400)).rejects.toThrow(RESUME);
+    // 끊는 서버라 끊김 문장이 나와야 한다: 멈춤 문장이 아님. 멈춤 시간은 넉넉히: 400ms 면 윈도 CI 러너에서 첫 조각이 오기 전에
+    // 멈춤으로 끊었다(66차, "0초 동안 받은 것이 없어"). 서버는 첫 조각을 보낸 뒤 50ms 에 끊는다
+    await expect(downloadModel(e, signal(), 3000)).rejects.toThrow(RESUME);
   }, 8000);
 
   it('손글씨 모델도 멈추면 끊는다', async () => {

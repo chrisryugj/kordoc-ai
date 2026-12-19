@@ -36,6 +36,8 @@ const until = async (ok: () => boolean, ms: number) => {
   while (!ok() && Date.now() < deadline) await sleep(100);
 };
 const count = (path: string) => calls.filter((c) => c === path).length;
+/** 윈도 CI 러너는 다시 훑기·디바운스가 늦어 15초로는 모자랐다(66차, 60차 시험과 같은 흔들림): 넉넉히 기다리고 바꾸기 시작 기록까지 본다 */
+const WAIT = 40_000;
 
 let env: ReturnType<typeof setupEnv>;
 beforeAll(() => { env = setupEnv(); });
@@ -55,7 +57,7 @@ describe('55차: 바꾸다 엔진을 죽인 문서', () => {
     const { id: first } = await call<{ id: string }>('watch_start', { dir, out_dir: out, format: 'md' });
     const since = (await call<Array<{ id: string; started_at: string }>>('watch_list')).find((w) => w.id === first)!.started_at;
     copyFileSync(SRC, crash);
-    await until(() => count(crash) === 1, 15_000);
+    await until(() => count(crash) === 1 && record()[crash]?.tries === 1, WAIT);
     expect(count(crash)).toBe(1);
     expect(record()[crash]?.tries).toBe(1);
     stopAllWatchers(); // 엔진이 죽음 (기록은 그대로)
@@ -63,7 +65,7 @@ describe('55차: 바꾸다 엔진을 죽인 문서', () => {
     // 2. 다시 켜진 엔진에 화면이 since 로 다시 건다: 한 번은 다시 해 본다 (또 죽음)
     const again = await call<{ id: string; skipped?: string[] }>('watch_start', { dir, out_dir: out, format: 'md', since });
     expect(again.skipped).toBeUndefined();
-    await until(() => count(crash) === 2, 15_000);
+    await until(() => count(crash) === 2 && record()[crash]?.tries === 2, WAIT);
     expect(count(crash)).toBe(2);
     expect(record()[crash]?.tries).toBe(2);
     stopAllWatchers();
@@ -76,7 +78,7 @@ describe('55차: 바꾸다 엔진을 죽인 문서', () => {
     expect(notes).toContainEqual({ method: 'watch_event', params: { id: third.id, path: crash, ok: false, error: SKIPPED_CRASH } });
     // 건너뛴 판의 기록은 남긴다 (60차 M3: 지우면 다음 다시 켜기가 그 문서를 또 열었다)
     expect(record()[crash]?.tries).toBe(2);
-    await until(() => existsSync(join(out, 'good_hwpx.md')), 15_000);
+    await until(() => existsSync(join(out, 'good_hwpx.md')), WAIT);
     expect(existsSync(join(out, 'good_hwpx.md'))).toBe(true);
     await sleep(500);
     expect(count(crash), '건너뛴 문서를 또 열었다 (엔진 다시 켜기 고리)').toBe(2);
@@ -85,11 +87,11 @@ describe('55차: 바꾸다 엔진을 죽인 문서', () => {
 
     // 4. 사용자가 고쳐 저장해 판이 바뀌면 처음부터 다시 해 본다
     appendFileSync(crash, Buffer.from([0]));
-    await until(() => count(crash) === 3, 15_000);
+    await until(() => count(crash) === 3 && record()[crash]?.tries === 1, WAIT);
     expect(count(crash)).toBe(3);
     expect(record()[crash]?.tries).toBe(1);
     stopAllWatchers();
-  }, 90_000);
+  }, 240_000);
 
   it('since 없이 새로 건 지켜보기는 남은 기록을 보지 않는다 (처음부터 있던 문서는 바꾸지 않는다)', async () => {
     const dir = join(env.base, 'fresh'); const out = join(env.base, 'fresh-out');
