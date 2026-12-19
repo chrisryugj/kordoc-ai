@@ -12,7 +12,7 @@ import { Button } from "../../ui/Button";
 import { ErrorLine, Note, Working } from "../../common/Status";
 import { VersionsDialog } from "../../agent/VersionsDialog";
 import { FollowUp } from "./FollowUp";
-import { docText, useLooksReceived } from "../docText";
+import { docText, pagedDoc, useLooksReceived } from "../docText";
 import { useReply } from "../reply";
 
 /** 최종본 찾기를 보일 형식 (core/versions 의 갈래와 같음) */
@@ -32,7 +32,7 @@ function when(iso?: string) {
 export function InfoTool({ doc, info }: ToolProps) {
   const stats = useTask<ReturnType<typeof charStats>>({ stopOnUnmount: true });
   // 스캔한 쪽이 있으면 세면서 글자 읽기(OCR)까지 돌아 오래 걸리니 단추로
-  const auto = !info.needs_ocr && (info.page_count ? info.page_count <= AUTO_PAGES : info.size <= AUTO_BYTES);
+  const auto = !info.needs_ocr && (pagedDoc(info) ? info.page_count! <= AUTO_PAGES : info.size <= AUTO_BYTES);
 
   const received = useLooksReceived(doc);
   const reply = useReply();
