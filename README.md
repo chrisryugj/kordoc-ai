@@ -116,7 +116,7 @@
 pnpm install
 node scripts/fetch-node.mjs          # 동봉할 Node 런타임 (SHA-256 검증)
 node scripts/build-sidecar.mjs       # 문서 엔진: tsc → 번들 → 네이티브 스테이징 → OCR 모델
-node scripts/build-rhwp-studio.mjs   # 내장 한글 편집기 (rhwp 0.9.0)
+node scripts/build-rhwp-studio.mjs   # 내장 한글 편집기 (rhwp 0.9.2)
 pnpm tauri dev                       # 개발 실행
 pnpm tauri build                     # 설치 파일
 node scripts/contest-gate.mjs        # 출품 관문: 타입·시험·빌드·설치본 스모크·도구 전수와 원본 불변·MCP·비밀값·OSV·문서보안·서류 규격

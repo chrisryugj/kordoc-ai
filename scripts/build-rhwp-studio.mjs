@@ -19,10 +19,10 @@ import { join, resolve } from 'node:path';
 import { AI_PLUGIN_FILES, ALLOW_FILE, allowAiPlugin } from './rhwp-patches.mjs';
 import { shareStudioWasm } from './studio-wasm.mjs';
 
-const RHWP_VERSION = '0.9.0'; // 올릴 땐 이 줄과 아래 커밋을 같이 (studio·core·editor SDK 를 같은 버전으로 맞춘다)
+const RHWP_VERSION = '0.9.2'; // 올릴 땐 이 줄과 아래 커밋을 같이 (studio·core·editor SDK 를 같은 버전으로 맞춘다)
 // v${RHWP_VERSION} 태그가 가리키는 커밋 (`git ls-remote https://github.com/edwardkim/rhwp.git refs/tags/v<판>`). 태그가 다른 커밋으로
 // 옮겨져도 모른 채 그 코드를 빌드해 서명된 설치본에 싣지 않게, 받은 뒤 대조한다
-const RHWP_COMMIT = 'c9095c5f67632e6721e800ccc7fb43ea49d26682';
+const RHWP_COMMIT = 'c5208776a4d6c53eb228ad240a5253f79934eb19';
 const OUT = resolve('node-sidecar', 'editor');
 const HOST_SRC = resolve('node-sidecar', 'editor-host');
 const PLUGIN_DIR = resolve('node-sidecar', 'studio-plugin');
@@ -124,7 +124,8 @@ if (!statSync(studioFonts, { throwIfNoEntry: false })?.isDirectory()) {
   cpSync(join(src, 'assets', 'fonts'), studioFonts, { recursive: true });
 }
 mkdirSync(join(OUT, 'sdk'), { recursive: true });
-for (const f of ['index.js', 'transport.js', 'document-agent-contract.js']) cpSync(join(sdkPkg, f), join(OUT, 'sdk', f));
+// 0.9.2 SDK 의 index.js·transport.js 는 password-save-contract.js 를 불러온다(빠지면 중계 페이지가 SDK 를 못 읽는다)
+for (const f of ['index.js', 'transport.js', 'document-agent-contract.js', 'password-save-contract.js']) cpSync(join(sdkPkg, f), join(OUT, 'sdk', f));
 for (const f of readdirSync(HOST_SRC)) cpSync(join(HOST_SRC, f), join(OUT, f));
 mkdirSync(join(OUT, 'licenses'), { recursive: true });
 cpSync(join(corePkg, 'LICENSE'), join(OUT, 'licenses', 'rhwp-LICENSE.txt'));
