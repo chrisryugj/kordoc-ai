@@ -122,8 +122,12 @@ export function InboxScreen({ active }: { active: boolean }) {
     }
   };
 
+  /** 보기에서 빠질 줄의 자리: 다시 그린 뒤 그 자리에 온 줄로 초점을 옮긴다 (끝냄·빼기로 줄이 빠지면 초점이 본문으로 빠졌다) */
+  const refocus = useRef<number | null>(null);
+  const view = useRef({ filter: "all" as string, shown: [] as InboxItem[] });
   // 줄(memo)에 넘기는 함수는 한 벌만: 공문마다 새로 만들면 상태 하나 바뀔 때 모든 줄을 다시 그렸다
   const update = useCallback(async (id: string, patch: InboxPatch) => {
+    if (patch.status && view.current.filter !== "all" && patch.status !== view.current.filter) refocus.current = view.current.shown.findIndex((x) => x.id === id);
     // 끝냄 칸은 바로 바뀌어 보이게 (자리 옮김은 엔진 답을 받은 뒤)
     if (patch.status) setItems((prev) => prev?.map((x) => (x.id === id ? { ...x, status: patch.status! } : x)) ?? prev);
     try {
@@ -138,6 +142,7 @@ export function InboxScreen({ active }: { active: boolean }) {
   const remove = useCallback(async (it: InboxItem) => {
     try {
       await rpc("inbox_remove", { id: it.id });
+      refocus.current = view.current.shown.findIndex((x) => x.id === it.id);
       setItems((prev) => prev?.filter((x) => x.id !== it.id) ?? prev);
       toast("목록에서 뺐습니다. 파일은 그대로 둡니다.", "info");
     } catch (e) {
@@ -169,6 +174,16 @@ export function InboxScreen({ active }: { active: boolean }) {
   }, [openId, shown, limit]);
   const visible = shown.slice(0, limit);
   const tbody = useRef<HTMLTableSectionElement>(null);
+  view.current = { filter, shown };
+  useEffect(() => {
+    const at = refocus.current;
+    if (at === null || at < 0) return;
+    refocus.current = null;
+    // 초점이 빠졌을 때만 (마우스로 누른 뒤 다른 곳에 둔 초점은 건드리지 않는다)
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const rows = tbody.current?.querySelectorAll<HTMLElement>(".kd-inbox-row .kd-inbox-toggle");
+    if (rows?.length) rows[Math.min(at, rows.length - 1)].focus();
+  }, [shown]);
   const showMore = () => {
     const first = visible.length;
     setLimit((n) => n + PAGE);
