@@ -218,13 +218,14 @@ const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuf
 /** 이 시간이 넘은 잠금은 죽은 엔진 것 (잠금 안의 일은 작은 파일 읽고 쓰기라 몇 ms) */
 const STALE_LOCK_MS = 10_000;
 
-/** usage.json.lock 쥐기 (받은 공문 inbox.json.lock 과 같은 꼴: 고유 표지, 오래된 잠금은 옮겨 본 뒤 치움). 못 쥐면 null */
+/** usage.json.lock 쥐기 (받은 공문 inbox.json.lock 과 같은 꼴: 고유 표지, 오래된 잠금은 옮겨 본 뒤 치움). 남이 쥐었으면 null,
+ *  잠금 파일을 만들 수 없으면(권한·디스크 참·읽기 전용) 던진다: null 로 두면 "다른 엔진이 저장 중"으로 보아 0.2초마다 끝없이 다시 했다 */
 function tryLock(): string | null {
   const lock = `${file()}.lock`;
   const token = `${process.pid}:${randomBytes(8).toString('hex')}`;
   for (let i = 0; i < 2; i++) {
     try { writeFileSync(lock, token, { flag: 'wx' }); return token; } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return null;
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
     }
     let seen = '';
     try {
@@ -282,8 +283,15 @@ function syncDir(): void {
  *  waitMs 동안 잠금을 기다리고, force 면 그래도 못 쥐었을 때 잠금 없이 쓴다(꺼지는 길: 안 쓰면 그 건수가 사라진다) */
 function persist(tmp: string, waitMs: number, force: boolean): 'saved' | 'busy' | 'unreadable' | 'failed' {
   try { mkdirSync(dataDir(), { recursive: true }); } catch (err) { lastError = err; return 'failed'; }
-  let token = tryLock();
-  for (let i = 0; !token && i < waitMs / 25; i++) { sleepSync(25); token = tryLock(); }
+  let token: string | null = null;
+  try {
+    token = tryLock();
+    for (let i = 0; !token && i < waitMs / 25; i++) { sleepSync(25); token = tryLock(); }
+  } catch (err) {
+    // 잠금을 만들 수 없는 폴더: 저장 실패로 (간격을 늘려 다시, 경고는 한 번). 꺼지는 길(force)은 잠금 없이 써 본다
+    lastError = err;
+    if (!force) return 'failed';
+  }
   if (!token && !force) return 'busy';
   try {
     const sent = mergeDisk();
