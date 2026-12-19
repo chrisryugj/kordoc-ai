@@ -178,6 +178,9 @@ export function BatchScreen({ active }: { active: boolean }) {
   const [moreTasks, setMoreTasks] = useState(false);
   const shown = TASKS.filter((t) => uiMode === "full" || moreTasks || !t.adv || t.id === task);
   const usable = useMemo(() => files.filter((f) => accepts(def, f)), [files, def]);
+  // 차례 목록에 넘기는 값은 바뀔 때만 새로: 그릴 때마다 새 배열이면 진행 알림마다 모든 줄을 다시 그렸다
+  const orderItems = useMemo(() => usable.map((f) => f.path), [usable]);
+  const orderNotes = useMemo(() => Object.fromEntries(usable.filter((f) => rows[f.path]?.status === "fail").map((f) => [f.path, `넣지 못함: ${rows[f.path]?.error ?? "읽지 못했습니다"}`])), [usable, rows]);
 
   const add = useCallback(async (paths: string[], replace = false) => {
     if (!paths.length) return [];
@@ -420,7 +423,7 @@ export function BatchScreen({ active }: { active: boolean }) {
                         </div>
                       </div>
                     ) : ordered ? (
-                      <div className="mt-2"><OrderList disabled={run.busy} items={usable.map((f) => f.path)} notes={Object.fromEntries(usable.filter((f) => rows[f.path]?.status === "fail").map((f) => [f.path, `넣지 못함: ${rows[f.path]?.error ?? "읽지 못했습니다"}`]))} onChange={(order) => {
+                      <div className="mt-2"><OrderList disabled={run.busy} items={orderItems} notes={orderNotes} onChange={(order) => {
                         // 줄 사이 초점은 목록이 옮긴다. 마지막 줄까지 뺐으면 파일 고르기(·추가)로
                         if (!order.length) refocus.current = 0;
                         setFiles((prev) => [...order.map((p) => prev.find((f) => f.path === p)!), ...prev.filter((f) => !order.includes(f.path) && !accepts(def, f))]);
