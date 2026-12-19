@@ -165,10 +165,18 @@ function masksOf(source: string): Map<string, { masked: string; originals: Set<s
   return byMask;
 }
 
+/** 사용자 글에 그 가림 꼴이 이미 있는가 (사용자가 가려 둔 자리). 모두 ● 인 꼴은 같은 길이의 ● 덩이로만 본다:
+ *  글자열로 찾으면 미리 가린 "900101-1●●●●●●" 안의 "●●●●" 도 있다고 보아, 문서에 하나뿐인 주소 "시청로1" 을 되돌리지 않고 ● 로 썼다 */
+function userMasked(literal: string): (masked: string) => boolean {
+  if (!literal.includes('●')) return () => false;
+  const runs = new Set(dotRuns(literal));
+  return (masked) => (allDots(masked) ? runs.has(masked) : literal.includes(masked));
+}
+
 /** 서로 다른 값이 같은 모양으로 가려져 되돌릴 수 없는 가림 모양 (같은 구·같은 길이 주소 둘, 끝 4자리가 같은 전화 둘) */
 export function ambiguousMasks(source: string, literal = source): string[] {
-  const dots = literal.includes('●');
-  return [...new Set([...masksOf(source).values()].filter((e) => e.originals.size > 1 && !(dots && literal.includes(e.masked))).map((e) => e.masked))];
+  const mine = userMasked(literal);
+  return [...new Set([...masksOf(source).values()].filter((e) => e.originals.size > 1 && !mine(e.masked)).map((e) => e.masked))];
 }
 
 /** 가린 모양 → 원래 값 (모두 ● 인 꼴은 셋째 칸에 보낸 글에서 그 꼴 앞에 있던 낱말, 넷째 칸에 가를 때만 뒤 낱말.
@@ -178,9 +186,9 @@ export type MaskTable = Array<[string, string, string[]?, string?]>;
 export function maskTable(source: string, literal = source): MaskTable {
   const byMask = masksOf(source);
   // 가린 모양에는 늘 ● 가 든다: 글에 ● 가 없으면 모양마다 글 전체를 훑지 않는다 (명부 1만 줄에서 2초 넘게 걸렸다)
-  const dots = literal.includes('●');
+  const mine = userMasked(literal);
   return [...byMask.values()]
-    .filter((e) => e.originals.size === 1 && !(dots && literal.includes(e.masked)))
+    .filter((e) => e.originals.size === 1 && !mine(e.masked))
     .map((e): [string, string, string[]?, string?] => (allDots(e.masked)
       ? [e.masked, [...e.originals][0], [...e.before], ...(e.after === undefined ? [] : [e.after])] as [string, string, string[], string?]
       : [e.masked, [...e.originals][0]]))
@@ -341,8 +349,10 @@ export async function ask(opts: AskOptions): Promise<{ text: string; redacted: n
   const restore = (answer: string) => (redacted && answer.includes('●') ? restoreWith((table ??= maskTable(source, literal)), answer) : answer);
   /** 되돌린 글에 원래 값으로 바꾸지 못한 가림 꼴이 남았다. 그 글을 문서에 쓰면 개인정보 자리가 ● 로 바뀐다(부르는 쪽이 거절·알림).
    *  같은 모양이 둘인 것뿐 아니라, 모델이 꼴을 조금 바꿔 옮긴 것("０１０－●●●●"·"●●●●-6789")도: 사용자 글에 없던 ● 덩이가 남으면 */
+  // 사용자 글에 있던 ● 덩이는 같은 길이 덩이로만 견준다(글자열로 보면 미리 가린 주민등록번호 안의 "●●●●" 를 사용자 것으로 보아 알리지 않았다)
+  let litRuns: Set<string> | undefined;
   const unresolved = (restored: string) => redacted > 0 && restored.includes('●')
-    && ((unsure ??= ambiguousMasks(source, literal)).some((m) => restored.includes(m)) || dotRuns(restored).some((run) => !literal.includes(run)));
+    && ((unsure ??= ambiguousMasks(source, literal)).some((m) => restored.includes(m)) || dotRuns(restored).some((run) => !(litRuns ??= new Set(dotRuns(literal))).has(run)));
   return { text, redacted, restore, unresolved, ...(truncated ? { truncated: true } : {}) };
 }
 

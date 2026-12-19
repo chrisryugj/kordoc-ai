@@ -32,11 +32,12 @@ function addressRe(s: string): RegExp {
   return new RegExp(`(${FIRST}${s}+(?:${NEXT}${s}+){0,2})((?:${road}|${lot})${detail})`, 'g');
 }
 const ADDRESS = addressRe('\\s');
-/** 표 칸 안에서 줄이 바뀐 주소("가온시 한빛로<br>123", "서울특별시 광진구<br>자양로 117") */
-const ADDRESS_BR = addressRe('(?:\\s|<br\\s*/?>)');
+/** 표 칸 안에서 줄이 바뀐 주소("가온시 한빛로<br>123", "서울특별시 광진구<br>자양로 117"). 편집기 표 읽기 결과(JSON)의 칸 안
+ *  줄바꿈은 글자 두 개(\\n)로 온다: 그것도 줄바꿈으로 본다(실제 줄바꿈일 때만 보아 "광진구\\n자양로 117" 이 그대로 나갔다) */
+const ADDRESS_BR = addressRe('(?:\\s|<br\\s*/?>|\\\\n)');
 
-/** 띄어쓰기·쉼표·괄호·칸 안 줄바꿈(<br>)은 두고 나머지를 가림 글자로 (kordoc 주소 가림과 같은 모양) */
-const maskOf = (s: string, maskChar: string) => s.replace(/<br\s*\/?>|[^\s,()]/g, (c) => (c.length > 1 ? c : maskChar));
+/** 띄어쓰기·쉼표·괄호·칸 안 줄바꿈(<br>, JSON 의 \\n)은 두고 나머지를 가림 글자로 (kordoc 주소 가림과 같은 모양) */
+const maskOf = (s: string, maskChar: string) => s.replace(/<br\s*\/?>|\\n|[^\s,()]/g, (c) => (c.length > 1 ? c : maskChar));
 
 /** kordoc 이 놓친 주소 (도로명·지번 + 동·호). 시·군·구 이름 뒤부터. breaks 면 칸 안 줄바꿈(<br>)도 빈칸으로 */
 export function extraAddressHits(text: string, maskChar = '●', breaks = false): RedactHit[] {
@@ -80,11 +81,34 @@ export function applyHits(text: string, hits: RedactHit[]): string {
   return parts.join('');
 }
 
+/** 우리 주소 걸림이 kordoc 주소 걸림보다 뒤로 더 길면(칸 안 줄바꿈 뒤 "101동 1004호" 까지) 둘을 한 걸림으로 합친다:
+ *  kordoc 은 줄 단위로 보아 "서울특별시 광진구 자양로 117" 까지만 잡고, 우리 걸림은 겹친다고 버려 동·호가 그대로 나갔다.
+ *  합친 걸림의 가림 꼴은 앞은 kordoc 것, 뒤는 우리 것(시·구 이름은 그대로). 주소가 아닌 걸림과 겹치면 전처럼 버린다 */
+function mergeAddress(text: string, more: RedactHit[], base: RedactHit[]): { add: RedactHit[]; drop: Set<RedactHit> } {
+  const sorted = [...base].sort((a, b) => a.index - b.index);
+  const add: RedactHit[] = [];
+  const drop = new Set<RedactHit>();
+  let j = 0;
+  for (const h of [...more].sort((a, b) => a.index - b.index)) {
+    const end = h.index + h.length;
+    while (j < sorted.length && sorted[j].index + sorted[j].length <= h.index) j++;
+    const over: RedactHit[] = [];
+    for (let k = j; k < sorted.length && sorted[k].index < end; k++) if (sorted[k].index + sorted[k].length > h.index) over.push(sorted[k]);
+    if (!over.length) { add.push(h); continue; }
+    if (!over.every((b) => b.rule === 'address' && !drop.has(b)) || Math.max(...over.map((b) => b.index + b.length)) >= end) continue;
+    const from = Math.min(h.index, ...over.map((b) => b.index));
+    const shift = (x: RedactHit) => ({ ...x, index: x.index - from });
+    add.push({ rule: 'address', index: from, length: end - from, masked: applyHits(text.slice(from, end), [...over.map(shift), shift(h)]) });
+    for (const b of over) drop.add(b);
+  }
+  return { add, drop };
+}
+
 function withAddress(text: string, base: { text: string; hits: RedactHit[] }, opts: Opts) {
   if (!(opts.rules ?? []).includes('address')) return base;
-  const more = notOverlapping(extraAddressHits(text, opts.maskChar || '●', opts.breaks), base.hits);
-  if (!more.length) return base;
-  return { ...base, text: applyHits(base.text, more), hits: [...base.hits, ...more].sort((a, b) => a.index - b.index) };
+  const { add, drop } = mergeAddress(text, extraAddressHits(text, opts.maskChar || '●', opts.breaks), base.hits);
+  if (!add.length) return base;
+  return { ...base, text: applyHits(base.text, add), hits: [...base.hits.filter((b) => !drop.has(b)), ...add].sort((a, b) => a.index - b.index) };
 }
 
 export function redactText(text: string, opts: Opts = {}): ReturnType<typeof kordocText> {
@@ -731,6 +755,9 @@ function joinBreaks(text: string, opts: Opts): string {
   return out + text.slice(i);
 }
 
+/** 글에 든 그림 바이트 (마크다운 ![](data:…)·<img src="data:…">) */
+const DATA_URI = /data:image\/[\w.+-]+;base64,[A-Za-z0-9+/=]+/gi;
+
 /** 폭 없는 글자: 폭 없는 빈칸·이음·끊음, 낱말 잇기, 바이트 순서 표지, 줄 나눔 권고 붙임표, 방향 표지 */
 const INVISIBLE = /[­᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
 
@@ -741,7 +768,9 @@ export function redactForCloud(text: string, opts: Opts = {}): ReturnType<typeof
   const o: Opts = { ...opts, breaks: true };
   // 폭 없는 글자(U+200B 등)는 빼고 본다: 번호 사이에 끼면 "010-1234-​5678" 이 어느 규칙에도 안 걸려 그대로 나갔다.
   // 보낼 글·되돌리기 대응표(source)·걸린 자리가 모두 뺀 글 기준이라 자리가 어긋나지 않는다(보이지 않는 글자라 뜻은 그대로)
-  const source = joinBreaks(text.replace(INVISIBLE, ''), o);
+  // 글에 든 그림(data URI)은 짧은 표지로: kordoc 은 data:image 가 든 줄을 통째로 건너뛰어 같은 줄의 전화·전자우편이 그대로 나갔다
+  // (외부 AI 에는 쓸모없는 긴 글이기도 하다)
+  const source = joinBreaks(text.replace(INVISIBLE, '').replace(DATA_URI, '(그림)'), o);
   const base = redactMarkdownCells(source, o);
   // 칸에 나눠 적은 번호: JSON 칸 배열과 HTML 표 줄 (마크다운 표 줄은 redactMarkdownCells 가 본다)
   const rows = notOverlapping([...jsonRowHits(source, o), ...htmlRowHits(source, o)], base.hits);

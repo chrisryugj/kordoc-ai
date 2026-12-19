@@ -58,18 +58,33 @@ function tableHead(lines: string[], i: number): string {
   return head.length > PASSAGE_CHARS / 2 ? '' : head;
 }
 
+/** lines[i] 가 kordoc 의 HTML 표(칸을 합친 표: <table> 줄, 줄마다 <tr>, </table>) 시작이면 <table> 줄과 값이 없는 머리 <tr> 줄들 */
+function htmlTableHead(lines: string[], i: number): string {
+  if (!/^\s*<table\b/i.test(lines[i])) return '';
+  const trs: string[] = [];
+  for (let j = i + 1; j < Math.min(lines.length, i + 8) && /^\s*<tr\b/i.test(lines[j]); j++) trs.push(lines[j]);
+  const rows = trs.map((l) => [...l.matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi)].map((m) => m[1].replace(/<[^>]+>/g, ' ')));
+  if (!rows.length) return '';
+  const head = [lines[i], ...trs.slice(0, headCount(rows))].join('\n');
+  return head.length > PASSAGE_CHARS / 2 ? '' : head;
+}
+
 /** 큰 덩어리(긴 표·문단)는 줄 단위로 PASSAGE_MAX 이하로. 표를 나누면 조각마다 머리 줄을 되풀이한다:
- *  둘째 조각부터 열 머리가 없어 명부의 전화 열(앞 0 빠진 숫자)이 가려지지 않고 나갔다 */
+ *  둘째 조각부터 열 머리가 없어 명부의 전화 열(앞 0 빠진 숫자)이 가려지지 않고 나갔다. 칸을 합친 표(HTML)도 같다
+ *  (<table> 과 머리 <tr> 을 되풀이: 마크다운 표만 되풀이해 HTML 명부의 둘째 조각부터 연락처 열이 가려지지 않았다) */
 function splitLong(text: string): string[] {
   if (text.length <= PASSAGE_MAX) return [text];
   const out: string[] = [];
   let cur = '';
-  /** 지금 표의 머리 줄들, cur 가 되풀이한 머리뿐인가 */
+  /** 지금 표의 머리 줄들, cur 가 되풀이한 머리뿐인가, HTML 표 안인가 */
   let head = '';
   let bare = false;
+  let html = false;
   const lines = text.split('\n');
   for (const [i, line] of lines.entries()) {
-    if (!/^\s*\|/.test(line)) { head = ''; if (bare) { cur = ''; bare = false; } } else head ||= tableHead(lines, i);
+    if (/^\s*<table\b/i.test(line)) { html = true; head = htmlTableHead(lines, i); }
+    else if (html) { /* HTML 표 안: 머리 그대로 */ }
+    else if (!/^\s*\|/.test(line)) { head = ''; if (bare) { cur = ''; bare = false; } } else head ||= tableHead(lines, i);
     if (cur && !bare && cur.length + line.length + 1 > PASSAGE_CHARS) {
       out.push(cur);
       // 머리 줄 안에서 나뉘면 되풀이하지 않는다 (그 줄이 이어서 나온다)
@@ -87,6 +102,7 @@ function splitLong(text: string): string[] {
     }
     cur = cur ? `${cur}\n${line}` : line;
     bare = false;
+    if (html && /<\/table>/i.test(line)) { html = false; head = ''; }
   }
   if (cur && !bare) out.push(cur);
   return out;
