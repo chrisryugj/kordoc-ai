@@ -32,6 +32,8 @@ const SRC = sample('1-받은공문_도민체육대회 참가 협조 요청.hwpx'
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok: () => boolean, ms: number) => { const end = Date.now() + ms; while (!ok() && Date.now() < end) await sleep(100); };
 const count = (p: string) => calls.filter((c) => c === p).length;
+/** 윈도 CI 러너는 다시 훑기·디바운스가 늦어 15초로는 모자랐다(66차): 넉넉히 기다리고, 바꾸기 시작 기록까지 본 뒤 다음 단계로 */
+const WAIT = 40_000;
 
 let env: ReturnType<typeof setupEnv>;
 beforeAll(() => { env = setupEnv(); });
@@ -48,10 +50,10 @@ describe('60차 M3: 건너뛴 문서는 다음 다시 켜기에도 건너뛴다'
     const { id } = await call<{ id: string }>('watch_start', { dir, out_dir: out, format: 'md' });
     const since = (await call<Array<{ id: string; started_at: string }>>('watch_list')).find((w) => w.id === id)!.started_at;
     copyFileSync(SRC, crash);
-    await until(() => count(crash) === 1, 15_000);
+    await until(() => count(crash) === 1 && record()[crash]?.tries === 1, WAIT);
     stopAllWatchers(); // 1번째로 죽음
     await call('watch_start', { dir, out_dir: out, format: 'md', since });
-    await until(() => count(crash) === 2, 15_000);
+    await until(() => count(crash) === 2 && record()[crash]?.tries === 2, WAIT);
     stopAllWatchers(); // 2번째로 죽음
     const third = await call<{ skipped?: string[] }>('watch_start', { dir, out_dir: out, format: 'md', since });
     expect(third.skipped).toEqual([crash]);
@@ -67,11 +69,11 @@ describe('60차 M3: 건너뛴 문서는 다음 다시 켜기에도 건너뛴다'
 
     // 사용자가 고쳐 저장해 판이 바뀌면 기록을 새 판으로 바꾸고 다시 해 본다
     appendFileSync(crash, Buffer.from([0]));
-    await until(() => count(crash) === 3, 15_000);
+    await until(() => count(crash) === 3, WAIT);
     expect(count(crash)).toBe(3);
     expect(record()[crash]?.tries).toBe(1);
     stopAllWatchers();
-  }, 90_000);
+  }, 240_000);
 
   it('엔진이 꺼진 사이 다시 저장한 판은 기록을 지우고 다시 해 본다', async () => {
     const dir = join(env.base, 'resave'); const out = join(env.base, 'resave-out');
@@ -80,19 +82,19 @@ describe('60차 M3: 건너뛴 문서는 다음 다시 켜기에도 건너뛴다'
     const { id } = await call<{ id: string }>('watch_start', { dir, out_dir: out, format: 'md' });
     const since = (await call<Array<{ id: string; started_at: string }>>('watch_list')).find((w) => w.id === id)!.started_at;
     copyFileSync(SRC, crash);
-    await until(() => count(crash) === 1, 15_000);
+    await until(() => count(crash) === 1 && record()[crash]?.tries === 1, WAIT);
     stopAllWatchers();
     await call('watch_start', { dir, out_dir: out, format: 'md', since });
-    await until(() => count(crash) === 2, 15_000);
+    await until(() => count(crash) === 2 && record()[crash]?.tries === 2, WAIT);
     stopAllWatchers();
     expect((await call<{ skipped?: string[] }>('watch_start', { dir, out_dir: out, format: 'md', since })).skipped).toEqual([crash]);
     stopAllWatchers();
     appendFileSync(crash, Buffer.from([0])); // 꺼진 사이 다시 저장
     const again = await call<{ skipped?: string[] }>('watch_start', { dir, out_dir: out, format: 'md', since });
     expect(again.skipped).toBeUndefined();
-    await until(() => count(crash) === 3, 15_000);
+    await until(() => count(crash) === 3, WAIT);
     expect(count(crash)).toBe(3);
     expect(record()[crash]?.tries).toBe(1);
     stopAllWatchers();
-  }, 90_000);
+  }, 240_000);
 });
