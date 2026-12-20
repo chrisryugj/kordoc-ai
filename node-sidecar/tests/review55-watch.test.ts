@@ -36,8 +36,12 @@ const until = async (ok: () => boolean, ms: number) => {
   while (!ok() && Date.now() < deadline) await sleep(100);
 };
 const count = (path: string) => calls.filter((c) => c === path).length;
-/** 윈도 CI 러너는 다시 훑기·디바운스가 늦어 15초로는 모자랐다(66차, 60차 시험과 같은 흔들림): 넉넉히 기다리고 바꾸기 시작 기록까지 본다 */
+/** 기다림 상한(다시 훑기 5초·디바운스보다 넉넉히). 바꾸기 시작 기록까지 본다 */
 const WAIT = 40_000;
+/** since 를 받은 뒤 문서를 넣기 전에 쉰다. 윈도 파일 시각은 시계 틱(약 16ms) 단위라 since 직후 복사한 문서의 만든 시각·바뀐 시각이
+ *  since 보다 앞설 수 있고(복사는 수정 시각을 원본 그대로 둔다), 그러면 다시 건 지켜보기가 그 문서를 다시 열지 않았다
+ *  (윈도 CI 에서 "expected 1 to be 2", 기다림을 15초에서 40초로 늘려도 같았다) */
+const AFTER_SINCE = 100;
 
 let env: ReturnType<typeof setupEnv>;
 beforeAll(() => { env = setupEnv(); });
@@ -56,6 +60,7 @@ describe('55차: 바꾸다 엔진을 죽인 문서', () => {
     // 1. 지켜보기 중에 들어온 문서를 바꾸다 엔진이 죽는다: 바꾸기 전에 적어 둔 기록이 남는다
     const { id: first } = await call<{ id: string }>('watch_start', { dir, out_dir: out, format: 'md' });
     const since = (await call<Array<{ id: string; started_at: string }>>('watch_list')).find((w) => w.id === first)!.started_at;
+    await sleep(AFTER_SINCE);
     copyFileSync(SRC, crash);
     await until(() => count(crash) === 1 && record()[crash]?.tries === 1, WAIT);
     expect(count(crash)).toBe(1);

@@ -45,6 +45,8 @@ describe('53차: 폴더 지켜보기', () => {
     await call('watch_start', { dir, out_dir: out, format: 'md' });
     const first = (await listed(dir)).started_at;
     stopAllWatchers(); // 엔진이 죽음
+    // 윈도 파일 시각은 시계 틱(약 16ms) 단위라 바로 넣으면 since 앞의 문서로 보일 수 있다(review55-watch 의 AFTER_SINCE)
+    await sleep(100);
     copyFileSync(SRC, join(dir, 'B.hwpx')); // 꺼져 있던 동안 들어옴
     await sleep(50);
     await call('watch_start', { dir, out_dir: out, format: 'md', since: first }); // 화면이 다시 건다

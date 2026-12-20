@@ -32,8 +32,11 @@ const SRC = sample('1-받은공문_도민체육대회 참가 협조 요청.hwpx'
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok: () => boolean, ms: number) => { const end = Date.now() + ms; while (!ok() && Date.now() < end) await sleep(100); };
 const count = (p: string) => calls.filter((c) => c === p).length;
-/** 윈도 CI 러너는 다시 훑기·디바운스가 늦어 15초로는 모자랐다(66차): 넉넉히 기다리고, 바꾸기 시작 기록까지 본 뒤 다음 단계로 */
+/** 기다림 상한(다시 훑기 5초·디바운스보다 넉넉히). 바꾸기 시작 기록까지 본 뒤 다음 단계로 */
 const WAIT = 40_000;
+/** since 를 받은 뒤 문서를 넣기 전에 쉰다: 윈도 파일 시각은 시계 틱(약 16ms) 단위라 since 직후 복사한 문서가 since 앞의 문서로 보여
+ *  다시 건 지켜보기가 다시 열지 않았다(review55-watch 의 AFTER_SINCE 와 같은 까닭) */
+const AFTER_SINCE = 100;
 
 let env: ReturnType<typeof setupEnv>;
 beforeAll(() => { env = setupEnv(); });
@@ -49,6 +52,7 @@ describe('60차 M3: 건너뛴 문서는 다음 다시 켜기에도 건너뛴다'
     const crash = join(dir, 'crash.hwpx');
     const { id } = await call<{ id: string }>('watch_start', { dir, out_dir: out, format: 'md' });
     const since = (await call<Array<{ id: string; started_at: string }>>('watch_list')).find((w) => w.id === id)!.started_at;
+    await sleep(AFTER_SINCE);
     copyFileSync(SRC, crash);
     await until(() => count(crash) === 1 && record()[crash]?.tries === 1, WAIT);
     stopAllWatchers(); // 1번째로 죽음
@@ -81,6 +85,7 @@ describe('60차 M3: 건너뛴 문서는 다음 다시 켜기에도 건너뛴다'
     const crash = join(dir, 'crash-2.hwpx');
     const { id } = await call<{ id: string }>('watch_start', { dir, out_dir: out, format: 'md' });
     const since = (await call<Array<{ id: string; started_at: string }>>('watch_list')).find((w) => w.id === id)!.started_at;
+    await sleep(AFTER_SINCE);
     copyFileSync(SRC, crash);
     await until(() => count(crash) === 1 && record()[crash]?.tries === 1, WAIT);
     stopAllWatchers();

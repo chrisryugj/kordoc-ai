@@ -37,7 +37,11 @@ const rpcCall = async (method: string, params: Record<string, unknown>): Promise
   if (r.error) throw new Error(r.error.message);
   return r.result as Settings;
 };
-const settle = () => new Promise((r) => setTimeout(r, 100));
+/** 이관 저장(저장 줄: 임시 파일 sync 뒤 바꿔 넣기)이 끝나 settings.json 이 생길 때까지. 100ms 만 쉬었더니 sync 가 느린 윈도 CI 러너에서 파일이 아직 없었다 */
+const settle = async () => {
+  const end = Date.now() + 10_000;
+  while (!existsSync(file()) && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+};
 const file = () => join(data, 'settings.json');
 const userFile = () => JSON.parse(readFileSync(file(), 'utf-8'));
 const writeUser = (u: unknown) => writeFileSync(file(), typeof u === 'string' ? u : JSON.stringify(u));
