@@ -232,7 +232,7 @@ export async function writeChoiceCells(buf: ArrayBuffer, cells: ChoiceCell[], bl
 
 /** 칸 찾기와 같이 읽은 표 칸 글(eachTable 차례) */
 async function rereadTables(b: ArrayBuffer): Promise<string[][][] | null> {
-  const r = await parse(b, { layoutTables: 'keep', keepTrailingEmptyCols: true });
+  const r = await parse(b, { layoutTables: 'keep', keepTrailingEmptyCols: true, reflowPages: false });
   if (!r.success) return null;
   const after: string[][][] = [];
   eachTable(r.blocks, (x) => after.push(x.table!.cells.map((row) => row.map((c) => c?.text ?? ''))));

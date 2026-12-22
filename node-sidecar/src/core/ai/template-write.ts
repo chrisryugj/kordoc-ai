@@ -77,7 +77,7 @@ export async function writeFromTemplate(p: TemplateWriteParams, signal: AbortSig
 
   sendProgress({ current: 1, total: 4, message: '견본 서식을 읽는 중' });
   const { bytes, converted } = await templateHwpx(p.path);
-  const parsed = await parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, { layoutTables: 'keep' });
+  const parsed = await parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, { layoutTables: 'keep', reflowPages: false });
   const skeleton = parsed.success ? parsed.markdown : '';
   if (!skeleton.trim()) throw new Error('견본에서 글을 읽지 못했습니다. 글이 든 한글 서식인지 확인하세요.');
 

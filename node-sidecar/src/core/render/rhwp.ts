@@ -56,7 +56,10 @@ export async function openRhwp(bytes: Uint8Array, password?: string): Promise<Rh
  *  화면 미리보기(src/lib/rhwp-preview.ts RHWP_MAX_PAGES)와 같은 기준 */
 export const RHWP_MAX_PAGES = 1000;
 
-/** 한글에서 저장하지 않은 HWPX(생성본)는 줄 배치 정보가 없어 kordoc 쪽 수가 1로 나온다. 그럴 때만 글 양으로 어림잡는다
+/** kordoc 이 쪽을 실제로 센 문서인가: 저장된 줄 배치(layout)나 다시 짠 줄(reflow). 아니면(section) 쪽 수 자리에 구역 수가 온다 */
+export const knowsPages = (mode?: string): boolean => mode === 'layout' || mode === 'reflow';
+
+/** 줄 배치 정보도 없고 너무 커서 다시 짜지도 않은 문서는 kordoc 쪽 수가 구역 수로 나온다. 그럴 때만 글 양으로 어림잡는다
  *  (rhwp 실측 614·619·751자/쪽). 1쪽짜리 빽빽한 문서를 잘못 늘리지 않게 6천 자 넘고 3배 넘게 어긋날 때만 */
 export function estimatePages(pageCount: number, markdown: string): number | null {
   const est = Math.ceil(markdown.length / 600);
@@ -69,8 +72,8 @@ export async function tooBigForRhwp(bytes: Uint8Array, password?: string): Promi
   const r = await parse(Buffer.from(bytes), { images: false, ocr: false, ...(password ? { password } : {}) }).catch(() => null);
   if (!r?.success) return null;
   const n = r.metadata?.pageCount ?? r.pageCount ?? 0;
-  // 줄 배치 정보가 없으면(HWPX·HWP 모두) 구역 수라 글 양으로 어림잡는다 (HWP 는 구역 수 1로 보아 큰 문서도 rhwp 로 열었다)
-  const pages = (r.metadata?.pageMode !== 'layout' && estimatePages(n, r.markdown ?? '')) || n;
+  // 구역 수만 온 문서는(HWPX·HWP 모두) 글 양으로 어림잡는다 (HWP 는 구역 수 1로 보아 큰 문서도 rhwp 로 열었다)
+  const pages = (!knowsPages(r.metadata?.pageMode) && estimatePages(n, r.markdown ?? '')) || n;
   return pages > RHWP_MAX_PAGES ? pages : null;
 }
 

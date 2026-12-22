@@ -183,7 +183,7 @@ export interface DocInfo {
   size: number;
   format: DocFormat;
   page_count?: number;
-  /** 한글 문서(HWP·HWPX)에 한글이 저장한 줄 배치 정보가 없어 page_count 가 어림(구역 수나 글 양). 화면은 "약 n쪽"으로,
+  /** 한글이 저장한 줄 배치 정보도 없고 너무 커서 줄을 다시 짜지도 않은 한글 문서(HWP·HWPX)라 page_count 가 어림(구역 수나 글 양). 화면은 "약 n쪽"으로,
    *  쪽 수로 판단할 때는 doc_info exact_pages 로 다시 센다 */
   page_estimated?: boolean;
   title?: string;

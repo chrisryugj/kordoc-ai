@@ -288,7 +288,7 @@ const light = (u: Uint8Array): boolean => {
 
 async function compareBytes({ a, b }: { a: Uint8Array; b: Uint8Array }): Promise<DiffResult> {
   const buf = (u: Uint8Array) => Buffer.from(u.buffer, u.byteOffset, u.byteLength);
-  const [ra, rb] = await Promise.all([parse(buf(a)), parse(buf(b))]);
+  const [ra, rb] = await Promise.all([parse(buf(a), { reflowPages: false }), parse(buf(b), { reflowPages: false })]);
   // kordoc compare 와 같은 문구 (compareError 가 어느 쪽인지 읽는다)
   if (!ra.success) throw new Error(`문서A 파싱 실패: ${ra.error}`);
   if (!rb.success) throw new Error(`문서B 파싱 실패: ${rb.error}`);

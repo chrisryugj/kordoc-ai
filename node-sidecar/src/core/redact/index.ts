@@ -295,7 +295,7 @@ export function overlayMarks(text: string, marks: readonly CliMark[], maskChar: 
 
 /** 한글 문서를 읽은 글(마크다운)만 돌려준다: parse 결과의 블록·그림은 바로 놓는다. 못 읽은 문서는 null */
 const readMd = (path: string, keepLayout: boolean): Promise<string | null> =>
-  readFile(path).then((b) => parse(b, keepLayout ? { layoutTables: 'keep' } : {})).then((r) => (r.success ? r.markdown : null));
+  readFile(path).then((b) => parse(b, { reflowPages: false, ...(keepLayout ? { layoutTables: 'keep' } : {}) })).then((r) => (r.success ? r.markdown : null));
 
 /** 원본을 서식 그대로 읽은 글을 kordoc CLI 자식에서 받는다(CLI 기본 출력은 parse(layoutTables keep).markdown 과 같다).
  *  엔진 작업자에서 읽으면 35MB XML 명부 한 번에 작업자 RSS 가 800MB 를 넘고 끝난 뒤에도 엔진에 650MB 가 남았다.

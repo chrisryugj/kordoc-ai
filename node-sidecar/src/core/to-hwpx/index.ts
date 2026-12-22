@@ -82,7 +82,7 @@ export async function toHwpx(
     // 공문서 서식은 항목 번호를 서식 기호로 다시 매긴다: 원문 번호가 사라지거나("1. 사업명" → "□ 사업명") 날짜가 번호로 읽히고
     // ("2016. . ." → "ㅇ ..") 보도자료 띠·제목이 더해졌다. 다시 읽어 글자가 원문과 다르면 자동으로 고른 서식은 빼고, 고른 서식이면 알린다
     signal?.throwIfAborted();
-    const back = await parseBytes(Buffer.from(buf), {}, undefined, signal).catch(() => null);
+    const back = await parseBytes(Buffer.from(buf), { reflowPages: false }, undefined, signal).catch(() => null);
     if (!back?.success || letters(back.markdown) !== letters(md)) {
       if (p.preset === 'auto') {
         preset = undefined;

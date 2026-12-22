@@ -115,7 +115,7 @@ function rememberOriginal(src: ArrayBuffer, hash: string) {
   lastOriginal = { hash, read };
 }
 async function readOnce(buf: ArrayBuffer): Promise<ReadBack> {
-  const r = await parse(buf, { layoutTables: 'keep', keepTrailingEmptyCols: true });
+  const r = await parse(buf, { layoutTables: 'keep', keepTrailingEmptyCols: true, reflowPages: false });
   const tables: string[][][] = [];
   const spans: number[][][] = [];
   if (!r.success) return { ok: false, tables, spans, markdown: '', text: '', fields: [], blocks: [] };

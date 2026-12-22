@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { markdownToHwpx, parse, validateHwpx } from 'kordoc';
+import { layoutDocument, markdownToHwpx, parse, validateHwpx } from 'kordoc';
 import { call, corpus, hasCorpus, makePng, sample, setupEnv, SAMPLES } from './doc-helpers.js';
 import { estimatePages } from '../src/core/render/rhwp.js';
 import { guessPreset } from '../src/core/gongmun/index.js';
@@ -100,14 +100,16 @@ describe('doc_info', () => {
     expect(r).toMatchObject({ format: 'hwpx', editable: true, has_layout: true, encrypted: false, needs_ocr: false });
   });
 
-  it('한글에서 저장하지 않은 긴 HWPX(줄 배치 정보 없음)는 글 양으로 쪽 수를 어림잡고 그렇다고 밝힌다', async () => {
+  it('한글에서 저장하지 않은 긴 HWPX(줄 배치 정보 없음)도 줄을 다시 짜서 센 쪽 수를 어림 없이 준다', async () => {
     const md = '# 긴 문서\n\n' + Array.from({ length: 300 }, (_, i) => `${i + 1}. ${'예산 집행 현황과 향후 계획을 설명하는 긴 문장입니다. '.repeat(6)}`).join('\n\n');
     const path = join(env.work, '생성본_긴문서.hwpx');
     writeFileSync(path, Buffer.from(await markdownToHwpx(md)));
     const r = await call('doc_info', { path });
-    expect(r.page_count).toBeGreaterThan(50);
-    expect(r.warnings.join(' ')).toContain('어림잡은 값');
-    // 한글이 저장한 문서(줄 배치 정보 있음)·짧은 문서·빽빽한 1쪽은 그대로
+    // 글 양으로 어림잡아 96쪽으로 내던 문서다(실제 조판 30쪽). 아주 큰 문서의 어림 표시는 review61-docinfo-pages 가 본다
+    expect(r.page_count).toBe((await layoutDocument(readFileSync(path))).scene.pages.length);
+    expect(r.page_estimated).toBeUndefined();
+    expect(r.warnings.join(' ')).not.toContain('어림');
+    // 글 양 어림은 한글이 저장한 문서(줄 배치 정보 있음)·짧은 문서·빽빽한 1쪽을 바꾸지 않는다
     expect(estimatePages(393, 'x'.repeat(295_311))).toBeNull();
     expect(estimatePages(1, 'x'.repeat(1_500))).toBeNull();
     expect((await call('doc_info', { path: REPORT })).warnings.join(' ')).not.toContain('어림');

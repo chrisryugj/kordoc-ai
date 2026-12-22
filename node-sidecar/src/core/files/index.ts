@@ -6,7 +6,7 @@ import type { DocInfo, FileEntry } from '../../types/rpc-contract.js';
 import { DAMAGED, parseFailure } from '../errors.js';
 import { parseBytes, parseWarnings } from '../converter/index.js';
 import { pdfPageCount } from '../pdf-pages/work.js';
-import { estimatePages } from '../render/rhwp.js';
+import { estimatePages, knowsPages } from '../render/rhwp.js';
 import { kordocPageCount } from '../render/kordoc-preview.js';
 import { formatOf, isJunkName, LAYOUT_FORMATS, PARSEABLE, tiffPages } from './format.js';
 
@@ -146,8 +146,8 @@ export async function docInfo(path: string, password?: string, exactPages = fals
   const quality = r.pageQuality ?? [];
   const counted = m?.pageCount ?? r.pageCount;
   // 한글 문서의 쪽 수는 한글이 저장해 둔 줄 배치로 센다(pageMode layout). 줄 배치가 없으면(앱이 만든 문서·다른 프로그램 저장본)
-  // kordoc 은 구역 수를 준다: HWP 도 HWPX 처럼 어림이다(예전엔 HWP 는 어림 없이 구역 수 1을 쪽 수로 냈다)
-  let estimated = (format === 'hwp' || format === 'hwpx') && m?.pageMode !== 'layout';
+  // kordoc 4.26.4 부터 줄을 다시 짜서 센다(reflow, exact_pages 의 조판과 같은 쪽 수). 아주 큰 문서는 다시 짜지 않고 구역 수(section)를 주므로 어림이다
+  let estimated = (format === 'hwp' || format === 'hwpx') && !knowsPages(m?.pageMode);
   const est = estimated ? estimatePages(counted ?? 0, r.markdown ?? '') : null;
   let pageCount = est ?? counted;
   let laid = 0;

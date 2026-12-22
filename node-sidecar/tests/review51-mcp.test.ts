@@ -191,7 +191,7 @@ describe('MCP-5 폴더를 받는 도구', () => {
 it('MCP-6 쪽 범위가 문서 밖이면 빈 글 대신 고를 수 있는 쪽을 알린다', async () => {
   const r = await tool('read_document', { path: CHECK, pages: '5-9' });
   expect(r.isError).toBe(true);
-  expect(r.text).toMatch(/고를 수 있는 쪽은 1-1/);
+  expect(r.text).toMatch(/고를 수 있는 쪽은 1-2/);
   // 설명에 pages 꼴을 적는다
   const list = (await handler()({ jsonrpc: '2.0', id: ++id, method: 'tools/list' }))?.result as { tools: Array<{ name: string; inputSchema: { properties: Record<string, { description?: string }> } }> };
   expect(list.tools.find((t) => t.name === 'read_document')!.inputSchema.properties.pages.description).toContain('"1-3, 5"');
