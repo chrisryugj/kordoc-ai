@@ -67,6 +67,20 @@ const selfClosed = (k: XmlKid) => k.openEnd === k.end;
 /** 여는 태그만 (자식 없는 요소 꼴로) */
 const openOnly = (xml: string, k: XmlKid) => (selfClosed(k) ? xml.slice(k.start, k.end) : `${xml.slice(k.start, k.openEnd - 1)}/>`);
 
+const ATTR = /\s+([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
+/** 여는 태그 글의 속성 값: 없으면 null, 글만으로는 DOM 과 같은 답을 못 내는 꼴(참조·줄바꿈이 든 값, 못 읽는 태그)이면 undefined */
+function plainAttr(tag: string, name: string): string | null | undefined {
+  ATTR.lastIndex = /^<[^\s/>]+/.exec(tag)?.[0].length ?? 0;
+  let end = ATTR.lastIndex;
+  for (let m = ATTR.exec(tag); m; m = ATTR.exec(tag)) {
+    end = ATTR.lastIndex;
+    if (m[1] !== name) continue;
+    const v = m[2] ?? m[3];
+    return /[&\t\r\n]/.test(v) ? undefined : v;
+  }
+  return /^\s*\/?>$/.test(tag.slice(end)) ? null : undefined;
+}
+
 function openSection(xml: string, parser: DOMParser, serializer: XMLSerializer): Sec {
   const root = xmlRoot(xml);
   const close = `</${root.name}>`;
@@ -115,9 +129,10 @@ function openSection(xml: string, parser: DOMParser, serializer: XMLSerializer):
     attr: (k, name) => {
       const tag = xml.slice(k.start, k.openEnd);
       if (!tag.includes(name)) return null;
-      // 작은따옴표가 없는 태그의 `이름="값"`(참조 없는 값)은 글에서 바로 읽고, 그 밖의 꼴만 DOM 으로 (문단마다 DOM 을 세우지 않게)
-      const m = tag.includes("'") ? null : new RegExp(`\\s${name}="([^"&]*)"`).exec(tag);
-      return m ? m[1] : kids(parse(openOnly(xml, k)))[0]?.getAttribute(name) ?? null;
+      // 여는 태그의 속성을 앞에서부터 하나씩 읽어 글에서 바로 답하고, 참조·줄바꿈이 든 값과 못 읽는 꼴만 DOM 으로 (문단마다 DOM 을 세우지 않게).
+      // 이름을 태그 글에서 바로 찾으면 다른 속성의 값이 ` pageBreak=` 로 끝날 때 그 닫는 따옴표부터를 값으로 읽는다
+      const v = plainAttr(tag, name);
+      return v !== undefined ? v : kids(parse(openOnly(xml, k)))[0]?.getAttribute(name) ?? null;
     },
     hasSecPr: (k) => secPrs.some((i) => i >= k.openEnd && i < k.closeStart),
   };
