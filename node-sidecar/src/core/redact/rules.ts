@@ -894,6 +894,9 @@ const BR_NEXT = /^[ \t]*,?[ \t]*<br\s*\/?>/i;
 const PAREN_NEXT = /^(?:[ \t]|<br\s*\/?>)*\((?:[가-힣0-9,·\s]|<br\s*\/?>){1,20}\)/i;
 /** 엔진이 가린 주소(시·군·구 이름 뒤가 가림 글자·빈칸·쉼표·줄표뿐)가 칸 안 줄바꿈 앞에서 끝난 자리. 이름("홍●●")·번호("900101-●●●●●●●") 뒤는 아니다 */
 const MASKED_BR = /(?<=[가-힣](?:시|군|구|도)[ \t]+)([^\s가-힣A-Za-z0-9<>|()][^가-힣A-Za-z0-9<>|()]*)(?=,?[ \t]*<br\s*\/?>)/gi;
+/** 가림 글자가 한글 한 글자("모"·"공")이면 위 식은 가린 주소를 글로 본다: 가림 글자로 시작해 가림 글자·빈칸·쉼표·줄표만 이어진 것을 찾는다
+ *  (영문·숫자 가림 글자는 엔진이 받지 않는다). 못 알아보면 둘째 줄의 동·호가 가린 사본에 남고 남은 곳 0 으로 나갔다 */
+const maskedBr = (maskChar: string) => (/[가-힣]/.test(maskChar) ? new RegExp(`(?<=[가-힣](?:시|군|구|도)[ \\t]+)(${maskChar}(?:${maskChar}|[ \\t,-])*)(?=,?[ \\t]*<br\\s*/?>)`, 'gi') : MASKED_BR);
 
 /** kordoc 주소 규칙이 못 잡는 주소만 (같은 글에서 kordoc 이 잡은 곳과 겹치면 뺀다).
  *  tail: 이미 센 주소(엔진이 가렸거나 여기서 찾은 것)의 괄호 뒤에 이어진 상세주소. 마저 가리되 건수에는 더하지 않는다.
@@ -910,7 +913,7 @@ export function missedAddressHits(text: string, maskChar = '●'): Array<RedactH
   const shut = `${maskChar})`;
   for (let i = text.indexOf(shut); i >= 0; i = text.indexOf(shut, i + 1)) if (maskedAddressParen(text, i + shut.length, maskChar) && !ends.has(i + shut.length)) ends.set(i + shut.length, undefined);
   // 엔진이 가린 주소("광진구 ●●● ●●●") 바로 뒤에서 칸 안 줄이 바뀐 자리
-  for (const m of text.matchAll(MASKED_BR)) if (m[1].includes(maskChar) && !ends.has(m.index + m[0].length)) ends.set(m.index + m[0].length, undefined);
+  for (const m of text.matchAll(maskedBr(maskChar))) if (m[1].includes(maskChar) && !ends.has(m.index + m[0].length)) ends.set(m.index + m[0].length, undefined);
   const tails = [...ends].flatMap(([end, owner]) => {
     const t = tailAt(probe, end, maskChar, true);
     if (!t) return [];
