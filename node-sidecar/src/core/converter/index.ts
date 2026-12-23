@@ -22,6 +22,7 @@ import { batchOutput, claimDir, outputFile, stemOf } from '../output/index.js';
 import { assertPageSpec, kordocPages } from '../render/index.js';
 import { markdownToPlain } from './plain.js';
 import { plainTextMarkdown, textBlocks } from './text-blocks.js';
+import { findUnseenText, unseenNote } from './unseen.js';
 import { gatedOcr } from '../ocr/models.js';
 
 export type OcrMode = 'auto' | 'force' | 'off';
@@ -274,11 +275,14 @@ export async function convert(p: ConvertParams & { path: string; save?: boolean;
       for (const img of images) await atomicWriteFile(join(imgDir, basename(img.filename.replace(/\\/g, '/'))), img.data);
     }
   }
+  // 화면에 보이지 않는 글(흰 글자·아주 작은 글자)은 kordoc 이 보통 본문으로 낸다: 뽑은 글에는 있는데 문서를 연 사람은 못 보는 글이
+  // 있다고 알린다 (받은 문서에 AI 만 읽는 지시를 그렇게 넣는다). 못 읽으면 알림만 없다
+  const unseen = source === 'hwpx' ? unseenNote(await findUnseenText(await readFile(p.path).catch(() => new Uint8Array()))) : undefined;
   return {
     ...(outPath ? { output_path: outPath } : {}),
     content,
     page_count: r.pageCount ?? r.metadata?.pageCount,
-    warnings: parseWarnings(r, ocrAsked(p.ocr)),
+    warnings: [...parseWarnings(r, ocrAsked(p.ocr)), ...(unseen ? [unseen] : [])],
     ...(p.page_texts && format === 'md' && r.pages?.length ? { page_texts: r.pages.map((x) => ({ page: x.pageNumber, content: linked(x.markdown) })) } : {}),
   };
 }
