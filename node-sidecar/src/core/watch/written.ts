@@ -70,12 +70,18 @@ function onDisk(): Marks {
 }
 
 /** 그 자리의 파일이 앱(지켜보기)이 마지막으로 쓴 판인가. 크기가 같으면 내용 지문으로 가린다: 수정 시각은 견주지 않는다
- *  (내용이 앱이 쓴 그대로면 덮어도 잃는 것이 없고, 시각 눈금이 거친 USB·공유 폴더에서 덮을 때마다 백업이 쌓이지 않는다) */
-async function ours(out: string, size: number): Promise<boolean> {
+ *  (내용이 앱이 쓴 그대로면 덮어도 잃는 것이 없고, 시각 눈금이 거친 USB·공유 폴더에서 덮을 때마다 백업이 쌓이지 않는다).
+ *  지금 쓸 글과 내용이 같은 파일도 백업하지 않는다(덮어도 잃는 것이 없다): 기록이 없는 결과(기록을 남기지 않던 판에서 올린 PC·깨진 기록·
+ *  저장 전에 죽은 엔진의 몫)를 모두 모르는 판으로 보았더니, 원본 폴더를 통째로 다시 복사하면 손대지 않은 결과마다 똑같은 .bak 이 생겼다 */
+async function ours(out: string, size: number, text: string): Promise<boolean> {
   const key = pathKey(out);
   const mark = pending.get(key) ?? onDisk().get(key);
-  if (!mark || mark.size !== size) return false;
-  try { return sha(await readFile(out)) === mark.sha256; } catch { return false; }
+  const same = Buffer.byteLength(text) === size;
+  if (mark?.size !== size && !same) return false;
+  try {
+    const had = sha(await readFile(out));
+    return (mark?.size === size && had === mark.sha256) || (same && had === sha(text));
+  } catch { return false; }
 }
 
 export const BACKUP_BLOCKED = (name: string) => `결과 폴더의 ${name} 파일은 앱이 만든 판이 아닌데(원래 있던 파일이거나 직접 고친 결과) 백업(.bak)을 만들지 못해 덮지 않았습니다. 그 파일은 그대로 있습니다. 그 파일을 다른 곳으로 옮기거나, 디스크 공간과 설정 › 저장과 연결의 백업 위치를 확인하면 다시 씁니다.`;
@@ -86,7 +92,7 @@ export async function writeResult(out: string, text: string, write: (path: strin
   // 없는 것(ENOENT)만 새로 쓰는 자리로 본다: 공유 폴더가 잠깐 답하지 않은 것을 없음으로 보면 그 자리의 사용자 파일을 백업 없이 덮는다
   const st = await stat(out).catch((err: NodeJS.ErrnoException) => { if (err.code === 'ENOENT') return null; throw err; });
   let made: string | undefined;
-  if (st?.isFile() && !(await ours(out, st.size))) {
+  if (st?.isFile() && !(await ours(out, st.size, text))) {
     // 까닭(백업 폴더 없음·디스크 참)은 makeBackup 이 파일 이름만 넣어 로그에 남긴다
     try { made = await makeBackup(out); } catch { throw new Error(BACKUP_BLOCKED(basename(out))); }
   }
