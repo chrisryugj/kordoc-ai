@@ -171,6 +171,9 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
   const [wasmOk, setWasmOk] = useState<boolean | null>(null);
   const [pageCount, setPageCount] = useState(0);
   const [page, setPage] = useState(0);
+  /** 지금 보는 쪽: 문서를 바꿔 넣은 바로 뒤의 그리기가 줄어든 쪽 수에 맞춘 쪽을 쓰게 */
+  const pageRef = useRef(0);
+  pageRef.current = page;
   const [svg, setSvg] = useState("");
   const [renderError, setRenderError] = useState("");
   const previewRef = useRef<HTMLDivElement>(null);
@@ -205,6 +208,10 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       if (res.success && res.pages[0]) {
         setPageCount(res.page_count);
         setSvg(annotate(res.pages[0].svg));
+      } else if (res.success && res.page_count > 0 && pageNum >= res.page_count) {
+        // 쪽이 줄어 보던 쪽이 없어졌다: 마지막 쪽으로 (쪽이 바뀌면 다시 그린다)
+        setPageCount(res.page_count);
+        setPage(res.page_count - 1);
       }
     } catch (e) {
       if (my === renderSeq.current) setRenderError(`미리보기를 그리지 못했습니다(${errorText(e)}). 값 넣기와 저장은 그대로 됩니다.`);
@@ -223,6 +230,10 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       const meta = await rhwpRef.current.open(bytes.slice()); // 일꾼에 넘기는 사본 (넘긴 버퍼는 이쪽에서 못 쓴다)
       rhwpReady.current = true;
       setPageCount(meta.pageCount);
+      // 값을 지우거나 줄여 쪽이 줄면 보던 쪽이 없다: 마지막 쪽으로 옮긴다. 그대로 두면 없는 쪽을 그리려다
+      // 미리보기 자리에 "그리지 못했습니다"가 뜨고 쪽 표시가 "2 / 1"로 남았다
+      const last = Math.max(0, meta.pageCount - 1);
+      if (pageRef.current > last) { pageRef.current = last; setPage(last); }
       setWasmOk(true);
     } catch (e) {
       // 새 열기가 덮은 앞 열기의 거절("미리보기를 닫았습니다")은 지금 문서와 상관없다: 대체 렌더로 넘기지 않는다
@@ -455,7 +466,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       shown.current = [];
       if (originalB64.current && docB64Ref.current !== originalB64.current) {
         await loadPreviewDoc(originalB64.current);
-        if (seq === previewSeq.current) await renderPage(page);
+        if (seq === previewSeq.current) await renderPage(pageRef.current);
       }
       return;
     }
@@ -467,7 +478,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       shown.current = res.filled.map((f) => ({ label: f.label, value: f.value }));
       if (res.doc_b64) {
         await loadPreviewDoc(res.doc_b64);
-        if (seq === previewSeq.current) await renderPage(page);
+        if (seq === previewSeq.current) await renderPage(pageRef.current);
       }
     } catch (e) {
       if (seq === previewSeq.current && !isAbort(e)) setRenderError(`미리보기에 반영하지 못했습니다: ${errorText(e)}`);
@@ -475,7 +486,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       if (previewCtrl.current === ac) previewCtrl.current = null;
       setBusy((b) => (b === "preview" ? "" : b));
     }
-  }, [fillValues, fillPlaces, file.path, sidecarCall, loadPreviewDoc, renderPage, page]);
+  }, [fillValues, fillPlaces, file.path, sidecarCall, loadPreviewDoc, renderPage]);
 
   // 값을 고치고 0.7초 쉬면 미리보기에 반영
   const firstValues = useRef(true);
@@ -526,7 +537,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       shown.current = res.filled.map((f) => ({ label: f.label, value: f.value }));
       if (res.doc_b64) {
         await loadPreviewDoc(res.doc_b64);
-        await renderPage(page);
+        await renderPage(pageRef.current);
       }
       if (res.backup_path) showToast(backupNotice(res.backup_path, res.output_path), "info");
       if (res.success) {
@@ -540,7 +551,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     } finally {
       setBusy("");
     }
-  }, [fillValues, fillPlaces, file, outputDir, saveDir, sidecarCall, showToast, loadPreviewDoc, renderPage, page, left.required.length]);
+  }, [fillValues, fillPlaces, file, outputDir, saveDir, sidecarCall, showToast, loadPreviewDoc, renderPage, left.required.length]);
 
   /** 칸 이름 → 값이 들어간 곳 */
   const placeOf = useMemo(() => new Map((fillResult?.filled ?? []).map((f) => [norm(f.label), f])), [fillResult]);
