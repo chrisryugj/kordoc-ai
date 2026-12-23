@@ -180,9 +180,9 @@ function pageHits(text: string, rules: readonly RedactRule[], known: Known, keep
 }
 
 function plainHits(text: string, rules: readonly RedactRule[], known: Known, located?: Set<string>): RedactHit[] {
-  // 쪽 글에서는 칸 안 두 줄 주소가 줄바꿈으로 갈린다: 괄호로 끝난 주소 다음 줄의 동·호까지 본다(lines).
+  // 쪽 글에서는 칸 안 두 줄 주소가 줄바꿈으로 갈린다: 주소 다음 줄의 동·호까지 본다(rules.ts detailAfter 가 줄바꿈을 넘는다).
   // 줄마다 보면 "… (자양동, 광진아파트)" / "101동 1004호" 의 둘째 줄이 가린 PDF 에 그대로 보이고 남은 곳 0 으로 나갔다
-  const hits: RedactHit[] = redactText(text, { rules, lines: true }).hits.slice();
+  const hits: RedactHit[] = redactText(text, { rules }).hits.slice();
   for (const [orig, k] of known) {
     // 쪽 글은 줄바꿈·띄어쓰기가 문서 전체 글과 다르다 → 띄어쓰기를 무시하고 찾는다
     for (const m of text.matchAll(spaceBlind(orig))) {

@@ -24,9 +24,13 @@ describe('주소 괄호 뒤의 세는 말·안건 번호는 주소가 아니다'
     expect(maskForCloud(`| 주소 | ${BASE}<br>2호 |`)).not.toContain('2호');
   });
 
-  it('칸 경계와 줄은 넘지 않는다', () => {
+  it('칸 경계는 넘지 않는다', () => {
     expect(maskForCloud(`| ${BASE} | 101동 1004호 |`)).toContain('101동 1004호');
     expect(maskForCloud(`<table><tr><td>${BASE}</td><td>1004호</td></tr></table>`)).toContain('1004호');
-    expect(redactMarkdown(`${BASE}\n101동 1004호`, { rules: ['address'] }).text).toContain('101동 1004호');
+  });
+
+  it('주소 다음 줄의 동·호는 상세주소다 (5회차: 길마다 달랐던 판정을 하나로. 쪽 글·쉼표로 끝난 주소 다음 줄은 전에도 가렸다)', () => {
+    expect(redactMarkdown(`${BASE}\n101동 1004호`, { rules: ['address'] }).text).not.toContain('1004호');
+    expect(redactMarkdown(`${BASE}\n2호 서식`, { rules: ['address'] }).text).toContain('2호 서식');
   });
 });
