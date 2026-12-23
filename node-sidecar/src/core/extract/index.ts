@@ -3,6 +3,7 @@
  * 취합은 누름틀(HWPX)과 라벨-값 표 칸(extractFormFields)을 칸 이름으로 쓴다. 칸 이름 비교는 띄어쓰기를 가리지 않는다.
  */
 
+import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { atomicWriteFile, writeClaimed } from '../files/io.js';
 import { basename, join } from 'node:path';
@@ -26,6 +27,8 @@ export async function extractImages(p: { path: string; output_dir?: string; allo
   // 엔진이 짓는 폴더는 만들면서 잡는다(resultDir): 이름만 고르면 같은 이름 문서를 함께 꺼내는 다른 작업과 한 폴더에 섞여 같은 이름 그림을 서로 덮었다
   const own = p.output_dir ? undefined : resultDir(join(outputDir({ source: p.path }), `${safeFileName(stemOf(p.path))}_그림`));
   const dir = p.output_dir ?? own!.path;
+  // 받은 폴더가 없어서 여기서 만들면 멈출 때 비었으면 지운다. 미리 있던 폴더(사용자가 고른 폴더)는 지우지 않는다
+  const made = !own && !existsSync(dir);
   await mkdir(dir, { recursive: true });
   const written: string[] = [];
   try {
@@ -39,7 +42,7 @@ export async function extractImages(p: { path: string; output_dir?: string; allo
     }
   } catch (err) {
     // 멈추거나 쓰다 실패하면 이번에 쓴 그림을 지우고, 엔진이 만든 폴더는 비었으면 지운다 (미리 있던 폴더·사용자가 고른 폴더는 지우지 않는다)
-    await dropPartial(written);
+    await dropPartial(written, made ? dir : undefined);
     own?.release(true);
     throw err;
   }
