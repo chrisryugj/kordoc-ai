@@ -239,13 +239,20 @@ const texts = (v: unknown): string[] => (typeof v === 'string' ? [v] : v && type
 
 /** 답 형식(JSON)을 쓰려던 글인가 — 그냥 한 말과 가른다 */
 // 글 어디든 {"say" / {"calls" 로 여는 덩이가 있으면 JSON 을 쓰려던 답이다 (앞에 "[확인] …" 같은 글이 붙어도)
-const looksLikeJson = (text: string) => /\{\s*"(say|calls)"/.test(text);
+// 따옴표 없는 열쇠·홑따옴표({say: …}·{'say': …})도 JSON 을 쓰려던 답이다: 한 말로 내면 그 글이 대화창에 그대로 떴다
+const looksLikeJson = (text: string) => /\{\s*["']?(?:say|calls|tool|tool_calls)["']?\s*:/.test(text);
 
-/** 호출 하나로 읽을 수 있는 객체({"tool", "args"}) → {tool, args} */
+/** 호출 하나로 읽을 수 있는 객체 → {tool, args}. 우리 꼴({"tool", "args"})과 OpenAI 함수 호출 꼴
+ *  ({"name", "arguments"}·{"type": "function", "function": {…}}, arguments 는 JSON 글로도 온다): 내부 모델 서버의 함수 호출 모델이 그 꼴로 답한다 */
 function asCall(c: unknown): { tool: string; args: unknown } | undefined {
   if (!c || typeof c !== 'object' || Array.isArray(c)) return undefined;
   const o = c as Record<string, unknown>;
-  return typeof o.tool === 'string' ? { tool: o.tool, args: o.args } : undefined;
+  if (o.function && typeof o.function === 'object') return asCall(o.function);
+  const tool = typeof o.tool === 'string' ? o.tool : typeof o.name === 'string' && ('arguments' in o || 'parameters' in o) ? o.name : undefined;
+  if (tool === undefined) return undefined;
+  let args = 'args' in o ? o.args : o.arguments ?? o.parameters;
+  if (typeof args === 'string') { try { args = JSON.parse(args); } catch { /* 객체가 아니라고 checkArgs 가 알린다 */ } }
+  return { tool, args };
 }
 
 type Reply = { say?: unknown; calls?: unknown };
@@ -253,6 +260,12 @@ type Reply = { say?: unknown; calls?: unknown };
  *  'quoted' = 글 사이에 호출 꼴이 낀 답(문서의 JSON 예시나 앞서 한 호출을 옮겨 적은 것일 수 있어 호출로 읽지 않는다) */
 function readReply(text: string): { reply: Reply } | 'said' | 'broken' | 'quoted' {
   const t = text.trim();
+  // <tool_call>{…}</tool_call> 묶음만 든 답 (함수 호출 모델의 꼴)
+  const tagged = [...t.matchAll(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g)];
+  if (tagged.length && !t.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '').trim()) {
+    const calls = tagged.map((m) => { try { return asCall(parseJsonLoose(m[1])); } catch { return undefined; } });
+    return calls.every(Boolean) ? { reply: { calls } } : 'broken';
+  }
   let v: unknown;
   try { v = parseJsonLoose(text); } catch { return looksLikeJson(text) ? 'broken' : 'said'; }
   // 답 전체가 JSON 한 덩이인가 (울타리는 벗기고): 틀 없는 호출은 이때만 호출이다
@@ -264,7 +277,14 @@ function readReply(text: string): { reply: Reply } | 'said' | 'broken' | 'quoted
   if (!framed && list.length && list.every((c) => asCall(c))) return whole ? { reply: { calls: list } } : 'quoted';
   // 답 덩이가 객체가 아니면(배열·숫자) 한 말이다: "[0.3] 문단의 … 바꿀까요?" 를 배열 [0.3] 으로 읽어 말이 사라지고 "끝났습니다" 만 떴다
   if (!v || typeof v !== 'object' || Array.isArray(v)) return 'said';
-  const reply = v as Reply;
+  let reply = v as Reply & { content?: unknown; tool_calls?: unknown; function_call?: unknown };
+  // OpenAI 응답 꼴의 열쇠(tool_calls·function_call, 할 말은 content)
+  if (!('calls' in reply) && (reply.tool_calls || reply.function_call)) {
+    if (!whole) return 'quoted';
+    reply = { say: reply.say ?? reply.content, calls: reply.tool_calls ?? reply.function_call };
+  }
+  // calls 를 JSON 글로 준 답("[{\"tool\": …}]")
+  if (typeof reply.calls === 'string' && /^\s*[[{]/.test(reply.calls)) { try { reply = { ...reply, calls: parseJsonLoose(reply.calls) }; } catch { return 'broken'; } }
   return { reply };
 }
 
