@@ -47,7 +47,7 @@ const plain = (s: string) => s.replace(/\*\*|__|~~|\s+/g, '');
 const numbers = (s: string) => (s.match(/\d[\d,.]*/g) ?? []).map((n) => n.replace(/[.,]$/, '')).sort().join('|');
 
 /** 마크다운 한 줄 = [앞(들여쓰기·부호), 글] */
-function splitLine(line: string): [string, string] {
+export function splitLine(line: string): [string, string] {
   const m = /^(\s*(?:[□■○ㅇ◦·※\-*+]|\d{1,3}[.)]|[가-힣][.)]|\(\d{1,3}\)|\([가-힣]\))?\s*)(.*)$/.exec(line)!;
   return [m[1], m[2]];
 }

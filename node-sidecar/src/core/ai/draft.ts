@@ -9,12 +9,14 @@ import { ask, contextCharBudget, parseJsonLoose, type JsonSchema, UNRESOLVED_NOT
 import { sendProgress, sendReplace } from '../../infra/progress.js';
 import { orgCorpusReference } from '../org-corpus/index.js';
 import { outOfNumber } from '../redact/cut.js';
+import { overlapRatio } from './bm25.js';
 import { condense, hasLeftMasks } from './condense.js';
 import { asksToMaskText } from './agent-step.js';
 import { loadDocs, selectPassages, type LoadedDoc } from './docs.js';
 import {
   KIND_GUIDE, KIND_PRESET, LENGTH_GUIDE, LENGTH_TOKENS, MARKDOWN_RULES, PRESET_GUIDE, PRESET_LABEL, type DraftKind,
 } from './draft-guides.js';
+import { splitLine } from './fit-lines.js';
 import {
   cleanOutput, DOC_NO, dropGreeting, escapeLineDates, FIDELITY_RULES, fixRecipientLine, fixRelatedLine, orgContext, receivedDocRef, todayText, unwrapDraft,
 } from './prompts.js';
@@ -79,6 +81,26 @@ const FIX_SCHEMA: JsonSchema = {
   additionalProperties: false,
 };
 
+/** 글 속 숫자 (앞 0 은 뺀다: "03" 과 "3" 은 같은 값) */
+const numberSet = (s: string) => [...new Set((s.match(/\d+/g) ?? []).map(Number))].sort((a, b) => a - b).join('|');
+
+/** 고쳐 받은 글 → 그 줄에 넣을 글. 그 줄을 고친 글이 아니면 undefined (첫 초안의 줄 그대로).
+ *  줄 번호만 보고 넣었더니 줄이 뒤바뀐 답은 항목 순서를 바꾸고, 고친 까닭을 적은 답은 그 줄의 내용을 지우고,
+ *  숫자를 바꾼 답(총무과-1243)은 다른 값을 넣었다. 지적 건수는 그래도 줄어서 그대로 받아들였다 */
+function fixedLine(orig: string, answer: string): string | undefined {
+  // 보여 준 줄 머리("3줄: ")를 따라 적은 답
+  const text = /^\s*\d+줄\s*[:：]/.test(orig) ? answer : answer.replace(/^\s*\d+줄\s*[:：]\s?/, '');
+  const [head, body] = splitLine(orig);
+  const gotBody = splitLine(text)[1];
+  // 글머리 기호·들여쓰기는 첫 초안의 것 (빼고 답하면 번호 없는 문단이 됐다). 기호가 없던 줄은 답 그대로
+  const fixed = head.trim() ? head + gotBody.trimEnd() : text.trimEnd();
+  const now = head.trim() ? gotBody : text;
+  // 첫 초안 글의 대부분이 남고 새 글이 대부분이 아니어야 그 줄을 고친 글이다. 숫자는 띄어쓰기·앞 0 말고는 같아야 한다
+  if (overlapRatio(body, now) < 0.6 || overlapRatio(now, body) < 0.4) return undefined;
+  if (numberSet(body) !== numberSet(now)) return undefined;
+  return fixed;
+}
+
 /** 지적된 줄만 고쳐 받아 그 줄에 바꿔 넣는다. 초안 전체를 다시 쓰게 하면 초안만큼 한 번 더 생성해서 CPU 에서 몇 분이 더 걸린다 */
 export async function fixLines(md: string, errors: Array<{ line: number; text: string }>, system: string, signal: AbortSignal, keepMasks = false): Promise<{ markdown: string; redacted: number }> {
   const lines = md.split('\n');
@@ -99,9 +121,11 @@ export async function fixLines(md: string, errors: Array<{ line: number; text: s
   const fixes = Array.isArray(parsed?.lines) ? (parsed.lines as Array<{ line?: unknown; text?: unknown } | null>) : [];
   const out = [...lines];
   for (const it of fixes) {
-    const n = Number(it?.line);
+    // 줄 번호를 "3줄" 로 적은 답도 받는다
+    const n = typeof it?.line === 'string' ? Number(/\d+/.exec(it.line)?.[0]) : Number(it?.line);
     if (!it || !nums.includes(n) || typeof it.text !== 'string' || !it.text.trim() || it.text.includes('\n')) continue;
-    out[n - 1] = (keepMasks ? it.text : r.restore(it.text)).trimEnd();
+    const fixed = fixedLine(lines[n - 1], keepMasks ? it.text : r.restore(it.text));
+    if (fixed !== undefined) out[n - 1] = fixed;
   }
   return { markdown: out.join('\n'), redacted: r.redacted };
 }
