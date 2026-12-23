@@ -21,6 +21,8 @@ export function usePagePreview(make: () => PageEngine = () => new KordocPreview(
   const engine = useRef<PageEngine | null>(null);
   const held = useRef(new Map<number, Held>());
   const gen = useRef(0);
+  /** 열기 답을 기다리는 문서 수 — 그동안 온 쪽 실패는 앞 문서 몫이다 */
+  const opening = useRef(0);
   const meta = useRef<(RhwpMeta & { gen: number }) | null>(null);
   const wanted = useRef<number[]>([]);
   const pumping = useRef(false);
@@ -80,7 +82,10 @@ export function usePagePreview(make: () => PageEngine = () => new KordocPreview(
           // 새 문서를 열 때·그 뒤 보이는 쪽을 알릴 때 부른 펌프는 "도는 중"이라 그냥 돌아갔으므로, 새 문서의 쪽을 스크롤할 때까지 그리지 않는다
           if (meta.current !== m) continue;
           // 새 문서를 열려고 앞 열기를 끊은 것은 실패가 아니다 (작성실이 "취소했습니다" 를 실패로 보고 그림 미리보기로 바꾼 뒤 돌아오지 않았다)
-          if (!(e instanceof Error && e.name === "AbortError")) setError(e instanceof Error ? e.message : String(e));
+          // 새 문서를 여는 중에 온 앞 문서 쪽의 실패도 오류가 아니다: 작성실은 error 를 보면 그림 미리보기로 바꾸고 돌아오지 않아,
+          // 글을 고쳐 새 판을 여는 사이 앞 판의 쪽 하나가 실패한 것만으로 그 뒤 초안이 모두 앞 몇 쪽 그림으로만 보였다.
+          // 열기가 끝나면 그 문서로 펌프를 다시 돌리고, 열기가 실패하면 호출부가 그 실패를 받는다
+          if (!(e instanceof Error && e.name === "AbortError") && !opening.current) setError(e instanceof Error ? e.message : String(e));
           break;
         }
         if (meta.current === m) put(n, blob, m, mark);
@@ -94,7 +99,8 @@ export function usePagePreview(make: () => PageEngine = () => new KordocPreview(
   const open = useCallback(async (src: PreviewSource, opts?: { password?: string }): Promise<boolean> => {
     const my = ++gen.current;
     engine.current ??= make();
-    const m = await engine.current.open(src, opts);
+    opening.current++;
+    const m = await engine.current.open(src, opts).finally(() => { opening.current--; });
     if (my !== gen.current) return false;
     meta.current = { ...m, gen: my };
     for (const n of [...held.current.keys()]) if (n > m.pageCount) drop(n);
