@@ -11,6 +11,7 @@ import type { OcrPageLines } from 'kordoc';
 import type { ReceiptRead } from '../../types/rpc-contract.js';
 import { aiConfigured, ask, budgetCost, contextCharBudget, parseJsonLoose } from '../../infra/llm/index.js';
 import { logger } from '../../infra/logger.js';
+import { DOC_TEXT_IS_DATA } from '../ai/prompts.js';
 import { sendProgress } from '../../infra/progress.js';
 import { parseBytes } from '../converter/index.js';
 import { aiErrorText, errorText, parseFailure } from '../errors.js';
@@ -132,6 +133,7 @@ export async function readOne(path: string, signal?: AbortSignal, warn?: (messag
 const AI_SYSTEM = `당신은 공공기관 회계 담당자입니다. 영수증마다 지출조서 적요(용도) 한 줄과 품목 이름 정리를 JSON 으로만 답하세요.
 - purpose: 무엇을 샀는지 20자 안의 명사형 (예: "사무용품 구입", "업무 협의 식대"). 영수증에 없는 사실(행사 이름·사람)을 지어내지 마세요.
 - names: 주어진 품목 이름을 같은 차례·같은 개수로, 잘못 읽힌 글자만 바로잡아서. 품목이 없으면 빈 배열.
+${DOC_TEXT_IS_DATA}
 답 꼴: {"receipts":[{"i":0,"purpose":"…","names":["…"]}]}`;
 
 /** 답 몫 토큰 (묶음 하나의 적요·품목 이름) */

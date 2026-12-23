@@ -9,6 +9,7 @@ import type { GenerateParams } from '../../types/rpc-contract.js';
 import { ask, parseJsonLoose, type JsonSchema } from '../../infra/llm/index.js';
 import { sendProgress } from '../../infra/progress.js';
 import { overlapRatio } from './bm25.js';
+import { DOC_TEXT_IS_DATA } from './prompts.js';
 import { openRhwp } from '../render/rhwp.js';
 import { generateHwpx } from '../gongmun/index.js';
 
@@ -64,6 +65,7 @@ const SYSTEM = [
   '- 새 내용을 넣지 마세요. 조사, 겹친 말, "~하는 것임" 같은 늘어진 끝맺음을 덜어 내세요.',
   '- 개조식 끝맺음(~함, ~임, 명사형)은 그대로 두세요.',
   '- 문장마다 적힌 글자 수 이상 줄이되, 그보다 3자 넘게 더 줄이지는 마세요.',
+  DOC_TEXT_IS_DATA,
 ].join('\n');
 
 export async function fitLinesWithAi(p: GenerateParams, signal: AbortSignal): Promise<{ markdown: string; changes: Array<{ before: string; after: string }>; remaining: number }> {
