@@ -689,7 +689,8 @@ const FIT_COPY = /_쪽맞춤(?: \(\d+\))?$/;
 
 /** 쪽 다듬기: 고친 사본을 "이름_쪽맞춤.hwpx" 로 (고칠 곳이 없으면 사본을 만들지 않는다).
  *  이 앱이 만든 사본(이름 꼬리 _쪽맞춤, 앱이 마지막으로 쓴 판 그대로)에서 다시 하면(more) 그 사본에 다시 쓴다:
- *  새 사본을 만들면 "_쪽맞춤_쪽맞춤" 이름과 쓸모없는 중간 사본이 남았다. 사람이 고친 사본·다른 이름의 문서는 늘 새 사본 */
+ *  새 사본을 만들면 "_쪽맞춤_쪽맞춤" 이름과 쓸모없는 중간 사본이 남았다. 사람이 고친 사본·다른 이름의 문서는 늘 새 사본
+ *  (사본의 새 사본은 "이름_쪽맞춤 (2)": 꼬리를 한 번 더 붙이지 않는다) */
 export async function pageFit(p: { path: string; output_path?: string }, signal?: AbortSignal): Promise<PageFitResult> {
   assertHangul(p.path);
   const r = await runJob<{ bytes?: Uint8Array; result: PageFitResult }>('page-fit', { bytes: new Uint8Array(await readFile(p.path)) },
@@ -703,7 +704,10 @@ export async function pageFit(p: { path: string; output_path?: string }, signal?
   // 사본은 늘 HWPX 다: 받은 이름이 .hwp 여도 확장자를 맞춘다(HWPX 바이트가 .hwp 이름으로 남았다)
   const output_path = p.output_path && !/\.hwpx$/i.test(p.output_path) ? p.output_path.replace(/(\.[^./\\]*)?$/, '.hwpx') : p.output_path;
   // 자리를 먼저 잡는다: 같은 문서 쪽 다듬기 두 건이 같은 이름을 골라 하나가 다른 하나를 덮었다. 쓰기가 실패하면 잡아 둔 빈 파일을 지운다
-  const out = outputFile({ output_path, source: p.path, name: `${stemOf(p.path)}_쪽맞춤.hwpx`, claim: true });
+  // 꼬리는 한 번만 붙인다: 사람이 고친 사본이나 기록을 지운 뒤(작업 흔적 지우기)의 사본에서 다시 하면 "이름_쪽맞춤_쪽맞춤.hwpx" 가 됐다.
+  // 원래 이름에 꼬리를 붙여 그 자리의 사본 옆에 "이름_쪽맞춤 (2).hwpx" 로 잡는다 (97차 k42)
+  const stem = stemOf(p.path).replace(FIT_COPY, '') || stemOf(p.path);
+  const out = outputFile({ output_path, source: p.path, name: `${stem}_쪽맞춤.hwpx`, claim: true });
   await atomicWriteFile(out, r.bytes).catch(async (err) => { await rm(out, { force: true }).catch(() => undefined); throw err; });
   // 앱이 쓴 판으로 적어 둔다: 이 사본에서 다시 할 때 같은 이름으로 다시 쓸지 가른다
   await rememberWritten(out, r.bytes).catch(() => undefined);
