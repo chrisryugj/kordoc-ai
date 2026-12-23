@@ -151,7 +151,7 @@ function settingsRun(sec: Sec, first: XmlKid): El | null {
     if (localOf(run.name) !== 'run' || !sec.hasSecPr(run)) continue;
     let frag = xml.slice(run.start, run.openEnd);
     for (const c of xmlKids(xml, run.openEnd, run.closeStart)) if (!c.name || isSettingsAt(xml, c)) frag += xml.slice(c.start, c.end);
-    return kids(sec.parse(`${frag}</${run.name}>`))[0] ?? null;
+    return parseUnder(sec, [first], `${frag}</${run.name}>`);
   }
   return null;
 }
@@ -183,7 +183,7 @@ function trackPageCtrls(sec: Sec, p: XmlKid, live: Map<string, El>): El | null {
         if (localOf(x.name) === 'colPr') hasCols = true;
       }
       if (!hasCols && first !== 'pageNum' && first !== 'header' && first !== 'footer') continue;
-      const ctrl = kids(sec.parse(xml.slice(c.start, c.end)))[0];
+      const ctrl = parseUnder(sec, [p, run], xml.slice(c.start, c.end))!;
       if (hasCols) cols = ctrl;
       const key = pageCtrlKey(ctrl);
       if (!key) continue;
@@ -197,6 +197,18 @@ function trackPageCtrls(sec: Sec, p: XmlKid, live: Map<string, El>): El | null {
 }
 
 const declaresNs = (xml: string, k: XmlKid) => /\sxmlns[:=]/.test(xml.slice(k.start, k.openEnd));
+
+/** 문단·run 안의 요소 하나를 따로 세운다. 위 요소(above, 바깥부터)가 제 태그에서 이름공간을 선언했으면 그 여는 태그로 감싸 세우고 겹을 벗긴다:
+ *  구역 뿌리에만 감싸 세우면, 문단이 선언한 접두사를 머리말·쪽 번호 컨트롤이나 쪽 설정 run 이 쓰는 문서의 나누기가
+ *  "NamespaceError" 영어 오류로 실패했다(구역을 통째로 세우던 때는 나뉘었다) */
+function parseUnder(sec: Sec, above: XmlKid[], frag: string): El | null {
+  const wraps = above.filter((k) => declaresNs(sec.xml, k));
+  const open = wraps.map((k) => sec.xml.slice(k.start, k.openEnd)).join('');
+  const close = wraps.map((k) => `</${k.name}>`).reverse().join('');
+  let el: El | undefined = kids(sec.parse(open + frag + close))[0];
+  for (let i = 0; el && i < wraps.length; i++) el = kids(el)[0];
+  return el ?? null;
+}
 
 /** 제 여는 태그에서 이름공간을 선언한 요소의 속을 세우는 길: 구역 뿌리 안에 그 여는 태그로 한 겹 더 감싼다
  *  (속만 뿌리에 감싸 세우면 선언이 없어 xmldom 이 NamespaceError 로 던진다). parse 는 그 요소를, inner 는 그 요소의 속 글을 준다 */
