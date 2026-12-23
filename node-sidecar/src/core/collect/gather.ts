@@ -78,6 +78,8 @@ interface ExcelSub { kind: 'excel'; path: string; header: string[]; rows: string
 /** 명단의 자료 칸에는 나오지 않는 이름표 낱말: 자료 줄의 홀수째 칸에 있으면 "이름표 | 값 | 이름표 | 값" 서식이다 */
 const GRID_LABEL = /^(부서명?|소속|담당자|작성자|성명|이름|직급|직위|연락처|전화번호|주소|생년월일|비고)$/;
 const headKey = (h: string[]) => h.map((c) => norm(c)).join('\u0000');
+/** 공문 두문 표의 줄 이름 (온나라 결재 문서 본문의 첫 표: 표어 / 로고 그림 | 기관 이름 / 수신 / (경유) / 제목). norm 은 괄호를 뺀다 */
+const LETTER_HEAD = /^(?:수신자?|경유|참조|제목)$/;
 
 /** 한글 제출물 속 명단형 표(머리 줄 + 자료 줄 둘 이상, 첫 칸이 연번·번호): 엑셀 제출물처럼 줄마다 한 행으로 읽는다.
  *  "이름: 값" 서식으로 읽으면 첫 줄만, 그것도 머리 칸끼리 짝을 지어("연번 → 성명") 엉뚱한 열·값이 나왔다.
@@ -112,6 +114,11 @@ function listTable(tables: Awaited<ReturnType<typeof readFormDoc>>['tables']): {
     const odd = (r: string[]) => r.filter((_, i) => i % 2 === 0).map((c) => norm(c));
     // 자료 줄의 이름표 자리에 "연락처"·"비고" 같은 이름표 낱말이 있으면 명단이 아니다 (한 부서만 낸 서식도 가린다)
     if (weak && data.some((r) => odd(r).some((c) => GRID_LABEL.test(c)))) return;
+    // 공문 두문 표(표어·로고·기관 이름 줄 아래 "수신 | …"·"(경유)"·"제목 | …")는 명단이 아니다: 기관 이름 줄이 열 이름이 되고 수신·경유·제목이
+    // 세 줄로 들어갔다. 자료 줄이 모두 수신·경유·참조·제목 줄이고, 수신 줄과 제목 줄이 다 있으며, 값이 둘째 칸에만 있을 때만이다:
+    // 줄 이름만 보았더니 수발신 대장("구분 | 문서번호 | 제목 | 일자" 아래 수신·발신)·공문 점검표(수신·제목·붙임 줄)가 한 줄로 읽혔다
+    if (weak && data.every((r) => LETTER_HEAD.test(norm(r[0] ?? '')) && r.slice(2).every((c) => !c.trim()))
+      && data.some((r) => /^수신/.test(norm(r[0] ?? ''))) && data.some((r) => norm(r[0] ?? '') === '제목')) return;
     const first = head.names.map((c) => c.trim());
     const names = [first, ...data].flatMap((r) => r.filter((_, i) => i % 2 === 0).map((c) => norm(c))).filter(Boolean);
     // 값 자리 열의 자료가 줄마다 같은 단위의 수면(날짜 열 아래의 인원 "3"·"2", "3명"·"2명". 빈칸·"-" 는 안 적은 칸) 그 열은 명단의 열이다.
