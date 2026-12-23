@@ -25,7 +25,7 @@ import { docToPdf, FALLBACK_NOTE, loadPdf } from '../export/index.js';
 import { pageBox, stampPdf } from '../export/stamp.js';
 import { shrinkImages } from '../pdf-shrink/index.js';
 import { formatOf } from '../files/format.js';
-import { dropPartial, outputDir, outputFile, resultDir, safeFileName, stemOf, uniquePath } from '../output/index.js';
+import { claimDir, dropPartial, outputDir, outputFile, resultDir, safeFileName, stemOf } from '../output/index.js';
 import { parsePageSpec } from '../render/index.js';
 import { inspectPdf, pdfPageCount, renderPdfPage, thumbsOf, withPdfFile } from './work.js';
 import { MAX_WORK_BYTES } from './tree.js';
@@ -485,8 +485,9 @@ async function pagesToImages(
   const dpi = Math.min(Math.max(p.dpi ?? 150, 72), 300);
   const jpg = p.format === 'jpg';
   const stem = stemOf(original);
-  const dir = uniquePath(join(p.output_dir ? outputDir({ output_dir: p.output_dir }) : outputDir({ source: original }), safeFileName(`${stem}_그림`)));
-  mkdirSync(dir, { recursive: true });
+  // 폴더는 만들면서 잡는다: 빈 이름을 고른 뒤 따로 만들면(있어도 성공) 그 틈에 같은 이름을 만든 다른 엔진(앱과 MCP, 본창과 카드 창)과
+  // 한 폴더에 같은 이름의 그림을 쓰고, 한쪽이 멈추면 폴더째 지워 다른 쪽 그림까지 사라진다
+  const dir = claimDir(join(p.output_dir ? outputDir({ output_dir: p.output_dir }) : outputDir({ source: original }), safeFileName(`${stem}_그림`)));
   const digits = Math.max(2, String(count).length);
   const files: string[] = [];
   try {
