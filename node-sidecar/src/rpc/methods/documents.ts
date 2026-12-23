@@ -8,7 +8,7 @@ import type { BlockEdit } from 'kordoc';
 import type { RpcRouter } from '../router.js';
 import type { ConvertParams, PdfComposePage, RedactRule } from '../../types/rpc-contract.js';
 import { convert, convertBatch } from '../../core/converter/index.js';
-import { docInfo } from '../../core/files/index.js';
+import { docInfo, docWeight } from '../../core/files/index.js';
 import { renderPages } from '../../core/render/index.js';
 import { previewClose, previewOpen, previewPages } from '../../core/render/kordoc-preview.js';
 import { exportPdf } from '../../core/export/index.js';
@@ -54,6 +54,7 @@ export function registerDocuments(router: RpcRouter): void {
 
   // ── 읽기·보기 ──
   reg('doc_info', (p, signal) => docInfo(reqPath(p.path), str(p.password), bool(p.exact_pages), signal));
+  reg('doc_weight', (p) => docWeight(reqPath(p.path)));
   reg('convert', (p, signal) => convert({ ...convertParams(p), path: reqPath(p.path), save: bool(p.save), page_texts: bool(p.page_texts) }, signal), { heavy: true });
   reg('convert_batch', (p, signal) => convertBatch({ ...convertParams(p), paths: reqPaths(p.paths) }, signal), { heavy: true });
   reg('render_pages', (p, signal) => renderPages({ path: reqPath(p.path), pages: str(p.pages), max_width: num(p.max_width), password: str(p.password) }, signal));

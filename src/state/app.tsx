@@ -8,6 +8,7 @@ import type { AiStatus, DeepPartial, DocFormat, DocInfo, Settings, SystemInfo } 
 import { rpc, errorText, invokeCmd, isAbort, isEngineDead, listenEvent, onNotify } from "../lib/rpc";
 import { baseName, formatOf, pathKey } from "../lib/format";
 import { notifySystem } from "../lib/native";
+import { onHeavyDoc } from "../lib/heavy-doc";
 import { loadRecent, pushRecent, readPref, recentOff, saveRecent, writePref, type RecentDoc } from "../lib/recent";
 import { useSidecar, type SidecarStatus } from "../hooks/useSidecar";
 import type { ToastType } from "../components/ui/Toast";
@@ -132,6 +133,8 @@ const intent = <T,>(value: T): Intent<T> => ({ value, nonce: ++nonceSeq });
 export function AppProvider({ toast, children }: { toast: (msg: string, type?: ToastType) => void; children: ReactNode }) {
   const engine = useSidecar();
   const ready = engine.status === "ready";
+  // 아주 큰 문서로 무거운 일을 시작하면 한 번 알린다 (본창·문서 카드 창이 같이 쓴다)
+  useEffect(() => onHeavyDoc((message) => toast(message, "info")), [toast]);
   const [screen, setScreen] = useState<Screen>("home");
   const [settings, setSettings] = useState<Settings | null>(null);
   const [ai, setAi] = useState<AiStatus | null>(null);

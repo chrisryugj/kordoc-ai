@@ -20,7 +20,7 @@ import type { Settings } from './index.js';
 import type {
   FileEntry, PagePreview, LintFinding, RedactRule, ChatMessage, Citation,
   BatchItemResult, DeepPartial, SystemInfo, McpEnv, PdfShrinkLevel, PdfWorkSource,
-  PdfComposePage, PdfComposeParams, PdfComposeResult, PdfShrinkResult, RecoveryEntry, DocInfo,
+  PdfComposePage, PdfComposeParams, PdfComposeResult, PdfShrinkResult, RecoveryEntry, DocInfo, DocWeight,
   ConvertParams, ConvertResult, CompareResult, CompareVisualResult, InboxItem, InboxBroken, InboxHoliday, FileNote,
   MergeFilesResult, CollectGatherParams, CollectGatherResult, LawCheckResult, TablesResult, GongmunMeta,
   GenerateParams, RedactResult, PrecheckResult, PageFitResult, AiStatus, LocalModelServer,
@@ -65,6 +65,8 @@ export interface RpcMethods {
   /** exact_pages: 한글 문서 쪽 수가 어림(page_estimated)이면 kordoc 조판으로 다시 센다(3,000쪽 넘는 어림은 그대로).
    *  편집기 열기 전 1,000쪽 묻기처럼 쪽 수로 판단할 때 쓴다. 문서 크기에 따라 수백 ms 이상 걸린다 */
   doc_info: [{ path: string; password?: string; exact_pages?: boolean }, DocInfo];
+  /** 풀린 본문이 아주 큰 문서인가. 문서를 읽지 않고 파일 끝의 목록만 봐서 가볍다: 화면이 무거운 일을 시작할 때 한 번 알리는 데 쓴다 */
+  doc_weight: [{ path: string }, DocWeight];
   /** page_texts: 쪽마다 글도 함께 (작업 도구 read_document 가 긴 문서를 쪽 단위로 잘라 이어 읽을 범위를 알리려고. md 만) */
   convert: [ConvertParams & { path: string; save?: boolean; page_texts?: boolean }, ConvertResult];
   convert_batch: [ConvertParams & { paths: string[] }, { results: BatchItemResult[]; output_dir: string }];

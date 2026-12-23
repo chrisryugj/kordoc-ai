@@ -7,6 +7,7 @@
  */
 
 import type JSZip from 'jszip';
+import { open, type FileHandle } from 'node:fs/promises';
 
 /** kordoc(4.24 HWPX 읽기)과 같은 상한: 256MB, KORDOC_MAX_UNZIP_MB 로 늘리면 같이(8GB 까지) */
 export function unzipLimit(): number {
@@ -87,20 +88,61 @@ export const HEAVY_XML_BYTES = 30 * 1024 * 1024;
  *  압축된 파일 크기로는 일이 얼마나 클지 모른다: 200KB HWPX 의 구역 XML 이 43MB 였다 */
 export function zipXmlBytes(buf: Uint8Array): number {
   if (buf.length < 22 || buf[0] !== 0x50 || buf[1] !== 0x4b) return 0;
-  const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  let eocd = -1;
-  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65_557); i--) {
-    if (v.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
-  }
+  const eocd = findEocd(buf);
   if (eocd < 0) return 0;
-  const count = v.getUint16(eocd + 10, true);
-  let pos = v.getUint32(eocd + 16, true);
+  const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  return sumXmlEntries(buf.subarray(Math.min(v.getUint32(eocd + 16, true), buf.length)), v.getUint16(eocd + 10, true));
+}
+
+/** 끝 레코드(EOCD) 자리. 없으면 -1 */
+function findEocd(buf: Uint8Array): number {
+  const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65_557); i--) if (v.getUint32(i, true) === 0x06054b50) return i;
+  return -1;
+}
+
+/** 중앙 목록(첫 항목 머리부터)에 적힌 .xml 항목들의 비압축 크기 합 */
+function sumXmlEntries(dir: Uint8Array, count: number): number {
+  const v = new DataView(dir.buffer, dir.byteOffset, dir.byteLength);
+  let pos = 0;
   let total = 0;
-  for (let i = 0; i < count && pos + 46 <= buf.length && v.getUint32(pos, true) === 0x02014b50; i++) {
+  for (let i = 0; i < count && pos + 46 <= dir.length && v.getUint32(pos, true) === 0x02014b50; i++) {
     const nameLen = v.getUint16(pos + 28, true);
-    const name = Buffer.from(buf.buffer, buf.byteOffset + pos + 46, Math.min(nameLen, buf.length - pos - 46)).toString('latin1');
+    const name = Buffer.from(dir.buffer, dir.byteOffset + pos + 46, Math.min(nameLen, dir.length - pos - 46)).toString('latin1');
     if (/\.xml$/i.test(name)) total += v.getUint32(pos + 24, true);
     pos += 46 + nameLen + v.getUint16(pos + 30, true) + v.getUint16(pos + 32, true);
   }
   return total;
+}
+
+/** 중앙 목록을 이만큼까지만 읽는다 (항목 하나가 100바이트 안팎이라 16MB 면 10만 항목이 넘는다) */
+const MAX_DIR_BYTES = 16 * 1024 * 1024;
+
+/** zipXmlBytes 와 같은 값을 파일을 통째로 읽지 않고: 끝 레코드와 중앙 목록만 읽는다 (그림이 많은 수백 MB 문서도 수십 KB 만).
+ *  ZIP 이 아니거나 읽지 못하면 0 */
+export async function zipXmlBytesOfFile(path: string): Promise<number> {
+  let fh: FileHandle | undefined;
+  try {
+    fh = await open(path, 'r');
+    const { size } = await fh.stat();
+    if (size < 22) return 0;
+    const head = Buffer.alloc(2);
+    await fh.read(head, 0, 2, 0);
+    if (head[0] !== 0x50 || head[1] !== 0x4b) return 0;
+    const tail = Buffer.alloc(Math.min(size, 65_557));
+    await fh.read(tail, 0, tail.length, size - tail.length);
+    const eocd = findEocd(tail);
+    if (eocd < 0) return 0;
+    const count = tail.readUInt16LE(eocd + 10);
+    const dirSize = tail.readUInt32LE(eocd + 12);
+    const dirAt = tail.readUInt32LE(eocd + 16);
+    if (dirAt >= size) return 0;
+    const dir = Buffer.alloc(Math.min(dirSize, size - dirAt, MAX_DIR_BYTES));
+    await fh.read(dir, 0, dir.length, dirAt);
+    return sumXmlEntries(dir, count);
+  } catch {
+    return 0;
+  } finally {
+    await fh?.close().catch(() => undefined);
+  }
 }

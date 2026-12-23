@@ -205,6 +205,12 @@ export interface DocInfo {
   warnings: string[];
 }
 
+export interface DocWeight {
+  /** 풀린 본문(XML)이 아주 큰 문서(30MB~): 읽기·점검·미리보기 하나가 메모리 2GB 안팎을 쓴다(2만 행 표 문서 실측).
+   *  ZIP 끝의 목록만 보고 정한다: HWPX·DOCX 같은 ZIP 문서만 알 수 있고 HWP·PDF 는 늘 false */
+  heavy: boolean;
+}
+
 export interface ConvertParams {
   format?: 'md' | 'html' | 'json' | 'chunks' | 'txt';
   pages?: string;

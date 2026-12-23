@@ -33,6 +33,7 @@ pub const ALLOWED_METHODS: &[&str] = &[
     "convert_batch",
     "detect_mcp_env",
     "doc_info",
+    "doc_weight",
     "edit_close",
     "edit_open",
     "edit_patch",

@@ -276,6 +276,7 @@ const handlers: Handlers = {
   models_handwriting_download: async () => { await wait(400); return { path: "/Users/kim/Library/Application Support/com.kordoc-ai.app/models/ppocr/rec_korean_hw.onnx" }; },
 
   doc_info: async (p) => { await wait(120); return infoOf(p.path); },
+  doc_weight: () => ({ heavy: false }),
   convert: async (p) => {
     await wait(250);
     const md = sampleMarkdown(stem(p.path));

@@ -11,6 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { RpcMethod, RpcParams, RpcResult } from "./contract";
 import { claimEngineRestart } from "./engine-restarts";
+import { heavyStart } from "./heavy-doc";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -80,6 +81,8 @@ const retrySafe = (method: string, params: Record<string, unknown>) =>
   RETRY_SAFE.has(method) || (method === "convert" && params.save === false) || (method === "redact" && params.dry_run === true);
 
 async function sidecarInvoke(method: string, params: Record<string, unknown>): Promise<unknown> {
+  // 아주 큰 문서로 무거운 일을 시작하면 한 번 알린다 (일은 기다리지 않는다). 엔진 호출(rpc·callRaw)이 모두 여기를 지나므로 알리는 자리는 여기 하나
+  heavyStart(method, params, (path) => sidecarInvoke("doc_weight", { path }));
   if (!isTauri) return (await loadMock()).mockCall(method, params, dispatchNotify);
   try {
     return await invoke("sidecar_call", { method, params });

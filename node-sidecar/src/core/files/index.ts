@@ -1,14 +1,15 @@
-/** 파일 목록 펼치기(scan_paths)·문서 정보(doc_info) */
+/** 파일 목록 펼치기(scan_paths)·문서 정보(doc_info)·큰 문서 표지(doc_weight) */
 
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import type { DocInfo, FileEntry } from '../../types/rpc-contract.js';
+import type { DocInfo, DocWeight, FileEntry } from '../../types/rpc-contract.js';
 import { DAMAGED, parseFailure } from '../errors.js';
 import { parseBytes, parseWarnings } from '../converter/index.js';
 import { pdfPageCount } from '../pdf-pages/work.js';
 import { estimatePages, knowsPages } from '../render/rhwp.js';
 import { kordocPageCount } from '../render/kordoc-preview.js';
 import { formatOf, isJunkName, LAYOUT_FORMATS, PARSEABLE, tiffPages } from './format.js';
+import { HEAVY_XML_BYTES, zipXmlBytesOfFile } from './zip-read.js';
 
 const MAX_FILES = 2000;
 const MAX_DEPTH = 12;
@@ -90,6 +91,12 @@ export const TOO_MANY_FILES = `문서가 ${MAX_FILES.toLocaleString('ko-KR')}개
 function samplePages(count: number): string {
   const picks = new Set([1, 2, Math.ceil(count / 4), Math.ceil(count / 2), Math.ceil((count * 3) / 4), count]);
   return [...picks].filter((n) => n >= 1 && n <= count).sort((a, b) => a - b).join(',');
+}
+
+/** 풀린 본문이 아주 큰 문서인가: 문서를 읽지 않고 ZIP 끝의 목록만 본다 (HWPX·DOCX 같은 ZIP 문서만. HWP 는 풀린 크기를 미리 알 수 없어 늘 아니다).
+ *  화면이 무거운 일을 시작할 때 "메모리를 많이 씁니다"를 알리는 데 쓴다. 못 읽는 파일은 아니라고 답한다(그 까닭은 실제 기능이 알린다) */
+export async function docWeight(path: string): Promise<DocWeight> {
+  return { heavy: (await zipXmlBytesOfFile(path)) >= HEAVY_XML_BYTES };
 }
 
 /** exact_pages 가 조판으로 다시 세는 어림 쪽 수 상한 (쪽 찾기도 3,000쪽 넘는 어림은 하지 않는다) */
