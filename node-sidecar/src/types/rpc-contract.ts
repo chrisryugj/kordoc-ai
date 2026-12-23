@@ -81,7 +81,7 @@ export interface RpcMethods {
   /** HWP·HWPX 는 조판 그대로(rhwp 쪽 SVG → Chromium 인쇄, 실패 시 kordoc 렌더), 그 밖은 글 변환 후 인쇄용 PDF. Chromium(Edge·Chrome) 필요 — 없으면 안내 오류 */
   /** overwrite: 저장 창에서 고른 경로라 있는 파일을 바꾼다. 없으면 같은 이름이 있을 때 (2) 를 붙인다 */
   /** warnings: 원본대로 그리지 못해 대체 렌더로 만든 PDF (조판이 다를 수 있음) */
-  export_pdf: [{ path: string; output_path?: string; overwrite?: boolean }, { output_path: string; warnings?: string[] }];
+  export_pdf: [{ path: string; output_path?: string; overwrite?: boolean }, { output_path: string; backup_path?: string; warnings?: string[] }];
   /** save: false 면 읽기만 하고 .md 파일을 만들지 않는다(output_path 는 빈 글) */
   ocr: [{ input_path: string; output_path?: string; pages?: string; engine?: 'local' | 'ai'; force?: boolean; save?: boolean }, { success: boolean; output_path: string; markdown: string; page_count?: number; engine: 'local' | 'ai'; warnings?: string[]; error?: string }];
   compare: [{ old_path: string; new_path: string; export?: 'html' | 'md' | 'xlsx'; output_path?: string }, CompareResult];
@@ -271,7 +271,7 @@ export interface RpcMethods {
   /** 결재·공개용 합본 PDF — 본문 + 붙임 순서대로, 워터마크("대외비"·"사본" 등)·쪽번호 선택 */
   /** overwrite: output_path 에 이미 있는 파일을 덮어쓴다 (화면이 사용자에게 확인한 뒤만. 합칠 원본 자리는 덮어쓰지 않고 (2)) */
   /** warnings: 다른 방식으로 그린·다시 짠 문서("파일 이름: 알림"), 쪽 그림으로 넣은 보안 PDF */
-  bundle_pdf: [{ paths: string[]; output_path?: string; watermark?: string; page_numbers?: boolean; overwrite?: boolean }, { output_path: string; page_count: number; failed: BatchItemResult[]; warnings?: string[]; file_notes?: FileNote[] }];
+  bundle_pdf: [{ paths: string[]; output_path?: string; watermark?: string; page_numbers?: boolean; overwrite?: boolean }, { output_path: string; backup_path?: string; page_count: number; failed: BatchItemResult[]; warnings?: string[]; file_notes?: FileNote[] }];
   pdf_stamp: [{ path: string; watermark?: string; page_numbers?: boolean; output_path?: string }, { output_path: string; warnings?: string[] }];
   /** PDF 용량 줄이기 (결재 첨부 한도) — 그림만 줄여 글자는 그대로. target_mb 를 주면 한도 안에 들 때까지 단계를 올리고,
    *  allow_raster 면 그래도 넘을 때 쪽을 그림으로(글자 복사·검색 안 됨). 한글·워드는 PDF 로 바꾼 뒤 줄인다.

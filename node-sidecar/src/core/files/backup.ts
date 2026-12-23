@@ -1,4 +1,5 @@
-/** 덮어쓰기 전 백업 — 편집기 저장(editor_write)·문서 수합 "같은 파일 바꾸기"(collect_gather overwrite)·write_file 덮어쓰기
+/** 덮어쓰기 전 백업 — 편집기 저장(editor_write)·문서 수합 "같은 파일 바꾸기"(collect_gather overwrite)·write_file 덮어쓰기·
+ *  저장 창에서 고른 있는 파일을 덮는 PDF로 저장·합본 PDF·서식 채우기(overwriteBacked)
  *
  * 디스크 파일이 앱이 마지막으로 쓴 판이면 그냥 덮는다(그 앞 판은 그때 이미 남겼다). 아니면(처음 덮는 파일, 그 뒤 한글·엑셀에서 고친 판)
  * 옆에 남긴다: `이름.bak` 이 없으면 그것으로(처음 원본, 다시 만들지 않는다), 있으면 날짜 붙은 `이름.YYYYMMDD-HHMMSS.bak`.
@@ -8,13 +9,13 @@
 
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
-import { copyFile, constants, link, mkdir, readFile, rm, stat, unlink } from 'node:fs/promises';
+import { access, copyFile, constants, link, mkdir, readFile, rm, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { dataDir, getSettings } from '../../infra/config.js';
 import { serial } from '../../infra/list-file.js';
 import { logger } from '../../infra/logger.js';
 import { fitFileName } from '../output/index.js';
-import { atomicWriteFile, tempPathIn, writeFileB64 } from './io.js';
+import { atomicWriteFile, READ_ONLY, tempPathIn, writeFileB64 } from './io.js';
 
 const writtenFile = () => join(dataDir(), 'editor-written.json');
 /** 경로 표의 열쇠: 한글 이름의 조합 방식(NFC·NFD)과 Windows 대소문자 차이는 같은 파일 (복구 사본 idOf 와 같은 규칙).
@@ -158,4 +159,12 @@ export async function writeFileBacked(p: { path: string; data_b64: string; overw
   if (!p.overwrite || typeof p.data_b64 !== 'string') return writeFileB64(p);
   const backup = await writeWithBackup(p.path, Buffer.from(p.data_b64, 'base64'), () => writeFileB64(p));
   return { path: p.path, ...(backup ? { backup_path: backup } : {}) };
+}
+
+/** 저장 창에서 고르고 바꾸기까지 확인한 있는 파일을 덮는 저장(PDF로 저장·합본 PDF·서식 채우기)의 한 길: 읽기 전용이면 그렇다고 거절하고,
+ *  앱이 마지막으로 쓴 판이 아니면 앞 판을 백업한다. 바로 바꿔 넣던 때는 다른 프로그램으로 만든 같은 이름 파일의 앞 판이 백업 없이 사라졌고,
+ *  읽기 전용 파일은 폴더 권한 문장("이 위치에 접근할 권한이 없습니다")으로 알렸다. 만든 백업 경로를 돌려준다 */
+export async function overwriteBacked(path: string, bytes: Uint8Array): Promise<string | undefined> {
+  await access(path, constants.W_OK).catch((err: NodeJS.ErrnoException) => { if (err.code === 'EACCES' || err.code === 'EPERM') throw new Error(READ_ONLY); });
+  return writeWithBackup(path, bytes, () => atomicWriteFile(path, bytes));
 }

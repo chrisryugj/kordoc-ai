@@ -12,7 +12,7 @@ import { useCreate, visibleField } from "./session";
 import { rpc, errorText, isAbort } from "../../lib/rpc";
 import { printErrorText } from "../../lib/print-errors";
 import { pickFiles, pickSavePath } from "../../lib/native";
-import { baseName, formatOf, joinPath, stem } from "../../lib/format";
+import { backupNotice, baseName, formatOf, joinPath, stem } from "../../lib/format";
 import { firstPage } from "../../lib/rhwp-preview";
 import { KordocPreview } from "../../lib/kordoc-preview";
 import { useTask } from "../../hooks/useTask";
@@ -211,6 +211,7 @@ export function OutputStep({ active }: { active: boolean }) {
     void pdf.run(async ({ signal }) => {
       const path = await latest(p);
       const r = await rpc("export_pdf", { path, output_path: target.path, overwrite: target.overwrite }, { signal });
+      if (r.backup_path) toast(backupNotice(r.backup_path, r.output_path), "info");
       // 원본대로 그리지 못해 다른 방식으로 만든 PDF 면 알린다 (버리면 표·쪽 나눔이 달라진 PDF 를 그대로 냈다)
       if (r.warnings?.length) toast(r.warnings.join(" "), "info");
       return r.output_path;
@@ -269,6 +270,7 @@ export function OutputStep({ active }: { active: boolean }) {
       const path = await latest(p);
       // 저장 창이 덮어쓰기를 물어 확인받은 자리 (export_pdf 와 같다)
       const r = await rpc("bundle_pdf", { paths: [path, ...attach], output_path: target.path, overwrite: target.overwrite, page_numbers: pageNums, ...(watermark ? { watermark } : {}) }, { signal });
+      if (r.backup_path) toast(backupNotice(r.backup_path, r.output_path), "info");
       // 다른 방식으로 그린·다시 짠 붙임, 쪽 그림으로 넣은 보안 PDF
       if (r.warnings?.length) toast(r.warnings.join(" "), "info");
       return r;

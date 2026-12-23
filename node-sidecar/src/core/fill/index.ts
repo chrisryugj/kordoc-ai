@@ -19,6 +19,7 @@ import {
 import { outputFile, sameFile, stemOf } from '../output/index.js';
 import { kordocPages } from '../render/index.js';
 import { atomicWriteFile } from '../files/io.js';
+import { overwriteBacked } from '../files/backup.js';
 import { withVersionXml } from '../merge/hwpx-merge.js';
 import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
@@ -384,6 +385,8 @@ export interface FormFillRpcResult {
   /** 선택지 칸을 칸 목록 자리(places) 칸에만 넣고, 같은 이름·같은 선택지 글의 다른 칸(다른 사람 줄)은 그대로 둔 이름 */
   same_elsewhere?: string[];
   output_path: string;
+  /** 저장 창에서 고른 있는 파일을 덮으며 남긴 앞 판 백업 */
+  backup_path?: string;
   /** 재파싱 검증: 채움 전→후 diff에서 modified 수 (changes ≥ filled 수 미만이면 정상 범위) */
   verification: { reparse_ok: boolean; changed_blocks: number };
   doc_b64?: string;
@@ -456,16 +459,16 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
 
   signal?.throwIfAborted();
   let outPath = '';
+  let backup: string | undefined;
   if (!dry_run) {
     // 덮어쓰기는 저장 창에서 확인받은 자리만. 양식 원본 자리는 덮지 않는다 (빈 양식을 잃는다)
     const overwrite = params.overwrite === true && !!output_path && !sameFile(output_path, input_path);
     outPath = outputFile({ output_path, source: input_path, name: `${stemOf(input_path)}_채움.hwpx`, overwrite, claim: true });
-    // 덮어쓰기를 확인받은 자리도 옆에 다 쓴 뒤 바꿔 넣는다 (쓰다 끊기면 덮던 파일까지 잃는다).
-    // 쓰기가 실패하면 새로 잡아 둔 빈 파일은 지운다(남으면 0바이트 "_채움.hwpx" 가 폴더에 남았다). 덮던 파일은 그대로 둔다
-    await atomicWriteFile(outPath, filledBuf).catch(async (err) => {
-      if (!overwrite) await rm(outPath, { force: true }).catch(() => undefined);
-      throw err;
-    });
+    // 덮어쓰기를 확인받은 자리도 옆에 다 쓴 뒤 바꿔 넣는다 (쓰다 끊기면 덮던 파일까지 잃는다). 있는 파일이면 편집기 저장과 같은 규칙으로:
+    // 읽기 전용이면 거절하고, 앱이 쓴 판이 아니면(다른 사람이 채워 둔 같은 이름 파일) 앞 판을 백업한다
+    if (overwrite) backup = await overwriteBacked(outPath, filledBuf);
+    // 쓰기가 실패하면 새로 잡아 둔 빈 파일은 지운다(남으면 0바이트 "_채움.hwpx" 가 폴더에 남았다)
+    else await atomicWriteFile(outPath, filledBuf).catch(async (err) => { await rm(outPath, { force: true }).catch(() => undefined); throw err; });
   }
 
   // 두 이름이 같은 표 칸을 가리키면("구분|성명" 표의 줄 이름 "신청인"과 머리 칸 "성명") 뒤에 쓴 값만 남는다:
@@ -498,6 +501,7 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
     ...(choices.elsewhere.length ? { same_elsewhere: choices.elsewhere } : {}),
     rejected: fill.rejected,
     output_path: outPath,
+    ...(backup ? { backup_path: backup } : {}),
     verification,
     ...(include_doc && filledBuf.length <= MAX_INLINE_DOC_BYTES ? { doc_b64: filledBuf.toString('base64') } : {}),
   };

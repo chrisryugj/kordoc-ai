@@ -11,6 +11,11 @@ export function dirName(path: string): string {
   return i > 0 ? path.slice(0, i) : "";
 }
 
+/** 덮어쓰기 전 앞 판을 어디에 남겼는지 알리는 글 (편집기 저장과 같은 글). 설정한 백업 폴더에 남겼으면 그 폴더도 (원본 옆에서 찾다가 없다고 여겼다) */
+export function backupNotice(backupPath: string, savedPath: string): string {
+  return `덮어쓰기 전 파일을 ${dirName(backupPath) !== dirName(savedPath) ? `백업 폴더(${dirName(backupPath)})에 ` : ""}${baseName(backupPath)} 이름으로 남겼습니다`;
+}
+
 /** 폴더 경로가 쓰는 구분자(\ 또는 /)를 따라 붙인다 */
 /** 같은 파일인지 견줄 열쇠: 한글 이름의 조합 방식(맥 끌어 놓기·Finder 는 NFD, 열기 창은 NFC)과 Windows 대소문자·구분자 차이는 같은 파일.
  *  파일을 읽을 때는 원래 경로를 쓴다 (엔진의 경로 열쇠 idOf 와 같은 규칙) */

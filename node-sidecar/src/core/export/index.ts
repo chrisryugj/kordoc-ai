@@ -8,6 +8,7 @@
 import { hasBookmarks, isSigned, lossNote, pinHiddenLayers, saveCopied, unreadablePages, type PdfLoss } from './pdf-safe.js';
 import { readFile, stat } from 'node:fs/promises';
 import { atomicWriteFile } from '../files/io.js';
+import { overwriteBacked } from '../files/backup.js';
 import { basename, join } from 'node:path';
 import { blocksToMarkdown, extractClickHereFields, fillHwpx, renderHtml } from 'kordoc';
 import { PDFDocument } from 'pdf-lib';
@@ -203,32 +204,34 @@ export async function loadPdf(bytes: Uint8Array, opt: { pages?: ReadonlySet<numb
 }
 
 /** 이름을 고른 뒤 다른 저장이 먼저 끝나도 그 결과를 덮지 않는다. 덮기 확인은 명시한 경로에만 적용한다. */
-async function savePdf(bytes: Uint8Array, opts: { name: string; source: string; output_path?: string; overwrite?: boolean }): Promise<string> {
+async function savePdf(bytes: Uint8Array, opts: { name: string; source: string; output_path?: string; overwrite?: boolean }): Promise<{ path: string; backup?: string }> {
   const overwrite = !!opts.output_path && !!opts.overwrite;
   for (;;) {
     const path = outputFile(opts);
     try {
-      await atomicWriteFile(path, bytes, overwrite);
-      return path;
+      // 저장 창에서 고른 있는 파일을 덮을 때는 편집기 저장과 같은 규칙(읽기 전용 거절, 앱이 쓴 판이 아니면 백업)
+      if (overwrite) return { path, backup: await overwriteBacked(path, bytes) };
+      await atomicWriteFile(path, bytes, false);
+      return { path };
     } catch (err) {
       if (overwrite || (err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
     }
   }
 }
 
-export async function exportPdf(p: { path: string; output_path?: string; overwrite?: boolean }, signal?: AbortSignal): Promise<{ output_path: string; warnings?: string[] }> {
+export async function exportPdf(p: { path: string; output_path?: string; overwrite?: boolean }, signal?: AbortSignal): Promise<{ output_path: string; backup_path?: string; warnings?: string[] }> {
   if (formatOf(p.path) === 'pdf') throw new Error('이미 PDF 문서입니다.');
   sendProgress({ current: 0, total: 1, message: 'PDF 만드는 중' });
   const warnings: string[] = [];
   const bytes = await docToPdf(p.path, signal, (w) => warnings.push(w));
   // 취소했으면 결과 파일을 남기지 않는다
   signal?.throwIfAborted();
-  const outPath = await savePdf(bytes, { output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}.pdf`, overwrite: p.overwrite });
-  return { output_path: outPath, ...(warnings.length ? { warnings } : {}) };
+  const { path: outPath, backup } = await savePdf(bytes, { output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}.pdf`, overwrite: p.overwrite });
+  return { output_path: outPath, ...(backup ? { backup_path: backup } : {}), ...(warnings.length ? { warnings } : {}) };
 }
 
 type BundleParams = { paths: string[]; output_path?: string; watermark?: string; page_numbers?: boolean; overwrite?: boolean };
-type BundleResult = { output_path: string; page_count: number; failed: BatchItemResult[]; warnings?: string[]; file_notes?: Array<{ path: string; note: string }> };
+type BundleResult = { output_path: string; backup_path?: string; page_count: number; failed: BatchItemResult[]; warnings?: string[]; file_notes?: Array<{ path: string; note: string }> };
 
 /** 합본 PDF. 넣을 문서들의 PDF 만들기는 브라우저 하나를 같이 쓴다 (파일마다 띄우지 않게) */
 export async function bundlePdf(p: BundleParams, signal: AbortSignal): Promise<BundleResult> {
@@ -290,10 +293,10 @@ async function bundleInto(p: BundleParams, signal: AbortSignal): Promise<BundleR
   // 저장(save)은 쉬어 가며 돌아 그사이 멈춤이 올 수 있다 → 바이트를 다 만든 뒤 한 번 더 보고 쓴다 (멈췄는데 파일을 쓰고 성공으로 끝났다)
   const bytes = await saveCopied(merged);
   signal.throwIfAborted();
-  const outPath = await savePdf(bytes, { output_path: p.output_path, source: p.paths[0], name: `${stemOf(p.paths[0])}${p.paths.length > 1 ? `_외${p.paths.length - 1}건` : ''}_합본.pdf`, overwrite });
+  const { path: outPath, backup } = await savePdf(bytes, { output_path: p.output_path, source: p.paths[0], name: `${stemOf(p.paths[0])}${p.paths.length > 1 ? `_외${p.paths.length - 1}건` : ''}_합본.pdf`, overwrite });
   if (secured.length) warnings.push(securedNote(secured));
   for (const k of ['bookmarks', 'signature'] as const) if (lost[k].length) warnings.push(lossNote(k, lost[k]));
-  return { output_path: outPath, page_count: merged.getPageCount(), failed, ...(warnings.length ? { warnings } : {}), ...(fileNotes.length ? { file_notes: fileNotes } : {}) };
+  return { output_path: outPath, ...(backup ? { backup_path: backup } : {}), page_count: merged.getPageCount(), failed, ...(warnings.length ? { warnings } : {}), ...(fileNotes.length ? { file_notes: fileNotes } : {}) };
 }
 
 export async function pdfStamp(p: { path: string; watermark?: string; page_numbers?: boolean; output_path?: string }, signal?: AbortSignal): Promise<{ output_path: string; warnings?: string[] }> {
@@ -304,6 +307,6 @@ export async function pdfStamp(p: { path: string; watermark?: string; page_numbe
   signal?.throwIfAborted();
   const bytes = await doc.save();
   signal?.throwIfAborted();
-  const outPath = await savePdf(bytes, { output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_${p.watermark?.trim() ? '워터마크' : '쪽번호'}.pdf` });
+  const { path: outPath } = await savePdf(bytes, { output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_${p.watermark?.trim() ? '워터마크' : '쪽번호'}.pdf` });
   return { output_path: outPath, ...(warnings.length ? { warnings } : {}) };
 }

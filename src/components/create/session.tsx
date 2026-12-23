@@ -12,7 +12,7 @@ import { EditorTimeoutError, HwpEditorClient, isPdfInput } from "../../lib/hwp-e
 import type { EditorDocState } from "../../../node-sidecar/src/types/editor-bridge";
 import { rpc, errorText } from "../../lib/rpc";
 import { b64ToBuffer, bytesToB64, pickSavePath } from "../../lib/native";
-import { baseName, dirName, extOf, joinPath, stem, suggestFileName } from "../../lib/format";
+import { backupNotice, baseName, dirName, extOf, joinPath, stem, suggestFileName } from "../../lib/format";
 import { RHWP_MAX_PAGES } from "../../lib/rhwp-preview";
 import { useApp, type AgentTask } from "../../state/app";
 import { Button } from "../ui/Button";
@@ -440,7 +440,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
         const src = extOf(session.path);
         if (src !== fmt) throw new Error(`한글 편집기가 열리지 않아 ${fmt.toUpperCase()}로 바꿔 저장할 수 없습니다. ${src.toUpperCase()}로 저장하세요.`);
         const r: { path: string; backup_path?: string } = path === session.path ? { path } : await rpc("write_file", { path, data_b64: (await rpc("read_file_b64", { path: session.path })).data_b64, overwrite });
-        if (r.backup_path) toast(`덮어쓰기 전 파일을 ${dirName(r.backup_path) !== dirName(path) ? `백업 폴더(${dirName(r.backup_path)})에 ` : ""}${baseName(r.backup_path)} 이름으로 남겼습니다`, "info");
+        if (r.backup_path) toast(backupNotice(r.backup_path, path), "info");
         setSession((s) => (s ? { ...s, path: r.path, name: baseName(r.path), dirty: false, ...(s.working && r.path === s.path ? {} : { working: false, parked: false, savedAt: Date.now() }) } : s));
         return r.path;
       }

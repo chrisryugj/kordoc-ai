@@ -24,7 +24,7 @@ import { b64ToBytes } from "../../lib/rhwp";
 import { KordocPreview, type PageEngine } from "../../lib/kordoc-preview";
 import { annotateLabels, annotateValues } from "../../lib/svg-annotate";
 import type { ImportedFile } from "../../types/pipeline";
-import { dirName, joinPath } from "../../lib/format";
+import { backupNotice, dirName, joinPath } from "../../lib/format";
 import { pickSavePath } from "../../lib/native";
 import { choicesOf, isChoiceCell, marksOf, pickChoice, toggleChoice } from "./choices";
 import { clashGroups, placesByLabel, type Place } from "./places";
@@ -81,6 +81,8 @@ interface FormFillRes {
   /** 넣을 칸에 다른 칸 이름(label)이 적혀 있어 넣지 않은 이름(key) */
   label_cells?: Array<{ key: string; label: string }>;
   output_path: string;
+  /** 저장 창에서 고른 있는 파일을 덮으며 남긴 앞 판 백업 */
+  backup_path?: string;
   verification: { reparse_ok: boolean; changed_blocks: number };
   doc_b64?: string;
 }
@@ -526,6 +528,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         await loadPreviewDoc(res.doc_b64);
         await renderPage(page);
       }
+      if (res.backup_path) showToast(backupNotice(res.backup_path, res.output_path), "info");
       if (res.success) {
         // 저장하는 사이(경로 고른 뒤 채우기·다시 읽기 1~2초) 또 고친 값은 파일에 없다: 저장 전으로 남겨 닫을 때 묻게 한다
         if (edits.current === startedAt) setUnsaved(false);
