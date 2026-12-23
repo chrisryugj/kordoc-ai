@@ -446,9 +446,21 @@ impl SidecarManager {
     fn write_line(&self, request: &JsonRpcRequest) -> AppResult<()> {
         let mut line = serde_json::to_string(request)?;
         line.push('\n');
-        let guard = self.stdin.lock().unwrap_or_else(|e| e.into_inner());
-        let (_, tx) = guard.as_ref().ok_or_else(|| AppError::Sidecar(ENGINE_STOPPED.into()))?;
-        tx.send(line.into_bytes()).map_err(|_| AppError::Sidecar(ENGINE_STOPPED.into()))
+        let sent = {
+            let guard = self.stdin.lock().unwrap_or_else(|e| e.into_inner());
+            let (_, tx) = guard.as_ref().ok_or_else(|| AppError::Sidecar(ENGINE_STOPPED.into()))?;
+            tx.send(line.into_bytes()).is_ok()
+        };
+        if !sent {
+            // 쓰기 스레드가 쓰다 실패해 끝났다(엔진이 입력을 닫음). 프로세스가 살아 있으면 상태는 Ready 그대로라 다시 켜지지 않고(그 뒤 호출이 모두
+            // 바로 실패), 쓰다 실패한 줄의 호출은 응답 상한까지 매달렸다. 더 보낼 길이 없는 엔진을 끝내 "엔진이 꺼짐" 길로 넘긴다:
+            // stdout 스레드가 기다리던 호출을 깨우고 상태를 오류로 두어 화면의 다시 켜기가 먹는다 (기다리는 호출만 있을 때는 멈춤 감시의 ping 이 이 길을 탄다)
+            if let Some(child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                let _ = child.kill();
+            }
+            return Err(AppError::Sidecar(ENGINE_STOPPED.into()));
+        }
+        Ok(())
     }
 
     pub async fn call(&self, method: &str, params: Option<serde_json::Value>) -> AppResult<JsonRpcResponse> {
