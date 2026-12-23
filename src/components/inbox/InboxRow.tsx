@@ -141,11 +141,16 @@ function InboxDetail({ item, today, done, onUpdate, onRemove, onReply, replyLabe
     if (pendingDue.current !== null) save.current({ due: pendingDue.current });
   }, []);
 
+  // 기다리던 날짜를 버린다: 날짜를 고르고 0.6초 안에 "기한 지우기"·"뽑은 기한으로"를 누르면 그 일이 먼저 저장되고,
+  // 기다리던 날짜가 뒤따라 저장돼 지운 기한이 되살아났다
+  const dropPendingDue = () => {
+    window.clearTimeout(timer.current);
+    pendingDue.current = null;
+  };
   // 날짜 칸은 다 고친 뒤 한 번만 저장 (무엇을 저장할지는 dueToSave)
   const changeDue = (v: string, partial: boolean) => {
     setDue(v);
-    window.clearTimeout(timer.current);
-    pendingDue.current = null;
+    dropPendingDue();
     const next = dueToSave(v, partial, item.due);
     if (next !== null) {
       pendingDue.current = next;
@@ -188,8 +193,8 @@ function InboxDetail({ item, today, done, onUpdate, onRemove, onReply, replyLabe
         {/* 상한이 없으면 연도 칸이 여섯 자리까지 받아 "20261224"를 이어 칠 때 202612년이 된다: 네 자리에서 월 칸으로 넘어가게 */}
         <input id={`due-${item.id}`} type="date" max="9999-12-31" className="kd-input kd-num" value={due} onChange={(e) => changeDue(e.target.value, e.target.validity.badInput)} />
         <span className="kd-small flex flex-wrap gap-x-3">
-          {manual && <button type="button" className="kd-link" onClick={() => onUpdate({ due: null })}>{auto ? `뽑은 기한(${dueText(auto, today)})으로` : "기한 없음으로"}</button>}
-          {item.due && <button type="button" className="kd-link" onClick={() => onUpdate({ due: "" })}>기한 지우기</button>}
+          {manual && <button type="button" className="kd-link" onClick={() => { dropPendingDue(); setDue(item.due ?? ""); onUpdate({ due: null }); }}>{auto ? `뽑은 기한(${dueText(auto, today)})으로` : "기한 없음으로"}</button>}
+          {item.due && <button type="button" className="kd-link" onClick={() => { dropPendingDue(); setDue(item.due ?? ""); onUpdate({ due: "" }); }}>기한 지우기</button>}
           {!manual && !item.due && <span className="kd-muted">기한이 있으면 날짜를 고르세요</span>}
         </span>
         <label className="kd-label mt-2" htmlFor={`note-${item.id}`}>메모</label>
