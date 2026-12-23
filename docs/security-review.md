@@ -84,7 +84,7 @@
 - **통신 관문**: 앱 엔진이 밖으로 보내는 요청은 모두 `assertAllowed` 를 지나고, 앱이 띄우는 구독 프로그램은 `assertProgramEgress` 를 지남(`node-sidecar/src/infra/net-guard.ts`). 주소를 DNS 로 풀어 사설·루프백 주소인지 판정하고, 폐쇄망 모드면 그 밖의 주소는 보내기 전에 막음. 이름을 풀었더니 127.0.0.1 이 아닌 루프백이 나오는 가짜 주소(프록시 DNS)는 외부로 봄
 - **통신 기록**: 허용·막음 결과를 모두 남기고 설정 › 보안에 「이번 실행에서 인터넷으로 나간 요청 N건」과 최근 기록 표로 보여 줌. 구독 프로그램은 실제 주소를 앱이 볼 수 없어 그 회사 대표 주소에 프로그램 이름을 붙여 늘 외부로 셈
 - **문서 엔진(kordoc)**: 폐쇄망 모드면 `KORDOC_OFFLINE=1` 로 엔진 자체의 모델 내려받기도 막음. 기본 OCR 모델은 설치본에 들어 있고 쓸 때마다 검사값을 확인해 상했으면 설치본의 것으로 되돌리며(문서 엔진이 스스로 다시 받지 않게), 손글씨 모델이 없으면 인쇄 글자 모델로만 읽게 해서 문서 엔진이 관문 밖에서 내려받는 일이 없게 함(`node-sidecar/src/core/ocr/models.ts`). 문서 엔진의 수식 읽기·다른 글자 찾기 모델(내려받는 기능)은 앱이 켜지 않음
-- **앱 창(WebView2)**: 백그라운드 통신·SmartScreen 을 끈 인자로 띄움(`src-tauri/tauri.windows.conf.json`). 화면 보안 정책(CSP)은 앱 자신과 `127.0.0.1` 편집기 틀만 허용(`src-tauri/tauri.conf.json`)
+- **앱 창(WebView2)**: 백그라운드 통신·SmartScreen 을 끈 인자로 띄움(`src-tauri/tauri.windows.conf.json`). 화면 보안 정책(CSP)은 앱 자신과 `127.0.0.1` 편집기 틀만 허용(`src-tauri/tauri.conf.json`). 양식 제출(`form-action`)·`<base>`(`base-uri`)·`object` 는 모두 막음('none')
 - **PDF 인쇄용 브라우저**: PC 의 Edge·Chrome 을 화면 없이 띄우며 Puppeteer 기본 인자로 백그라운드 통신·동기화를 끔. 작업마다 새 프로필
 - **한글 편집기**: 엔진이 `127.0.0.1` 에만 여는 읽기 전용 정적 파일 서버(`node-sidecar/src/core/editor-server`, 포트 47613, 못 쓰면 빈 포트). 다른 PC 에서는 접속할 수 없고, 편집기 틀은 앱 창만 품을 수 있음. 외부 웹 글꼴을 쓰지 않게 빌드
 
