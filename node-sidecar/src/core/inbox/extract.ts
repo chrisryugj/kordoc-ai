@@ -76,6 +76,8 @@ const FORMAL = /요청\s?(?:합니다|드립니다)\.?$/;
 const INTERNAL = /^수\s?신(?:자)?\s*[:：]?\s*내\s?부\s?결\s?재/;
 /** 요청 말 — 이것이 든 요청 문장만 할 일로 친다 ("협조하여 주시기 바랍니다"만 있는 문장은 다른 요청이 없을 때만) */
 const WANT = /제출|회신|회보|보고|참석|신청|작성|통보|송부|등록|입력|납부|제공|추천|지정|알려|보내|반납/;
+/** 쉼표로 끝난 줄의 맺음말이 요청하는 말인가 ("명단 제출,"·"제출하고,"·"회신하여 주시고,"). "…함을 알려온 바," 는 아니다 */
+const WANT_END = /(?:제출|회신|회보|보고|참석|신청|작성|통보|송부|등록|입력|납부|제공|추천|지정|반납)(?:\s?(?:하고|하며|하되|하시고|하시되|(?:하여|해)\s?주시고))?\s*[,，]$/;
 
 interface Para {
   text: string;
@@ -224,8 +226,8 @@ function findRequests(lines: string[], ref: string, sent?: string): { found: Fou
       const entry = (): Found => ({ text: requestText(s), due: dues[0], ...(time ? { time } : {}), line: p.line, item: p.item });
       if (asks && (WANT.test(s) || dues.length)) found.push(entry());
       // 쉼표로 끝난 줄은 다음 항목으로 이어지는 문장이다("2. …12월 31일까지 귀국해야 하며 … 알려온 바," / "3. … 협조하여 주시기 바랍니다."):
-      // 개조식으로 읽으면 배경 설명의 날짜가 받는 쪽 기한이 됐다
-      else if (!asks && !formal && dues.length && WANT.test(s) && !/다\.?$/.test(s) && !/[,，]$/.test(s)) { // 개조식 "~까지 … 제출"
+      // 개조식으로 읽으면 배경 설명의 날짜가 받는 쪽 기한이 됐다. 요청하는 말로 끝난 줄("…까지 명단 제출,"·"…까지 제출하고,")은 쉼표가 있어도 개조식이다
+      else if (!asks && !formal && dues.length && WANT.test(s) && !/다\.?$/.test(s) && (!/[,，]$/.test(s) || WANT_END.test(s))) { // 개조식 "~까지 … 제출"
         const label = dueLabel(s, ref);
         if (label) labeled.push({ label, due: dues[0], ...(time ? { time } : {}), line: p.line, item: p.item });
         else found.push(entry());
