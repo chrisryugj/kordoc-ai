@@ -167,6 +167,10 @@ function InboxDetail({ item, today, done, onUpdate, onRemove, onReply, replyLabe
             ))}
           </ol>
         ) : <p className="kd-small kd-muted mt-1">요청 문장을 찾지 못했습니다. 기한은 오른쪽에서 직접 넣으세요.</p>}
+        {/* 시행일을 못 읽은 공문의 연도 없는 기한("1. 5.까지")은 넣은 날 앞뒤로 짐작한 것이다: 늦게 넣은 공문은 다음 해로 잡힐 수 있어 알린다 */}
+        {!item.sent_date && item.requests.some((r) => r.due) && (
+          <p className="kd-small kd-muted mt-1" data-inbox-guess>시행일을 문서에서 찾지 못해 넣은 날 기준으로 계산했습니다. 연도 없이 적힌 기한이면 연도가 맞는지 확인하세요.</p>
+        )}
       </section>
 
       <section aria-label="문서 정보">

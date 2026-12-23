@@ -148,6 +148,25 @@ function titleOf(lines: string[], agency?: string): string | undefined {
     && !/시점|배포|수\s?신|경\s?유/.test(l) && (l.match(/\d/g)?.length ?? 0) <= l.length * 0.2)?.slice(0, 120);
 }
 
+/** 결재선의 결재 날짜: 온나라 공문은 대부분 시행 줄에 날짜가 없고("시행 정책기획관-12281 접수") 결재선 줄에 결재한 날이 찍힌다
+ *  ("… 정책기획관 전결 2026. 10. 7."·"기획조정실장 2026. 10. 7."·"대결 2026. 10. 7. 청장 전결"). 실제 공문 390건 가운데 203건이 이 꼴이라
+ *  시행일이 비었고, 연도 없는 기한("1. 5.까지")을 넣은 날 기준으로 짐작해 한 해 지난 공문을 늦게 넣으면 다음 해로 잡혔다.
+ *  확신할 수 있을 때만: 마지막 시행 줄(문서번호가 있는 줄) 바로 위 여섯 줄 안, 본문 끝("끝.") 아래의 줄에서, 연도까지 적힌 날짜가
+ *  줄 끝에 있거나 그 줄에 전결·대결이 있을 때. 시행 줄에 가까운 줄(마지막 결재)부터 본다 */
+const APPROVED = /(?:19|20)\d{2}\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}\s*\.?/g;
+function approvalDate(lines: string[], today: string): string | undefined {
+  let at = lines.length - 1;
+  while (at >= 0 && !/^(?:\|\s*)?시\s?행[\s:：|]+[^|]{1,40}?-\s?\d/.test(lines[at])) at--;
+  for (let i = at - 1; i >= 0 && i >= at - 6; i--) {
+    const l = lines[i].replace(/[\s|]+$/, '');
+    if (/끝\.?$/.test(l)) break;
+    const last = [...l.matchAll(APPROVED)].pop();
+    if (!last || /^(?:\|\s*)?수\s?신/.test(l) || !(last.index + last[0].length === l.length || /전결|대결/.test(l))) continue;
+    return dateAtStart(last[0], today, true);
+  }
+  return undefined;
+}
+
 /** 기관·문서번호·시행일 */
 function header(lines: string[], today: string): Pick<Extracted, 'sender' | 'doc_number' | 'sent_date'> {
   const ref = receivedDocRef(lines.join('\n'));
@@ -155,7 +174,7 @@ function header(lines: string[], today: string): Pick<Extracted, 'sender' | 'doc
   const agency = refAgency || headAgency(lines);
   const sender = agency ?? signer(lines) ?? firstLine(lines);
   const sentRaw = ref ? /\(([^()]*)\)\s*$/.exec(ref.ref)?.[1] : undefined;
-  const sent = sentRaw ? dateAtStart(sentRaw, today, true) : undefined;
+  const sent = (sentRaw ? dateAtStart(sentRaw, today, true) : undefined) ?? (ref ? approvalDate(lines, today) : undefined);
   // 문서번호가 이미 기관 이름으로 시작하면 또 붙이지 않는다("광진구긴급구조통제단 광진구긴급구조통제단-613")
   const number = ref && agency && !ref.number.startsWith(agency) ? `${agency} ${ref.number}` : ref?.number;
   return {
