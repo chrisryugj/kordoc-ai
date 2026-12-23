@@ -8,10 +8,12 @@ import { basename } from 'node:path';
 import { sendProgress } from '../../infra/progress.js';
 import { parseDoc } from '../converter/index.js';
 import { unmarkDoc } from '../converter/marks.js';
+import { formatOf } from '../files/format.js';
 import { scanPaths } from '../files/index.js';
 import { excerptRange } from '../redact/cut.js';
 
-interface Entry { key: string; chunks: Array<{ page?: number; text: string }>; chars: number }
+/** literal: 글 파일(.txt·.csv)의 글. kordoc 을 거치지 않아 적힌 글자 그대로다 */
+interface Entry { key: string; chunks: Array<{ page?: number; text: string; literal?: boolean }>; chars: number }
 
 const cache = new Map<string, Entry>();
 let cachedChars = 0;
@@ -32,7 +34,8 @@ export async function textOf(path: string, signal?: AbortSignal): Promise<Entry>
     cachedChars -= hit.chars;
   }
   const r = await parseDoc(path, { images: false, ocr: 'off', signal });
-  const chunks = r.pages?.length ? r.pages.map((pg) => ({ page: pg.pageNumber, text: pg.markdown })) : [{ text: r.markdown }];
+  const fmt = formatOf(path);
+  const chunks = r.pages?.length ? r.pages.map((pg) => ({ page: pg.pageNumber, text: pg.markdown })) : [{ text: r.markdown, ...(fmt === 'txt' || fmt === 'csv' ? { literal: true } : {}) }];
   const entry: Entry = { key, chunks, chars: chunks.reduce((n, c) => n + c.text.length, 0) };
   cache.set(path, entry);
   cachedChars += entry.chars;
@@ -71,7 +74,8 @@ export function findHits(chunks: Entry['chunks'], query: string, max: number): A
   for (const c of chunks) {
     // 찾는 글은 마크다운이다: "10:00\~17:00" · "&lt;KTX 이용 안내&gt;" · "R&amp;D" 처럼 적혀 있어, 그대로 찾으면
     // 물결·꺾쇠·& 가 든 낱말은 문서에 있어도 0건이 된다 → 표기를 풀고 찾는다 (문단과 병합 칸 표는 표기가 달라 갈라 푼다: converter/marks)
-    const text = unmarkDoc(c.text);
+    // 글 파일(.txt·.csv)은 표기가 아니라 적힌 글자다: 풀면 "\\서버\폴더"·"C:\_work"·"&amp;" 를 파일에 적힌 대로 찾을 때 0건이고 발췌도 파일과 달랐다
+    const text = c.literal ? c.text : unmarkDoc(c.text);
     re.lastIndex = 0;
     for (let m = re.exec(text); m && hits.length < max; m = re.exec(text)) {
       hits.push({ ...(c.page ? { page: c.page } : {}), excerpt: excerpt(text, m.index, m.index + m[0].length) });
