@@ -158,6 +158,11 @@ export function redactMarkdown(markdown: string, opts: Opts = {}): ReturnType<ty
   return withAddress(markdown, kordocMarkdown(markdown, opts), opts) as ReturnType<typeof kordocMarkdown>;
 }
 
+/** 숫자·줄표: 전각(０-９·－)도. 반각만 보았더니 PDF 글자층이 전각으로 읽히는 번호("０１０-１２３４-" / "５６７８")는 끊긴 곳을 붙이지
+ *  못해 가린 사본에 그대로 남고 "0곳" 으로 나갔다 (한 덩이로 붙은 전각 번호는 kordoc 이 가린다) */
+const DIGIT = /[\d０-９]/;
+const isDash = (c: string | undefined) => c === '-' || c === '－';
+
 /** 글자 읽기(OCR)는 기호 앞뒤를 띄워 읽곤 한다 ("hong @ gaon.example"·"900101 - 1234567"). 그대로 두면 전자우편·번호 규칙이
  *  걸리지 않아 스캔본·양식 칸의 개인정보가 "0곳"으로 나간다 → @ 앞뒤, 숫자 사이 줄표 앞뒤의 띄어쓰기를 뺀 글. at[i] 는 읽은 글에서의 자리 */
 export function tighten(text: string, lines = false): { text: string; at: number[] } {
@@ -173,11 +178,11 @@ export function tighten(text: string, lines = false): { text: string; at: number
       const next = text[j] ?? '';
       // 줄을 넘어 붙일 때, 다음 줄이 "- 숫자+세는 말"이면 목록 항목이다 ("총 인원 900101" / "- 1234567명 참석" 을 주민번호로 잇지 않는다).
       // 세는 말이 없으면 번호가 줄표 앞에서 줄이 바뀐 것일 수 있어 잇는다 ("900101" / "- 1234567", "010-1234" / "- 5678")
-      const listItem = lines && next === '-' && /[\n\r]/.test(text.slice(i, j))
-        && /^-\s+\d[\d,]*\s*(?:명|건|개|회|원|부|매|쪽|일|시간|분|%|퍼센트|위|차|곳|대|권)/.test(text.slice(j, j + 40));
+      const listItem = lines && isDash(next) && /[\n\r]/.test(text.slice(i, j))
+        && /^[-－]\s+[\d０-９][\d０-９,，]*\s*(?:명|건|개|회|원|부|매|쪽|일|시간|분|%|퍼센트|위|차|곳|대|권)/.test(text.slice(j, j + 40));
       const joins = listItem ? false : prev === '@' || next === '@'
-        || (next === '-' && /\d/.test(prev))
-        || (prev === '-' && /\d/.test(next) && /\d/.test(out.at(-2) ?? ''));
+        || (isDash(next) && DIGIT.test(prev))
+        || (isDash(prev) && DIGIT.test(next) && DIGIT.test(out.at(-2) ?? ''));
       if (joins) { i = j - 1; continue; }
     }
     out += text[i];
@@ -189,7 +194,7 @@ export function tighten(text: string, lines = false): { text: string; at: number
 /** 문서 글(마크다운)에서 줄이 바뀌어 끊긴 번호·전자우편을 붙인 글 — 표 칸의 줄바꿈(<br>)과 기호 앞뒤 띄어쓰기·줄바꿈.
  *  표 줄 자체는 건드리지 않는다(칸 사이 | 는 그대로) */
 export function joinBroken(markdown: string): string {
-  return tighten(markdown.replace(/(?<=[\d@-])\s*<br\s*\/?>\s*(?=[\d@-])/gi, '\n'), true).text;
+  return tighten(markdown.replace(/(?<=[\d０-９@－-])\s*<br\s*\/?>\s*(?=[\d０-９@－-])/gi, '\n'), true).text;
 }
 
 /** 글자 읽기로 얻은 글에서 걸린 곳 수 — 읽은 그대로와 끊긴 곳을 붙인 글 가운데 많은 쪽 */
