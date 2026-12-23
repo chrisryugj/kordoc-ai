@@ -526,16 +526,62 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   // 고친 판을 먼저 내려받아 시각이 옛 판보다 이르면 옛 판이 합계에 들어갔다. 순위가 같은 v2·v3 는 시각만 보아 v3 를 먼저 받았거나
   // 시각이 같으면(묶음 파일을 푼 것) 넣은 차례대로 v2 의 값이 합계에 들어갔다
   const rowKey = (r: GatherRow) => [...r.cells.values()].map((v) => norm(v)).join('|');
+  // 부서를 모르는 개인 문서는 이름만 같은 다른 사람일 수 있다(신청서_김가온·신청서_김가온_수정): 사람을 가리는 칸(생년월일·주민등록번호·사번 등)이
+  // 두 글자 넘게 다르면 같은 사람의 고친 판으로 보기 어렵다 → 묶지 않고 둘 다 넣는다. 한 글자 다른 것은 바로잡은 판이다.
+  // 연락처·전자우편은 보지 않는다: 고친 판에서 흔히 바뀌고 적는 꼴(지역번호·내선)도 달라져 같은 사람을 둘로 셌다.
+  // 부서를 아는 제출물은 판 단위가 부서라 보지 않는다
+  const idKeys = columns.map((c) => ({ key: c.key, label: c.label.replace(/\s|\(.*?\)|（.*?）/g, '') }))
+    .map((c) => ({ key: c.key, kind: /^(?:생년월일|생일)$/.test(c.label) ? 'birth' as const : /^(?:주민(?:등록)?번호|사번|직번|학번|교번|군번|수험번호|회원번호)$/.test(c.label) ? 'id' as const : null }))
+    .filter((c): c is { key: string; kind: 'birth' | 'id' } => c.kind !== null);
+  // 견줄 글 (못 읽은 꼴은 빈 글: 견주지 않는다). 생년월일은 연도 두 자리 + 월·일 여섯 자리로("1990. 1. 1."·"1990.01.01(만 36세)"·"90. 1. 1."·
+  // "900101"·"900101-1"·엑셀 숫자 칸 315), 연도만·연월만 적은 것("1990년생")은 견주지 않는다. 번호는 숫자만(앞 0 빼고: 엑셀 숫자 칸),
+  // alt 는 줄표로 나눈 토막마다 앞 0 을 뺀 꼴("2019-0123" 과 "2019-123" 은 같다)
+  const idText = (kind: 'birth' | 'id', v: string): { v: string; alt?: string } => {
+    const digits = v.replace(/\D/g, '');
+    if (kind === 'birth') {
+      const d = /((?:19|20)?\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})/.exec(v);
+      if (d) return { v: `${d[1].slice(-2)}${d[2].padStart(2, '0')}${d[3].padStart(2, '0')}` };
+      if (/^\d{6}(?:\D*\d{1,7})?\D*$/.test(v.trim()) && digits.length !== 8) return { v: digits.slice(0, 6) };
+      if (/^(?:19|20)\d{6}$/.test(digits)) return { v: digits.slice(2) };
+      return { v: /^\d{1,5}$/.test(v.trim()) ? digits.padStart(6, '0') : '' };
+    }
+    return { v: digits.replace(/^0+/, ''), alt: v.split(/\D+/).filter(Boolean).map((x) => x.replace(/^0+(?=\d)/, '')).join('-') };
+  };
+  // 다른 글자 수: 자리마다. 번호는 덜 적거나 뒷자리를 가려 적기도 해서("900101"·"900101-1******") 겹치는 앞부분만 견준다
+  const apart = (x: { v: string; alt?: string }, y: { v: string; alt?: string }) => {
+    if (x.alt !== undefined && x.alt === y.alt) return 0;
+    const n = Math.min(x.v.length, y.v.length);
+    return [...x.v.slice(0, n)].filter((ch, i) => ch !== y.v[i]).length;
+  };
+  type IdRow = { dept: string; cells: Map<string, string> };
+  const otherPerson = (a0: IdRow, b0: IdRow): boolean => {
+    if (a0.dept || b0.dept) return false;
+    return idKeys.map((c) => ({ a: idText(c.kind, a0.cells.get(c.key) ?? ''), b: idText(c.kind, b0.cells.get(c.key) ?? '') })).some((c) => c.a.v && c.b.v && apart(c.a, c.b) >= 2);
+  };
   for (const list of byDept.values()) {
     if (list.length < 2) continue;
     list.sort((a, b) => b.mark - a.mark || nameOrder(b.markers, a.markers) || b.at - a.at);
     const newest = new Set(list[0].rows.map(rowKey));
+    // 넣기로 한 판들 (맨 뒤 판과, 그 판과 다른 사람으로 보이는 문서)과 그 사람의 앞 판들
+    // 견줄 값은 따로 떠 둔다: 뺀 판은 아래에서 칸 값을 비운다
+    const idRow = (r: GatherRow): IdRow => ({ dept: r.dept, cells: new Map(r.cells) });
+    const keptDocs = [{ ...list[0], group: [idRow(list[0].rows[0])] }];
     for (const v of list.slice(1)) {
       // 번호만 다른 엑셀은 줄이 겹칠 때만 같은 문서의 판이다: 같은 부서 두 팀이 낸 _1·_2 파일을 판으로 묶어 한쪽이 빠졌다
       if (v.excel && list[0].excel && v.rows.filter((r) => newest.has(rowKey(r))).length < Math.ceil(Math.min(v.rows.length, newest.size) * 0.3)) continue;
+      // 그 사람의 어느 판과든 같은 사람으로 보이면 그 사람의 앞 판이다 (한 글자씩 고쳐 간 세 판을 맨 뒤 판하고만 견주면 첫 판이 다른 사람이 된다)
+      const mine = idRow(v.rows[0]);
+      const later = keptDocs.find((k) => k.group.some((g) => !otherPerson(g, mine)));
+      if (!later) {
+        const SAME_NAME = '이름이 같은 다른 사람으로 보여 둘 다 넣었습니다. 같은 사람이 고쳐 낸 것이면 앞 문서를 빼고 다시 모으세요';
+        for (const row of [...keptDocs.flatMap((k) => k.rows), ...v.rows]) if (!row.note?.includes(SAME_NAME)) row.note = row.note ? `${row.note} · ${SAME_NAME}` : SAME_NAME;
+        keptDocs.push({ ...v, group: [mine] });
+        continue;
+      }
+      later.group.push(mine);
       for (const row of v.rows) {
         row.skip = true;
-        row.note = `같은 ${row.dept ? '부서가' : '사람이'} 나중에 낸 ${list[0].file}을(를) 합계에 넣고 이 판은 뺐습니다`;
+        row.note = `같은 ${row.dept ? '부서가' : '사람이'} 나중에 낸 ${later.file}을(를) 합계에 넣고 이 판은 뺐습니다`;
         // 뺀 판의 값은 비운다: 고친 판에서 지운 주민등록번호 같은 값이 수합 엑셀에 남았다
         row.cells = new Map();
       }
