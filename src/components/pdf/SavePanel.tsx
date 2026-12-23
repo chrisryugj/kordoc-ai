@@ -107,8 +107,7 @@ export function SavePanel({ board, sel, opts, set, names, defaultDir, configured
               ))}
               {opts.split === "every" && (
                 <label className="kd-pdf-row kd-pdf-every kd-small">
-                  <input className="kd-input kd-pdf-num" type="number" min={1} max={Math.max(1, total)} value={opts.every} aria-label="몇 쪽씩"
-                    onChange={(e) => set({ every: Math.max(1, Math.floor(Number(e.target.value) || 1)) })} />
+                  <EveryInput value={opts.every} max={Math.max(1, total)} onChange={(every) => set({ every })} />
                   쪽씩
                 </label>
               )}
@@ -176,6 +175,22 @@ export function SavePanel({ board, sel, opts, set, names, defaultDir, configured
       {result && !busy && <SaveDone result={result} />}
       {result && !busy && result.kind === "pdf" && [...new Set(result.outputs.flatMap((o) => (o.notice ? [o.notice] : [])))].map((n) => <Note key={n} tone="warn">{n}</Note>)}
     </aside>
+  );
+}
+
+/** "몇 쪽씩" 숫자 칸. 치는 동안은 친 글자를 그대로 둔다: 값을 바로 1 이상으로 맞추면 지우는 순간 "1" 이 되어,
+ *  2 를 지우고 10 을 친 것이 110 이 됐다. 1 이상인 수일 때만 값으로 받고, 칸을 벗어나면 받은 값으로 되돌린다 */
+function EveryInput({ value, max, onChange }: { value: number; max: number; onChange: (n: number) => void }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText((t) => (Number(t) === value ? t : String(value))), [value]);
+  return (
+    <input className="kd-input kd-pdf-num" type="number" min={1} max={max} value={text} aria-label="몇 쪽씩"
+      onChange={(e) => {
+        setText(e.target.value);
+        const n = Math.floor(Number(e.target.value));
+        if (n >= 1) onChange(n);
+      }}
+      onBlur={() => setText(String(value))} />
   );
 }
 
