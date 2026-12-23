@@ -29,10 +29,24 @@ import { enableChildLedger, sweepOrphanChildren } from './infra/child-ledger.js'
 /** 짝 없는 서로게이트(글을 글자 중간에서 자른 확장 한자·이모지)를 U+FFFD 로 — Rust(serde_json)가 그 응답을 버려 호출이 시간 초과까지 멈춘다 */
 const wellFormed = (_k: string, v: unknown): unknown => (typeof v === 'string' ? (v as string & { toWellFormed(): string }).toWellFormed() : v);
 
+/** 응답 한 줄. 결과를 JSON 으로 못 바꾸면(큰 정수·자기를 품은 객체, V8 글 길이 한도 약 512MB 를 넘는 결과) 같은 id 의 오류 응답으로 바꾼다:
+ *  던지게 두면 응답이 나가지 않아 앱 쪽 호출이 응답 상한(30분~6시간)까지 매달렸다 */
+function responseLine(response: JsonRpcResponse): string {
+  try {
+    return JSON.stringify(response, wellFormed);
+  } catch (err) {
+    logger.error(`[rpc] id=${response.id} 응답을 JSON 으로 바꾸지 못함: ${err}`);
+    const message = err instanceof RangeError
+      ? '결과가 너무 커서 앱으로 보내지 못했습니다. 파일 수나 쪽 범위를 줄여 다시 시도하세요.'
+      : '결과를 앱으로 보내지 못했습니다. 다시 시도하고, 같은 문서에서 계속되면 한글에서 열어 다른 이름으로 저장한 뒤 그 파일로 해 보세요.';
+    return JSON.stringify({ jsonrpc: '2.0', id: response.id, error: { code: RPC_ERRORS.INTERNAL_ERROR, message } });
+  }
+}
+
 /** stdout에 JSON-RPC 응답 쓰기 */
 function writeResponse(response: JsonRpcResponse): void {
   // 줄바꿈은 따로 쓴다: 이어 붙이면 큰 응답(편집기 열기 96MB 문서의 128MB 줄)을 쓰기 전에 한 벌 더 만든다
-  process.stdout.write(JSON.stringify(response, wellFormed));
+  process.stdout.write(responseLine(response));
   process.stdout.write('\n');
 }
 
