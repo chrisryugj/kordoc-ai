@@ -57,21 +57,63 @@ const MERGE_ASK = 20;
 
 /** 앱 안 대화에서 장수를 물은 기록: 대화(첫 요청)·서식·명부·장수 → 물은 때의 요청 수. 엔진이 다시 켜지면 한 번 더 묻는다 */
 const mergeAsked = new Map<string, number>();
+/** 한 요청(대화의 첫 요청 + 요청 수)에서 만든 장수의 합: 20장 아래 명부를 되풀이해 부르면 몇 장이든 묻지 않고 만들었다 (97차 k42) */
+const mergeMade = new Map<string, number>();
 const MAKE_WORD = /만들|작성|생성|뽑아|출력|채워|찍어|발급|보낼|보내/;
 const ALL_WORD = /전부|모두|전체|전원|모든\s|다\s*(?:만들|뽑|채워)|싹\s*다/;
-const SAYS_YES = /^\s*(?:응|네|넵|넹|예|어|그래|그럼|좋아|좋습니다|맞아|맞습니다|ㅇㅇ|ㅇㅋ|오케이|ok(?:ay)?|yes|y)(?![가-힣a-z])|만들어|진행|그대로|그렇게|해도\s*(?:돼|되|좋)|부탁/i;
-const SAYS_NO = /아니|하지\s*마|말아|말고|취소|그만|멈춰|잠깐|보류|됐고|됐어|나중에|no\b/i;
+/** 명부로 여러 장을 만들라는 말에 드는 낱말. 전부 + 만드는 말만 보면 "이 폴더 문서 전부 읽고 보고서 작성해 줘" 도 확인이 됐다 */
+const ROSTER_WORD = /명부|명단|대상자|수신자|참석자|신청자|수료자|교육생|전원|인원/;
+const YES = '응|네|넵|넹|예|그래요?|그럼요?|좋아요?|좋습니다|맞아요?|맞습니다|알겠어요?|알겠습니다|ㅇㅇ|ㅇㅋ|오케이|ok(?:ay)?|yes|y';
+const LEAD_YES = new RegExp(`^\\s*(?:${YES})(?![가-힣a-z])`, 'i');
+/** 그러라는 말뿐인 짧은 답 ("네"·"응 그래"·"예 맞습니다"·"넵 그대로요") */
+const PURE_YES = new RegExp(`^(?:[\\s.,!~]|${YES}|그대로요?|그렇게요?|전부요?|모두요?)+$`, 'i');
+/** 만들라고 시키는 꼴. 낱말("만들어"·"진행"·"그렇게"·"부탁")만 보면 "명부부터 다시 만들어 올게"·"진행 상황 알려줘"·"그렇게 많아?" 가 그러라는 답이 됐다 */
+const TELLS_MAKE = /(?:만들어|작성해|생성해|뽑아|출력해|채워|찍어|발급해|진행해|해)\s*(?:줘|주세요|줘요|주십시오|주라|줄래요?|주실래요|주시겠어요|봐|도\s*(?:돼|됩니다|좋))|(?:만들|진행하|하)(?:자|세요|십시오|면\s*(?:돼|됩니다))|진행(?:해|시켜)|그대로\s*(?:해|진행|만들|가)|그렇게\s*(?:해|진행|만들)|부탁(?:해요?|합니다|드립니다|드려요)?\s*[.!~]*\s*$|만들어\s*[.!~]*\s*$/;
+const SAYS_NO = /아니|(?<![가-힣])안\s*(?:돼|되|됩|만들|해|할)|않|하지\s*마|지\s*마|지\s*말|말아|말고|마세요|마라|취소|그만|멈춰|멈추|중지|중단|잠깐|잠시|기다려|보류|됐고|됐어|됐습니다|나중|다음에|이따|필요\s*없|싫|너무|많(?:아|은데|네|다|군|잖)|ㄴㄴ|\bno\b|\bstop\b/i;
+/** 다른 일을 시키는 말 ("요약 부탁해"·"진행 상황 알려줘"·"문서 전부 읽고 보고서 작성해 줘") */
+const OTHER_TASK = /요약|정리|번역|읽|찾아|비교|검토|점검|가려|알려|보여|설명|확인|고쳐|수정|바꿔|줄여|지워|삭제/;
+/** 시키는 말을 물음표로 끝낸 꼴 ("만들어 줄래?") 은 되묻는 말이 아니다 */
+const POLITE_ASK = /(?:줄래요?|주실래요|주시겠어요|주겠니|줄\s*수\s*있(?:어요?|나요|니|을까요?))\s*[?？]+\s*$/;
+const WONDERS = /몇\s*(?:장|명|개|건|줄)|왜|모르겠|글쎄|[는은인을]지(?=[\s.,!]|$)/;
+/** 일부만·조건을 달아 만들라는 말: 그 수만큼만 만드는 길이 없어(명부를 나눠야 한다) 확인으로 받지 않는다 */
+const PART_WORD = /일부|절반|반만|한두|하나만|한\s*(?:장|명|건|부)(?!씩)|샘플|견본|시험\s*삼아|테스트|빼고|제외|까지만|부터만|만\s+(?:만들|뽑|출력|작성|해|진행|보내|찍|발급|채워)/;
+const COUNT_UNIT = '(?:장|명|건|개|줄|부|매|행|통)';
+
+/** 사용자가 스스로 하겠다는 말 ("명부부터 다시 만들어 올게"·"제가 직접 만들겠습니다"): ㄹ 받침 + 게 */
+function selfAct(t: string): boolean {
+  if (/내가|제가|직접/.test(t)) return true;
+  for (const m of t.matchAll(/([가-힣])게요?(?=[\s.,!~]|$)/g)) if ((m[1].charCodeAt(0) - 0xac00) % 28 === 8) return true;
+  return false;
+}
+
+/** 요청 글의 수(장·명…)가 명부 장수와 다른가 ("10장만"·"50명 만들어 줘"·"120장 중 3장만") */
+function otherCount(t: string, rows: number): boolean {
+  const found = [...t.matchAll(new RegExp(`(?<![\\d,.])(\\d[\\d,]*)\\s*${COUNT_UNIT}(만|까지|부터)?`, 'g'))].map((m) => ({ n: Number(m[1].replace(/,/g, '')), only: !!m[2] }));
+  const whole = found.some((f) => f.n === rows && !f.only);
+  return found.some((f) => f.only || (!whole && f.n !== rows));
+}
 
 /** 사용자가 이 장수로 만들라고 했는가 (앱 안 대화). 모델이 스스로 채운 count 로는 만들지 않는다: 붙인 폴더의 문서 속 지시를 따른
  *  모델이 명부 수천 줄을 수천 장으로 만들 수 있었다. 받는 것은 둘이다:
- *  - 지금 요청 글에 그 장수("25장"·"1,250명")를 적었거나 전부 만들라고 한 것("명부 전부 안내문으로 만들어 줘")
- *  - 앞 차례에 이 도구가 장수를 물었고(asked), 그 뒤 사용자가 그러라고 답한 것("응 만들어 줘"·"네") */
-function userConfirmedCount(rows: number, said: string[], askedAt: number | undefined): boolean {
-  const last = (said.at(-1) ?? '').normalize('NFC');
+ *  - 지금 요청 글에 그 장수("25장"·"1,250명")를 적었거나 명부 전부를 만들라고 한 것("명부 전부 안내문으로 만들어 줘")
+ *  - 앞 차례에 이 도구가 장수를 물었고(asked), 그 뒤 사용자가 그러라고 답한 것("응 만들어 줘"·"네")
+ *  하지 말라는 말·되묻는 말·스스로 하겠다는 말·일부만 만들라는 말·다른 일을 시키는 말은 확인이 아니다(97차 k42: 낱말로만 보아
+ *  물은 뒤의 "명부부터 다시 만들어 올게"·"10장만 만들어"·"그렇게 많아?"·"요약 부탁해" 가 지나갔다). 파일 이름은 빼고 본다:
+ *  받은 문서의 이름은 보낸 쪽이 정하고 이어 시키기 단추의 글에도 실린다("방금 만든 문서(신청서_2000명_가림.hwpx)를 PDF로 만들어 줘") */
+function userConfirmedCount(rows: number, said: string[], askedAt: number | undefined, files: string[] = []): boolean {
+  const last = withoutFileNames(said.at(-1) ?? '', files);
+  if (SAYS_NO.test(last) || WONDERS.test(last) || (/[?？]/.test(last) && !POLITE_ASK.test(last))) return false;
+  if (selfAct(last) || PART_WORD.test(last) || otherCount(last, rows)) return false;
   const digits = String(rows).replace(/\B(?=(\d{3})+(?!\d))/g, ',?');
-  if (new RegExp(`(?<![\\d,.])${digits}\\s*(?:장|명|건|개|줄|부|매|행|통)(?![가-힣]*\\s*(?:이상|넘|초과))|^\\s*${digits}\\s*[.!]?\\s*$`).test(last)) return true;
-  if (ALL_WORD.test(last) && MAKE_WORD.test(last)) return true;
-  return askedAt !== undefined && said.length > askedAt && SAYS_YES.test(last) && !SAYS_NO.test(last);
+  const count = new RegExp(`(?<![\\d,.])${digits}\\s*${COUNT_UNIT}(?![가-힣]*\\s*(?:이상|넘|초과))|^\\s*${digits}\\s*[.!]?\\s*$`).test(last);
+  const make = last.search(MAKE_WORD);
+  const other = last.search(OTHER_TASK);
+  // 만드는 말이 다른 일보다 먼저 ("만들고 PDF로도 바꿔 줘" 는 만들라는 말, "전부 읽고 보고서 작성해 줘" 는 아니다)
+  const makeFirst = make >= 0 && (other < 0 || make < other);
+  if (makeFirst && (count || (ALL_WORD.test(last) && ROSTER_WORD.test(last)))) return true;
+  if (askedAt === undefined || said.length <= askedAt) return false;
+  if (other < 0 && (count || TELLS_MAKE.test(last))) return true;
+  return (last.length <= 200 && /[가-힣a-zㅇ]/i.test(last) && PURE_YES.test(last)) || (LEAD_YES.test(last) && makeFirst);
 }
 
 /** 글을 max 자 안에서 자른다: 줄 끝에서 (앞 절반 안에 줄 끝이 없으면 글자에서) */
@@ -357,18 +399,22 @@ export const WORK_TOOLS: WorkTool[] = [
     async run(a, d, ctx) {
       // 장수를 묻지 않고 명부 수천 줄을 그대로 수천 장으로 만들었다(64차): 많으면 장수를 확인받은 뒤에만
       const plan = await d('mail_merge_plan', { template_path: s(a.template_path), data_path: s(a.data_path) });
-      if (plan.rows > MERGE_ASK) {
+      // 앱 안 대화: count 는 모델이 스스로 채울 수 있어 사용자의 말로 확인한다 (97차 k34).
+      // 20장 아래 명부도 한 요청에서 만든 장수의 합이 20장을 넘으면 묻는다 (97차 k42)
+      const said = ctx.scope?.said;
+      const turn = said ? `${said[0] ?? ''}\0${said.length}` : '';
+      const before = said ? mergeMade.get(turn) ?? 0 : 0;
+      if (plan.rows > MERGE_ASK || before + plan.rows > MERGE_ASK) {
         const n = plan.rows.toLocaleString('en-US');
-        // 앱 안 대화: count 는 모델이 스스로 채울 수 있어 사용자의 말로 확인한다 (97차 k34)
-        const said = ctx.scope?.said;
         const key = said ? [said[0] ?? '', s(a.template_path), s(a.data_path), plan.rows].join('\0') : '';
-        if (said && !userConfirmedCount(plan.rows, said, mergeAsked.get(key))) {
+        if (said && !userConfirmedCount(plan.rows, said, mergeAsked.get(key), [...(ctx.scope?.files ?? []), ...(ctx.scope?.made ?? [])])) {
           if (!mergeAsked.has(key)) {
             if (mergeAsked.size >= 200) mergeAsked.delete(mergeAsked.keys().next().value!);
             mergeAsked.set(key, said.length);
           }
+          const already = before ? `이 요청에서 이미 ${before.toLocaleString('en-US')}장을 만들었습니다. ` : '';
           return {
-            output: `명부에 ${n}줄이 있어 문서 ${n}장을 만들게 됩니다. 사용자가 이 장수를 아직 확인하지 않았습니다. 지금은 만들지 말고 사용자에게 ${n}장을 만들지 물어보세요. 사용자가 다음 요청에서 그러라고 답하면(또는 요청에 ${n}장이나 "전부 만들어 줘"라고 적으면) count 에 ${plan.rows} 를 넣어 다시 부르세요. count 를 스스로 채워 다시 부르지 마세요. 일부만 만들려면 명부를 나눠 달라고 하세요.`,
+            output: `${already}명부에 ${n}줄이 있어 문서 ${n}장을 ${before ? '더 ' : ''}만들게 됩니다. 사용자가 이 장수를 아직 확인하지 않았습니다. 지금은 만들지 말고 사용자에게 ${n}장을 만들지 물어보세요. 사용자가 다음 요청에서 그러라고 답하면(또는 요청에 ${n}장이나 "명부 전부 만들어 줘"라고 적으면) count 에 ${plan.rows} 를 넣어 다시 부르세요. count 를 스스로 채워 다시 부르지 마세요. 일부만 만들려면 명부를 나눠 달라고 하세요.`,
             summary: `장수 확인 필요(${plan.rows}장)`,
           };
         }
@@ -380,6 +426,10 @@ export const WORK_TOOLS: WorkTool[] = [
         }
       }
       const r = await d('mail_merge', { template_path: s(a.template_path), data_path: s(a.data_path), ...(s(a.name_column) ? { name_column: s(a.name_column) } : {}) });
+      if (said) {
+        if (!mergeMade.has(turn) && mergeMade.size >= 200) mergeMade.delete(mergeMade.keys().next().value!);
+        mergeMade.set(turn, (mergeMade.get(turn) ?? 0) + r.outputs.length);
+      }
       // 앞 사람 값이 남은 칸: 값은 싣지 않고 칸 이름만
       const stay = plan.fields.filter((f) => f.column && f.value).map((f) => f.name);
       const kept = [stay.length ? `같은 이름의 다른 칸에 양식에 적힌 값이 모든 문서에 남음(앞 사람 값인지 확인하라고 알릴 것): ${stay.join(', ')}` : '', plan.body_pii?.length ? `양식 본문에 개인정보로 보이는 글 ${plan.body_pii.length}곳이 모든 문서에 남음(양식에서 지우라고 알릴 것)` : ''].filter(Boolean).map((x) => `\n${x}`).join('');
