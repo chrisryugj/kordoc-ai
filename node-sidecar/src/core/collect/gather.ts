@@ -415,6 +415,14 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
     for (const [i, k] of docKeys(d).entries()) {
       if (k && colOf.has(k.key) && !cells.get(k.key)) cells.set(k.key, d.fields[i].value);
     }
+    // 칸을 하나도 채우지 않고 낸 서식은 제출이 아니다(엑셀의 빈 서식과 같게): "제출, 빈칸 4" 로 적혀 그 부서가 독촉에서 빠졌다
+    if (![...cells.values()].some((v) => v.trim())) {
+      const m = docDept(d);
+      rows.push({ file: shown(d.path), dept: m.dept, cells: new Map(), note: '빈 서식(채운 칸 없음)', skip: true });
+      filed.push({ file: shown(d.path), path: d.path, ...m, failed: true });
+      separate.push({ path: d.path, dept: m.dept, reason: '칸을 하나도 채우지 않은 빈 서식입니다. 그 부서에 작성한 판을 다시 받으세요.' });
+      continue;
+    }
     pushDoc(d, cells);
   }
   /** 한 부서만 든 엑셀 제출본 → 그 행들 (같은 부서가 다시 낸 판 가리기) */
