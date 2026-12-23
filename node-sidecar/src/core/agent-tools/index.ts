@@ -55,6 +55,25 @@ const won = (n: number) => n.toLocaleString('ko-KR');
 /** 명부로 여러 장 만들기에서 장수를 확인받지 않고 만드는 상한 */
 const MERGE_ASK = 20;
 
+/** 앱 안 대화에서 장수를 물은 기록: 대화(첫 요청)·서식·명부·장수 → 물은 때의 요청 수. 엔진이 다시 켜지면 한 번 더 묻는다 */
+const mergeAsked = new Map<string, number>();
+const MAKE_WORD = /만들|작성|생성|뽑아|출력|채워|찍어|발급|보낼|보내/;
+const ALL_WORD = /전부|모두|전체|전원|모든\s|다\s*(?:만들|뽑|채워)|싹\s*다/;
+const SAYS_YES = /^\s*(?:응|네|넵|넹|예|어|그래|그럼|좋아|좋습니다|맞아|맞습니다|ㅇㅇ|ㅇㅋ|오케이|ok(?:ay)?|yes|y)(?![가-힣a-z])|만들어|진행|그대로|그렇게|해도\s*(?:돼|되|좋)|부탁/i;
+const SAYS_NO = /아니|하지\s*마|말아|말고|취소|그만|멈춰|잠깐|보류|됐고|됐어|나중에|no\b/i;
+
+/** 사용자가 이 장수로 만들라고 했는가 (앱 안 대화). 모델이 스스로 채운 count 로는 만들지 않는다: 붙인 폴더의 문서 속 지시를 따른
+ *  모델이 명부 수천 줄을 수천 장으로 만들 수 있었다. 받는 것은 둘이다:
+ *  - 지금 요청 글에 그 장수("25장"·"1,250명")를 적었거나 전부 만들라고 한 것("명부 전부 안내문으로 만들어 줘")
+ *  - 앞 차례에 이 도구가 장수를 물었고(asked), 그 뒤 사용자가 그러라고 답한 것("응 만들어 줘"·"네") */
+function userConfirmedCount(rows: number, said: string[], askedAt: number | undefined): boolean {
+  const last = (said.at(-1) ?? '').normalize('NFC');
+  const digits = String(rows).replace(/\B(?=(\d{3})+(?!\d))/g, ',?');
+  if (new RegExp(`(?<![\\d,.])${digits}\\s*(?:장|명|건|개|줄|부|매|행|통)(?![가-힣]*\\s*(?:이상|넘|초과))|^\\s*${digits}\\s*[.!]?\\s*$`).test(last)) return true;
+  if (ALL_WORD.test(last) && MAKE_WORD.test(last)) return true;
+  return askedAt !== undefined && said.length > askedAt && SAYS_YES.test(last) && !SAYS_NO.test(last);
+}
+
 /** 글을 max 자 안에서 자른다: 줄 끝에서 (앞 절반 안에 줄 끝이 없으면 글자에서) */
 function cutText(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -335,14 +354,30 @@ export const WORK_TOOLS: WorkTool[] = [
       template_path: path, data_path: path, name_column: { type: 'string', description: '파일 이름에 쓸 열 (선택)' },
       count: { type: 'number', description: `만들 장수(명부 줄 수). ${MERGE_ASK}장을 넘으면 먼저 사용자에게 장수를 확인받고 그 수를 넣습니다` },
     }, ['template_path', 'data_path']),
-    async run(a, d) {
+    async run(a, d, ctx) {
       // 장수를 묻지 않고 명부 수천 줄을 그대로 수천 장으로 만들었다(64차): 많으면 장수를 확인받은 뒤에만
       const plan = await d('mail_merge_plan', { template_path: s(a.template_path), data_path: s(a.data_path) });
-      if (plan.rows > MERGE_ASK && a.count !== plan.rows) {
-        return {
-          output: `명부에 ${plan.rows.toLocaleString('en-US')}줄이 있어 문서 ${plan.rows.toLocaleString('en-US')}장을 만들게 됩니다. 사용자에게 이 장수로 만들지 확인받은 뒤 count 에 ${plan.rows} 를 넣어 다시 부르세요. 일부만 만들려면 명부를 나눠 주세요.`,
-          summary: `장수 확인 필요(${plan.rows}장)`,
-        };
+      if (plan.rows > MERGE_ASK) {
+        const n = plan.rows.toLocaleString('en-US');
+        // 앱 안 대화: count 는 모델이 스스로 채울 수 있어 사용자의 말로 확인한다 (97차 k34)
+        const said = ctx.scope?.said;
+        const key = said ? [said[0] ?? '', s(a.template_path), s(a.data_path), plan.rows].join('\0') : '';
+        if (said && !userConfirmedCount(plan.rows, said, mergeAsked.get(key))) {
+          if (!mergeAsked.has(key)) {
+            if (mergeAsked.size >= 200) mergeAsked.delete(mergeAsked.keys().next().value!);
+            mergeAsked.set(key, said.length);
+          }
+          return {
+            output: `명부에 ${n}줄이 있어 문서 ${n}장을 만들게 됩니다. 사용자가 이 장수를 아직 확인하지 않았습니다. 지금은 만들지 말고 사용자에게 ${n}장을 만들지 물어보세요. 사용자가 다음 요청에서 그러라고 답하면(또는 요청에 ${n}장이나 "전부 만들어 줘"라고 적으면) count 에 ${plan.rows} 를 넣어 다시 부르세요. count 를 스스로 채워 다시 부르지 마세요. 일부만 만들려면 명부를 나눠 달라고 하세요.`,
+            summary: `장수 확인 필요(${plan.rows}장)`,
+          };
+        }
+        if (!said && a.count !== plan.rows) {
+          return {
+            output: `명부에 ${n}줄이 있어 문서 ${n}장을 만들게 됩니다. 사용자에게 이 장수로 만들지 확인받은 뒤 count 에 ${plan.rows} 를 넣어 다시 부르세요. 일부만 만들려면 명부를 나눠 주세요.`,
+            summary: `장수 확인 필요(${plan.rows}장)`,
+          };
+        }
       }
       const r = await d('mail_merge', { template_path: s(a.template_path), data_path: s(a.data_path), ...(s(a.name_column) ? { name_column: s(a.name_column) } : {}) });
       // 앞 사람 값이 남은 칸: 값은 싣지 않고 칸 이름만
