@@ -69,8 +69,10 @@ export function runJob<R>(kind: string, data: unknown, opts: { signal?: AbortSig
       else if (m.type === 'fail') settle!(() => reject(Object.assign(new Error(m.message), m.code ? { code: m.code } : {})));
       else opts.onMessage?.(m.value as never);
     });
-    worker.on('error', (err) => settle!(() => reject(err)));
-    worker.on('exit', () => settle!(() => reject(new Error('문서 처리 작업이 도중에 멈췄습니다. 메모리가 부족했을 수 있습니다. 다른 프로그램을 닫거나 문서를 나눠 다시 시도하세요.'))));
+    const STOPPED = '문서 처리 작업이 도중에 멈췄습니다. 메모리가 부족했을 수 있습니다. 다른 프로그램을 닫거나 문서를 나눠 다시 시도하세요.';
+    // 작업자 힙이 바닥나면 exit 보다 error 가 먼저 온다: 그대로 넘기면 화면에 "Worker terminated due to reaching memory limit: JS heap out of memory" 가 나갔다
+    worker.on('error', (err) => settle!(() => reject((err as { code?: unknown })?.code === 'ERR_WORKER_OUT_OF_MEMORY' ? new Error(STOPPED) : err)));
+    worker.on('exit', () => settle!(() => reject(new Error(STOPPED))));
     if (opts.signal?.aborted) onAbort();
     else opts.signal?.addEventListener('abort', onAbort, { once: true });
   });
