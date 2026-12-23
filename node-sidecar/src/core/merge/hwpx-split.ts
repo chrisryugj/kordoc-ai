@@ -15,10 +15,14 @@ import { DOMParser, XMLSerializer, type Element } from '@xmldom/xmldom';
 import { ensureVersionXml, readManifest, sectionHrefs } from './hwpx-merge.js';
 import { blankPng } from '../redact/preview.js';
 import { DOM_WORKER_XML_BYTES, entryBytes, entryText, zipXmlBytes } from '../files/zip-read.js';
+import { localOf, xmlKids, xmlRoot, type XmlKid } from '../files/xml-kids.js';
 import { registerJob, runJob } from '../../infra/worker.js';
 import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 
 type El = Element;
+
+/** big: 이 글자 수를 넘는 요소는 통째로 DOM 으로 세우지 않고 자식 단위로 나눠 세운다 (시험이 작게 바꿔 나눠 세우는 길을 돌린다) */
+export const SPLIT_TUNING = { big: 256 * 1024 };
 
 const kids = (el: El): El[] => {
   const out: El[] = [];
@@ -33,15 +37,105 @@ function dropLineseg(el: El) {
 
 /** 쪽 설정(secPr)·단 설정(colPr) 자체인 run 의 자식 */
 const isSettings = (c: El) => local(c) === 'secPr' || (local(c) === 'ctrl' && kids(c).some((k) => local(k) === 'colPr'));
+const isCols = (k: El) => local(k) === 'ctrl' && kids(k).some((x) => local(x) === 'colPr');
+/** 같은 판정을 XML 글의 범위로 */
+const hasKid = (xml: string, k: XmlKid, name: string) => { for (const x of xmlKids(xml, k.openEnd, k.closeStart)) if (x.name && localOf(x.name) === name) return true; return false; };
+const isSettingsAt = (xml: string, k: XmlKid) => localOf(k.name) === 'secPr' || (localOf(k.name) === 'ctrl' && hasKid(xml, k, 'colPr'));
+
+/** 구역 하나: XML 글과 맨 위 요소들의 범위. DOM 은 작은 조각만, 구역 뿌리로 감싸 세운다(이름공간 선언이 같아야 xmldom 이 같은 글을 낸다) */
+interface Sec {
+  xml: string;
+  /** 구역 뿌리 바로 아래 요소(문단) */
+  tops: XmlKid[];
+  /** 조각 XML 의 앞머리(선언 + 뿌리 여는 태그, 첫 조각은 뿌리 바로 아래 주석·빈칸도)와 닫는 태그 */
+  headFirst: string;
+  headRest: string;
+  close: string;
+  /** 구역 첫 문단의 쪽 설정만 남긴 run */
+  carrier: El | null;
+  /** 조각 글을 구역 뿌리로 감싸 DOM 으로 (돌려주는 것은 감싼 뿌리) */
+  parse(frag: string): El;
+  /** parse 가 준 뿌리의 속을 다시 글로 */
+  inner(w: El): string;
+  /** 여는 태그의 속성 값 (없으면 null) */
+  attr(k: XmlKid, name: string): string | null;
+  /** 이 요소 안에 쪽 설정(hp:secPr)이 있나 */
+  hasSecPr(k: XmlKid): boolean;
+}
+
+const selfClosed = (k: XmlKid) => k.openEnd === k.end;
+/** 여는 태그만 (자식 없는 요소 꼴로) */
+const openOnly = (xml: string, k: XmlKid) => (selfClosed(k) ? xml.slice(k.start, k.end) : `${xml.slice(k.start, k.openEnd - 1)}/>`);
+
+function openSection(xml: string, parser: DOMParser, serializer: XMLSerializer): Sec {
+  const root = xmlRoot(xml);
+  const close = `</${root.name}>`;
+  const wrapOpen = selfClosed(root) ? `${xml.slice(root.start, root.end - 2)}>` : xml.slice(root.start, root.openEnd);
+  const parse = (frag: string) => parser.parseFromString(wrapOpen + frag + close, 'text/xml').documentElement as unknown as El;
+  const empty = serializer.serializeToString(parse('') as never);
+  const prefix = `${empty.slice(0, -2)}>`;
+  const broken = () => new Error('HWPX 구조가 아니어서 나눌 수 없습니다.');
+  if (!empty.endsWith('/>')) throw broken();
+  const inner = (w: El) => {
+    const s = serializer.serializeToString(w as never);
+    if (s === empty) return '';
+    if (!s.startsWith(prefix) || !s.endsWith(close)) throw broken();
+    return s.slice(prefix.length, s.length - close.length);
+  };
+  const tops: XmlKid[] = [];
+  let others = '';
+  for (const k of xmlKids(xml, root.openEnd, root.closeStart)) {
+    if (k.name) tops.push(k);
+    else others += xml.slice(k.start, k.end);
+  }
+  // 문단을 뺀 뿌리(속성·이름공간 선언 그대로)를 한 번만 만든다.
+  // 조각마다 구역 전체를 다시 쓰고 읽은 뒤 문단을 하나씩 지우면(removeChild) 쪽 나눔 6만 개 문서(59KB)에 13분·RSS 1.9GB 였다.
+  // 뿌리 바로 아래 문단 아닌 것(주석·빈칸)은 그 구역의 첫 조각에만 (조각마다 넣으면 그것이 많은 문서에서 다시 제곱)
+  const doc = parser.parseFromString(xml.slice(0, root.start) + wrapOpen + others + close, 'text/xml');
+  const srcRoot = doc.documentElement as unknown as El;
+  let prolog = '';
+  for (let n = doc.firstChild; n && n !== doc.documentElement; n = n.nextSibling) prolog += serializer.serializeToString(n);
+  const bare = srcRoot.cloneNode(false);
+  const withOthers = srcRoot.cloneNode(false);
+  for (let n = srcRoot.firstChild; n; n = n.nextSibling) if (n.nodeType !== 1) withOthers.appendChild(n.cloneNode(true));
+  /** 문단을 붙이기 전까지의 조각 글: 뿌리가 비면 `<뿌리/>`, 아니면 `<뿌리>…</뿌리>` 로 끝난다 */
+  const headOf = (shell: string) => {
+    const t = serializer.serializeToString(parser.parseFromString(shell, 'text/xml'));
+    if (t.endsWith('/>')) return `${t.slice(0, -2)}>`;
+    if (!t.endsWith(close)) throw broken();
+    return t.slice(0, t.length - close.length);
+  };
+  // 쪽 설정 자리는 글에서 한 번만 찾아 둔다 (run 마다 찾으면 run 이 많은 문단에서 제곱)
+  const secPrs: number[] = [];
+  for (let i = xml.indexOf('<hp:secPr'); i >= 0; i = xml.indexOf('<hp:secPr', i + 1)) if (/[\s/>]/.test(xml.charAt(i + 9))) secPrs.push(i);
+  const sec: Sec = {
+    xml, tops, close, parse, inner, carrier: null,
+    headFirst: headOf(prolog + serializer.serializeToString(withOthers)),
+    headRest: headOf(prolog + serializer.serializeToString(bare)),
+    attr: (k, name) => {
+      const tag = xml.slice(k.start, k.openEnd);
+      if (!tag.includes(name)) return null;
+      // 작은따옴표가 없는 태그의 `이름="값"`(참조 없는 값)은 글에서 바로 읽고, 그 밖의 꼴만 DOM 으로 (문단마다 DOM 을 세우지 않게)
+      const m = tag.includes("'") ? null : new RegExp(`\\s${name}="([^"&]*)"`).exec(tag);
+      return m ? m[1] : kids(parse(openOnly(xml, k)))[0]?.getAttribute(name) ?? null;
+    },
+    hasSecPr: (k) => secPrs.some((i) => i >= k.openEnd && i < k.closeStart),
+  };
+  sec.carrier = tops[0] ? settingsRun(sec, tops[0]) : null;
+  return sec;
+}
 
 /** 구역 첫 문단에서 쪽 설정만 남긴 run (구역 중간에서 시작하는 조각의 첫 문단 맨 앞에 붙인다).
  *  머리말·쪽 번호·감추기는 뺀다: 머리말·쪽 번호는 조각마다 그때 살아 있는 것을 따로 넣고, 감추기는 원래 그 쪽에만 걸린다 */
-function settingsRun(first: El): El | null {
-  const run = kids(first).find((c) => local(c) === 'run' && c.getElementsByTagName('hp:secPr').length > 0);
-  if (!run) return null;
-  const copy = run.cloneNode(true) as El;
-  for (const c of kids(copy)) if (!isSettings(c)) copy.removeChild(c);
-  return copy;
+function settingsRun(sec: Sec, first: XmlKid): El | null {
+  const { xml } = sec;
+  for (const run of xmlKids(xml, first.openEnd, first.closeStart)) {
+    if (localOf(run.name) !== 'run' || !sec.hasSecPr(run)) continue;
+    let frag = xml.slice(run.start, run.openEnd);
+    for (const c of xmlKids(xml, run.openEnd, run.closeStart)) if (!c.name || isSettingsAt(xml, c)) frag += xml.slice(c.start, c.end);
+    return kids(sec.parse(`${frag}</${run.name}>`))[0] ?? null;
+  }
+  return null;
 }
 
 /** 머리말·꼬리말(쪽 종류별)·쪽 번호 컨트롤의 열쇠. 그 밖의 컨트롤이면 null */
@@ -54,21 +148,75 @@ function pageCtrlKey(ctrl: El): string | null {
   return null;
 }
 
-/** 문단들에 나온 머리말·꼬리말·쪽 번호로 "지금 살아 있는 것" 표를 고친다 (한글은 앞에서 정한 것을 다음 쪽·구역에도 찍는다) */
-function trackPageCtrls(paras: El[], live: Map<string, El>): void {
-  for (const p of paras) {
-    for (const run of kids(p)) {
-      if (local(run) !== 'run') continue;
-      for (const ctrl of kids(run)) {
-        const key = local(ctrl) === 'ctrl' ? pageCtrlKey(ctrl) : null;
-        if (!key) continue;
-        // 양쪽(BOTH)은 홀·짝쪽 것을 덮는다
-        if (key.endsWith(':BOTH')) for (const t of ['ODD', 'EVEN']) live.delete(key.replace('BOTH', t));
-        live.delete(key);
-        live.set(key, ctrl);
+/** 문단에 나온 머리말·꼬리말·쪽 번호로 "지금 살아 있는 것" 표를 고친다 (한글은 앞에서 정한 것을 다음 쪽·구역에도 찍는다).
+ *  문단에 단 정의가 있으면 마지막 것을 돌려준다. 컨트롤 하나씩만 DOM 으로 세운다 */
+function trackPageCtrls(sec: Sec, p: XmlKid, live: Map<string, El>): El | null {
+  const { xml } = sec;
+  let cols: El | null = null;
+  for (const run of xmlKids(xml, p.openEnd, p.closeStart)) {
+    if (localOf(run.name) !== 'run') continue;
+    for (const c of xmlKids(xml, run.openEnd, run.closeStart)) {
+      if (localOf(c.name) !== 'ctrl') continue;
+      let first = '';
+      let hasCols = false;
+      for (const x of xmlKids(xml, c.openEnd, c.closeStart)) {
+        if (!x.name) continue;
+        first ||= localOf(x.name);
+        if (localOf(x.name) === 'colPr') hasCols = true;
       }
+      if (!hasCols && first !== 'pageNum' && first !== 'header' && first !== 'footer') continue;
+      const ctrl = kids(sec.parse(xml.slice(c.start, c.end)))[0];
+      if (hasCols) cols = ctrl;
+      const key = pageCtrlKey(ctrl);
+      if (!key) continue;
+      // 양쪽(BOTH)은 홀·짝쪽 것을 덮는다
+      if (key.endsWith(':BOTH')) for (const t of ['ODD', 'EVEN']) live.delete(key.replace('BOTH', t));
+      live.delete(key);
+      live.set(key, ctrl);
     }
   }
+  return cols;
+}
+
+/** 요소 하나를 조각에 실을 글로: xmldom 으로 읽어 다시 쓴 것과 같은 글이되, 큰 요소는 여는 태그와 자식 묶음을 따로 세운다
+ *  (요소의 글 = 여는 태그 + 자식들의 글 + 닫는 태그). 줄 배치 정보는 빼고, hp:t 의 글은 texts 에 차례로 모은다.
+ *  edit: 여는 태그 고치기, lead: 속 맨 앞에 넣을 글, insert: 속의 그 자리(자식이 시작하는 자리나 속이 끝나는 자리)에 넣을 글 */
+function emit(sec: Sec, k: XmlKid, texts: string[], opts: { edit?: (el: El) => void; lead?: string; insert?: { at: number; text: string } } = {}): string {
+  const { xml } = sec;
+  const { insert } = opts;
+  const w = sec.parse(openOnly(xml, k));
+  opts.edit?.(kids(w)[0]);
+  const open = sec.inner(w);
+  const parts: string[] = opts.lead ? [opts.lead] : [];
+  let from = -1;
+  let to = -1;
+  const flush = () => {
+    if (from < 0) return;
+    const c = sec.parse(xml.slice(from, to));
+    for (const t of [...(c.getElementsByTagName('hp:t') as unknown as El[])]) texts.push(t.textContent ?? '');
+    dropLineseg(c);
+    parts.push(sec.inner(c));
+    from = -1;
+  };
+  for (const c of xmlKids(xml, k.openEnd, k.closeStart)) {
+    if (insert && insert.at === c.start) { flush(); parts.push(insert.text); }
+    if (c.name === 'hp:linesegarray') { flush(); continue; }
+    const holds = !!insert && !!c.name && !selfClosed(c) && insert.at >= c.openEnd && insert.at <= c.closeStart;
+    // 이름공간을 새로 선언하는 요소는 나누지 않는다(자식만 따로 세우면 그 선언을 못 본다). hp:t 는 글을 통째로 모아야 한다
+    if (holds || (c.name && c.name !== 'hp:t' && c.end - c.start > SPLIT_TUNING.big && !/\sxmlns[:=]/.test(xml.slice(c.start, c.openEnd)))) {
+      flush();
+      parts.push(emit(sec, c, texts, { insert }));
+      continue;
+    }
+    if (from < 0) from = c.start;
+    to = c.end;
+    if (to - from > SPLIT_TUNING.big) flush();
+  }
+  flush();
+  if (insert && !selfClosed(k) && insert.at === k.closeStart) parts.push(insert.text);
+  // 자식이 없으면 xmldom 처럼 `<a/>`
+  if (!parts.length) return open;
+  return `${open.slice(0, -2)}>${parts.join('')}</${/^<([^\s/>]+)/.exec(open)![1]}>`;
 }
 
 export interface SplitHwpxResult {
@@ -79,7 +227,8 @@ export interface SplitHwpxResult {
   pageBreaks: number;
 }
 
-const textOf = (el: El) => [...(el.getElementsByTagName('hp:t') as unknown as El[])].map((t) => t.textContent ?? '').join('').replace(/\s+/g, ' ').trim();
+const squeeze = (t: string) => t.replace(/\s+/g, ' ').trim();
+const textOf = (el: El) => squeeze([...(el.getElementsByTagName('hp:t') as unknown as El[])].map((t) => t.textContent ?? '').join(''));
 
 /** HWPX 바이트 → 구역·강제 쪽 나눔마다 나눈 HWPX 바이트들 */
 export type SplitMode = 'auto' | 'section' | 'pagebreak';
@@ -111,30 +260,21 @@ async function splitHere(bytes: Uint8Array, mode: SplitMode = 'auto', signal?: A
   const only = hrefs.length < 2 && atBreaks && hrefs[0] ? await entryText(src, hrefs[0]) : undefined;
   if (hrefs.length < 2 && (!atBreaks || !/\bpageBreak\s*=\s*["'](?:1|&#0*49;|&#[xX]0*31;)["']/.test(only || ''))) throw nowhere();
 
-  // 조각: [구역 경로, 그 구역 문서, 문단들, 구역의 첫 조각인지]
-  const pieces: Array<{ href: string; paras: El[]; first: boolean }> = [];
-  // 구역마다 한 번: 문단을 뺀 뿌리(속성·이름공간 선언 그대로)와 구역 첫 문단의 쪽 설정.
-  // 조각마다 구역 전체를 다시 쓰고 읽은 뒤 문단을 하나씩 지우면(removeChild) 쪽 나눔 6만 개 문서(59KB)에 13분·RSS 1.9GB 였다.
-  // 뿌리 바로 아래 문단 아닌 것(주석·빈칸)은 그 구역의 첫 조각에만 (조각마다 넣으면 그것이 많은 문서에서 다시 제곱)
-  const shells = new Map<string, { first: string; rest: string; carrier: El | null }>();
+  // 조각: [구역 경로, 맨 위 요소들의 범위, 구역의 첫 조각인지]. 구역 XML 은 통째로 DOM 으로 세우지 않고 맨 위 요소의 범위만 찾는다
+  // (2만 행 표 문서, XML 66MB: DOM 으로 세우면 작업자 하나가 5GB 를 넘겨 메모리 부족으로 끝났다)
+  const pieces: Array<{ href: string; paras: XmlKid[]; first: boolean }> = [];
+  const secs = new Map<string, Sec>();
   let pageBreaks = 0;
   for (const href of hrefs) {
     signal?.throwIfAborted();
     const xml = only !== undefined && href === hrefs[0] ? only : await entryText(src, href);
     if (!xml) continue;
-    const doc = parser.parseFromString(xml, 'text/xml');
-    const srcRoot = doc.documentElement as unknown as El;
-    const tops = kids(srcRoot);
-    let prolog = '';
-    for (let n = doc.firstChild; n && n !== doc.documentElement; n = n.nextSibling) prolog += serializer.serializeToString(n);
-    const bare = srcRoot.cloneNode(false);
-    const withOthers = srcRoot.cloneNode(false);
-    for (let n = srcRoot.firstChild; n; n = n.nextSibling) if (n.nodeType !== 1) withOthers.appendChild(n.cloneNode(true));
-    shells.set(href, { first: prolog + serializer.serializeToString(withOthers), rest: prolog + serializer.serializeToString(bare), carrier: tops[0] ? settingsRun(tops[0]) : null });
-    let cur: El[] = [];
+    const sec = openSection(xml, parser, serializer);
+    secs.set(href, sec);
+    let cur: XmlKid[] = [];
     let first = true;
-    for (const [i, p] of tops.entries()) {
-      if (atBreaks && i > 0 && local(p) === 'p' && p.getAttribute('pageBreak') === '1' && cur.length) {
+    for (const [i, p] of sec.tops.entries()) {
+      if (atBreaks && i > 0 && localOf(p.name) === 'p' && sec.attr(p, 'pageBreak') === '1' && cur.length) {
         pieces.push({ href, paras: cur, first });
         cur = [];
         first = false;
@@ -174,47 +314,90 @@ async function splitHere(bytes: Uint8Array, mode: SplitMode = 'auto', signal?: A
   const live = new Map<string, El>();
   /** 지금 살아 있는 단 정의(구역 첫 문단 것, 또는 구역 중간 다단 설정 나누기). 구역 중간에서 시작하는 조각은 이것으로 */
   let liveCols: El | null = null;
-  const isCols = (k: El) => local(k) === 'ctrl' && kids(k).some((x) => local(x) === 'colPr');
   for (const [index, piece] of pieces.entries()) {
     signal?.throwIfAborted();
     const zip = new JSZip();
     Object.assign(zip.files, src.files);
-    const shell = shells.get(piece.href)!;
-    const doc = parser.parseFromString(piece.first ? shell.first : shell.rest, 'text/xml');
-    const root = doc.documentElement as unknown as El;
+    const sec = secs.get(piece.href)!;
     const inherited = [...live.values()];
-    trackPageCtrls(piece.paras, live);
     // 구역 중간에서 시작하는 조각은 그 앞에서 마지막으로 정해진 단을 이어 쓴다: 구역 첫 문단의 단(1단)만 붙여 2단 영역이 한 단 폭으로 퍼졌다
     const inheritedCols = piece.first ? null : liveCols;
-    for (const p of piece.paras) for (const run of kids(p)) if (local(run) === 'run') for (const k of kids(run)) if (isCols(k)) liveCols = k;
-    const settings = piece.first ? null : shell.carrier;
-    for (const [i, p] of piece.paras.entries()) {
-      // 문단이 아주 많은 조각(6만 개 12초)도 엔진이 다른 요청·멈춤을 받게 사이사이 숨을 돌린다
-      if (i % 2000 === 1999) { await new Promise((r) => setImmediate(r)); signal?.throwIfAborted(); }
-      const c = doc.importNode(p as never, true) as unknown as El;
-      if (i === 0) {
-        c.setAttribute('pageBreak', '0');
-        // 쪽 설정은 조각 첫 문단에 넣는다 (따로 빈 문단을 만들면 조각 맨 위에 빈 줄이 생긴다)
-        if (settings) {
-          const s = doc.importNode(settings as never, true) as unknown as El;
-          const own = kids(s).find(isCols);
-          if (own && inheritedCols) s.replaceChild(doc.importNode(inheritedCols as never, true) as never, own as never);
-          c.insertBefore(s as never, c.firstChild);
-        }
-        const run = kids(c).find((r) => local(r) === 'run' && r.getElementsByTagName('hp:secPr').length > 0);
-        if (run && inherited.length) {
-          const after = kids(run).find((k) => !isSettings(k)) ?? null;
-          for (const ctrl of inherited) run.insertBefore(doc.importNode(ctrl as never, true), after);
-        }
+    for (const p of piece.paras) liveCols = trackPageCtrls(sec, p, live) ?? liveCols;
+    const settings = piece.first ? null : sec.carrier;
+    const out: string[] = [piece.first ? sec.headFirst : sec.headRest];
+    /** 맨 위 요소마다 그 글 (파일 이름·미리보기 글) */
+    const texts: string[] = [];
+
+    // 조각 첫 문단: 쪽 설정은 여기에 넣는다 (따로 빈 문단을 만들면 조각 맨 위에 빈 줄이 생긴다)
+    let lead = '';
+    let insert: { at: number; text: string } | undefined;
+    let placed = !inherited.length;
+    if (settings) {
+      const w = sec.parse('');
+      const s = w.ownerDocument!.importNode(settings as never, true) as unknown as El;
+      const own = kids(s).find(isCols);
+      if (own && inheritedCols) s.replaceChild(w.ownerDocument!.importNode(inheritedCols as never, true) as never, own as never);
+      w.appendChild(s as never);
+      if (!placed && s.getElementsByTagName('hp:secPr').length > 0) {
+        const after = kids(s).find((k) => !isSettings(k)) ?? null;
+        for (const ctrl of inherited) s.insertBefore(w.ownerDocument!.importNode(ctrl as never, true), after);
+        placed = true;
       }
-      root.appendChild(c as never);
+      // 넣는 쪽 설정·머리말 안의 줄 배치 정보도 뺀다
+      dropLineseg(w);
+      lead = sec.inner(w);
     }
-    dropLineseg(root);
-    titles.push(headOf(piece.paras.map(textOf).find(Boolean) ?? '', 40));
+    const head = piece.paras[0];
+    if (!placed) {
+      // 앞 조각에서 정한 머리말·꼬리말·쪽 번호는 쪽 설정이 든 run 의 설정 바로 뒤에
+      const run = [...xmlKids(sec.xml, head.openEnd, head.closeStart)].find((r) => localOf(r.name) === 'run' && sec.hasSecPr(r));
+      if (run) {
+        const after = [...xmlKids(sec.xml, run.openEnd, run.closeStart)].find((k) => k.name && !isSettingsAt(sec.xml, k));
+        const w = sec.parse('');
+        for (const ctrl of inherited) w.appendChild(w.ownerDocument!.importNode(ctrl as never, true));
+        dropLineseg(w);
+        insert = { at: after ? after.start : run.closeStart, text: sec.inner(w) };
+      }
+    }
+    const headText: string[] = [];
+    out.push(emit(sec, head, headText, { edit: (el) => el.setAttribute('pageBreak', '0'), lead, insert }));
+    texts.push(squeeze(headText.join('')));
+
+    // 나머지 문단: 작은 것은 모아서 한 번에 DOM 으로, 큰 것(큰 표가 든 문단)은 자식 단위로 나눠서
+    let held: XmlKid[] = [];
+    let size = 0;
+    const flush = async () => {
+      if (!held.length) return;
+      const w = sec.parse(held.map((k) => sec.xml.slice(k.start, k.end)).join(''));
+      for (const el of kids(w)) texts.push(textOf(el));
+      dropLineseg(w);
+      out.push(sec.inner(w));
+      held = [];
+      size = 0;
+      // 문단이 아주 많은 조각(6만 개)도 엔진이 다른 요청·멈춤을 받게 사이사이 숨을 돌린다
+      await new Promise((r) => setImmediate(r));
+      signal?.throwIfAborted();
+    };
+    for (let i = 1; i < piece.paras.length; i++) {
+      const p = piece.paras[i];
+      if (p.end - p.start > SPLIT_TUNING.big) {
+        await flush();
+        const t: string[] = [];
+        out.push(emit(sec, p, t));
+        texts.push(squeeze(t.join('')));
+        continue;
+      }
+      held.push(p);
+      size += p.end - p.start;
+      if (size > SPLIT_TUNING.big || held.length >= 2000) await flush();
+    }
+    await flush();
+    out.push(sec.close);
+    titles.push(headOf(texts.find(Boolean) ?? '', 40));
 
     // 구역 하나만 남긴다: 이 조각의 구역을 section0 으로 (항목 id 도. 원래 id 를 두면 조각을 차례를 바꿔 다시 합칠 때 같은 id 가 둘이 된다)
     for (const href of hrefs) zip.remove(href);
-    const sectionXml = serializer.serializeToString(doc);
+    const sectionXml = out.join('');
     zip.file('Contents/section0.xml', sectionXml);
     let hpf = hpfText;
     const keepItem = manifest.items.find((i) => i.href === piece.href);
@@ -234,7 +417,7 @@ async function splitHere(bytes: Uint8Array, mode: SplitMode = 'auto', signal?: A
       const it = manifest.items.find((i) => i.href === name);
       if (it) hpf = hpf.replace(new RegExp(`<opf:item\\s${it.attrs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\/>`), '');
     };
-    const masters = new Set([...(doc.getElementsByTagName('hp:masterPage') as unknown as El[])].map((m) => m.getAttribute('idRef')));
+    const masters = new Set([...sectionXml.matchAll(/<hp:masterPage(?=[\s/>])[^>]*>/g)].map((m) => kids(sec.parse(m[0].endsWith('/>') ? m[0] : `${m[0].slice(0, -1)}/>`))[0]?.getAttribute('idRef')));
     for (const name of Object.keys(zip.files).filter((n) => /^Contents\/masterpage[^/]*\.xml$/i.test(n))) {
       if (!masters.has(manifest.items.find((i) => i.href === name)?.id ?? name.replace(/^.*\/|\.xml$/gi, ''))) drop(name);
     }
@@ -254,7 +437,7 @@ async function splitHere(bytes: Uint8Array, mode: SplitMode = 'auto', signal?: A
 
     // 미리보기: 원본 첫 쪽의 글과 그림이 조각마다 그대로 들어 있다 → 글은 이 조각의 글로, 그림은 첫 조각만 남긴다
     // (조각은 쪽이 바뀌는 곳에서 나뉘므로 첫 쪽 그림은 첫 조각의 내용이다)
-    const preview = headOf(piece.paras.map(textOf).filter(Boolean).join('\r\n'), 1000);
+    const preview = headOf(texts.filter(Boolean).join('\r\n'), 1000);
     for (const f of zip.file(/^Preview\/PrvText\.txt$/i)) zip.file(f.name, preview);
     if (index > 0) for (const f of zip.file(/^Preview\/PrvImage\./i)) zip.file(f.name, blank ??= await blankPng(), { compression: 'STORE' });
     if (headerXml !== null) zip.file('Contents/header.xml', headerXml);
