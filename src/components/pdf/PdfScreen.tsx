@@ -291,6 +291,9 @@ export function PdfScreen({ active }: { active: boolean }) {
     const b = boardRef.current;
     // 저장 중에 Ctrl+S 를 또 누르면 앞 저장을 끊고 같은 파일을 (2) 로 또 만든다 → 무시
     if (!b.items.length || save.busy) return;
+    // 파일을 여는 중이면 책상 저장은 받지 않는다: 그때까지 열린 파일의 쪽만 든 PDF 가 알림 없이 "저장했습니다"로 나왔다.
+    // 고른 쪽만 저장은 고른 쪽이 이미 책상에 있어 그대로 한다
+    if (opening && kind !== "selected") { toast("파일을 여는 중입니다. 다 연 뒤 저장하세요.", "info"); return; }
     const keys = selRef.current.keys;
     void save.run(async ({ signal, onProgress }) => {
       const common = { source: b.files[0]?.path, ...(opts.outDir ? { output_dir: opts.outDir } : {}) };
@@ -325,7 +328,7 @@ export function PdfScreen({ active }: { active: boolean }) {
       // 책상 전체를 PDF 로 낸 저장(하나로·나누어)만 책상을 저장한 것으로 본다 (고른 쪽만·그림으로 낸 것이면 끌 때 묻는다)
       if (r && (kind === "all" || kind === "split")) savedBoard.current = b;
     });
-  }, [save, opts, names]);
+  }, [save, opts, names, opening, toast]);
 
   // 다른 화면으로 넘어가면(우클릭 동작 등) 크게 보기·메뉴를 닫는다: 숨은 채로 남으면 그 화면의 키를 가로챈다
   useEffect(() => {
@@ -600,7 +603,7 @@ export function PdfScreen({ active }: { active: boolean }) {
 
         {items.length > 0 && (
           <SavePanel board={board} sel={sel} opts={opts} set={(p) => setOpts((o) => ({ ...o, ...p }))} names={names} defaultDir={defaultDir} configuredDir={!!outSetting}
-            full={uiMode === "full"} busy={save.busy} progress={save.progress} error={save.error} result={save.result} onSave={doSave} onCancel={save.cancel} />
+            full={uiMode === "full"} opening={!!opening} busy={save.busy} progress={save.progress} error={save.error} result={save.result} onSave={doSave} onCancel={save.cancel} />
         )}
       </div>
 

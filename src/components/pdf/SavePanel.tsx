@@ -44,6 +44,8 @@ interface Props {
   configuredDir: boolean;
   /** 모든 기능 화면: 다른 저장 방법·함께 넣기를 펴 둔다 */
   full: boolean;
+  /** 넣은 파일을 여는 중: 다 열 때까지 책상 저장(하나로·나눠·그림으로)을 막는다 */
+  opening?: boolean;
   busy: boolean;
   progress: Progress | null;
   error: string;
@@ -64,7 +66,7 @@ export function splitCount(b: Board, o: Pick<SaveOpts, "split" | "every">) {
   return o.split === "each" ? total : Math.ceil(total / Math.max(1, Math.floor(o.every)));
 }
 
-export function SavePanel({ board, sel, opts, set, names, defaultDir, configuredDir, full, busy, progress, error, result, onSave, onCancel }: Props) {
+export function SavePanel({ board, sel, opts, set, names, defaultDir, configuredDir, full, opening = false, busy, progress, error, result, onSave, onCancel }: Props) {
   const total = board.items.length;
   const picked = sel.keys.size;
   const empty = total === 0;
@@ -82,10 +84,10 @@ export function SavePanel({ board, sel, opts, set, names, defaultDir, configured
     <aside className="kd-pdf-side" aria-label="저장">
       <section className="flex flex-col gap-2">
         <h2>저장</h2>
-        <button type="button" className="kd-pdf-save" data-main="true" disabled={empty || busy} onClick={() => onSave("all")}
+        <button type="button" className="kd-pdf-save" data-main="true" disabled={empty || busy || opening} onClick={() => onSave("all")}
           data-tip="책상의 쪽을 지금 차례대로 새 PDF 하나로 저장합니다. 원본은 그대로 둡니다">
           <span className="kd-pdf-save-t w-full"><Combine size={16} /> PDF 하나로 저장 <kbd>Ctrl+S</kbd></span>
-          <span className="kd-pdf-save-d">{empty ? "쪽을 넣으면 저장할 수 있습니다" : `${num(total)}쪽 · ${names.all}.pdf`}</span>
+          <span className="kd-pdf-save-d">{empty ? "쪽을 넣으면 저장할 수 있습니다" : opening ? "파일을 다 연 뒤 저장할 수 있습니다" : `${num(total)}쪽 · ${names.all}.pdf`}</span>
         </button>
         <button type="button" className="kd-pdf-save" disabled={!picked || busy} onClick={() => onSave("selected")}
           data-tip="고른 쪽만 새 PDF로 저장합니다. 책상의 쪽은 그대로 둡니다">
@@ -113,7 +115,7 @@ export function SavePanel({ board, sel, opts, set, names, defaultDir, configured
                 </label>
               )}
             </fieldset>
-            <button type="button" className="kd-pdf-save" disabled={empty || busy || parts < 2} onClick={() => onSave("split")}
+            <button type="button" className="kd-pdf-save" disabled={empty || busy || opening || parts < 2} onClick={() => onSave("split")}
               data-tip="나눈 조각마다 PDF를 따로 저장합니다. 이름 뒤에 _01, _02가 붙습니다">
               <span className="kd-pdf-save-t"><Split size={16} /> 나눠 저장</span>
               <span className="kd-pdf-save-d">{parts < 2 ? "파일이 둘 이상 되게 정하세요" : `파일 ${num(parts)}개 · ${names.split}_01.pdf부터`}</span>
@@ -131,7 +133,7 @@ export function SavePanel({ board, sel, opts, set, names, defaultDir, configured
                 <button type="button" aria-pressed={opts.dpi === 300} onClick={() => set({ dpi: 300 })}>선명하게</button>
               </div>
             </div>
-            <button type="button" className="kd-pdf-save" disabled={empty || busy} onClick={() => onSave("images")}
+            <button type="button" className="kd-pdf-save" disabled={empty || busy || opening} onClick={() => onSave("images")}
               data-tip="쪽마다 그림 파일 하나를 새 폴더에 모아 저장합니다">
               <span className="kd-pdf-save-t"><ImageDown size={16} /> 그림으로 저장</span>
               <span className="kd-pdf-save-d">{`${picked ? "고른 " : ""}${num(imgs)}쪽 → ${opts.imageFormat.toUpperCase()} ${num(imgs)}장 (${opts.dpi === 150 ? "150" : "300"}dpi)`}</span>
