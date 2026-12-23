@@ -107,8 +107,9 @@ async function splitHere(bytes: Uint8Array, mode: SplitMode = 'auto', signal?: A
   // 구역이 하나뿐이고 그 XML 에 강제 쪽 나눔 표시가 한 곳도 없으면 DOM 을 세우지 않고도 나눌 곳이 없음을 안다
   // (2만 행 표 문서, XML 66MB: 이 한 줄을 알리려고 2.9초·RSS 2.7GB 를 썼다)
   // 여기서 푼 구역 글은 아래에서 다시 쓴다 (두 번 풀면 푼 양 상한을 두 번 센다)
+  // 값 "1" 은 DOM 이 읽는 대로 본다: 문자 참조(&#49;·&#x31;)로 적은 것도 DOM 에서는 "1" 이라 예전에는 나뉘었다
   const only = hrefs.length < 2 && atBreaks && hrefs[0] ? await entryText(src, hrefs[0]) : undefined;
-  if (hrefs.length < 2 && (!atBreaks || !/\bpageBreak\s*=\s*["']1["']/.test(only || ''))) throw nowhere();
+  if (hrefs.length < 2 && (!atBreaks || !/\bpageBreak\s*=\s*["'](?:1|&#0*49;|&#[xX]0*31;)["']/.test(only || ''))) throw nowhere();
 
   // 조각: [구역 경로, 그 구역 문서, 문단들, 구역의 첫 조각인지]
   const pieces: Array<{ href: string; paras: El[]; first: boolean }> = [];
