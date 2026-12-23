@@ -79,6 +79,10 @@ export async function entryBytes(zip: JSZip, entry: Entry): Promise<Uint8Array |
  *  나누기 2.7GB·4.3초 멈춤, 서식 읽기 4.0GB·4.2초 멈춤). 7MB XML(약 700쪽 글 문서)은 0.3초·0.5GB 라 그대로 엔진 스레드에서 */
 export const DOM_WORKER_XML_BYTES = 8 * 1024 * 1024;
 
+/** 풀린 XML 이 이만큼(30MB, kordoc 으로 읽기를 작업자로 보내는 `parseBytes` 기준과 같다)부터는 한 문서에 kordoc 일 하나가 1.5~2.3GB 를 쓴다
+ *  (2만 행 표 HWPX, XML 66MB 실측: 읽기 1.8GB·조판 2.1GB·표기 검사 자식 2.6GB). 그런 문서는 kordoc 일을 겹치지 않게 차례로 돌린다 */
+export const HEAVY_XML_BYTES = 30 * 1024 * 1024;
+
 /** ZIP 이면 중앙 목록에 적힌 .xml 항목들의 비압축 크기 합(풀지 않고), 아니면 0.
  *  압축된 파일 크기로는 일이 얼마나 클지 모른다: 200KB HWPX 의 구역 XML 이 43MB 였다 */
 export function zipXmlBytes(buf: Uint8Array): number {

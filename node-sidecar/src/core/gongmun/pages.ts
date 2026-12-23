@@ -7,7 +7,8 @@
 import { readFile, stat } from 'node:fs/promises';
 import { formatOf } from '../files/format.js';
 import { kordocPages } from '../render/kordoc-preview.js';
-import { tooBigForRhwp } from '../render/rhwp.js';
+import type { ParseSuccess } from 'kordoc';
+import { tooBigForRhwp, tooBigOf } from '../render/rhwp.js';
 import { showFieldGuides } from '../render/guides.js';
 
 /** 쪽 글을 모으는 쪽 수 상한 (글자 찾기용이라 이보다 뒤 쪽은 쪽 번호 없이) */
@@ -19,12 +20,12 @@ const decode = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').repl
 
 const cache = new Map<string, { pages: Promise<string[] | null>; signal?: AbortSignal }>();
 
-async function load(path: string, signal?: AbortSignal): Promise<string[] | null> {
+async function load(path: string, signal?: AbortSignal, known?: ParseSuccess): Promise<string[] | null> {
   const fmt = formatOf(path);
   const bytes = new Uint8Array(await readFile(path));
   if (fmt === 'hwp' || fmt === 'hwpx') {
     // 쪽 수를 먼저 어림한다(1만 쪽도 1초 안): 상한보다 훨씬 큰 문서를 끝까지 짜느라 점검이 오래 멈추지 않게
-    const big = await tooBigForRhwp(bytes);
+    const big = known ? tooBigOf(known) : await tooBigForRhwp(bytes);
     if (big && big > MAX_PAGES) return null;
     const out: string[] = [];
     // kordoc 은 빈 누름틀 안내 글자를 그리지 않는다(인쇄와 같다) → 안내 글자를 글로 넣은 사본에서 뽑아 "빈칸 안내 글자" 지적도 쪽을 찾게
@@ -40,15 +41,16 @@ async function load(path: string, signal?: AbortSignal): Promise<string[] | null
   return null;
 }
 
-/** 쪽마다 띄어쓰기를 뺀 글 (쪽이 없는 형식·너무 큰 문서는 null) */
-export async function pageTexts(path: string, signal?: AbortSignal): Promise<string[] | null> {
+/** 쪽마다 띄어쓰기를 뺀 글 (쪽이 없는 형식·너무 큰 문서는 null).
+ *  known: 부른 쪽이 이 문서를 방금 kordoc 으로 읽었으면 그 결과(쪽 수 어림에 다시 읽지 않는다: 결재 전 점검이 문서를 두 번 읽었다) */
+export async function pageTexts(path: string, signal?: AbortSignal, known?: ParseSuccess): Promise<string[] | null> {
   const st = await stat(path);
   const key = `${path}|${st.mtimeMs}|${st.size}`;
   let hit = cache.get(key);
   // 멈춘 요청(다시 점검하며 앞 요청을 멈춤)이 만든 항목은 다시 쓰지 않는다 — 그 실패(null)가 남아 파일이 바뀌기 전까지 쪽 번호가 빠지고
   // "문서가 커서 쪽을 나누지 못했습니다"라는 틀린 까닭이 떴다
   if (!hit || hit.signal?.aborted) {
-    const job = load(path, signal);
+    const job = load(path, signal, known);
     const mine = { pages: job.catch(() => null), signal };
     hit = mine;
     cache.set(key, hit);

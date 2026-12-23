@@ -13,6 +13,7 @@ import { applyHits, redactMarkdownCells } from '../redact/rules.js';
 import type { LintFinding, PrecheckResult, RedactRule } from '../../types/rpc-contract.js';
 import { parseDoc } from '../converter/index.js';
 import { formatOf, TEXT_FORMATS } from '../files/format.js';
+import { HEAVY_XML_BYTES, zipXmlBytes } from '../files/zip-read.js';
 import { ALL_RULES, RULE_LABELS, keepMatcher } from '../redact/index.js';
 import { contextOf, countFindings, lintWithText, plainText, replaceWords, sortFindings } from './lint.js';
 import { endMarkFindings, placeholderFindings, recipientFindings, sumFindings, weekdayFindings } from './consistency.js';
@@ -41,9 +42,13 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
   const checked: string[] = ['표기법'];
   const skipped: string[] = [];
 
-  // 쪽 글은 kordoc 조판·PDFium 으로 따로 — 표기 검사와 같이 돌린다
-  const pagesP = pageTexts(p.path, signal);
-  const fitP = hangul ? pageFitScan(p.path, signal).catch(() => null) : Promise.resolve(null);
+  // 쪽 글은 kordoc 조판·PDFium 으로 따로 — 표기 검사와 같이 돌린다.
+  // 아주 큰 문서(풀린 XML 30MB~)만 차례로: 쪽 글 조판·쪽 나눔 살피기·표기 검사 자식이 겹치면 2만 행 표 문서에 3.4GB 였다
+  const heavy = fmt === 'hwpx' && zipXmlBytes(await readFile(p.path)) >= HEAVY_XML_BYTES;
+  const startPages = () => pageTexts(p.path, signal, hangul ? parsedDoc : undefined);
+  const startFit = () => (hangul ? pageFitScan(p.path, signal).catch(() => null) : Promise.resolve(null));
+  const pagesP = heavy ? undefined : startPages();
+  const fitP = heavy ? undefined : startFit();
   // 표기법 검사(kordoc CLI)가 실패해도 나머지 점검은 낸다: 종전엔 표기법 하나가 실패하면 점검 결과가 통째로 없었다
   const lint = await lintWithText({ path: p.path, markdown, numbers: true, styles: fmt === 'hwpx', munche: p.munche }, signal).catch((err: unknown) => {
     if (signal?.aborted) throw err;
@@ -111,7 +116,17 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
   const offsets: number[] = [];
   let acc = 0;
   for (const l of lines) { offsets.push(acc); acc += l.length + 1; }
-  const rowOf = (index: number) => { let r = 0; while (r + 1 < offsets.length && offsets[r + 1] <= index) r++; return r; };
+  // 이분 찾기: 앞에서부터 세면 걸린 곳마다 줄 수만큼 돌아 4만 곳·2만 줄 명부에서 엔진 스레드가 그만큼 더 멈춘다
+  const rowOf = (index: number) => {
+    let lo = 0;
+    let hi = offsets.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (offsets[mid] <= index) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  };
   // 화면 발췌는 가린 글로 (남길 것은 원문 그대로)
   const maskedLines = applyHits(markdown, hits).split('\n');
   for (const h of hits.slice(0, PRIVACY_MAX)) {
@@ -155,7 +170,7 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
   // ── 쪽 나눔 (kordoc 조판: 쪽 다듬기와 같은 기준) ──
   const pageItems: LintFinding[] = [];
   if (hangul) {
-    const fit = await fitP;
+    const fit = await (fitP ?? startFit());
     if (fit && !fit.unsure) {
       checked.push('쪽 나눔');
       for (const f of fit.findings) pageItems.push({ rule: `PAGE_${f.kind.toUpperCase()}`, severity: 'warning', category: '쪽 나눔', message: f.message, page: f.page, ...(f.text ? { context: f.text } : {}) });
@@ -163,7 +178,7 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
   }
 
   // ── 쪽 붙이기 ──
-  const pages = await pagesP;
+  const pages = await (pagesP ?? startPages());
   if (!pages && (hangul || fmt === 'pdf')) skipped.push('쪽 번호(쪽을 나누지 못해 지적에 쪽 번호를 달지 못했습니다)');
   // 같은 글의 지적이 여럿이면 문서 차례대로 그 글이 나오는 곳을 하나씩 짚는다
   const used = new Map<string, number>();
