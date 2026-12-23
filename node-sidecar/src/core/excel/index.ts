@@ -69,6 +69,13 @@ export function headerNames(grid: string[][], merges: NonNullable<Sheet['merges'
   return { names: pairs.map(([top, under]) => (!under ? top : top && top !== under && pairs.filter(([, u]) => u === under).length > 1 ? `${top} ${under}` : under)), depth: 2 };
 }
 
+/** 연번만 든 줄인가: 연번·번호를 미리 적어 둔 명단 서식(1~30번)의 안 채운 줄. 열 이름이 연번·번호·순번·No 인 칸에만 글이 있다.
+ *  사람 줄로 읽으면 문서 수합 결과에 연번만 든 줄이 부서마다 쌓여 빈칸으로 세어지고, 명부 여러 장 만들기는 연번만 적힌 문서를 만들었다 */
+export function onlySerial(names: string[], row: string[]): boolean {
+  const serial = (c: number) => /^(연번|번호|순번|no\.?)$/i.test((names[c] ?? '').replace(/\s/g, ''));
+  return row.some((c) => c.trim()) && row.every((c, i) => !c.trim() || serial(i));
+}
+
 export function tableMerges(t: IRTable): Sheet['merges'] {
   const out: NonNullable<Sheet['merges']> = [];
   t.cells.forEach((row, r) => row.forEach((cell, c) => {

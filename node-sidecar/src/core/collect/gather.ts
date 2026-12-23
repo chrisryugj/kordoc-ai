@@ -18,7 +18,7 @@ import { extractTable } from '../ai/extract.js';
 import { parseDoc, readTextFile } from '../converter/index.js';
 import { errorText } from '../errors.js';
 import { csvDelimiter, parseCsv } from '../excel/csv.js';
-import { headerNames, tableGrid, tableMerges } from '../excel/index.js';
+import { headerNames, onlySerial, tableGrid, tableMerges } from '../excel/index.js';
 import { buildXlsx } from '../excel/xlsx.js';
 import { readFormDoc } from '../extract/index.js';
 import { writeWithBackup } from '../files/backup.js';
@@ -161,7 +161,8 @@ function sheetRows(grid: string[][], merges: NonNullable<ReturnType<typeof table
     if (m.r < from || m.rs < 2 || numberOf(body[m.r]?.[m.c] ?? '') !== null) continue;
     for (let rr = m.r + 1; rr < Math.min(body.length, m.r + m.rs); rr++) if (!(body[rr][m.c] ?? '').trim()) body[rr][m.c] = body[m.r][m.c] ?? '';
   }
-  const rows = body.slice(from).filter((r) => filled(r) > 0 && !r.some((c) => TOTAL_CELL.test(norm(c))));
+  // 연번만 미리 적어 둔 안 채운 줄은 자료가 아니다 (그런 줄뿐이면 자료 줄 없는 빈 서식)
+  const rows = body.slice(from).filter((r) => filled(r) > 0 && !r.some((c) => TOTAL_CELL.test(norm(c))) && !onlySerial(header, r));
   return { header, rows };
 }
 

@@ -15,7 +15,7 @@ import { sendProgress } from '../../infra/progress.js';
 import { errorText } from '../errors.js';
 import { parseDoc, readTextFile } from '../converter/index.js';
 import { csvDelimiter, parseCsv } from '../excel/csv.js';
-import { headerNames, cellPlain, tableGrid, tableMerges } from '../excel/index.js';
+import { headerNames, cellPlain, onlySerial, tableGrid, tableMerges } from '../excel/index.js';
 import { formatOf } from '../files/format.js';
 import { dropPartial, outputDir, outputFile, safeFileName, stemOf, uniquePath } from '../output/index.js';
 import { clearCells, hasBox, type CellAt } from '../fill/cells.js';
@@ -182,7 +182,8 @@ async function readRoster(dataPath: string): Promise<{ header: string[]; rows: A
   });
   // 합계·소계 줄(머리줄 바로 아래에 두는 표가 많다)은 사람이 아니다: 남기면 "합계.hwpx" 문서가 나왔다
   const isTotal = (cells: string[]) => /^(합\s*계|소\s*계|총\s*계|계)$/.test(cells.find((c) => c.trim())?.trim() ?? '');
-  const data = grid.map((cells, i) => ({ i, cells })).slice(hi + depth).filter((r) => filled(r.cells) > 0 && !isTotal(r.cells));
+  // 연번만 미리 적어 둔 안 채운 줄도 사람이 아니다: 양식에 연번 칸이 있으면 연번만 적힌 문서가 나왔다
+  const data = grid.map((cells, i) => ({ i, cells })).slice(hi + depth).filter((r) => filled(r.cells) > 0 && !isTotal(r.cells) && !onlySerial(header, r.cells));
   // 엑셀에서 숨긴 행은 문서로 만들지 않는다 (지운 사람·거른 사람)
   const rows = data.filter((r) => !isHidden(r.i)).map((r) => ({ row: rowNo(r.i), cells: r.cells }));
   return { header, rows, hidden: data.length - rows.length };
