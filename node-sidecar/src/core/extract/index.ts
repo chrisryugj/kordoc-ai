@@ -11,6 +11,7 @@ import type { BatchItemResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
 import { errorText } from '../errors.js';
 import { parseDoc } from '../converter/index.js';
+import { cellPlain } from '../excel/index.js';
 import { buildXlsx } from '../excel/xlsx.js';
 import { formatOf } from '../files/format.js';
 import { dropPartial, outputDir, outputFile, safeFileName, stemOf, uniquePath } from '../output/index.js';
@@ -62,7 +63,8 @@ export async function readFormDoc(path: string, signal?: AbortSignal): Promise<{
     }
   }
   const r = await parseDoc(path, { images: false, ocr: 'off', keepLayout: true, signal });
-  for (const f of extractFormFields(r.blocks).fields) out.push({ label: label(f.label), value: f.value.trim() });
+  // 표 칸의 이름·값은 kordoc 칸 글이다: 첨자 태그와 원문 $ 앞 역슬래시를 걷는다 (결과 엑셀에 "30m<sup>2</sup>"·"US\$5" 로 찍혔다)
+  for (const f of extractFormFields(r.blocks).fields) out.push({ label: label(cellPlain(f.label)), value: cellPlain(f.value).trim() });
   const tables = r.blocks.flatMap((b) => (b.type === 'table' && b.table ? [b.table] : []));
   return { fields: out.filter((f) => f.label && f.label.length <= 40), markdown: r.markdown, tables };
 }
