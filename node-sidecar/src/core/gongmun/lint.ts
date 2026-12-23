@@ -299,7 +299,47 @@ function hasHangulMoney(f: { rule: string; match: string; line?: number; column?
   return !!pos && /^\s?[가-힣]{1,4}\s?[(（]\s?(?:일금|금)?\s?[일이삼사오육칠팔구십백천만억조\s]+원/.test(lines[pos.row].slice(pos.at + f.match.length));
 }
 
-/** 엔진 지적 가운데 거짓인 것: 점검·AI 검토가 같이 뺀다 */
+/** 한글로 적은 수("삼십만"·"일억이천만", "일십만" 은 "십만" 과 같다) → 수. 읽을 수 없으면 undefined */
+function hangulNumber(s: string): number | undefined {
+  const small: Record<string, number> = { 십: 10, 백: 100, 천: 1000 };
+  const big: Record<string, number> = { 만: 1e4, 억: 1e8, 조: 1e12 };
+  let total = 0;
+  let part = 0;
+  let digit = 0;
+  for (const c of s.replace(/\s/g, '')) {
+    const d = '일이삼사오육칠팔구'.indexOf(c);
+    if (d >= 0) digit = d + 1;
+    else if (small[c]) { part += (digit || 1) * small[c]; digit = 0; }
+    else if (big[c]) { total += (part + digit || 1) * big[c]; part = 0; digit = 0; }
+    else return undefined;
+  }
+  return total + part + digit;
+}
+
+/** 금액 뒤 덧말과 괄호의 한글 금액: 1묶음 덧말·여는 괄호·"금", 2묶음 한글 수, 3묶음 "원"·덧말·닫는 괄호 */
+const LATE_HANGUL = /^(\s?[가-힣]{1,4}\s?[(（]\s?(?:일금|금)?\s?)([일이삼사오육칠팔구십백천만억조\s]+?)(\s?원[^()（）\n]{0,8}[)）])/;
+
+/** 덧말이 낀 괄호의 한글 금액이 숫자와 다르면 엔진의 "한글 금액이 숫자와 다릅니다" 와 같은 지적으로 바꾼다:
+ *  "금300,000원정도(금오십만원정도)" 는 엔진이 한글 금액이 없다고만 하고, 그 거짓 지적을 걸러 내면(hasHangulMoney) 틀린 금액에 지적이 하나도 없었다.
+ *  바른 한글 금액은 엔진의 제안("금300,000원 → 금300,000원(금삼십만원)")에서 얻는다 */
+function lateMoneyMismatch<T extends { rule: string; match: string; suggest?: string; line?: number; column?: number }>(f: T, lines: string[]): T | undefined {
+  if (f.rule !== 'MONEY_NO_HANGUL') return undefined;
+  const pos = locate(lines, f.line, f.match, f.column);
+  const m = pos && LATE_HANGUL.exec(lines[pos.row].slice(pos.at + f.match.length));
+  const digits = /^금?\s*([\d,]+)원$/.exec(f.match)?.[1];
+  const right = /[(（]금?([일이삼사오육칠팔구십백천만억조]+)원[)）]\s*$/.exec(f.suggest ?? '')?.[1];
+  if (!pos || !m || !digits || !right) return undefined;
+  const written = hangulNumber(m[2]);
+  if (written === undefined || written === Number(digits.replace(/,/g, ''))) return undefined;
+  return { ...f, rule: 'MONEY_HANGUL_MISMATCH', severity: 'error', line: pos.row + 1, column: pos.at + 1, match: f.match + m[0], suggest: f.match + m[1] + right + m[3] };
+}
+
+/** 엔진 지적을 화면·AI 검토에 쓰기 전에 손본다: 거짓 지적은 빼고, 덧말이 낀 괄호의 틀린 한글 금액은 대조 지적으로 바꾼다 */
+export function siftFindings<T extends { rule: string; match: string; suggest?: string; line?: number; column?: number }>(findings: T[], lines: string[]): T[] {
+  return findings.flatMap((f) => { const wrong = lateMoneyMismatch(f, lines); return wrong ? [wrong] : isFalseFinding(f, lines) ? [] : [f]; });
+}
+
+/** 엔진 지적 가운데 거짓인 것: 점검·AI 검토가 같이 뺀다 (siftFindings 로 쓴다) */
 export const isFalseFinding = (f: { rule: string; match: string; line?: number; column?: number }, lines: string[]): boolean => isDuration(f, lines) || isNotMoneyGeum(f, lines) || hasHangulMoney(f, lines);
 
 const ORDER = { error: 0, warning: 1, info: 2 } as const;
@@ -392,7 +432,7 @@ export async function lintFix(p: { path: string; fixes: Array<{ from: string; to
 /** 글 검사 — document: 완성 원고 규칙("끝."·붙임) 포함, parsed: 문서를 파싱한 글(원고 전용 규칙 제외) */
 export function lintText(text: string, opts: { document?: boolean; parsed?: boolean } = {}): LintFinding[] {
   const lines = text.split('\n');
-  const findings = lintGongmunText(text, { document: opts.document ?? true, parsed: opts.parsed }).filter((f) => !isFalseFinding(f, lines)).map((f) => toFinding(f, lines));
+  const findings = siftFindings(lintGongmunText(text, { document: opts.document ?? true, parsed: opts.parsed }), lines).map((f) => toFinding(f, lines));
   dropSpreadingFixes(findings, text);
   return findings;
 }
@@ -439,7 +479,7 @@ export async function lintWithText(
     const j = parseCliJson<CliLint>(res, '표기법 검사를 하지 못했습니다.');
     const lines = md.split('\n');
     findings = [
-      ...j.findings.filter((f) => !isFalseFinding(f, lines)).map((f) => toFinding(f, lines)),
+      ...siftFindings(j.findings, lines).map((f) => toFinding(f, lines)),
       ...(j.numbers?.review ?? []).map((r): LintFinding => ({
         rule: 'NUMBER_CHECK',
         severity: 'info',
