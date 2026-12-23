@@ -3,6 +3,7 @@
 //! ping 에는 답하고 doc_info 를 받으면 주 스레드가 멈추는 가짜 엔진으로 본다. 판정은 시간이 아니라 결과 글자.
 
 use super::*;
+use crate::sidecar::hung::{ENGINE_HUNG, ENGINE_KILLER};
 
 const STUCK: &str = "/x/멈추는 문서.hwpx";
 
@@ -92,4 +93,35 @@ process.stdin.on('end', () => process.exit(0));
         mgr.stop().await;
     });
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 97차 k17: 매개변수 없는 호출(받은 공문 목록·설정 읽기)이 잇달아 엔진을 멈추게 해 막히면 "이 문서를 처리하다 … 한글에서 열어 다른 이름으로
+/// 저장한 뒤 그 파일로 해 보거나" 라고 알렸다: 지목한 문서가 없어 할 수 없는 안내다. 막힌 호출은 엔진에 가지 않으므로 엔진 없이 본다
+#[test]
+fn blocked_call_without_a_document_is_not_told_to_resave_the_document() {
+    tauri::async_runtime::block_on(async {
+        let mgr = SidecarManager::new();
+        for (method, params) in [("inbox_list", None), ("get_settings", Some(serde_json::json!({ "__stream": "kd-9" })))] {
+            let fp = fingerprint(method, params.as_ref());
+            for id in [901, 902] {
+                mgr.hang.sent(id, fp);
+                std::thread::sleep(Duration::from_millis(2));
+                mgr.hang.blame(Instant::now());
+                assert_eq!(mgr.hang.finished(id, fp, false), Ended::Hung);
+            }
+            let err = mgr.call(method, params).await.err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(err.contains("잇달아 멈춰") && err.contains("앱을 다시 켠 뒤"), "{method}: {err}");
+            assert!(!err.contains("이 문서") && !err.contains("그 파일"), "{method}: {err}");
+        }
+        // 문서를 지목한 호출은 예전 문장 그대로
+        let params = doc_info("kd-a");
+        let fp = fingerprint("doc_info", params.as_ref());
+        for id in [903, 904] {
+            mgr.hang.sent(id, fp);
+            std::thread::sleep(Duration::from_millis(2));
+            mgr.hang.blame(Instant::now());
+            mgr.hang.finished(id, fp, false);
+        }
+        assert_eq!(mgr.call("doc_info", params).await.err().map(|e| e.to_string()).unwrap_or_default(), ENGINE_KILLER);
+    });
 }

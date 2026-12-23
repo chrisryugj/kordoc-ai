@@ -11,7 +11,7 @@ use tokio::time::timeout;
 use tauri::{Emitter, Manager};
 
 use super::diagnostics::{summarize_response, summarize_value};
-use super::hung::{fingerprint, Ended, HangBook, ENGINE_HUNG, ENGINE_KILLER, ENGINE_RESET_CALL};
+use super::hung::{fingerprint, hung_words, killer_words, Ended, HangBook, ENGINE_RESET_CALL};
 use super::protocol::{JsonRpcRequest, JsonRpcResponse};
 use crate::error::{AppError, AppResult};
 
@@ -458,7 +458,7 @@ impl SidecarManager {
         let fp = if tracked { fingerprint(method, params.as_ref()) } else { 0 };
         if tracked && self.hang.blocked(fp) {
             tracing::warn!("[sidecar] {} id={} 엔진을 잇달아 멈추게 한 요청이라 보내지 않음", method, id);
-            return Err(AppError::Sidecar(ENGINE_KILLER.into()));
+            return Err(AppError::Sidecar(killer_words(params.as_ref()).into()));
         }
         let request = JsonRpcRequest::new(id, method, params);
 
@@ -497,7 +497,7 @@ impl SidecarManager {
             // 멈춤 감시가 다시 켤 때 걸려 있었으나 탓을 정하지 못한 호출도 다시 보내지 않는 문장으로
             Ok(Err(_)) => Err(AppError::Sidecar(
                 match if tracked { self.hang.finished(id, fp, false) } else { Ended::Plain } {
-                    Ended::Hung => ENGINE_HUNG,
+                    Ended::Hung => hung_words(request.params.as_ref()),
                     Ended::Restarted => ENGINE_RESET_CALL,
                     Ended::Plain => ENGINE_STOPPED,
                 }

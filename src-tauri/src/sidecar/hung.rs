@@ -28,6 +28,30 @@ pub(super) enum Ended {
 /// 같은 요청을 하다 엔진이 잇달아 멈췄다: 엔진에 보내지 않고 바로 끝낸다 (그 요청이 한 번이라도 끝까지 답을 받으면 풀린다)
 pub(super) const ENGINE_KILLER: &str = "이 문서를 처리하다 문서 엔진이 잇달아 멈춰 이 작업은 다시 하지 않았습니다. 한글에서 열어 다른 이름으로 저장한 뒤 그 파일로 해 보거나, 앱을 다시 켠 뒤 해 보세요.";
 
+/// 매개변수 없이 부른 요청(목록·설정 읽기처럼 문서를 지목하지 않은 호출)이 멈춤의 탓일 때: "이 문서를 처리하다…한글에서 열어 다른 이름으로
+/// 저장" 은 엉뚱한 안내다. 화면(src/lib/engine-back.ts HUNG)이 알아보는 "문서 엔진이 멈춰 엔진을 다시 켰습니다" 는 그대로 둔다
+pub(super) const ENGINE_HUNG_PLAIN: &str = "이 작업을 하다 문서 엔진이 멈춰 엔진을 다시 켰습니다. 다시 해 보고, 또 멈추면 앱을 다시 켠 뒤 해 보세요.";
+pub(super) const ENGINE_KILLER_PLAIN: &str = "이 작업을 하다 문서 엔진이 잇달아 멈춰 다시 하지 않았습니다. 앱을 다시 켠 뒤 해 보고, 계속되면 PC를 다시 시작하세요.";
+
+/// 매개변수가 없는 호출인가 (화면이 호출마다 붙이는 __stream 은 세지 않는다)
+fn bare(params: Option<&serde_json::Value>) -> bool {
+    match params {
+        None | Some(serde_json::Value::Null) => true,
+        Some(serde_json::Value::Object(m)) => m.keys().all(|k| k == "__stream"),
+        Some(_) => false,
+    }
+}
+
+/// 멈춤의 탓으로 정해진 호출이 받는 문장
+pub(super) fn hung_words(params: Option<&serde_json::Value>) -> &'static str {
+    if bare(params) { ENGINE_HUNG_PLAIN } else { ENGINE_HUNG }
+}
+
+/// 잇달아 엔진을 멈추게 해 막힌 호출이 받는 문장
+pub(super) fn killer_words(params: Option<&serde_json::Value>) -> &'static str {
+    if bare(params) { ENGINE_KILLER_PLAIN } else { ENGINE_KILLER }
+}
+
 /// 같은 요청이 이만큼 잇달아 엔진을 멈추게 했으면 막는다 (한 번은 다른 까닭의 멈춤일 수 있어 사용자가 한 번 더 해 볼 수 있다)
 const KILLS_BEFORE_BLOCK: u32 = 2;
 
@@ -233,6 +257,25 @@ mod tests {
         assert!(!book.blocked(7));
     }
 
+    /// 97차 k17: 매개변수 없는 호출(받은 공문 목록·설정 읽기)이 멈춤의 탓이 되거나 막혔을 때도 "이 문서를 처리하다…한글에서 열어 다른 이름으로
+    /// 저장한 뒤 그 파일로" 라고 안내했다: 지목한 문서가 없다
+    #[test]
+    fn calls_without_a_document_are_not_told_about_this_document() {
+        let stream_only = serde_json::json!({ "__stream": "kd-1" });
+        for params in [None, Some(&serde_json::Value::Null), Some(&serde_json::json!({})), Some(&stream_only)] {
+            for msg in [hung_words(params), killer_words(params)] {
+                assert!(!msg.contains("이 문서") && !msg.contains("그 파일"), "{params:?}: {msg}");
+                assert!(msg.contains("앱을 다시 켠 뒤"), "{msg}");
+            }
+            // 화면(src/lib/engine-back.ts HUNG)이 멈춤 감시의 다시 켜기로 알아보는 글
+            assert!(hung_words(params).contains("문서 엔진이 멈춰 엔진을 다시 켰습니다"));
+        }
+        let doc = serde_json::json!({ "path": "/가온/보고.hwpx", "__stream": "kd-1" });
+        assert_eq!((hung_words(Some(&doc)), killer_words(Some(&doc))), (ENGINE_HUNG, ENGINE_KILLER));
+        let back = include_str!("../../../src/lib/engine-back.ts");
+        assert!(back.contains("const HUNG = /문서 엔진이 멈춰 엔진을 다시 켰습니다/;"), "engine-back.ts 의 HUNG 이 바뀌었다");
+    }
+
     #[test]
     fn hung_words_do_not_carry_the_screen_retry_marker() {
         // 화면(src/lib/rpc.ts)의 DEAD 표지가 들면 엔진을 멈추게 한 읽기 호출을 새 엔진에 다시 보낸다
@@ -240,7 +283,7 @@ mod tests {
         let at = rpc.find("const DEAD = /").expect("rpc.ts DEAD") + "const DEAD = /".len();
         let words: Vec<String> = rpc[at..at + rpc[at..].find("/i;").unwrap()].split('|').map(|w| w.to_lowercase()).collect();
         assert!(words.len() >= 3, "{words:?}");
-        for msg in [ENGINE_HUNG, ENGINE_KILLER, ENGINE_RESET_CALL] {
+        for msg in [ENGINE_HUNG, ENGINE_KILLER, ENGINE_RESET_CALL, ENGINE_HUNG_PLAIN, ENGINE_KILLER_PLAIN] {
             assert!(words.iter().all(|w| !msg.to_lowercase().contains(w.as_str())), "{msg}");
             assert!(!msg.contains('—') && !msg.contains('–'));
         }
