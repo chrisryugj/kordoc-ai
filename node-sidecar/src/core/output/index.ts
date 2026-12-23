@@ -39,7 +39,8 @@ export function safeFileName(name: string, fallback = '문서'): string {
     .trim()
     .replace(/^[.\s]+|[.\s]+$/g, '');
   // 두 칸짜리 글자(확장 한자·그림 문자)의 가운데에서 자르지 않는다: 반쪽 글자는 파일 이름에서 "�" 가 된다
-  if (s.length > 80) s = s.slice(0, outOfPair(s, 80, -1)).trim();
+  // 자른 끝의 점·빈칸도 뗀다: "… 2026. 12." 처럼 자른 자리가 점 바로 뒤면 점으로 끝나는 이름이 됐다(Windows 탐색기가 못 여는 폴더)
+  if (s.length > 80) s = s.slice(0, outOfPair(s, 80, -1)).replace(/[.\s]+$/, '');
   if (!s) s = fallback;
   if (RESERVED.test(s)) s = `_${s}`;
   return s;
