@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync, type Stats } from 'node:fs';
 import { readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { atomicWriteFile } from '../files/io.js';
+import { overwriteBacked } from '../files/backup.js';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
@@ -433,9 +434,10 @@ export async function pdfCompose(p: PdfComposeParams, signal: AbortSignal): Prom
         const fresh = !o.output_path || !p.overwrite || !existsSync(path);
         if (fresh) created.push(path);
         signal.throwIfAborted();
-        await atomicWriteFile(path, bytes);
+        // 있는 파일을 덮는 저장은 다른 덮어쓰기 저장과 같은 규칙으로: 읽기 전용이면 거절, 앱이 쓴 판이 아니면 앞 판을 백업 (바로 바꿔 넣어 앞 판이 백업 없이 사라졌다)
+        const backup = fresh ? (await atomicWriteFile(path, bytes), undefined) : await overwriteBacked(path, bytes);
         const notice = [annotNotice(annots), await lostNotice(o.pages, src)].filter(Boolean).join(' ');
-        results.push({ output_path: path, page_count: out.getPageCount(), bytes: bytes.length, ...(notice ? { notice } : {}) });
+        results.push({ output_path: path, ...(backup ? { backup_path: backup } : {}), page_count: out.getPageCount(), bytes: bytes.length, ...(notice ? { notice } : {}) });
       };
       await (p.outputs.length > 1 ? progressScope.run(step, one) : one());
     }

@@ -134,12 +134,13 @@ export interface PdfComposeParams {
   shrink?: PdfShrinkLevel;
   /** 모든 쪽을 A4(보이는 방향대로 세로·가로)에 맞춰 가운데 */
   fit_a4?: boolean;
+  /** output_path 의 있는 파일을 덮는다 (화면·작업 도구는 보내지 않는다). 읽기 전용이면 거절하고, 앱이 마지막으로 쓴 판이 아니면 앞 판을 백업한다 */
   overwrite?: boolean;
 }
 
 export interface PdfComposeResult {
-  /** notice: A4 에 맞추며 입력 칸·메모를 쪽에 굳혔거나 못 넣은 것이 있을 때 화면에 띄울 알림 */
-  outputs: Array<{ output_path: string; page_count: number; bytes: number; notice?: string }>;
+  /** notice: A4 에 맞추며 입력 칸·메모를 쪽에 굳혔거나 못 넣은 것이 있을 때 화면에 띄울 알림. backup_path: overwrite 로 덮으며 남긴 앞 판 백업 */
+  outputs: Array<{ output_path: string; backup_path?: string; page_count: number; bytes: number; notice?: string }>;
   /** 쪽을 그림으로 넣은 보안 PDF 원본 */
   secured: string[];
 }
