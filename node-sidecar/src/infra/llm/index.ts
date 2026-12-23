@@ -125,6 +125,9 @@ export const maskForCloud = (text: string): string => redactForCloud(text, { rul
  *  source 는 보낸 글(가리기 전). 고쳐 쓴 글·칸 값은 문서에 그대로 들어가므로, 되돌리지 않으면 전화·전자우편·주소가 ● 로 바뀐 문서가 만들어진다.
  *  같은 가림 모양이 서로 다른 값에서 나왔거나(끝자리가 같은 전화 둘) literal 에 그 모양이 글자 그대로 있었으면(사용자가 이미 가려 둔 자리)
  *  어느 값인지 알 수 없어 뺀다. 긴 모양부터 (짧은 모양이 긴 모양 안을 먼저 바꾸지 않게) */
+/** 줄이 바뀐 자리(칸 안 <br>, JSON 글의 \n, 실제 줄바꿈)와 그 앞뒤 빈칸 */
+const LINE_BREAK = /<br\s*\/?>|\\n|\n/i;
+const LINE_BREAKS = /[ \t]*(?:<br\s*\/?>|\\n|\r?\n)[ \t]*/gi;
 /** 모두 ● 인 가림 꼴 (띄어 쓰지 않은 주소 "시청로1" → "●●●●") */
 const allDots = (s: string) => /^●+$/.test(s);
 /** 글 끝의 낱말 (빈칸 앞, 글자·숫자만): 모두 ● 인 꼴을 되돌릴 때 보낸 글과 답에서 그 꼴 바로 앞 낱말을 견준다.
@@ -148,10 +151,16 @@ function masksOf(source: string): Map<string, { masked: string; originals: Set<s
     if (w) e.before.add(w);
   };
   const dots: Array<{ masked: string; original: string; w: string; after: string }> = [];
+  const flat: Array<[string, string]> = [];
   for (const h of r.hits) {
     if (!h.masked.includes('●')) continue;
     const original = r.source.slice(h.index, h.index + h.length);
-    if (!allDots(h.masked)) { add(h.masked, h.masked, original, ''); continue; }
+    if (!allDots(h.masked)) {
+      add(h.masked, h.masked, original, '');
+      // 시·구 이름으로 시작하는 꼴만: 앱 규칙만 잡는 주소의 가린 꼴("●●● ●●●, ●●●● ●●●●●")은 이름이 없어 답의 어느 ● 덩이에나 맞는다
+      if (h.rule === 'address' && LINE_BREAK.test(h.masked) && !h.masked.startsWith('●')) flat.push([h.masked.replace(LINE_BREAKS, ' '), original.replace(LINE_BREAKS, ' ')]);
+      continue;
+    }
     dots.push({ masked: h.masked, original, w: wordBefore(r.source.slice(Math.max(0, h.index - 64), h.index)), after: wordAfter(r.source.slice(h.index + h.length, h.index + h.length + 64)) });
   }
   // 모양·앞 낱말이 같은데 값이 다르면(명부마다 앞 칸이 "010") 뒤 낱말(다음 칸 글)까지 본다
@@ -162,6 +171,14 @@ function masksOf(source: string): Map<string, { masked: string; originals: Set<s
     if (values.get(key)!.size > 1) add(`${key}\u0001${d.after}`, d.masked, d.original, d.w, d.after);
     else add(key, d.masked, d.original, d.w);
   }
+  // 줄바꿈(칸 안 <br>·JSON \n·실제 줄바꿈)을 넘어 한 걸림이 된 주소는 답이 한 줄로 옮겨 적기도 한다("●●● ●●●<br>●●●● ●●●●●" → "●●● ●●● ●●●● ●●●●●"):
+  // 줄바꿈을 빈칸으로 바꾼 꼴도 같은 값(한 줄로 적은 주소)으로 되돌린다. 그 꼴이 두 값에서 나오거나 보낸 글의 다른 가린 꼴 안에 들면 더하지 않는다
+  // (다른 주소의 가린 꼴 "서울특별시 광진구 ●●● ●●● ●●●● ●●●●●" 의 뒷부분과 같으면 그 주소 자리에 이 주소가 들어간다)
+  const flatOf = new Map<string, Set<string>>();
+  for (const [masked, original] of flat) flatOf.set(masked, (flatOf.get(masked) ?? new Set()).add(original));
+  // 견줄 꼴은 다른 가린 꼴과 그것을 한 줄로 편 꼴 (제 원래 꼴은 줄바꿈이 있어 들지 않는다. 편 꼴이 같은 것은 위에서 두 값으로 걸렀다)
+  const shapes = [...byMask.values()].map((e) => e.masked.replace(LINE_BREAKS, ' '));
+  for (const [masked, originals] of flatOf) if (originals.size === 1 && shapes.filter((k) => k.includes(masked)).length <= 1) add(masked, masked, [...originals][0], '');
   return byMask;
 }
 
