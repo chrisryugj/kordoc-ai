@@ -12,6 +12,7 @@ import { parseDoc } from '../converter/index.js';
 import { isHtmlRow, realTag, unmarkHtml, unmarkMd } from '../converter/marks.js';
 import { UNDERSCORE_BOLD } from '../converter/plain.js';
 import { formatOf, TEXT_FORMATS } from '../files/format.js';
+import { HEAVY_XML_BYTES, zipXmlBytes } from '../files/zip-read.js';
 import { parseCliJson, runKordocCli } from '../kordoc-cli.js';
 import { outOfNumber } from '../redact/cut.js';
 
@@ -492,6 +493,9 @@ export async function lintWithText(
     else findings = lintText(await readDoc(), { parsed: !TEXT_FORMATS.has(formatOf(p.path!)) });
   } else {
     const args = ['lint', p.path ?? '-', '--json', ...(p.numbers ? ['--numbers'] : []), ...(p.styles ? ['--styles'] : [])];
+    // 아주 큰 한글 문서(풀린 XML 30MB~)는 읽기를 끝낸 뒤 자식을 띄운다: 읽기 작업자(1.5GB)와 kordoc 자식(2.3GB)이 겹쳐 3.1GB 였다.
+    // 보통 문서는 같이 돌린다(차례로 돌리면 그만큼 느리다)
+    if (p.path && markdown === undefined && formatOf(p.path) === 'hwpx' && zipXmlBytes(await readFile(p.path)) >= HEAVY_XML_BYTES) await readDoc();
     const [res, md] = await Promise.all([runKordocCli(args, { input: p.path ? undefined : p.text, signal }), readDoc()]);
     const j = parseCliJson<CliLint>(res, '표기법 검사를 하지 못했습니다.');
     const lines = md.split('\n');
