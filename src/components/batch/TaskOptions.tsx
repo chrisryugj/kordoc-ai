@@ -7,6 +7,7 @@ import { useApp } from "../../state/app";
 import { pickFolder } from "../../lib/native";
 import { baseName } from "../../lib/format";
 import { Check, Field, Seg, SelectField } from "../common/Field";
+import { EveryInput } from "../common/EveryInput";
 import { RuleChecks } from "../workbench/tools/RedactTool";
 import { StyleTaskOptions } from "../create/StyleCopyParts";
 import type { BatchOpts } from "./tasks";
@@ -61,7 +62,7 @@ function ImageResize({ opts, set }: { opts: BatchOpts; set: SetOpts }) {
   );
 }
 
-function PdfSplit({ opts, set }: { opts: BatchOpts; set: SetOpts }) {
+export function PdfSplit({ opts, set }: { opts: BatchOpts; set: SetOpts }) {
   return (
     <fieldset className="kd-batch-radios">
       <legend className="kd-label">PDF 나누는 방법</legend>
@@ -75,8 +76,7 @@ function PdfSplit({ opts, set }: { opts: BatchOpts; set: SetOpts }) {
       </label>
       {opts.pdfSplit === "every" && (
         <label className="kd-batch-every kd-small">
-          <input className="kd-input" type="number" min={1} value={opts.pdfEvery} aria-label="몇 쪽씩"
-            onChange={(e) => set({ pdfEvery: Math.max(1, Math.floor(Number(e.target.value) || 1)) })} />
+          <EveryInput value={opts.pdfEvery} onChange={(pdfEvery) => set({ pdfEvery })} />
           쪽씩
         </label>
       )}

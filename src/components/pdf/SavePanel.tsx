@@ -9,6 +9,7 @@ import { baseName, dirName, fileSize, num } from "../../lib/format";
 import { pickFolder } from "../../lib/native";
 import { Button } from "../ui/Button";
 import { ErrorLine, Note, Working } from "../common/Status";
+import { EveryInput } from "../common/EveryInput";
 import type { Progress } from "../../lib/rpc";
 import type { Board, Selection } from "./model";
 
@@ -107,7 +108,7 @@ export function SavePanel({ board, sel, opts, set, names, defaultDir, configured
               ))}
               {opts.split === "every" && (
                 <label className="kd-pdf-row kd-pdf-every kd-small">
-                  <EveryInput value={opts.every} max={Math.max(1, total)} onChange={(every) => set({ every })} />
+                  <EveryInput className="kd-input kd-pdf-num" value={opts.every} max={Math.max(1, total)} onChange={(every) => set({ every })} />
                   쪽씩
                 </label>
               )}
@@ -180,20 +181,6 @@ export function SavePanel({ board, sel, opts, set, names, defaultDir, configured
 
 /** "몇 쪽씩" 숫자 칸. 치는 동안은 친 글자를 그대로 둔다: 값을 바로 1 이상으로 맞추면 지우는 순간 "1" 이 되어,
  *  2 를 지우고 10 을 친 것이 110 이 됐다. 1 이상인 수일 때만 값으로 받고, 칸을 벗어나면 받은 값으로 되돌린다 */
-function EveryInput({ value, max, onChange }: { value: number; max: number; onChange: (n: number) => void }) {
-  const [text, setText] = useState(String(value));
-  useEffect(() => setText((t) => (Number(t) === value ? t : String(value))), [value]);
-  return (
-    <input className="kd-input kd-pdf-num" type="number" min={1} max={max} value={text} aria-label="몇 쪽씩"
-      onChange={(e) => {
-        setText(e.target.value);
-        const n = Math.floor(Number(e.target.value));
-        if (n >= 1) onChange(n);
-      }}
-      onBlur={() => setText(String(value))} />
-  );
-}
-
 function SaveDone({ result }: { result: SaveResult }) {
   const { toast } = useApp();
   // 파일을 옮겼거나 지웠으면 열리지 않는다 → 아무 일도 안 일어나는 것처럼 보이지 않게 알린다
