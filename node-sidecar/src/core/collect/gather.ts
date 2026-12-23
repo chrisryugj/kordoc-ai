@@ -18,7 +18,7 @@ import { extractTable } from '../ai/extract.js';
 import { parseDoc, readTextFile } from '../converter/index.js';
 import { errorText } from '../errors.js';
 import { csvDelimiter, parseCsv } from '../excel/csv.js';
-import { headerNames, onlySerial, phoneNoZero, tableGrid, tableMerges } from '../excel/index.js';
+import { headerNames, headerRow, onlySerial, phoneNoZero, tableGrid, tableMerges } from '../excel/index.js';
 import { buildXlsx } from '../excel/xlsx.js';
 import { readFormDoc } from '../extract/index.js';
 import { writeWithBackup } from '../files/backup.js';
@@ -139,15 +139,9 @@ const SUMMARY_SHEET = /총괄|집계|합계|요약|summary|total/i;
 /** 칸 격자 → 머리(열 이름)·자료 줄 */
 function sheetRows(grid: string[][], merges: NonNullable<ReturnType<typeof tableMerges>>): { header: string[]; rows: string[][] } {
   const filled = (r: string[]) => r.filter((c) => c.trim()).length;
-  // "부서명: 총무과 | 작성자: 홍길동" 처럼 "이름: 값" 칸으로만 된 위쪽 정보 줄은 머리 줄이 아니다: 그 줄을 열 이름으로 읽어 부서마다 열이
-  // 갈리고("부서명: 총무과"·"부서명: 기획예산과") 진짜 머리 줄은 자료 줄로 들어갔다
-  const info = (r: string[]) => r.filter((c) => c.trim()).every((c) => /^[^:：]{1,15}[:：]\s*\S/.test(c.trim()));
-  // "제목 | (단위: 명)"·"제목 | 작성일 2026. 10. 15." 처럼 칸 두 개뿐인 위 줄도 정보 줄이다(아래 줄이 더 차 있으면): 그 줄을 열 이름으로 읽어 진짜 머리 줄이 자료가 됐다
-  // 연도만 적힌 진짜 머리 줄("2025년 실적 | 2026년 목표")은 아니다: 단위·작성일·기준일 칸이 있어야 정보 줄
-  const titleRow = (r: string[], next?: string[]) => filled(r) <= 2 && !!next && filled(next) >= filled(r)
-    && r.some((c) => /단위|작성일|기준일|조사일|작성\s*기준/.test(c))
-    && r.filter((c) => c.trim()).every((c) => /단위|작성일|기준일|조사일|작성\s*기준|\d{4}\s*[.년]/.test(c) || c.trim().length >= 8);
-  const hi = grid.findIndex((r, i) => filled(r) >= 2 && !info(r) && !titleRow(r, grid[i + 1]));
+  // 머리 줄 위의 정보 줄("부서명: 총무과 | 작성자: 홍길동"·"제목 | (단위: 명)"·"제목 | 작성자: 홍길동")은 건너뛴다: 그 줄을 열 이름으로 읽어 부서마다 열이
+  // 갈리고 진짜 머리 줄은 자료 줄로 들어갔다. 명부 읽기와 같은 머리 줄 찾기(excel headerRow)
+  const hi = headerRow(grid);
   if (hi < 0) throw new Error('엑셀에 열 이름 줄이 없습니다. 첫 줄에 열 이름을 적어 주세요.');
   // 머리가 두 줄이면(희망인원 > 남·여) 아랫줄을 열 이름으로: 한 줄로만 보면 "남 | 여" 줄이 부서마다 자료 줄로 들어갔다
   const head = headerNames(grid, merges, hi);

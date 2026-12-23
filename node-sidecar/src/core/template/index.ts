@@ -15,7 +15,7 @@ import { sendProgress } from '../../infra/progress.js';
 import { errorText } from '../errors.js';
 import { parseDoc, readTextFile } from '../converter/index.js';
 import { csvDelimiter, parseCsv } from '../excel/csv.js';
-import { headerNames, cellPlain, isPhoneColumn, onlySerial, tableGrid, tableMerges } from '../excel/index.js';
+import { headerNames, headerRow, cellPlain, isPhoneColumn, onlySerial, tableGrid, tableMerges } from '../excel/index.js';
 import { formatOf } from '../files/format.js';
 import { claimDir, dropPartial, outputDir, outputFile, safeFileName, stemOf } from '../output/index.js';
 import { clearCells, hasBox, type CellAt } from '../fill/cells.js';
@@ -116,7 +116,7 @@ export async function templateFill(p: { template?: string; path?: string; values
   };
 }
 
-/** 명부 → [머리 행, 데이터 행들(엑셀 줄 번호), 건너뛴 숨긴 행 수] — 머리는 칸이 둘 이상 찬 첫 줄 */
+/** 명부 → [머리 행, 데이터 행들(엑셀 줄 번호), 건너뛴 숨긴 행 수] — 머리는 칸이 둘 이상 찬 첫 줄(그 위의 정보 줄은 건너뛴다, excel headerRow) */
 async function readRoster(dataPath: string): Promise<{ header: string[]; rows: Array<{ row: number; cells: string[] }>; hidden: number }> {
   const fmt = formatOf(dataPath);
   let grid: string[][];
@@ -165,7 +165,8 @@ async function readRoster(dataPath: string): Promise<{ header: string[]; rows: A
     }
   } else throw new Error('명부는 엑셀(xlsx·xls)이나 CSV 파일로 넣으세요.');
   const filled = (r: string[]) => r.filter((c) => c.trim()).length;
-  let hi = grid.findIndex((r) => filled(r) >= 2);
+  // 문서 수합과 같은 머리 줄 찾기: 제목 줄 아래의 정보 줄("기준일: … | (단위: 명)"·"제목 | 작성자: 홍길동")을 열 이름으로 읽어 진짜 머리 줄이 첫 사람이 됐다
+  let hi = headerRow(grid);
   if (hi < 0) hi = grid.findIndex((r) => filled(r) >= 1);
   if (hi < 0) throw new Error('명부가 비어 있습니다.');
   // 머리 줄에 합친 칸이 있으면 머리가 두 줄 (성명 | 연락처(전화·이메일)). 둘째 줄을 사람 한 명으로 읽지 않게 머리로 합친다

@@ -70,6 +70,52 @@ export function headerNames(grid: string[][], merges: NonNullable<Sheet['merges'
   return { names: pairs.map(([top, under]) => (!under ? top : top && top !== under && pairs.filter(([, u]) => u === under).length > 1 ? `${top} ${under}` : under)), depth: 2 };
 }
 
+/** 머리 줄(열 이름 줄)의 자리: 칸이 둘 이상 찬 첫 줄. 그 위의 정보 줄은 건너뛴다 (없으면 -1). 문서 수합(sheetRows)과 명부 읽기(readRoster)가 같이 쓴다:
+ *  명부 읽기만 "칸이 둘 이상 찬 첫 줄"로 보아 "기준일: 2026. 12. 1. | (단위: 명)"·"교육 대상자 명부 | 작성자: 홍길동" 줄이 열 이름이 되고 진짜 머리 줄이 첫 사람이 됐다.
+ *  정보 줄은 셋 가운데 하나:
+ *   - "이름: 값" 칸으로만 된 줄 ("부서명: 총무과 | 작성자: 홍길동")
+ *   - 칸이 둘뿐이고 단위·작성일·기준일을 적은 칸이 든 줄 ("제목 | (단위: 명)"·"제목 | 단위 천원"). 연도만 적힌 진짜 머리 줄("2025년 실적 | 2026년 목표"),
+ *     그 낱말뿐인 열 이름("품목 및 규격 내용 | 단위"·"작성일 | 작성자 소속 및 성명"), "단위사업명" 은 아니다
+ *   - 구조로: 정보 칸("작성자: 홍길동"·"(단위: 명)"·"작성일 2026. 12. 1."·"문의 450-7114": 이름표로 시작해 값으로 끝나는 칸)이 있고, 바로 아래 줄이
+ *     이 줄의 두 배 넘게 찬 머리 꼴(칸이 모두 짧은 글이고 값·정보 칸이 없다)이며 이 줄의 칸 아래가 모두 차 있을 때. 정보 칸 아닌 칸은 제목 하나까지.
+ *     머리 칸 안의 괄호 글("희망인원(단위: 명)"·"성명(예: 홍길동)"·"입사일(2026. 1. 1. 기준)")·날짜로 시작하는 열 이름("2026. 12. 24.(목)")은
+ *     정보 칸이 아니고, 두 줄 머리의 윗줄은 아랫줄에 빈칸이 있어 걸리지 않는다 */
+export function headerRow(grid: string[][]): number {
+  const cells = (r: string[]) => r.map((c) => c.trim()).filter(Boolean);
+  const DATE = '(?:19|20)\\d{2}\\s*[.\\-/년]\\s*\\d{1,2}\\s*[.\\-/월]\\s*\\d{1,2}\\s*[.일]?';
+  const PHONE = '[(（]?[☎\\s]*\\d{2,4}[-)]\\s?\\d{3,4}(?:-\\d{4})?[)）]?';
+  // 정보 칸: "이름표: 값"(이름표에 괄호 없음), 통째로 괄호인 "(단위: 명)", 이름표 뒤가 날짜·전화로 끝나는 칸
+  // "이름표: 값": 쌍점이 열린 괄호 안에 있지 않을 때("성명(예: 홍길동)" 은 머리 칸, "1) 부서명: 총무과"·"작성자(담당): 홍길동" 은 정보 칸)
+  const pair = (c: string) => {
+    const m = /^([^:：]{1,15})[:：]\s*\S/.exec(c);
+    return !!m && (m[1].match(/[(（]/g)?.length ?? 0) <= (m[1].match(/[)）]/g)?.length ?? 0);
+  };
+  const noted = (c: string) => pair(c) || /^[(（][^:：()（）]{1,10}[:：][^()（）]*[)）]$/.test(c)
+    || new RegExp(`^[가-힣][가-힣\\s]{1,9}(?:${DATE}|${PHONE})$`).test(c);
+  // 값 꼴: 숫자·날짜·전화만 든 칸
+  const value = (c: string) => /^[\d,.\-:/\s%()]+$/.test(c) || new RegExp(`^(?:${DATE}|${PHONE})$`).test(c);
+  const headLike = (r: string[]) => cells(r).length >= 2 && cells(r).every((c) => c.length <= 30 && !value(c) && !noted(c));
+  // "이름: 값" 칸으로만 된 줄. 쌍점이 괄호 안에만 있는 머리 칸("성명(예: 홍길동)")은 아니다
+  const info = (r: string[]) => cells(r).every((c) => pair(c) || /^[(（][^:：()（）]{1,10}[:：][^()（）]*[)）]$/.test(c));
+  // 단위·작성일·기준일을 적은 칸. 낱말만 든 칸("단위"·"작성일": 열 이름)과 "단위사업명" 은 아니다
+  const KEY = /단위(?![가-힣]{2})|작성일|기준일|조사일|작성\s*기준/;
+  const keyed = (c: string) => KEY.test(c) && !/^(?:단위|작성일|기준일|조사일|작성\s*기준)$/.test(c);
+  const titleRow = (r: string[], next?: string[]) => cells(r).length <= 2 && !!next && cells(next).length >= cells(r).length
+    && cells(r).some(keyed)
+    && cells(r).every((c) => keyed(c) || /\d{4}\s*[.년]/.test(c) || c.length >= 8);
+  const above = (r: string[], next?: string[]) => {
+    if (!next || !cells(r).some(noted) || !headLike(next) || r.some((c, i) => c.trim() && !(next[i] ?? '').trim())) return false;
+    // 정보 줄은 성기다: 아래 머리 줄이 이 줄의 두 배 넘게 차 있을 때만, 정보 칸 아닌 칸은 제목 하나까지
+    // (쌍점 든 머리 칸이 있는 머리 줄 "신청자 성명 | 비고: 특이사항" 아래의 글자뿐인 자료 줄과 가를 수 없어서)
+    return cells(next).length >= cells(r).length * 2 && cells(r).filter((c) => !noted(c)).length <= 1;
+  };
+  return grid.findIndex((r, i) => {
+    if (cells(r).length < 2) return false;
+    const next = grid.slice(i + 1).find((x) => cells(x).length > 0);
+    return !info(r) && !titleRow(r, grid[i + 1]) && !above(r, next);
+  });
+}
+
 /** 연번만 든 줄인가: 연번·번호를 미리 적어 둔 명단 서식(1~30번)의 안 채운 줄. 열 이름이 연번·번호·순번·No 인 칸에만 글이 있다.
  *  사람 줄로 읽으면 문서 수합 결과에 연번만 든 줄이 부서마다 쌓여 빈칸으로 세어지고, 명부 여러 장 만들기는 연번만 적힌 문서를 만들었다 */
 export function onlySerial(names: string[], row: string[]): boolean {
