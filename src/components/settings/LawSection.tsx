@@ -46,7 +46,7 @@ export function LawSection() {
       <div className="flex flex-col gap-4">
         {offline && <Note tone="info">폐쇄망 모드라 법제처에 묻지 않습니다. 문서 속 법령 인용을 찾는 것까지만 합니다.</Note>}
         <div className="kd-fieldgrid">
-          <TextField {...lockProps("법제처 아이디", ocLocked)} hint="법제처 공동활용 누리집에 가입한 이메일의 @ 앞부분" value={oc} onChange={setOc} placeholder="예: hong" />
+          <TextField {...lockProps("법제처 아이디", ocLocked)} hint="법제처 공동활용 누리집에 가입한 전자우편의 @ 앞부분" value={oc} onChange={setOc} placeholder="예: hong" />
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button onClick={() => void save()} disabled={saving || !changed}><Save size={14} /> {saving ? "저장하는 중" : "저장"}</Button>
@@ -62,7 +62,7 @@ export function LawSection() {
           <span className="kd-label">아이디 받는 법</span>
           <ol className="kd-small kd-muted flex list-decimal flex-col gap-1 pl-5">
             <li>법제처 국가법령정보 공동활용(open.law.go.kr)에 가입하고 Open API 활용을 신청합니다. 무료입니다.</li>
-            <li>가입한 이메일의 @ 앞부분이 아이디입니다. 예를 들어 hong@korea.kr이면 hong입니다.</li>
+            <li>가입한 전자우편의 @ 앞부분이 아이디입니다. 예를 들어 hong@korea.kr이면 hong입니다.</li>
             <li>위 칸에 넣고 저장한 뒤 연결 확인을 누르세요.</li>
           </ol>
           <p className="kd-small kd-muted">인터넷이 되는 PC에서만 대조합니다. 폐쇄망 모드를 켜면 법제처에 묻지 않습니다.</p>
