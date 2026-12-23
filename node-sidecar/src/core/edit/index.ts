@@ -12,7 +12,7 @@
 import { access, readFile, mkdir } from 'node:fs/promises';
 import { constants, statSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { HwpxSession, type BlockEdit, type BlockCapabilityInfo, type IRBlock } from 'kordoc';
 import { logger } from '../../infra/logger.js';
 import { uniquePath } from '../output/index.js';
@@ -37,8 +37,8 @@ interface EditSessionEntry {
   undoStack: Uint8Array[];
   redoStack: Uint8Array[];
   lastAccess: number;
-  /** 이 세션이 쓴 파일마다 쓴 뒤의 크기·수정 시각: 다음 저장 전에 그사이 바깥(한/글)에서 고쳐 저장했는지 본다 */
-  written?: Map<string, { size: number; mtimeMs: number }>;
+  /** 이 세션이 쓴 파일마다 쓴 뒤의 크기·수정 시각·내용 지문: 다음 저장 전에 그사이 바깥(한/글)에서 고쳐 저장했는지 본다 */
+  written?: Map<string, { size: number; mtimeMs: number; sha256: string }>;
 }
 
 /** 문서 편집이 저장하려는 파일을 그사이 다른 프로그램에서 고쳐 저장했다. 화면이 이 문장을 보고 덮어쓸지 묻는다 */
@@ -46,6 +46,16 @@ export const EDIT_CHANGED_OUTSIDE = '저장한 뒤 다른 프로그램에서 고
 const statOf = (path: string): { size: number; mtimeMs: number } | undefined => {
   try { const st = statSync(path); return { size: st.size, mtimeMs: st.mtimeMs }; } catch { return undefined; }
 };
+
+const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+/** 디스크 파일이 이 세션이 쓴 판(mine)과 다른가: 크기·수정 시각이 같으면 내용 지문까지 (편집기 저장 changedSince 와 같은 판정).
+ *  크기·수정 시각만 보았더니 둘 다 같은 바깥 고침(수정 시각을 지키는 동기화·복사 도구가 내려놓은 판)을 묻지 않고 덮었다 */
+async function changedSince(path: string, mine: { size: number; mtimeMs: number; sha256: string }): Promise<boolean> {
+  const now = statOf(path);
+  if (!now) return false;
+  if (now.size !== mine.size || Math.abs(now.mtimeMs - mine.mtimeMs) >= 2) return true;
+  try { return sha(await readFile(path)) !== mine.sha256; } catch { return false; }
+}
 
 const sessions = new Map<string, EditSessionEntry>();
 
@@ -248,8 +258,8 @@ export async function editSave(params: EditSaveParams): Promise<{ success: boole
   const entry = getSession(session_id);
   const output_path = params.fresh ? uniquePath(params.output_path) : params.output_path;
   // 이 세션이 쓴 뒤 바깥에서 고쳐 저장했으면 묻지 않고 덮지 않는다: 30초 자동 저장이 한/글에서 고친 판을 백업으로만 남기고 덮었다
-  const mine = entry.written?.get(output_path), now = mine && statOf(output_path);
-  const outside = !!mine && !!now && (now.size !== mine.size || Math.abs(now.mtimeMs - mine.mtimeMs) >= 2);
+  const mine = entry.written?.get(output_path);
+  const outside = !!mine && (await changedSince(output_path, mine));
   if (!params.force && outside) throw new Error(EDIT_CHANGED_OUTSIDE);
   await mkdir(dirname(output_path), { recursive: true });
   // 읽기 전용 파일은 쓰기 전에 가려 그렇다고 알린다(편집기 저장 write_file·문서 수합과 같은 확인). 안 보면 권한으로 잠근 파일은 임시 파일을
@@ -262,7 +272,7 @@ export async function editSave(params: EditSaveParams): Promise<{ success: boole
   const bytes = entry.session.bytes;
   const backup = await writeWithBackup(output_path, bytes, () => atomicWriteFile(output_path, bytes), true, outside);
   const after = statOf(output_path);
-  if (after) (entry.written ??= new Map()).set(output_path, after);
+  if (after) (entry.written ??= new Map()).set(output_path, { ...after, sha256: sha(bytes) });
   // 로그에는 파일 이름만 (MCP 엔진의 stderr 는 AI 프로그램 로그에 남는다)
   logger.info(`[edit_save] 세션 ${session_id} → ${basename(output_path)}${backup ? ` (백업 ${basename(backup)})` : ''}`);
   return { success: true, output_path, ...(backup ? { backup_path: backup } : {}) };
