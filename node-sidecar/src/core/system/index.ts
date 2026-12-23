@@ -117,6 +117,8 @@ type Step = { name: string; ok: boolean; ms: number; detail?: string };
 
 async function step(steps: Step[], name: string, fn: () => Promise<string | void>): Promise<void> {
   const t = Date.now();
+  // 단계마다 시작을 로그에 남긴다: Windows 설치본 스모크에서 엔진이 셀프테스트 도중 libuv 단언으로 죽었는데(드물게) 어느 단계인지 남지 않았다
+  logger.info(`[selftest] ${name}`);
   try {
     const detail = await fn();
     steps.push({ name, ok: true, ms: Date.now() - t, ...(detail ? { detail } : {}) });
