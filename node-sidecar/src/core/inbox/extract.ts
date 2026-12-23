@@ -220,7 +220,8 @@ function findRequests(lines: string[], ref: string, sent?: string): { found: Fou
       const all = hits.map((h) => h.due).sort();
       const ahead = sent ? all.filter((d) => d >= sent) : all;
       const dues = ahead.length ? ahead : all;
-      if (p.cell && (!dues.length || !WANT.test(s))) continue;
+      // 칸 줄은 시행일 뒤(같은 날 포함) 날짜만: 실적 표의 지난 날짜("11. 20.까지 12건 접수, 10건 통보")가 도착하자마자 지난 기한이 됐다
+      if (p.cell && (!ahead.length || !WANT.test(s))) continue;
       // 기한 시각(14:00·오전 10시)은 요청 글에서 지우니 따로 남긴다 (화면에 "14:00까지")
       const time = hits.find((h) => h.due === dues[0] && h.time)?.time;
       const entry = (): Found => ({ text: requestText(s), due: dues[0], ...(time ? { time } : {}), line: p.line, item: p.item });
