@@ -66,6 +66,8 @@ export function rememberWritten(path: string, bytes: Uint8Array, file = writtenF
     await atomicWriteFile(file(), JSON.stringify(keep));
   });
 }
+/** 기록 쓰기가 끝난 틈에 한다 (작업 흔적 지우기: 도는 기록 쓰기가 읽어 둔 옛 표를, 지운 뒤에 다시 써서 지운 경로가 되살아났다) */
+export const betweenMarks = <T>(fn: () => T): Promise<T> => marks(async () => fn());
 /** 경로를 받아 새로 만든 결과를 앱이 쓴 판으로 적는다 (같은 이름으로 다시 저장할 때 앱이 방금 만든 판을 백업하지 않게). 기록은 madeFile 에 */
 export const rememberMade = (path: string, bytes: Uint8Array): Promise<void> => rememberWritten(path, bytes, madeFile);
 /** 이 PC 시각으로 "20261114-171230" */

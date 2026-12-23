@@ -1,6 +1,7 @@
 /** 이 PC의 작업 흔적 지우기 — 공용 PC·PC 반납 전에 앱이 남긴 문서 사본을 한 번에 지운다.
  *
- * 지우는 것: 복구 사본(recovery/), 새로 쓰기 작업 사본, 임시 폴더의 붙여 넣기·PDF 작업·인쇄·수합·브라우저 프로필·구독 프로그램 지시문·우클릭 목록.
+ * 지우는 것: 복구 사본(recovery/), 새로 쓰기 작업 사본, 임시 폴더의 붙여 넣기·PDF 작업·인쇄·수합·브라우저 프로필·구독 프로그램 지시문·우클릭 목록,
+ *   앱이 쓴 판의 기록(편집기 저장·만든 결과·지켜보기 결과의 경로 표: 다룬 문서의 이름이 든다).
  * 남기는 것: 설정(기관 정보·키), 서식·문체·기관 문서, 받은 공문 목록, 사용자가 저장한 결과 파일.
  * 쓰는 중이라 지우지 못한 것은 건너뛰고 수만 돌려준다.
  */
@@ -9,6 +10,8 @@ import { lstatSync, readdirSync, rmSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dataDir } from '../../infra/config.js';
+import { betweenMarks } from '../files/backup.js';
+import { forgetWritten } from '../watch/written.js';
 
 /** 임시 폴더에서 이 앱이 만드는 이름 (각 모듈의 이름과 같게 둔다) */
 const TEMP_NAMES: RegExp[] = [
@@ -21,6 +24,12 @@ const TEMP_NAMES: RegExp[] = [
   /^kordoc-agy-(?!pending$)/,
   /^kordoc-batch-\d+\.json$/,
 ];
+
+/** 앱 데이터의 "앱이 쓴 판" 기록 (덮어쓰기 전 백업이 본다: core/files/backup.ts·core/watch/written.ts). 편집기로 저장한 문서·만든 결과·
+ *  지켜보기 결과의 전체 경로가 들어 최근 문서 목록과 같은 흔적이다. 지우면 그 파일을 다음에 덮을 때 한 번 백업한다(조이는 쪽).
+ *  깨져서 옮겨 둔 지켜보기 기록(.broken-*)과 그 기록을 쓰다 꺼져 남은 임시 파일(.<pid>.tmp)에도 경로가 남는다. 이름은 두 모듈과 같게 둔다.
+ *  편집기·결과 기록의 임시 파일(.kordoc-<uuid>.tmp)은 다음 기록 쓰기가 한 시간 뒤 치운다(io sweepTemps): 쓰는 중인 것과 가를 수 없어 여기서 지우지 않는다 */
+const WRITTEN_MARKS = /^(?:editor-written|results-written|watch-written)\.json(?:\.broken-\d+|\.\d+\.tmp)?$/;
 
 // 새 작업은 엔진 PID를 넣어 앱과 MCP가 서로의 작업 사본을 지우지 않는다.
 const JOB_DIR = /^kordoc-(cli|redact)-(?:([1-9]\d*)-)?[A-Za-z0-9]{6}$/;
@@ -93,6 +102,8 @@ export function wipeTraces(dirs: { data?: string; temp?: string } = {}): WipeRes
   const r: WipeResult = { removed: 0, skipped: 0 };
   rmEach(join(data, 'recovery'), () => true, r);
   rmEach(join(data, '작업 사본'), () => true, r);
+  rmEach(data, (n) => WRITTEN_MARKS.test(n), r);
+  forgetWritten();
   for (const temp of temps) {
     rmEach(temp, (n) => pickTemp(temp, n, r), r);
     // 붙여 넣은 글·그림 (Rust 가 %TEMP%\kordoc-ai\clipboard_* 로 쓴다)
@@ -100,3 +111,6 @@ export function wipeTraces(dirs: { data?: string; temp?: string } = {}): WipeRes
   }
   return r;
 }
+
+/** RPC 가 부르는 길: 편집기·결과 기록 쓰기가 끝난 틈에 지운다 (기록을 잇달아 쓰는 일괄 작업 중에 눌러도 지운 경로가 되살아나지 않게) */
+export const wipeTracesQueued = (dirs: { data?: string; temp?: string } = {}): Promise<WipeResult> => betweenMarks(() => wipeTraces(dirs));

@@ -193,6 +193,15 @@ function save(force: boolean): void {
   }
 }
 
+/** 작업 흔적 지우기가 기록 파일을 지울 때 부른다: 아직 파일에 싣지 않은 몫과 읽어 둔 표를 버린다(안 버리면 다음 저장이 지운 경로를 다시 쓴다).
+ *  그 뒤 그 자리의 결과는 기록 없는 판이라, 쓸 글과 내용이 다르면 한 번 백업하고 덮는다 */
+export function forgetWritten(): void {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  pending.clear();
+  disk = null;
+}
+
 /** 미뤄 둔 기록 저장을 지금 한다 (그만 보기·엔진 끝. 시험도 임시 폴더를 지우기 전에 부른다) */
 export function flushWritten(): void {
   if (timer) clearTimeout(timer);
