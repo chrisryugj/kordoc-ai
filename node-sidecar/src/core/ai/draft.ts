@@ -13,6 +13,7 @@ import { overlapRatio } from './bm25.js';
 import { condense, hasLeftMasks } from './condense.js';
 import { asksToMaskText } from './agent-step.js';
 import { loadDocs, selectPassages, type LoadedDoc } from './docs.js';
+import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 import {
   KIND_GUIDE, KIND_PRESET, LENGTH_GUIDE, LENGTH_TOKENS, MARKDOWN_RULES, PRESET_GUIDE, PRESET_LABEL, type DraftKind,
 } from './draft-guides.js';
@@ -46,7 +47,7 @@ function ensureTitle(md: string, instruction: string): string {
   const bold = /^\*\*([^*\n]{1,60})\*\*$/.exec(first.trim());
   if (bold) return `# ${bold[1].trim()}\n${rest.join('\n')}`;
   if (first && first.length <= 60 && !/^\s*([-*>|□ㅇ○※]|\d+[.)]|[가-하][.)])/.test(first)) return `# ${first.replace(/^#+\s*/, '').trim()}\n${rest.join('\n')}`;
-  return `# ${instruction.split('\n')[0].slice(0, 40).trim() || '제목'}\n\n${t}`;
+  return `# ${headOf(instruction.split('\n')[0], 40).trim() || '제목'}\n\n${t}`;
 }
 
 /** 고쳐 쓸 error 목록 (표기법 + 개조식 문체) */

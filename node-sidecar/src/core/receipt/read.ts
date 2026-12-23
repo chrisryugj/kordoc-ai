@@ -18,6 +18,7 @@ import { formatOf } from '../files/format.js';
 import { ocrModelsReady } from '../system/index.js';
 import { pdfPageCount } from '../pdf-pages/work.js';
 import { linesFromMarkdown, linesFromOcr, looksRefund, maskCardLines, parseReceipt, purposeOf, type ReceiptLine } from './parse.js';
+import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 
 /** PDF 한 파일에서 영수증으로 볼 쪽 수 상한 */
 const MAX_PAGES = 30;
@@ -194,7 +195,7 @@ async function aiPolish(list: ReceiptRead[], signal: AbortSignal): Promise<{ use
         for (const a of ans.receipts) {
           const r = typeof a?.i === 'number' && mine.has(a.i) ? list[a.i] : undefined;
           if (!a || !r?.ok) continue;
-          const purpose = typeof a.purpose === 'string' ? a.purpose.trim().slice(0, 40) : '';
+          const purpose = typeof a.purpose === 'string' ? headOf(a.purpose.trim(), 40) : '';
           if (purpose) r.purpose = { value: purpose, confidence: 0.75, source: 'AI 제안' };
           if (Array.isArray(a.names) && a.names.length === r.items.length && a.names.every((n) => typeof n === 'string' && n.trim())) {
             r.items = r.items.map((it, j) => ({ ...it, name: String((a.names as string[])[j]).trim() }));

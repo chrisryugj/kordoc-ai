@@ -18,6 +18,7 @@ import { MAX_GLYPHS, TOO_MANY_GLYPHS } from '../pdf-pages/glyphs.js';
 import { MAX_WORK_BYTES } from '../pdf-pages/tree.js';
 import { pdfGlyphs } from '../pdf-pages/work.js';
 import { blockText, compareRows, diffFiles, imageChanged, INLINE_LINK, wordDiff } from './index.js';
+import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 
 /** 쪽 위 글자 하나 (쪽 단위 좌표: rhwp 는 px, PDF 는 pt) */
 export interface Glyph { c: string; p: number; x: number; y: number; w: number; h: number }
@@ -379,7 +380,7 @@ export function snippets(a: string, b: string, ctx = 40, max = 240): [string, st
     const from = Math.max(0, p - ctx);
     const to = Math.max(from, x.length - Math.max(0, s - ctx));
     let mid = x.slice(from, to);
-    if (mid.length > max) mid = `${mid.slice(0, max)}…`;
+    if (mid.length > max) mid = `${headOf(mid, max)}…`;
     return `${from > 0 ? '…' : ''}${mid}${to < x.length && !mid.endsWith('…') ? '…' : ''}`;
   };
   return [cut(a), cut(b)];

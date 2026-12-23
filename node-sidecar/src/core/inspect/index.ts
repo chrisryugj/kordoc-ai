@@ -11,6 +11,7 @@ import { logger } from '../../infra/logger.js';
 import { loadDoc, type Passage } from '../ai/docs.js';
 import { FIDELITY_RULES } from '../ai/prompts.js';
 import { siftFindings } from '../gongmun/lint.js';
+import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 
 const CATEGORY_LABELS = {
   logic: '논리 구조',
@@ -89,7 +90,7 @@ function normalize(raw: unknown): ReviewIssue[] {
     out.push({
       severity: SEVERITY[sev],
       category: CATEGORY_LABELS[cat],
-      ...(location || original ? { location: [location, original && `"${original.slice(0, 80)}"`].filter(Boolean).join(' ') } : {}),
+      ...(location || original ? { location: [location, original && `"${headOf(original, 80)}"`].filter(Boolean).join(' ') } : {}),
       message,
       ...(str(it.suggestion) ? { suggestion: str(it.suggestion) } : {}),
     });

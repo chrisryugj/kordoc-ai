@@ -129,7 +129,7 @@ function uniqueSheetName(name: string, existing: Set<string>): string {
   if (!existing.has(base.toLowerCase())) return base;
   for (let i = 2; ; i++) {
     const tail = ` (${i})`;
-    const candidate = base.slice(0, 31 - tail.length).trimEnd() + tail;
+    const candidate = base.slice(0, outOfPair(base, 31 - tail.length, -1)).trimEnd() + tail;
     if (!existing.has(candidate.toLowerCase())) return candidate;
   }
 }

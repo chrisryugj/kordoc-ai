@@ -24,6 +24,7 @@ import { registerJob, runJob } from '../../infra/worker.js';
 import { headerFlags, isHwp5 } from '../hwp-save/hwp5.js';
 import { findSame, inChunks, indexDoc, legacyOf, newIndex, readText, strs, textDir, textFile, writeText, type DocText, type PrintIndex } from './text.js';
 import JSZip from 'jszip';
+import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 
 interface OrgDoc {
   id: string;
@@ -318,7 +319,7 @@ export function skeletonOf(markdown: string): string[] {
       // 하위 항목은 부호와 이름표만: 사람 이름 꼴을 다 알아볼 수 없어(직함 없는 이름·별명) 값을 AI 지시문에 싣지 않는다
       rest = tag ? `${tag.trim()}:` : '…';
     }
-    out.push(`${' '.repeat(Math.min(indent, 8))}${m[0].trim()} ${rest.length > 28 ? rest.slice(0, 28).trimEnd() : rest}`.trimEnd());
+    out.push(`${' '.repeat(Math.min(indent, 8))}${m[0].trim()} ${rest.length > 28 ? headOf(rest, 28).trimEnd() : rest}`.trimEnd());
     if (out.length >= 40) break;
   }
   return out;
@@ -377,7 +378,7 @@ function titleOf(markdown: string, name: string, big?: string, head?: OrgDoc['he
   const lines = [...all.filter((l) => !HTML_LINE.test(l)), ...all.filter((l) => HTML_LINE.test(l))];
   const candidates = [subject, big, ...lines.filter((l) => /^#\s/.test(l)), ...lines];
   const pick = candidates.map((l) => clean(l ?? '')).find((t) => !junk(t));
-  return (pick ?? '').slice(0, 80) || name.replace(/\.[^.]+$/, '');
+  return headOf(pick ?? '', 80) || name.replace(/\.[^.]+$/, '');
 }
 
 function view(c: OrgCorpus): OrgCorpusView {

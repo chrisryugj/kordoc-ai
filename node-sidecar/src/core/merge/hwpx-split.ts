@@ -16,6 +16,7 @@ import { ensureVersionXml, readManifest, sectionHrefs } from './hwpx-merge.js';
 import { blankPng } from '../redact/preview.js';
 import { DOM_WORKER_XML_BYTES, entryBytes, entryText, zipXmlBytes } from '../files/zip-read.js';
 import { registerJob, runJob } from '../../infra/worker.js';
+import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 
 type El = Element;
 
@@ -208,7 +209,7 @@ async function splitHere(bytes: Uint8Array, mode: SplitMode = 'auto', signal?: A
       root.appendChild(c as never);
     }
     dropLineseg(root);
-    titles.push(piece.paras.map(textOf).find(Boolean)?.slice(0, 40) ?? '');
+    titles.push(headOf(piece.paras.map(textOf).find(Boolean) ?? '', 40));
 
     // 구역 하나만 남긴다: 이 조각의 구역을 section0 으로 (항목 id 도. 원래 id 를 두면 조각을 차례를 바꿔 다시 합칠 때 같은 id 가 둘이 된다)
     for (const href of hrefs) zip.remove(href);
@@ -252,7 +253,7 @@ async function splitHere(bytes: Uint8Array, mode: SplitMode = 'auto', signal?: A
 
     // 미리보기: 원본 첫 쪽의 글과 그림이 조각마다 그대로 들어 있다 → 글은 이 조각의 글로, 그림은 첫 조각만 남긴다
     // (조각은 쪽이 바뀌는 곳에서 나뉘므로 첫 쪽 그림은 첫 조각의 내용이다)
-    const preview = piece.paras.map(textOf).filter(Boolean).join('\r\n').slice(0, 1000);
+    const preview = headOf(piece.paras.map(textOf).filter(Boolean).join('\r\n'), 1000);
     for (const f of zip.file(/^Preview\/PrvText\.txt$/i)) zip.file(f.name, preview);
     if (index > 0) for (const f of zip.file(/^Preview\/PrvImage\./i)) zip.file(f.name, blank ??= await blankPng(), { compression: 'STORE' });
     if (headerXml !== null) zip.file('Contents/header.xml', headerXml);

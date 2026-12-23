@@ -12,6 +12,7 @@ import { createGeminiProvider } from '../../infra/llm/gemini.js';
 import { normalizeLocalBase } from '../../infra/llm/local-servers.js';
 import { lastLogin } from '../../infra/llm/subscription/login.js';
 import { toAiError } from '../errors.js';
+import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 
 /** 구독 프로그램을 쓸 수 없다고 확인된 상태 (확인하지 못함(error)은 넣지 않는다: 잠깐의 실패로 AI 를 꺼진 것처럼 보이지 않게) */
 const NOT_USABLE = new Set(['signed-out', 'metered', 'not-installed', 'needs-update']);
@@ -84,7 +85,7 @@ export async function aiTest(signal: AbortSignal): Promise<{ ok: boolean; latenc
       signal,
       stream: false,
     });
-    const sample = text.trim().slice(0, 100);
+    const sample = headOf(text.trim(), 100);
     if (!sample) return { ok: false, latency_ms: Date.now() - t, error: 'AI가 빈 답을 보냈습니다. 모델을 제대로 불러왔는지 확인하세요.' };
     return { ok: true, latency_ms: Date.now() - t, sample };
   } catch (err) {

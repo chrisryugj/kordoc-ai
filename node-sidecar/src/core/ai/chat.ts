@@ -13,6 +13,7 @@ import { bm25Scores, tokenize } from './bm25.js';
 import { loadDocs, passageLabel, selectPassages, type Passage } from './docs.js';
 import { escapeLineDates, FIDELITY_RULES } from './prompts.js';
 import { verifyCitations } from './verify.js';
+import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 
 const ANSWER_TOKENS = 1200;
 
@@ -61,7 +62,7 @@ function excerptFor(p: Passage, context: string): string {
     const score = toks.filter((t) => want.has(t)).length / Math.sqrt(toks.length || 1);
     if (score > bestScore) { best = l; bestScore = score; }
   }
-  return best.length > 200 ? `${best.slice(0, 200)}…` : best;
+  return best.length > 200 ? `${headOf(best, 200)}…` : best;
 }
 
 type RawCitation = Omit<Citation, 'verified' | 'mismatch'>;

@@ -17,6 +17,7 @@ import { outputFile, stemOf } from '../output/index.js';
 import { assertPageSpec, kordocPages, parsePageSpec } from '../render/index.js';
 import { csvDelimiter, parseCsv, toCsv } from './csv.js';
 import { buildXlsx, type Sheet } from './xlsx.js';
+import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 
 type Kind = TablesResult['tables'][number]['kind'];
 
@@ -211,7 +212,7 @@ export async function tablesExtract(
       rows: t.table.rows,
       cols: t.table.cols,
       // 미리보기는 앞 다섯 줄만 격자로 (13만 줄 CSV 표를 미리보기 하나에 통째로 한 번 더 펼쳤다)
-      preview: tableGrid({ ...t.table, rows: Math.min(5, t.table.rows) }, csv).map((r) => r.slice(0, 12).map((c) => (c.length > 40 ? `${c.slice(0, 40)}…` : c))),
+      preview: tableGrid({ ...t.table, rows: Math.min(5, t.table.rows) }, csv).map((r) => r.slice(0, 12).map((c) => (c.length > 40 ? `${headOf(c, 40)}…` : c))),
     })),
     output_path: outPath,
   };

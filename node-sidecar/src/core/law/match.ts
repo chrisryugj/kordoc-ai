@@ -7,6 +7,7 @@ import type { LawMatch } from '../../types/rpc-contract.js';
 import { ask, parseJsonLoose, type JsonSchema } from '../../infra/llm/index.js';
 import { logger } from '../../infra/logger.js';
 import { outOfNumber } from '../redact/cut.js';
+import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 
 /** 인용 문장 상한 (글자) */
 const SENTENCE_MAX = 240;
@@ -141,7 +142,7 @@ const SCHEMA: JsonSchema = {
 
 /** AI 에게 한 건 묻기 — 실패하면 undefined (낱말 겹침을 그대로 쓴다) */
 export async function aiMatch(q: { sentence: string; cite: string; title?: string; article: string; signal?: AbortSignal }): Promise<LawMatch | undefined> {
-  const article = q.article.length > 900 ? `${q.article.slice(0, 900)}…` : q.article;
+  const article = q.article.length > 900 ? `${headOf(q.article, 900)}…` : q.article;
   try {
     const r = await ask({
       system: SYSTEM,
@@ -156,7 +157,7 @@ export async function aiMatch(q: { sentence: string; cite: string; title?: strin
     });
     const j = parseJsonLoose<{ verdict?: unknown; reason?: unknown; words?: unknown }>(r.text);
     const verdict = j.verdict === 'match' || j.verdict === 'check' || j.verdict === 'mismatch' ? j.verdict : undefined;
-    const reason = typeof j.reason === 'string' ? j.reason.replace(/\s*[—–]\s*/g, ': ').replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+    const reason = typeof j.reason === 'string' ? headOf(j.reason.replace(/\s*[—–]\s*/g, ': ').replace(/\s+/g, ' ').trim(), 200) : '';
     if (!verdict || !reason) return undefined;
     const body = squash(q.article);
     const words = (Array.isArray(j.words) ? j.words : []).filter((w): w is string => typeof w === 'string' && w.trim().length > 0 && body.includes(squash(w))).slice(0, 4);

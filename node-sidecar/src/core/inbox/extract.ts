@@ -14,6 +14,7 @@ import { realTag, unmarkHtml, unmarkMd } from '../converter/marks.js';
 import { outerTables, UNDERSCORE_BOLD } from '../converter/plain.js';
 import { aroundDay, dateAtStart, labeledDue, todayIso, UNTIL_SRC, untilDates, untilHits } from './dates.js';
 import { boxLines, isChore, itemIndex, looseDeadlines, MARKER, mergeDeadlines, requestText, type Deadline, type Found } from './requests.js';
+import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 
 export interface Extracted {
   sender?: string;
@@ -142,7 +143,7 @@ function firstLine(lines: string[]): string | undefined {
 function titleOf(lines: string[], agency?: string): string | undefined {
   for (const l of lines) {
     const m = /^제\s?목\s*[:：]?\s*(\S.*)$/.exec(l) ?? /^\|\s*제\s?목\s*\|\s*([^|]+?)\s*\|/.exec(l);
-    if (m) return m[1].trim().slice(0, 120);
+    if (m) return headOf(m[1].trim(), 120);
   }
   return lines.find((l) => !l.startsWith('|') && l !== agency && l.length >= 6 && l.length <= 80 && !MARKER.test(l) && !HEADER.test(l)
     && !/시점|배포|수\s?신|경\s?유/.test(l) && (l.match(/\d/g)?.length ?? 0) <= l.length * 0.2)?.slice(0, 120);

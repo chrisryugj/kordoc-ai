@@ -22,6 +22,7 @@ import { ocrModelsReady } from '../system/index.js';
 import { isIsoDate, todayIso } from './dates.js';
 import { extractInbox } from './extract.js';
 import { holidaysBetween } from './holidays.js';
+import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 
 /** manual_due: 사람이 고친 기한 ('' 은 "기한 없음"으로 정함). 화면에는 due 하나로 나간다. fp: 읽은 글의 지문(문서번호 없는 공문끼리 견줌) */
 type Stored = InboxItem & { manual_due?: string; fp?: string };
@@ -389,7 +390,7 @@ export function inboxUpdate(p: { id: string; status?: 'todo' | 'done'; due?: str
     if (p.due === null) delete next.manual_due;
     else if (typeof p.due === 'string') next.manual_due = p.due;
     if (typeof p.note === 'string') {
-      const note = p.note.trim().slice(0, 2000);
+      const note = headOf(p.note.trim(), 2000);
       if (note) next.note = note;
       else delete next.note;
     }

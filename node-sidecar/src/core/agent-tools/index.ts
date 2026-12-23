@@ -14,6 +14,7 @@ import { MARKDOWN_RULES, PRESET_GUIDE, PRESET_LABEL } from '../ai/draft-guides.j
 import { PRESETS as GONGMUN_PRESETS } from '../gongmun/index.js';
 import { parsePageSpec } from '../render/index.js';
 import { insideReal, realOf, validatePath } from '../../infra/pathGuard.js';
+import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 
 export type Dispatch = <M extends RpcMethod>(method: M, params: RpcParams<M>) => Promise<RpcResult<M>>;
 
@@ -56,7 +57,7 @@ const MERGE_ASK = 20;
 function cutText(text: string, max: number): string {
   if (text.length <= max) return text;
   const nl = text.lastIndexOf('\n', max);
-  return text.slice(0, nl > max / 2 ? nl : max).trimEnd();
+  return (nl > max / 2 ? text.slice(0, nl) : headOf(text, max)).trimEnd();
 }
 
 /** 쪽 번호 목록 → "3-5, 9" */
@@ -729,7 +730,7 @@ export async function runWorkTool(name: string, input: Record<string, unknown>, 
   if (!tool) return { output: `"${name}" 라는 도구는 없습니다.`, summary: `모르는 도구 ${name}`, isError: true };
   const root = opts.root;
   const wrong = inputError(tool, input ?? {}, root);
-  if (wrong) return { output: wrong, summary: `하지 못함 · ${wrong.slice(0, 60)}`, isError: true };
+  if (wrong) return { output: wrong, summary: `하지 못함 · ${headOf(wrong, 60)}`, isError: true };
   const bad = root ? outsideRoot(input ?? {}, root) : undefined;
   if (bad) {
     return {
@@ -772,6 +773,6 @@ export async function runWorkTool(name: string, input: Record<string, unknown>, 
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     // 활동 줄은 사람 말로: 내부 도구 이름(write_document)을 빼고, 할 일까지 보이게 조금 더 길게 (편집기 AI failSummary 와 같은 꼴)
-    return { output: msg, summary: /[가-힣]/.test(msg) ? `하지 못함 · ${msg.slice(0, 60)}` : '하지 못함', isError: true };
+    return { output: msg, summary: /[가-힣]/.test(msg) ? `하지 못함 · ${headOf(msg, 60)}` : '하지 못함', isError: true };
   }
 }

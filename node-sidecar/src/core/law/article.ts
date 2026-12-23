@@ -7,6 +7,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 
 type Obj = Record<string, unknown>;
 
@@ -51,7 +52,7 @@ export function clean(s: string): string {
     .trim();
 }
 
-const cut = (s: string, n = PIECE) => (s.length > n ? `${s.slice(0, n).trimEnd()}…` : s);
+const cut = (s: string, n = PIECE) => (s.length > n ? `${headOf(s, n).trimEnd()}…` : s);
 /** 견줄 때 보지 않는 띄어쓰기·문장부호(가운뎃점·온점·따옴표·괄호)를 뺀 글. 당시 조문과 현행의 비교(sameText)와 지문이 같은 기준을 쓴다 */
 export const normText = (s: string) => s.replace(/[\s.,·ㆍ'"“”‘’()]/g, '');
 /** 지문: normText 기준 (바꾸면 drf.ts 의 조문 캐시 키 판을 올린다: 옛 지문과 섞이면 같은 글을 "개정"으로 본다) */

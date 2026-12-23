@@ -6,6 +6,7 @@
 import { receivedDocRef } from '../ai/prompts.js';
 import { dateAtStart } from '../inbox/dates.js';
 import { normText } from './article.js';
+import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 
 export interface DocDate { date: string; source: '시행일' | '문서 날짜' }
 
@@ -67,6 +68,6 @@ export function wordDiff(before: string, after: string): { removed: string[]; ad
     else del.push(a[i++]);
   }
   flush();
-  const short = (xs: string[]) => xs.slice(0, 4).map((x) => (x.length > 60 ? `${x.slice(0, 60)}…` : x));
+  const short = (xs: string[]) => xs.slice(0, 4).map((x) => (x.length > 60 ? `${headOf(x, 60)}…` : x));
   return { removed: short(removed), added: short(added) };
 }

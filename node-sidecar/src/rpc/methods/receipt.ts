@@ -6,6 +6,7 @@ import { receiptRead } from '../../core/receipt/read.js';
 import { receiptReport } from '../../core/receipt/report.js';
 import { templateClear, templateGet, templateLearn, templateSet } from '../../core/receipt/template.js';
 import { bool, optPath, registrar, reqPath, reqPaths, str } from './params.js';
+import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 
 const ROW_KEYS = ['date', 'vendor', 'brn', 'purpose', 'amount', 'payment', 'note', 'supply', 'vat', 'approval', 'owner', 'address'] as const;
 
@@ -13,7 +14,7 @@ function rows(v: unknown): ReceiptRow[] {
   if (!Array.isArray(v) || !v.length) throw new Error('지출조서에 넣을 영수증이 없습니다. 영수증을 먼저 읽으세요.');
   return v.map((r) => {
     const o = (r && typeof r === 'object' ? r : {}) as Record<string, unknown>;
-    return Object.fromEntries(ROW_KEYS.map((k) => [k, typeof o[k] === 'string' ? (o[k] as string).slice(0, 500) : ''])) as unknown as ReceiptRow;
+    return Object.fromEntries(ROW_KEYS.map((k) => [k, typeof o[k] === 'string' ? headOf(o[k] as string, 500) : ''])) as unknown as ReceiptRow;
   });
 }
 

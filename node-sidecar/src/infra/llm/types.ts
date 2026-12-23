@@ -2,6 +2,7 @@
 
 import { DEFAULT_SETTINGS } from '../config.js';
 import { checkValue } from '../policy.js';
+import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 
 export interface ChatImage {
   mime: string;
@@ -111,7 +112,7 @@ const BILLING_HINT = '사용 크레딧·결제 한도가 다 됐습니다. 기�
 /** HTTP 오류를 사람이 읽을 문장으로 */
 export async function httpError(res: Response, who: string): Promise<Error> {
   const full = await res.text().catch(() => '');
-  const body = full.slice(0, 300);
+  const body = headOf(full, 300);
   if (billingQuota(full)) return new Error(`${who}: ${BILLING_HINT}`);
   // Gemini 는 틀린 키를 400 으로 돌려준다
   if (res.status === 400 && /API key not valid|API_KEY_INVALID/i.test(full)) return new Error(`${who}: API 키가 맞지 않습니다. 설정 › AI 연결에서 API 키를 확인하세요.`);
