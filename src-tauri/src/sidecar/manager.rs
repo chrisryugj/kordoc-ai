@@ -118,10 +118,10 @@ async fn awake_timeout<F: std::future::Future>(limit: Duration, fut: F) -> Resul
 }
 
 /// 넣은 파일 수만큼 오래 걸리는 메서드 (이름이 _batch 로 끝나는 것 말고)
-const BATCH_METHODS: [&str; 17] = [
+const BATCH_METHODS: [&str; 18] = [
     "collect_gather", "collect_run", "search_files", "inbox_add", "style_apply", "mail_merge", "merge_files", "bundle_pdf",
     "pdf_compose", "pdf_to_images", "print_files", "receipt_read", "org_corpus_add", "template_add", "agent_tool_run", "images_to_hwpx",
-    "ai_extract",
+    "ai_extract", "collect_fields",
 ];
 
 /// 엔진을 다시 켰을 때 화면에 보내는 이벤트 (화면 src/state/app.tsx 가 듣고 폴더 지켜보기를 다시 건다)
@@ -775,11 +775,11 @@ mod tests {
 
     #[test]
     fn long_jobs_do_not_time_out_at_two_minutes() {
-        for m in ["compare_hwpx", "pdf_stamp", "extract_images", "collect_fields", "template_analyze", "law_check"] {
+        for m in ["compare_hwpx", "pdf_stamp", "extract_images", "template_analyze", "law_check"] {
             assert_eq!(timeout_for(m), 1800, "{m}");
         }
         // 파일 수만큼 늘어나는 묶음 작업은 30분에 끊지 않는다
-        for m in ["to_hwpx_batch", "convert_batch", "redact_batch", "bundle_pdf", "search_files", "collect_run", "collect_gather", "inbox_add", "template_add", "agent_tool_run"] {
+        for m in ["to_hwpx_batch", "convert_batch", "redact_batch", "bundle_pdf", "search_files", "collect_fields", "collect_run", "collect_gather", "inbox_add", "template_add", "agent_tool_run"] {
             assert_eq!(timeout_for(m), 6 * 3600, "{m}");
         }
         for m in ["ai_summarize", "ai_fit_lines", "engine_selftest"] {
@@ -916,6 +916,24 @@ mod tests {
         assert!(call.await.unwrap().is_ok());
         // 답 하나짜리 AI 호출의 상한은 그대로
         assert_eq!((timeout_for("ai_summarize"), timeout_for("ai_chat"), timeout_for("ai_extract")), (3600, 3600, 6 * 3600));
+    }
+
+    /// 97차 k17: 문서 수합의 칸 찾기(collect_fields)는 넣은 문서를 하나씩 읽는 일이고, 바로 뒤 단계인 모으기(collect_run)와 문서마다 하는 일이
+    /// 같다(둘 다 문서마다 docFields 한 번, 글자 읽기 없이). 모으기는 묶음 상한(6시간)인데 칸 찾기만 30분이라, 모으기가 30분 넘게 걸릴
+    /// 제출물 묶음(수천 개, 느린 공유 폴더)은 앞 단계인 칸 찾기에서 끊겨 모으기까지 가지 못한다
+    #[cfg(not(windows))]
+    #[tokio::test(start_paused = true)]
+    async fn finding_fields_in_many_submissions_is_not_cut_at_thirty_minutes() {
+        let mgr = SidecarManager::new();
+        *mgr.stdin.lock().unwrap() = Some((1, spawn_writer(std::io::sink()).unwrap()));
+        let m = Arc::clone(&mgr);
+        let call = tokio::spawn(async move { m.call("collect_fields", Some(serde_json::json!({ "paths": ["/가온/제출 1.pdf", "/가온/제출 2.pdf"] }))).await });
+        tokio::time::sleep(Duration::from_secs(45 * 60)).await;
+        assert!(!call.is_finished(), "제출물 수천 개의 칸을 찾는 중에 끊겼다");
+        let (id, tx) = mgr.pending.lock().unwrap().drain().next().expect("기다리는 호출");
+        let _ = tx.send(JsonRpcResponse::synthetic(id, serde_json::json!({ "fields": [] })));
+        assert!(call.await.unwrap().is_ok());
+        assert_eq!(timeout_for("collect_fields"), timeout_for("collect_run"));
     }
 
     #[cfg(unix)]
