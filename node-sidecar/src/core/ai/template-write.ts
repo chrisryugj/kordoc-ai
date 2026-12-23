@@ -17,7 +17,7 @@ import { skipReason } from '../skip-reason.js';
 import { loadDocs } from './docs.js';
 import { fixLines, referenceText } from './draft.js';
 import { asksToMaskText } from './agent-step.js';
-import { cleanOutput, FIDELITY_RULES, orgContext, todayText, tokensFor } from './prompts.js';
+import { cleanOutput, FIDELITY_RULES, orgContext, todayText, tokensFor, unwrapDraft } from './prompts.js';
 
 export interface TemplateWriteParams {
   path: string;
@@ -69,6 +69,15 @@ async function templateHwpx(path: string): Promise<{ bytes: Uint8Array; converte
   return { bytes: await rhwpConvert(bytes, 'hwpx'), converted: true };
 }
 
+/** 답을 감싼 글 걷기 (머리 인사·울타리·맺음 인사). 견본에 있는 줄은 서식의 글이라 걷지 않는다:
+ *  걷힌 줄 가운데 견본 골격에 그대로 있는 줄이 있으면 걷기 전 글을 쓴다 */
+function unwrap(text: string, skeleton: string): string {
+  const got = cleanOutput(text, skeleton).trim();
+  const bare = unwrapDraft(got);
+  const [kept, mine] = [new Set(bare.split('\n').map((l) => l.trim())), new Set(skeleton.split('\n').map((l) => l.trim()))];
+  return got.split('\n').some((l) => l.trim() && !kept.has(l.trim()) && mine.has(l.trim())) ? got : bare;
+}
+
 /** 줄 하나만 고치면 되는 지적인가 (장 구성처럼 문서 전체를 봐야 하는 지적은 사람에게 보인다) */
 const lineFixable = (f: GongmunGateFinding) => f.severity === 'error' && (f.axis === '표기법' || f.axis === '윤문' || f.axis === '문체');
 
@@ -105,7 +114,8 @@ export async function writeFromTemplate(p: TemplateWriteParams, signal: AbortSig
   if (first.truncated) throw new Error('AI 답이 길이 한도에서 끊겨 문서를 끝까지 쓰지 못했습니다. 견본이 길면 나눠 쓰거나, 설정 › AI 연결에서 답을 더 길게 쓰는 모델을 고르세요.');
   // 가려서 쓰라는 지시면 모델이 쓴 ● 를 둔다 (draft·rewrite 와 같다)
   const keepMasks = asksToMaskText(instruction);
-  let markdown = cleanOutput(keepMasks ? first.text : first.restore(first.text)).trim();
+  // 감싼 글은 초안과 같이 걷는다: cleanOutput 만 거쳐 "네, 작성해 드리겠습니다."·울타리 줄·"도움이 되셨길 바랍니다." 가 새 문서의 문단이 됐다
+  let markdown = unwrap(keepMasks ? first.text : first.restore(first.text), skeleton);
   if (!markdown) throw new Error('AI가 문서를 쓰지 못했습니다. 지시를 조금 더 구체적으로 적어 다시 시도하세요.');
   // 같은 모양으로 가려져 되돌리지 못한 개인정보가 남으면 문서를 만들지 않는다 (● 가 든 새 문서가 그대로 나갔다)
   if (!keepMasks && first.unresolved?.(markdown)) throw new Error('외부 AI 로 보낼 때 가린 개인정보(주소·전화 등) 가운데 일부를 원래 값으로 되돌리지 못했습니다. ● 로 남은 자리를 원문을 보고 직접 쓰거나, 설정 › AI 연결에서 이 PC 안 AI 를 골라 다시 시도하세요.');
