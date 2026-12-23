@@ -39,8 +39,8 @@ describe('백업 알림', () => {
     // 결과를 바꿔 넣기 바로 앞에서 그만 보기
     h.beforeWrite = () => { h.beforeWrite = null; watchStop(id); };
     copyFileSync(SRC, join(dir, '공문.hwpx'));
-    await until(() => existsSync(join(out, '공문_hwpx.md.bak')), 15_000);
-    await sleep(500);
+    // 알림으로 기다린다: 백업 뒤 결과를 바꿔 넣기까지가 0.5초를 넘는 기계(백신이 새 파일을 쥐는 Windows)에서 덮기 전 글을 읽고 실패했다
+    await until(() => h.notes.length > 0, 15_000);
     expect(readFileSync(join(out, '공문_hwpx.md.bak'), 'utf-8')).toBe('내가 손으로 정리해 둔 글');
     expect(readFileSync(join(out, '공문_hwpx.md'), 'utf-8')).toContain('체육대회');
     expect(h.notes).toEqual([expect.objectContaining({ ok: true, output_path: join(out, '공문_hwpx.md'), backup_path: join(out, '공문_hwpx.md.bak') })]);
