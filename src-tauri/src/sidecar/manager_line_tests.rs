@@ -85,3 +85,30 @@ process.stdin.on('end', () => process.exit(0));
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 97차 k17: 읽지 못한 줄에서 id 를 줄 머리로만 읽는지. 결과 글·값 안의 "id":123, 아주 긴 줄, id 가 수가 아닌 응답이
+/// 다른 호출을 오류로 끝내지 않아야 한다 (다른 호출의 id 를 집으면 멀쩡히 돌던 일이 "답을 읽지 못했습니다" 로 끝난다)
+#[test]
+fn unreadable_line_never_ends_another_call() {
+    // 128겹 넘는 값이 든 줄(serde_json 이 거절)
+    let deep = |id: &str, inner: &str| format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{}{inner}{}}}"#, "[".repeat(200), "]".repeat(200));
+    // 결과 안에 다른 id 가 글과 열쇠로 들어 있어도 줄 머리의 id 만 본다
+    let r = parse_line(&deep("7", r#"{"text":"{\"jsonrpc\":\"2.0\",\"id\":123}","id":456}"#)).expect("줄 머리 id");
+    assert_eq!(r.id, Some(7));
+    assert!(r.error.is_some() && r.result.is_none());
+    // 아주 긴 줄 (64MB 글 값)
+    let long = deep("8", &format!(r#""{}""#, "가".repeat(64 << 20 >> 2)));
+    assert_eq!(parse_line(&long).and_then(|r| r.id), Some(8));
+    // 알림(id 없음)은 params 안에 id 가 있어도 어느 호출의 것도 아니다
+    let note = format!(r#"{{"jsonrpc":"2.0","method":"progress","params":{{"request_id":9,"id":9,"deep":{}1{}}}}}"#, "[".repeat(200), "]".repeat(200));
+    assert!(parse_line(&note).is_none());
+    // id 가 글자열·null·음수·u64 를 넘는 수인 줄은 어느 호출의 것도 아니다 (엔진은 앱이 매긴 수를 그대로 돌려준다)
+    for id in [r#""9""#, "null", "-9", "99999999999999999999999", "true"] {
+        assert!(parse_line(&deep(id, "1")).is_none(), "{id}");
+        // 읽을 수 있는 줄이어도 id 가 수가 아니면 응답으로 받지 않는다
+        assert!(parse_line(&format!(r#"{{"jsonrpc":"2.0","id":{id},"result":1}}"#)).and_then(|r| r.id).is_none(), "{id}");
+    }
+    // 읽을 수 있는 줄은 결과 글 안의 id 와 상관없이 제 id 로
+    let ok = parse_line(r#"{"jsonrpc":"2.0","id":10,"result":{"note":"\"id\":123","id":456}}"#).expect("응답");
+    assert_eq!((ok.id, ok.error.is_none()), (Some(10), true));
+}
