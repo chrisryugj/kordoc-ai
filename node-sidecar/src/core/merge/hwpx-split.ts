@@ -40,6 +40,8 @@ const isSettings = (c: El) => local(c) === 'secPr' || (local(c) === 'ctrl' && ki
 const isCols = (k: El) => local(k) === 'ctrl' && kids(k).some((x) => local(x) === 'colPr');
 /** 같은 판정을 XML 글의 범위로 */
 const hasKid = (xml: string, k: XmlKid, name: string) => { for (const x of xmlKids(xml, k.openEnd, k.closeStart)) if (x.name && localOf(x.name) === name) return true; return false; };
+/** 이 요소 안(깊이 상관없이)에 그 이름의 요소가 있나 */
+const hasInside = (xml: string, k: XmlKid, name: string): boolean => { for (const x of xmlKids(xml, k.openEnd, k.closeStart)) if (x.name && (x.name === name || hasInside(xml, x, name))) return true; return false; };
 const isSettingsAt = (xml: string, k: XmlKid) => localOf(k.name) === 'secPr' || (localOf(k.name) === 'ctrl' && hasKid(xml, k, 'colPr'));
 
 /** 구역 하나: XML 글과 맨 위 요소들의 범위. DOM 은 작은 조각만, 구역 뿌리로 감싸 세운다(이름공간 선언이 같아야 xmldom 이 같은 글을 낸다) */
@@ -134,7 +136,8 @@ function openSection(xml: string, parser: DOMParser, serializer: XMLSerializer):
       const v = plainAttr(tag, name);
       return v !== undefined ? v : kids(parse(openOnly(xml, k)))[0]?.getAttribute(name) ?? null;
     },
-    hasSecPr: (k) => secPrs.some((i) => i >= k.openEnd && i < k.closeStart),
+    // 글에서 찾은 자리는 후보일 뿐이다: 주석·CDATA·처리 지시 안에 적힌 `<hp:secPr` 일 수 있어 요소로 있는지 한 번 더 본다
+    hasSecPr: (k) => secPrs.some((i) => i >= k.openEnd && i < k.closeStart) && hasInside(xml, k, 'hp:secPr'),
   };
   sec.carrier = tops[0] ? settingsRun(sec, tops[0]) : null;
   return sec;
@@ -229,9 +232,10 @@ function emit(sec: Sec, k: XmlKid, texts: string[], opts: { edit?: (el: El) => v
   }
   flush();
   if (insert && !selfClosed(k) && insert.at === k.closeStart) parts.push(insert.text);
-  // 자식이 없으면 xmldom 처럼 `<a/>`
-  if (!parts.length) return open;
-  return `${open.slice(0, -2)}>${parts.join('')}</${/^<([^\s/>]+)/.exec(open)![1]}>`;
+  // 자식이 없으면 xmldom 처럼 `<a/>` (DOM 이 노드로 세우지 않는 빈 CDATA 만 든 요소도)
+  const body = parts.join('');
+  if (!body) return open;
+  return `${open.slice(0, -2)}>${body}</${/^<([^\s/>]+)/.exec(open)![1]}>`;
 }
 
 export interface SplitHwpxResult {
