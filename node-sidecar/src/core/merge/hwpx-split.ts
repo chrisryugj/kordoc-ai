@@ -14,7 +14,8 @@ import JSZip from 'jszip';
 import { DOMParser, XMLSerializer, type Element } from '@xmldom/xmldom';
 import { ensureVersionXml, readManifest, sectionHrefs } from './hwpx-merge.js';
 import { blankPng } from '../redact/preview.js';
-import { entryBytes, entryText } from '../files/zip-read.js';
+import { DOM_WORKER_XML_BYTES, entryBytes, entryText, zipXmlBytes } from '../files/zip-read.js';
+import { registerJob, runJob } from '../../infra/worker.js';
 
 type El = Element;
 
@@ -82,7 +83,16 @@ const textOf = (el: El) => [...(el.getElementsByTagName('hp:t') as unknown as El
 /** HWPX 바이트 → 구역·강제 쪽 나눔마다 나눈 HWPX 바이트들 */
 export type SplitMode = 'auto' | 'section' | 'pagebreak';
 
-export async function splitHwpx(bytes: Uint8Array, mode: SplitMode = 'auto', signal?: AbortSignal): Promise<SplitHwpxResult> {
+registerJob('hwpx-split', ({ bytes, mode }: { bytes: Uint8Array; mode: SplitMode }) => splitHere(bytes, mode));
+
+/** 큰 문서(풀린 XML 8MB~)는 작업자 스레드에서 나눈다: 구역을 통째로 DOM 으로 세워 엔진 스레드에서 하면 2만 행 표 문서(XML 66MB)의
+ *  "나눌 곳이 없습니다" 한 줄에 엔진이 4.3초 멈추고 RSS 2.7GB 가 끝난 뒤에도 남았다. 멈추면 작업자를 끝낸다 */
+export function splitHwpx(bytes: Uint8Array, mode: SplitMode = 'auto', signal?: AbortSignal): Promise<SplitHwpxResult> {
+  if (zipXmlBytes(bytes) < DOM_WORKER_XML_BYTES) return splitHere(bytes, mode, signal);
+  return runJob<SplitHwpxResult>('hwpx-split', { bytes, mode }, { signal }).result;
+}
+
+async function splitHere(bytes: Uint8Array, mode: SplitMode = 'auto', signal?: AbortSignal): Promise<SplitHwpxResult> {
   const src = await JSZip.loadAsync(bytes);
   const hpfPath = Object.keys(src.files).find((n) => /content\.hpf$/i.test(n));
   if (!hpfPath || !src.file('Contents/header.xml')) throw new Error('HWPX 구조가 아니어서 나눌 수 없습니다.');
@@ -92,6 +102,12 @@ export async function splitHwpx(bytes: Uint8Array, mode: SplitMode = 'auto', sig
   const parser = new DOMParser();
   const serializer = new XMLSerializer();
   const atBreaks = mode === 'pagebreak' || (mode === 'auto' && hrefs.length < 2);
+  const nowhere = () => new Error(atBreaks ? '나눌 곳이 없습니다. 구역이 하나이고 강제 쪽 나눔(Ctrl+Enter)도 없는 문서입니다.' : '나눌 곳이 없습니다. 구역이 하나뿐인 문서입니다. 강제 쪽 나눔마다 나누기를 고르세요.');
+  // 구역이 하나뿐이고 그 XML 에 강제 쪽 나눔 표시가 한 곳도 없으면 DOM 을 세우지 않고도 나눌 곳이 없음을 안다
+  // (2만 행 표 문서, XML 66MB: 이 한 줄을 알리려고 2.9초·RSS 2.7GB 를 썼다)
+  // 여기서 푼 구역 글은 아래에서 다시 쓴다 (두 번 풀면 푼 양 상한을 두 번 센다)
+  const only = hrefs.length < 2 && atBreaks && hrefs[0] ? await entryText(src, hrefs[0]) : undefined;
+  if (hrefs.length < 2 && (!atBreaks || !/\bpageBreak\s*=\s*["']1["']/.test(only || ''))) throw nowhere();
 
   // 조각: [구역 경로, 그 구역 문서, 문단들, 구역의 첫 조각인지]
   const pieces: Array<{ href: string; paras: El[]; first: boolean }> = [];
@@ -102,7 +118,7 @@ export async function splitHwpx(bytes: Uint8Array, mode: SplitMode = 'auto', sig
   let pageBreaks = 0;
   for (const href of hrefs) {
     signal?.throwIfAborted();
-    const xml = await entryText(src, href);
+    const xml = only !== undefined && href === hrefs[0] ? only : await entryText(src, href);
     if (!xml) continue;
     const doc = parser.parseFromString(xml, 'text/xml');
     const srcRoot = doc.documentElement as unknown as El;
@@ -126,7 +142,7 @@ export async function splitHwpx(bytes: Uint8Array, mode: SplitMode = 'auto', sig
     }
     if (cur.length) pieces.push({ href, paras: cur, first });
   }
-  if (pieces.length < 2) throw new Error(atBreaks ? '나눌 곳이 없습니다. 구역이 하나이고 강제 쪽 나눔(Ctrl+Enter)도 없는 문서입니다.' : '나눌 곳이 없습니다. 구역이 하나뿐인 문서입니다. 강제 쪽 나눔마다 나누기를 고르세요.');
+  if (pieces.length < 2) throw nowhere();
 
   // 구역 밖 XML(머리·바탕쪽·차트·설정)은 조각마다 같다: 한 번만 풀고 그 안의 차트·그림 참조도 한 번만 찾는다
   // (조각마다 모든 XML 을 한꺼번에 풀면 조각 수 × 머리 크기만큼 푼다)

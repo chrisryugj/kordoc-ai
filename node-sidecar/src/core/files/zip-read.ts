@@ -74,6 +74,11 @@ export async function entryBytes(zip: JSZip, entry: Entry): Promise<Uint8Array |
   return b && new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
 }
 
+/** 구역 XML 을 통째로 DOM(xmldom)으로 세우는 일(한글 나누기·서식 읽기)을 작업자로 보내는 기준: 풀린 XML 8MB.
+ *  DOM 은 XML 의 40~60배를 쓰고 엔진 스레드에서 세우면 끝난 뒤에도 RSS 가 줄지 않는다(실측: 2만 행 표 HWPX 1.6MB, XML 66MB 에
+ *  나누기 2.7GB·4.3초 멈춤, 서식 읽기 4.0GB·4.2초 멈춤). 7MB XML(약 700쪽 글 문서)은 0.3초·0.5GB 라 그대로 엔진 스레드에서 */
+export const DOM_WORKER_XML_BYTES = 8 * 1024 * 1024;
+
 /** ZIP 이면 중앙 목록에 적힌 .xml 항목들의 비압축 크기 합(풀지 않고), 아니면 0.
  *  압축된 파일 크기로는 일이 얼마나 클지 모른다: 200KB HWPX 의 구역 XML 이 43MB 였다 */
 export function zipXmlBytes(buf: Uint8Array): number {
