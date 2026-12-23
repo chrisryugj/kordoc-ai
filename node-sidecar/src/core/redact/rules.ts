@@ -858,8 +858,9 @@ function maskedAddressParen(text: string, end: number, maskChar: string): boolea
   return /^[\s,]*$/.test(inner) && text.slice(Math.max(0, open - 4), open).trimEnd().endsWith(maskChar);
 }
 
-/** kordoc 주소 규칙이 못 잡는 주소만 (같은 글에서 kordoc 이 잡은 곳과 겹치면 뺀다) */
-export function missedAddressHits(text: string, maskChar = '●'): RedactHit[] {
+/** kordoc 주소 규칙이 못 잡는 주소만 (같은 글에서 kordoc 이 잡은 곳과 겹치면 뺀다).
+ *  tail: 이미 센 주소(엔진이 가렸거나 여기서 찾은 것)의 괄호 뒤에 이어진 상세주소. 마저 가리되 건수에는 더하지 않는다 */
+export function missedAddressHits(text: string, maskChar = '●'): Array<RedactHit & { tail?: true }> {
   const base = kordocMarkdown(text, { rules: ['address'], maskChar }).hits;
   const extra = notOverlapping(extraAddressHits(text, maskChar), base);
   // 괄호 참고항목 뒤의 상세주소: 찾은 주소가 닫는 괄호로 끝난 자리와, 엔진이 이미 가린 괄호("●)") 뒤 (가린 사본에서는 앞 주소가 걸리지 않는다)
@@ -867,7 +868,7 @@ export function missedAddressHits(text: string, maskChar = '●'): RedactHit[] {
   for (const h of [...base, ...extra]) if (text[h.index + h.length - 1] === ')') ends.add(h.index + h.length);
   const shut = `${maskChar})`;
   for (let i = text.indexOf(shut); i >= 0; i = text.indexOf(shut, i + 1)) if (maskedAddressParen(text, i + shut.length, maskChar)) ends.add(i + shut.length);
-  const tails = [...ends].flatMap((end) => { const t = tailAt(text, end, maskChar); return t ? [t.hit] : []; });
+  const tails = [...ends].flatMap((end) => { const t = tailAt(text, end, maskChar); return t ? [{ ...t.hit, tail: true as const }] : []; });
   if (!tails.length) return extra;
   return [...extra, ...notOverlapping(tails, [...base, ...extra])].sort((a, b) => a.index - b.index);
 }

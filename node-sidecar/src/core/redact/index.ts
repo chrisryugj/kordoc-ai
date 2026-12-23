@@ -408,7 +408,8 @@ async function finishHangul(d: FinishIn, stage: (message: string) => void, next:
     const md = none ? '' : isMd ? await readFile(target, 'utf-8') : outText ?? (report.output ? await readKeep(target) : (await original(true).catch(() => null)) ?? '');
     const extra = none ? [] : missedAddressHits(md, maskChar).filter((h) => !keep(md.slice(h.index, h.index + h.length), md, h.index));
     if (extra.length) {
-      listed = [...listed, ...extra.map((h) => ({ rule: h.rule, masked: h.masked }))];
+      // 괄호 뒤에 이어진 상세주소(tail)는 앞 주소와 한 곳이다: 따로 세면 주소 하나가 "주소 2곳" 으로 나왔다
+      listed = [...listed, ...extra.filter((h) => !h.tail).map((h) => ({ rule: h.rule, masked: h.masked }))];
       // 엔진 규칙에 걸린 것이 없으면 엔진은 사본을 만들지 않는다 → 원본을 복사해 거기서 가린다 (안 그러면 찾았다고만 하고 파일이 없다)
       const fresh = !report.output && Boolean(d.work);
       if (fresh) { await copyFile(d.path, d.work!); report.output = d.work!; }
