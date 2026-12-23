@@ -10,6 +10,8 @@ const FAKES: Record<string, RpcHandler> = {
   __bigint: () => ({ size: 12n }),
   __circular: () => { const doc: Record<string, unknown> = { name: '보고' }; doc.self = doc; return doc; },
   __too_long: () => ({ toJSON() { throw new RangeError('Invalid string length'); } }),
+  // 문서 글(칸 이름)이 열쇠인 답: 문서에 든 반쪽 글자(짝 없는 서로게이트)가 열쇠와 값에 그대로 실린다
+  __half_key: () => ({ values: { ['성명 \u{20000}'.slice(0, 4)]: '홍길동', '직위 😀': '주무관 \u{20000}'.slice(0, 5) }, rows: [{ ['\u{20000}'.slice(1)]: 1 }] }),
   // 진행 알림에 JSON 으로 못 바꾸는 값이 들었다. 일은 끝까지 한다
   __progress_bigint: () => { sendProgress({ current: 1n as unknown as number, total: 2, message: '1/2' }); return { done: true }; },
   // 의존 패키지가 console 로 쓰는 글 (내장 AI 의 info·debug 로그가 console.info·console.debug 다)

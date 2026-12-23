@@ -106,3 +106,13 @@ describe('의존 패키지가 console 로 쓴 글', () => {
     expect(logs).toContain('[lib] debug');
   });
 });
+
+describe('문서 글이 열쇠인 답에 반쪽 글자가 들었을 때', () => {
+  it('값뿐 아니라 열쇠도 고쳐 보낸다: 짝 없는 서로게이트 이스케이프가 든 줄은 앱(serde_json)이 읽지 못한다', async () => {
+    const from = raw.length;
+    const r = await call('__half_key');
+    expect((r as Line).result).toEqual({ values: { '성명 \uFFFD': '홍길동', '직위 😀': '주무관 \uFFFD' }, rows: [{ '\uFFFD': 1 }] });
+    const line = raw.slice(from).find((l) => l.includes('홍길동')) ?? '';
+    expect(line).not.toMatch(/\\ud[89a-f][0-9a-f]{2}/i);
+  });
+});

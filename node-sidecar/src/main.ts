@@ -32,7 +32,17 @@ import { enableChildLedger, sweepOrphanChildren } from './infra/child-ledger.js'
 console.log = console.info = console.debug = (...a: unknown[]) => console.error(...a);
 
 /** 짝 없는 서로게이트(글을 글자 중간에서 자른 확장 한자·이모지)를 U+FFFD 로 — Rust(serde_json)가 그 응답을 버려 호출이 시간 초과까지 멈춘다 */
-const wellFormed = (_k: string, v: unknown): unknown => (typeof v === 'string' ? (v as string & { toWellFormed(): string }).toWellFormed() : v);
+type Wf = string & { toWellFormed(): string; isWellFormed(): boolean };
+const wellFormed = (_k: string, v: unknown): unknown => {
+  if (typeof v === 'string') return (v as Wf).toWellFormed();
+  // 객체 열쇠도: 문서 글(칸 이름)을 열쇠로 쓰는 답(칸 채우기·항목 뽑기)은 문서에 든 반쪽 글자가 열쇠에 실린다
+  if (v && typeof v === 'object' && !Array.isArray(v)) {
+    for (const k in v) {
+      if (!(k as Wf).isWellFormed()) return Object.fromEntries(Object.entries(v).map(([key, x]) => [(key as Wf).toWellFormed(), x]));
+    }
+  }
+  return v;
+};
 
 /** 응답 한 줄. 결과를 JSON 으로 못 바꾸면(큰 정수·자기를 품은 객체, V8 글 길이 한도 약 512MB 를 넘는 결과) 같은 id 의 오류 응답으로 바꾼다:
  *  던지게 두면 응답이 나가지 않아 앱 쪽 호출이 응답 상한(30분~6시간)까지 매달렸다 */
