@@ -46,6 +46,24 @@ async function changedSince(path: string, known: Disk): Promise<boolean> {
 export const CHANGED_OUTSIDE = '편집기로 연 뒤 다른 프로그램에서 고쳐 저장한 파일입니다. 덮어쓰면 그 판은 백업으로만 남습니다. 다른 이름으로 저장하거나, 덮어쓰기를 골라 다시 저장하세요.';
 const diskOf = (path: string) => { try { const st = statSync(path); return { path: pathKey(path), size: st.size, mtimeMs: st.mtimeMs }; } catch { return undefined; } };
 
+/** 표에 적힌 그 파일의 기록. 경로 글자가 달라도 같은 파일이면 찾는다(파일 번호 dev·ino): 맥에서 저장 창에 대소문자만 다르게 친 이름,
+ *  바로 가기(심볼릭 링크)로 열고 진짜 경로로 저장하거나 그 반대. 글자로만 찾았더니 처음 쓰는 파일로 보아 바깥 고침을 묻지 않고 덮었다.
+ *  alias: 다른 글자로 적혀 있던 열쇠 (쓴 뒤 지운다: 옛 크기·수정 시각이 남으면 그 글자로 다시 저장할 때 바깥 고침으로 잘못 본다) */
+function knownDisk(doc: OpenedDoc | undefined, path: string): { known?: Disk; alias?: string } {
+  if (!doc) return {};
+  const direct = doc.files.get(pathKey(path));
+  if (direct) return { known: direct };
+  let at: { dev: number; ino: number };
+  try { at = statSync(path); } catch { return {}; }
+  for (const [key, disk] of doc.files) {
+    try {
+      const st = statSync(key);
+      if (st.dev === at.dev && st.ino === at.ino) return { known: disk, alias: key };
+    } catch { /* 그 경로는 이제 없다 */ }
+  }
+  return {};
+}
+
 /** 편집기에 연 문서마다 하나. 편집기는 한 번에 한 문서라 몇 개만 남긴다 */
 const opened = new Map<string, OpenedDoc>();
 const KEEP = 8;
@@ -172,7 +190,7 @@ export async function editorWrite(p: { path: string; data_b64: string; token?: s
   if (p.token && !doc && existsSync(p.path)) throw new Error(EDITOR_RECHECK_NEEDED);
   // 연(또는 이 편집기가 쓴) 파일에 다시 쓰는데 그사이 다른 프로그램(한/글)이 고쳐 저장했다: 묻지 않고 덮으면 그쪽 고침이 .bak 에만 남았다.
   // 앱의 다른 도구(문서 편집 자동 저장 등)가 쓴 판도 묻는다: 앱 어디서든 쓴 판이면 넘기던 때는 그 고침이 백업도 없이 사라졌다
-  const known = doc?.files.get(pathKey(p.path));
+  const { known, alias } = knownDisk(doc, p.path);
   const outside = !!known && (await changedSince(p.path, known));
   if (!p.force && outside) throw new Error(CHANGED_OUTSIDE);
   let lost = false;
@@ -188,6 +206,9 @@ export async function editorWrite(p: { path: string; data_b64: string; token?: s
   // 이제 디스크의 판은 앱이 쓴 것: 다음 저장은 이것과 견준다
   const written = diskOf(p.path);
   const sha256 = sha(bytes);
-  if (doc && written) doc.files.set(written.path, { ...written, sha256 });
+  if (doc && written) {
+    if (alias) doc.files.delete(alias);
+    doc.files.set(written.path, { ...written, sha256 });
+  }
   return { path: p.path, sha256, ...(backup ? { backup_path: backup } : {}), ...(lost ? { tails_lost: true } : {}), ...(written ? { mtime_ms: written.mtimeMs } : {}) };
 }
