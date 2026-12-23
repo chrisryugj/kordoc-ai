@@ -231,7 +231,7 @@ export function titleText(doc: HwpxDoc | null): string | undefined {
 /** markdown = 갈래 짐작에 쓴 kordoc 글 (읽지 못했으면 본문 문단 글) */
 export async function extractStyle(path: string, signal?: AbortSignal): Promise<{ format: StyleFormat; warnings: string[]; bytes: Uint8Array; markdown: string; titleText?: string }> {
   const bytes = await sampleBytes(path, signal);
-  const doc = await readHwpx(bytes);
+  const doc = await readHwpx(bytes, signal);
   const { body, front, title, titleText: bigTitle, headTable, frameTables, frontTables, warnings } = analyzeFrame(doc);
   if (!body.length) throw new Error('견본에서 본문 글을 찾지 못했습니다. 본문이 있는 문서를 고르세요.');
   const roughBody = modeOf(body.flatMap((p) => contentShapes(p, 0)), shapeKey) ?? { pt: 10, font: '', bold: false };

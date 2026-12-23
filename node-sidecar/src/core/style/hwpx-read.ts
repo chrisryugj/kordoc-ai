@@ -6,7 +6,9 @@
 
 import JSZip from 'jszip';
 import { DOMParser, type Element, type Node } from '@xmldom/xmldom';
-import { entryText } from '../files/zip-read.js';
+import { isMainThread } from 'node:worker_threads';
+import { DOM_WORKER_XML_BYTES, entryText, zipXmlBytes } from '../files/zip-read.js';
+import { registerJob, runJob } from '../../infra/worker.js';
 
 export const HWPUNIT_PER_MM = 7200 / 25.4;
 
@@ -133,7 +135,17 @@ function runText(t: Element): string {
   return s;
 }
 
-export async function readHwpx(bytes: Uint8Array | ArrayBuffer): Promise<HwpxDoc> {
+registerJob('hwpx-style-read', ({ bytes }: { bytes: Uint8Array }) => readHere(bytes));
+
+/** 큰 문서(풀린 XML 8MB~)는 작업자 스레드에서 읽는다: 구역을 통째로 DOM 으로 세워 엔진 스레드에서 하면 2만 행 표 문서(XML 66MB)를
+ *  견본으로 고르거나 우리 서식으로 맞출 때 엔진이 4.2초 멈추고 RSS 4.0GB 가 끝난 뒤에도 남았다. 이미 작업자 안이면(기관 문서 모음 읽기) 그 자리에서 */
+export function readHwpx(bytes: Uint8Array | ArrayBuffer, signal?: AbortSignal): Promise<HwpxDoc> {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (!isMainThread || zipXmlBytes(u8) < DOM_WORKER_XML_BYTES) return readHere(bytes);
+  return runJob<HwpxDoc>('hwpx-style-read', { bytes: u8 }, { signal }).result;
+}
+
+async function readHere(bytes: Uint8Array | ArrayBuffer): Promise<HwpxDoc> {
   const zip = await JSZip.loadAsync(bytes);
   const headerFile = zip.file('Contents/header.xml');
   if (!headerFile) throw new Error('HWPX 구조가 아닙니다. 한글에서 HWPX로 다시 저장해 넣으세요.');

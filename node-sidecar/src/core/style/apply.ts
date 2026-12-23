@@ -211,7 +211,7 @@ export async function restyle(path: string, f: StyleFormat, signal?: AbortSignal
     const raw = new Uint8Array(await readFile(path));
     // 제목 줄 찾기는 없어도 되지만 멈춤까지 삼키면 멈춘 뒤에도 결과를 썼다
     const bytes = fmt === 'hwp' ? await rhwpConvert(raw, 'hwpx', signal).catch((err) => { if (signal?.aborted) throw err; return null; }) : raw;
-    if (bytes) titleHint = titleText(await readHwpx(bytes).catch(() => null));
+    if (bytes) titleHint = titleText(await readHwpx(bytes, signal).catch((err) => { if (signal?.aborted) throw err; return null; }));
   }
   // 글 파일은 줄마다 한 문단 (마크다운으로 읽으면 빈 줄 없는 줄들이 한 문단으로 붙었다). 항목 기호는 그대로 두어 정리 단계가 읽는다
   const md = fmt === 'txt' ? r.markdown.replace(/\r?\n/g, '\n\n') : r.markdown;
