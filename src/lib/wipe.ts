@@ -3,9 +3,9 @@
 
 import { invokeCmd, isTauri, rpc } from "./rpc";
 
-/** 화면 저장소에서 지울 키: 대화 목록·본문, 최근 문서 */
+/** 화면 저장소에서 지울 키: 대화 목록(깨져서 옮겨 둔 것 포함: 대화 제목이 들어 있다)·본문, 최근 문서 */
 export function traceKeys(keys: string[]): string[] {
-  return keys.filter((k) => k === "kordoc-chats" || k.startsWith("kordoc-chat:") || k === "kordoc-recent");
+  return keys.filter((k) => k === "kordoc-chats" || k === "kordoc-chats.broken" || k.startsWith("kordoc-chat:") || k === "kordoc-recent");
 }
 
 export async function wipeTraces(): Promise<{ removed: number; skipped: number }> {

@@ -21,5 +21,7 @@ describe("traceKeys", () => {
   it("대화·최근 문서만 고르고 화면 설정·내 지시문은 남긴다", () => {
     const keys = ["kordoc-chats", "kordoc-chat:abc", "kordoc-recent", "kordoc-theme", "kordoc-my-prompts", "kordoc-first-run-done", "kordoc-chat", "kordoc-zoom"];
     expect(traceKeys(keys)).toEqual(["kordoc-chats", "kordoc-chat:abc", "kordoc-recent"]);
+    // 깨져서 옮겨 둔 대화 목록에도 대화 제목이 들어 있다
+    expect(traceKeys(["kordoc-chats.broken", "kordoc-theme"])).toEqual(["kordoc-chats.broken"]);
   });
 });

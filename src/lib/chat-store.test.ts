@@ -55,12 +55,14 @@ describe("chat-store", () => {
     expect(loadChat("c")).toBeNull();
   });
 
-  it("목록을 읽지 못하면 본문과 원래 목록을 덮어쓰지 않는다", () => {
+  it("목록을 읽지 못하면 깨진 목록을 옮겨 두고 저장한다 (읽지 못하는 다른 본문은 건드리지 않는다)", () => {
+    // 97차 2회: 예전에는 아무것도 쓰지 않고 실패했다. 그러면 그 뒤 어떤 대화도 저장되지 않는다 (chat-store.review97b)
     mem.set("kordoc-chats", "[");
-    mem.set("kordoc-chat:a", "이전 대화");
-    const before = new Map(mem);
-    expect(saveChat({ id: "a", title: "가", createdAt: 1, updatedAt: 2 }, { paths: [], turns: [turn(1)], events: [] })).toBe(false);
-    expect(mem).toEqual(before);
+    mem.set("kordoc-chat:z", "이전 대화");
+    expect(saveChat({ id: "a", title: "가", createdAt: 1, updatedAt: 2 }, { paths: [], turns: [turn(1)], events: [] })).toBe(true);
+    expect(mem.get("kordoc-chats.broken")).toBe("[");
+    expect(mem.get("kordoc-chat:z")).toBe("이전 대화");
+    expect(loadChats().map((c) => c.id)).toEqual(["a"]);
   });
 
   it("한 요청만으로 크기를 넘겨도 기존 네 대화와 목록을 지우지 않는다", () => {

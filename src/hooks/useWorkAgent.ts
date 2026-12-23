@@ -86,7 +86,7 @@ export function useWorkAgent({ from, notify }: { from?: "card"; notify?: (messag
     const title = loadChats().find((c) => c.id === l.meta!.id)?.title ?? l.meta.title;
     l.meta = { ...l.meta, title, updatedAt: Date.now() };
     const saved = saveChat(l.meta, l.body);
-    if (!saved && !l.saveFailed) notifyRef.current?.("대화를 저장하지 못했습니다. 창을 닫기 전에 필요한 내용을 복사하고, 요청을 줄이거나 저장 공간을 확보하세요.", "error");
+    if (!saved && !l.saveFailed) notifyRef.current?.("대화를 저장하지 못했습니다. 창을 닫기 전에 필요한 내용을 복사하세요. 대화 저장 공간이 찼으면 본창 AI 대화 목록에서 오래된 대화를 지우고, 요청 글이 아주 길면 줄이세요.", "error");
     l.saveFailed = !saved;
     setChats(loadChats());
   }, []);
