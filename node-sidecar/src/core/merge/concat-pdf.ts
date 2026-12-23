@@ -1,14 +1,14 @@
 /** PDF 유틸 — 병합 + 분리 */
 
-import { readFile, mkdir, access, stat } from 'node:fs/promises';
-import { dirname, basename, extname, join } from 'node:path';
+import { readFile, mkdir, stat } from 'node:fs/promises';
+import { dirname, basename, join } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import { assertPageSpec, parsePageSpec } from '../render/index.js';
 import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import type { MergeFailure, MergeFilesParams, MergeFilesResult } from './types.js';
-import { atomicWriteFile } from '../files/io.js';
-import { dropPartial, resultDir, stemOf } from '../output/index.js';
+import { atomicWriteFile, writeClaimed } from '../files/io.js';
+import { dropPartial, outputFile, resultDir, stemOf } from '../output/index.js';
 import { loadPdf, securedNote } from '../export/index.js';
 import { errorText } from '../errors.js';
 import { lossNote, saveCopied, type PdfLoss } from '../export/pdf-safe.js';
@@ -170,19 +170,11 @@ export async function extractPdfPages(
 
   await mkdir(dirname(output_path), { recursive: true });
 
-  // 파일 존재 시 넘버링 추가하여 덮어쓰기 방지
-  let finalPath = output_path;
-  const dir = dirname(output_path);
-  const ext = extname(output_path);
-  const stem = basename(output_path, ext);
-  let n = 1;
-  while (await access(finalPath).then(() => true, () => false)) {
-    n++;
-    finalPath = join(dir, `${stem}(${n})${ext}`);
-  }
-
   const outputBytes = await saveCopied(doc);
-  await atomicWriteFile(finalPath, outputBytes);
+  // 다 만든 뒤 이름을 빈 파일로 잡고 쓴다(같은 이름이 그새 생겼으면 다음 번호): 비어 있는지 보기만 하고 썼더니, 같은 이름을 고른 두 작업
+  // (다른 폴더의 같은 이름 PDF 를 본창과 문서 카드 창에서, 앱과 MCP 엔진에서)이 겹칠 때 뒤 작업이 앞 결과를 덮고 둘 다 같은 경로를 돌려줬다
+  const finalPath = outputFile({ output_path, name: basename(output_path), claim: true });
+  await writeClaimed(finalPath, outputBytes);
 
   logger.info(`[extract-pdf] ${basename(file)} → ${basename(finalPath)} (${targetIndices.length}/${totalPages}p, ${mode})`);
 
