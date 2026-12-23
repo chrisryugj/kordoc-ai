@@ -9,14 +9,14 @@
  * 제약: HWPX 전용 (HwpxSession과 동일). 세션 수/undo 깊이 상한으로 메모리 가드.
  */
 
-import { readFile, mkdir } from 'node:fs/promises';
-import { statSync } from 'node:fs';
+import { access, readFile, mkdir } from 'node:fs/promises';
+import { constants, statSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { HwpxSession, type BlockEdit, type BlockCapabilityInfo, type IRBlock } from 'kordoc';
 import { logger } from '../../infra/logger.js';
 import { uniquePath } from '../output/index.js';
-import { atomicWriteFile } from '../files/io.js';
+import { atomicWriteFile, READ_ONLY } from '../files/io.js';
 import { writeWithBackup } from '../files/backup.js';
 import { skipReason } from '../skip-reason.js';
 
@@ -252,6 +252,10 @@ export async function editSave(params: EditSaveParams): Promise<{ success: boole
   const outside = !!mine && !!now && (now.size !== mine.size || Math.abs(now.mtimeMs - mine.mtimeMs) >= 2);
   if (!params.force && outside) throw new Error(EDIT_CHANGED_OUTSIDE);
   await mkdir(dirname(output_path), { recursive: true });
+  // 읽기 전용 파일은 쓰기 전에 가려 그렇다고 알린다(편집기 저장 write_file·문서 수합과 같은 확인). 안 보면 권한으로 잠근 파일은 임시 파일을
+  // 다시 여는 데서 막혀 "이 위치에 접근할 권한이 없습니다. 다른 폴더를 고르거나…" 로 알렸다(폴더가 아니라 파일이 읽기 전용이다).
+  // 바꿔 넣기 자체는 폴더 권한만 본다: 내가 쓸 수 없는 남의 파일(공유 폴더)은 이 확인이 없으면 덮인다
+  await access(output_path, constants.W_OK).catch((err: NodeJS.ErrnoException) => { if (err.code === 'EACCES' || err.code === 'EPERM') throw new Error(READ_ONLY); });
   // 임시 파일에 다 쓴 뒤 바꿔 넣는다 (쓰다 끊기면 반쯤 쓴 파일이 남지 않게). 앱이 마지막으로 쓴 판이 아니면(첫 저장 뒤 한글에서 고친 판)
   // 옆에 백업을 남긴다: 30초 자동 저장이 한글에서 고친 내용을 말없이 덮었다.
   // 바깥에서 고친 판을 덮어쓰기로 덮을 때는 늘 남긴다(editor_write 와 같다): 앱의 한글 편집기가 저장한 판은 "앱이 쓴 판"으로 적혀 백업 없이 사라졌다
