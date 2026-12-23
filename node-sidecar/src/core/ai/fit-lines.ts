@@ -8,6 +8,7 @@
 import type { GenerateParams } from '../../types/rpc-contract.js';
 import { ask, parseJsonLoose, type JsonSchema } from '../../infra/llm/index.js';
 import { sendProgress } from '../../infra/progress.js';
+import { overlapRatio } from './bm25.js';
 import { openRhwp } from '../render/rhwp.js';
 import { generateHwpx } from '../gongmun/index.js';
 
@@ -74,9 +75,13 @@ export async function fitLinesWithAi(p: GenerateParams, signal: AbortSignal): Pr
   // 두 번까지: 처음엔 넘친 만큼, 그래도 넘치면 2자 더
   for (let round = 0; round < 2 && spills.length; round++) {
     const lines = markdown.split('\n');
+    // 같은 글의 줄이 둘이면 둘째 넘친 문단은 둘째 줄이다 (둘 다 첫 줄로 찾아 둘째 줄이 넘친 채 남았다)
+    const taken = new Set<number>();
     const targets = spills.flatMap((s) => {
-      const i = lines.findIndex((l) => plain(splitLine(l)[1]) === plain(s.text));
-      return i < 0 ? [] : [{ i, text: splitLine(lines[i])[1], cut: s.tail + round * 2 }];
+      const i = lines.findIndex((l, k) => !taken.has(k) && plain(splitLine(l)[1]) === plain(s.text));
+      if (i < 0) return [];
+      taken.add(i);
+      return [{ i, text: splitLine(lines[i])[1], cut: s.tail + round * 2 }];
     });
     if (!targets.length) break;
     signal.throwIfAborted();
@@ -101,15 +106,29 @@ export async function fitLinesWithAi(p: GenerateParams, signal: AbortSignal): Pr
     const items = (Array.isArray(got) ? got : []) as Array<{ id?: unknown; text?: unknown } | null>;
     const next = [...lines];
     const tried: Array<{ i: number; before: string; after: string }> = [];
+    // 답의 id 만 믿지 않는다: id 가 밀리거나(0부터 센 답) 뒤바뀌면 길이가 비슷한 두 문장이 서로 바뀌어 들어갔다.
+    // 줄인 글과 가장 많이 겹치는 문장을 그 답의 문장으로 본다(같으면 id 가 가리킨 문장). 절반도 안 겹치면 줄인 글이 아니다
+    const done = new Set<number>();
+    const pick = (id: unknown, after: string) => {
+      const byId = targets[Number(String(id).replace(/\D/g, '')) - 1];
+      let best = byId && !done.has(byId.i) ? byId : undefined;
+      let score = best ? overlapRatio(after, best.text) : -1;
+      for (const t of targets) {
+        const s = done.has(t.i) ? -1 : overlapRatio(after, t.text);
+        if (s > score) { best = t; score = s; }
+      }
+      return score >= 0.5 ? best : undefined;
+    };
     for (const it of items) {
       if (!it || typeof it !== 'object') continue;
-      const t = targets[Number(String(it.id).replace(/\D/g, '')) - 1];
       const after = typeof it.text === 'string' ? r.restore(it.text).trim() : '';
+      const t = after ? pick(it.id, after) : undefined;
       if (!t || !after) continue;
       const shorter = t.text.replace(/\s+/g, '').length - after.replace(/\s+/g, '').length;
       // 숫자가 바뀌었거나 덜 줄였거나 지나치게 줄인(뜻이 빠졌을 수 있는) 답은 버린다
       if (numbers(after) !== numbers(t.text) || shorter < t.cut || shorter > t.cut + 6) continue;
       next[t.i] = splitLine(lines[t.i])[0] + after;
+      done.add(t.i);
       tried.push({ i: t.i, before: t.text, after });
     }
     if (!tried.length) break;
