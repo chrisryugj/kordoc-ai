@@ -179,6 +179,23 @@ function tableDeadlines(lines: string[], ref: string, items: number[]): Deadline
   return out;
 }
 
+/** 글상자(표 칸) 안에 적은 줄: "| ○ 부서의견 제출: 4. 27.(월)까지 [붙임 3] ○ 입법안 제출(3건): 5. 6.(수)까지 … |" → 항목 기호마다 한 줄.
+ *  표 줄은 문단으로 읽지 않아, 행정 사항을 글상자에 적은 공문의 기한 셋이 모두 빠지고 "기한 없음"으로 들어갔다(실제 공문).
+ *  기한 머리 칸(제출기한 등)이 있는 표는 tableDeadlines 가 읽으니 뺀다 */
+const CELL_ITEM = /\s+(?=[○ㅇ◦●□■▪◆◇▶▷☞※•]\s|-\s+[가-힣A-Za-z(「『[])/;
+export function boxLines(lines: string[]): Array<{ text: string; line: number }> {
+  const out: Array<{ text: string; line: number }> = [];
+  const isDueHead = (c: string) => DUE_HEAD.test(c.replace(/\([^)]*\)|\[[^\]]*\]|\s/g, ''));
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith('|')) continue;
+    const rows: Array<{ cells: string[]; line: number }> = [];
+    for (; i < lines.length && lines[i].startsWith('|'); i++) rows.push({ cells: lines[i].replace(/^\||\|$/g, '').split('|').map(plainCell), line: i });
+    if (rows.some((r) => r.cells.some(isDueHead))) continue;
+    for (const r of rows) for (const c of r.cells) for (const text of c.split(CELL_ITEM)) if (text.trim()) out.push({ text: text.trim(), line: r.line });
+  }
+  return out;
+}
+
 /** 요청 문장 밖에 따로 적힌 기한: "가. 제출기한: 2026. 10. 23." 줄, 표의 기한 칸, 제목의 "(10. 23.까지)" */
 export function looseDeadlines(lines: string[], ref: string, title?: string): Deadline[] {
   const items = itemIndex(lines);

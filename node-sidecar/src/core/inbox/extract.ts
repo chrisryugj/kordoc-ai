@@ -11,7 +11,7 @@
 
 import { receivedDocRef } from '../ai/prompts.js';
 import { aroundDay, dateAtStart, labeledDue, todayIso, UNTIL_SRC, untilDates, untilHits } from './dates.js';
-import { isChore, itemIndex, looseDeadlines, MARKER, mergeDeadlines, requestText, type Deadline, type Found } from './requests.js';
+import { boxLines, isChore, itemIndex, looseDeadlines, MARKER, mergeDeadlines, requestText, type Deadline, type Found } from './requests.js';
 
 export interface Extracted {
   sender?: string;
@@ -196,7 +196,10 @@ function findRequests(lines: string[], ref: string, sent?: string): { found: Fou
   const found: Found[] = [];
   const general: Found[] = [];
   const labeled: Deadline[] = [];
-  for (const p of paragraphs(lines)) {
+  const items = itemIndex(lines);
+  // 글상자(표 칸) 안의 줄은 "…까지" 날짜와 요청 말이 함께 있을 때만 본다(일정표·명부 칸의 다른 글은 종전대로 읽지 않는다)
+  const boxed: Array<Para & { cell?: boolean }> = boxLines(lines).map((b) => ({ text: b.text, line: b.line, item: items[b.line], cell: true }));
+  for (const p of [...paragraphs(lines), ...boxed] as Array<Para & { cell?: boolean }>) {
     if (HEADER.test(p.text)) continue;
     for (const raw of sentences(p.text).flatMap(splitByDues)) {
       // 끝의 "끝."과 끝맺음 뒤 괄호 덧말("…바랍니다.(향후 반영 검토)")은 뗀다
@@ -211,6 +214,7 @@ function findRequests(lines: string[], ref: string, sent?: string): { found: Fou
       const all = hits.map((h) => h.due).sort();
       const ahead = sent ? all.filter((d) => d >= sent) : all;
       const dues = ahead.length ? ahead : all;
+      if (p.cell && (!dues.length || !WANT.test(s))) continue;
       // 기한 시각(14:00·오전 10시)은 요청 글에서 지우니 따로 남긴다 (화면에 "14:00까지")
       const time = hits.find((h) => h.due === dues[0] && h.time)?.time;
       const entry = (): Found => ({ text: requestText(s), due: dues[0], ...(time ? { time } : {}), line: p.line, item: p.item });
