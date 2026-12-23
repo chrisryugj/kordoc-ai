@@ -4,13 +4,14 @@
  * 핵심 칸(기관명·수신자·제목·본문·붙임)만 펼치고 나머지(결재란·시행 정보)는 접어 둔다. 모든 기능 화면은 펼친 채로 시작.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Building2, ChevronDown, FileUp, Sparkles, X } from "lucide-react";
 import { useApp } from "../../state/app";
 import { rpc } from "../../lib/rpc";
 import { pickFiles } from "../../lib/native";
 import { baseName } from "../../lib/format";
 import { useTask } from "../../hooks/useTask";
+import { useFocusAfterRemove } from "../../lib/focus-after-remove";
 import { Button } from "../ui/Button";
 import { askQuit, useAsk } from "../ui/useAsk";
 import { onQuitGuard } from "../../lib/quit";
@@ -55,6 +56,10 @@ export function TemplateForm({ name, fields, initial, onFinish, finishLabel, bus
   const { values, source } = form;
   const [instruction, setInstruction] = useState("");
   const [refs, setRefs] = useState<string[]>([]);
+  // 뺀 참고 문서 자리: 그 자리에 온 줄(마지막이었으면 앞 줄)의 빼기로, 다 빠졌으면 참고 문서 붙이기로
+  const refList = useRef<HTMLUListElement>(null);
+  const refAdd = useRef<HTMLButtonElement>(null);
+  const refRemoved = useFocusAfterRemove(refs, () => refList.current?.children, () => refAdd.current);
   /** AI 제안이 참고 문서를 일부만 읽었다는 알림 */
   const [suggestNote, setSuggestNote] = useState("");
   const org = useTask<void>();
@@ -148,17 +153,17 @@ export function TemplateForm({ name, fields, initial, onFinish, finishLabel, bus
           <span className="kd-label">빈칸 AI로 채우기</span>
           <input className="kd-input" value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder="무슨 문서인가요? 예: 직원 체육대회 개최 안내 공문" aria-label="문서 설명" />
           {refs.length > 0 && (
-            <ul className="flex flex-col gap-1">
+            <ul ref={refList} className="flex flex-col gap-1">
               {refs.map((r) => (
                 <li key={r} className="flex items-center gap-2 kd-small">
                   <span className="kd-path flex-1">{baseName(r)}</span>
-                  <button type="button" className="kd-icon-btn" onClick={() => setRefs(refs.filter((x) => x !== r))} aria-label={`${baseName(r)} 빼기`}><X size={12} /></button>
+                  <button type="button" className="kd-icon-btn" onClick={() => { refRemoved(r); setRefs(refs.filter((x) => x !== r)); }} aria-label={`${baseName(r)} 빼기`}><X size={12} /></button>
                 </li>
               ))}
             </ul>
           )}
           <div className="flex flex-wrap gap-2">
-            <Button variant="ghost" size="sm" onClick={() => void pickFiles().then((p) => setRefs([...new Set([...refs, ...p])]))} data-tip="AI가 칸 값을 정할 때 읽을 문서"><FileUp size={13} /> 참고 문서 붙이기</Button>
+            <Button ref={refAdd} variant="ghost" size="sm" onClick={() => void pickFiles().then((p) => setRefs([...new Set([...refs, ...p])]))} data-tip="AI가 칸 값을 정할 때 읽을 문서"><FileUp size={13} /> 참고 문서 붙이기</Button>
             <Button variant="secondary" size="sm" onClick={runSuggest} disabled={suggest.busy} data-tip="비어 있는 칸에만 제안을 넣습니다. 이미 쓴 칸은 그대로 둡니다"><Sparkles size={13} /> {suggest.busy ? "채우는 중" : "AI로 채우기"}</Button>
           </div>
           <ErrorLine message={suggest.error} />

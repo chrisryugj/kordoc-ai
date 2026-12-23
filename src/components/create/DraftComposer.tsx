@@ -26,6 +26,7 @@ import { AiWhere } from "../common/AiGate";
 import { ErrorLine, StatusLine, Working } from "../common/Status";
 import { PageStack } from "../common/PageStack";
 import { usePagePreview } from "../common/usePagePreview";
+import { useFocusAfterRemove } from "../../lib/focus-after-remove";
 import { b64ToBytes } from "../../lib/rhwp";
 import { LintList } from "../workbench/tools/ReviewTool";
 import { FormatOptions, type FormatOpts } from "./FormatOptions";
@@ -114,6 +115,11 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
   const refit = useTask<void>();
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const handledSeed = useRef(0);
+  // 뺀 참고 문서 자리: 그 자리에 온 줄(마지막이었으면 앞 줄)의 빼기로, 다 빠졌으면 붙이기 단추(그 칸이 내려갔으면 부탁 글 칸)로
+  const refBox = useRef<HTMLDivElement>(null);
+  const refAdd = useRef<HTMLButtonElement>(null);
+  const askBox = useRef<HTMLTextAreaElement>(null);
+  const refRemoved = useFocusAfterRemove(refs, () => refBox.current?.querySelectorAll(":scope > .kd-inset"), () => refAdd.current ?? askBox.current);
   /** 지금 글 (늦게 온 한 줄 맞춤 결과가 그사이 고친 글을 덮지 않게 견준다) */
   const mdRef = useRef(markdown);
   useEffect(() => { mdRef.current = markdown; }, [markdown]);
@@ -301,12 +307,12 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
                 ))}
               </div>
               {(k.ref || refs.length > 0) && (
-                <div className="flex flex-col gap-1.5">
+                <div ref={refBox} className="flex flex-col gap-1.5">
                   <span className="kd-label">{k.ref ?? "참고 문서"}</span>
                   {refs.map((r) => (
                     <div key={r} className="kd-inset flex items-center gap-2 px-2.5 py-1.5">
                       <span className="kd-path flex-1">{baseName(r)}</span>
-                      <button type="button" className="kd-icon-btn" onClick={() => setRefs(refs.filter((x) => x !== r))} aria-label={`${baseName(r)} 빼기`}><X size={13} /></button>
+                      <button type="button" className="kd-icon-btn" onClick={() => { refRemoved(r); setRefs(refs.filter((x) => x !== r)); }} aria-label={`${baseName(r)} 빼기`}><X size={13} /></button>
                     </div>
                   ))}
                   {/* 작업대에 열어 둔 문서는 한 번에 붙인다 */}
@@ -320,10 +326,10 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
                       ))}
                     </div>
                   )}
-                  <div><Button variant="ghost" size="sm" onClick={() => void pickFiles().then((p) => setRefs([...new Set([...refs, ...p])]))}><FileUp size={13} /> {k.ref ? `${k.ref} 붙이기` : "참고 문서 붙이기"}</Button></div>
+                  <div><Button ref={refAdd} variant="ghost" size="sm" onClick={() => void pickFiles().then((p) => setRefs([...new Set([...refs, ...p])]))}><FileUp size={13} /> {k.ref ? `${k.ref} 붙이기` : "참고 문서 붙이기"}</Button></div>
                 </div>
               )}
-              <textarea className="kd-textarea" rows={kind === "memo" ? 10 : 3} value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder={k.hint} aria-label="AI에게 부탁할 내용" />
+              <textarea ref={askBox} className="kd-textarea" rows={kind === "memo" ? 10 : 3} value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder={k.hint} aria-label="AI에게 부탁할 내용" />
               <div className="flex flex-wrap items-end gap-3">
                 <div className="kd-adv" style={{ minWidth: 150 }}>
                   <SelectField label="문서 갈래" value={preset} onChange={setPreset} options={(meta?.presets ?? [{ id: "official", label: "기안문", description: "" }]).map((p) => ({ value: p.id, label: p.label }))} />

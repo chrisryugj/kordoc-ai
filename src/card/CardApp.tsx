@@ -9,7 +9,7 @@
  * 창 X(맥 ⌘W)는 Rust 가 닫지 않고 먼저 묻는다(card-close-requested): 저장 안 한 것을 물은 뒤 card_close 로 답한다.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight, ExternalLink, FilePen, Files, GitCompareArrows, History, LayoutGrid, Loader2, MessageSquarePlus, Sparkles, X } from "lucide-react";
 import { AppProvider, useApp } from "../state/app";
 import { useToast } from "../hooks/useToast";
@@ -22,6 +22,7 @@ import { downloadingHere, stopModelDownload } from "../lib/model-download";
 import { baseName, formatOf, pagesLabel } from "../lib/format";
 import { isQuick } from "../lib/quick-actions";
 import { applyCardZoom } from "../lib/zoom";
+import { useFocusAfterRemove } from "../lib/focus-after-remove";
 import type { DocInfo, VersionsResult } from "../lib/contract";
 import { useWorkAgent } from "../hooks/useWorkAgent";
 import { AgentComposer, type Suggestion } from "../components/agent/AgentComposer";
@@ -146,6 +147,10 @@ function Card({ input }: { input: CardInput }) {
   // 지금 남긴 문서 (카드에서 빼면 줄어든다. 다 빼면 0개: 처음 문서로 되돌리지 않는다. 대화에는 붙은 문서가 없는데 머리만 "문서 N개"면 안 된다)
   const docs = started ? paths : input.paths;
   // 예시·바로 하기·앱에서 이어서도 남긴 문서로 (뺀 문서가 딸려 가면 머리의 "문서 N개"와 실제 처리한 수가 다르다)
+  // 뺀 문서 자리: 그 자리에 온 줄(마지막이었으면 앞 줄)의 빼기로, 하나만 남아 빼기가 없으면 접기 단추로 (누른 빼기가 줄과 함께 사라져 초점이 본문으로 빠졌다)
+  const fileList = useRef<HTMLUListElement>(null);
+  const fold = useRef<HTMLButtonElement>(null);
+  const removed = useFocusAfterRemove(docs, () => fileList.current?.children, () => fold.current);
   const suggestions = useMemo(() => (docs.length ? suggestionsFor(docs) : []), [docs]);
   const direct = useMemo(() => (docs.length ? directFor(docs) : []), [docs]);
   // AI 상태를 아직 모르면(null) 어느 쪽도 그리지 않는다 (깜빡임 없게)
@@ -192,7 +197,7 @@ function Card({ input }: { input: CardInput }) {
         <div className="min-w-0 flex-1">
           <div className="kd-card-title">{title}</div>
           {multi ? (
-            <button type="button" className="kd-card-facts kd-card-fold" aria-expanded={filesOpen} onClick={() => setFilesOpen((o) => !o)}>
+            <button ref={fold} type="button" className="kd-card-facts kd-card-fold" aria-expanded={filesOpen} onClick={() => setFilesOpen((o) => !o)}>
               문서 {docs.length}개 · {filesOpen ? "접기" : "펼치기"} {filesOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
             </button>
           ) : (
@@ -201,12 +206,12 @@ function Card({ input }: { input: CardInput }) {
             </div>
           )}
           {multi && filesOpen && (
-            <ul className="kd-card-files" aria-label="붙인 문서">
+            <ul ref={fileList} className="kd-card-files" aria-label="붙인 문서">
               {docs.map((p) => (
                 <li key={p} title={p}>
                   <FormatBadge format={formatOf(p)} />
                   <span className="kd-card-file-name">{baseName(p)}</span>
-                  {aiOn && docs.length > 1 && <button type="button" onClick={() => setPaths(docs.filter((x) => x !== p))} aria-label={`${baseName(p)} 빼기`}><X size={13} /></button>}
+                  {aiOn && docs.length > 1 && <button type="button" onClick={() => { removed(p); setPaths(docs.filter((x) => x !== p)); }} aria-label={`${baseName(p)} 빼기`}><X size={13} /></button>}
                 </li>
               ))}
             </ul>

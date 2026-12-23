@@ -25,6 +25,7 @@ import { Button } from "../ui/Button";
 import { Badge, getFileTypeBadgeVariant } from "../ui/Badge";
 import { useDialogKeys } from "../ui/useDialogKeys";
 import type { ImportedFile, MergeMode } from "../../types/pipeline";
+import { useFocusAfterRemove } from "../../lib/focus-after-remove";
 
 /** Tab 으로 갈 수 있는 것 — 열 때 이 중 첫째로 포커스를 옮기고, 닫을 때 원래 자리로 돌린다 */
 const TABBABLE = 'button:not([tabindex="-1"]):not(:disabled), [href], input:not(:disabled), select, textarea, [tabindex]:not([tabindex="-1"])';
@@ -55,6 +56,7 @@ function SortableFileItem({
   return (
     <div
       ref={setNodeRef}
+      data-merge-row=""
       className="flex items-center gap-2 px-3 py-2 rounded-lg transition-shadow"
       style={{
         ...style,
@@ -142,6 +144,8 @@ export function MergeOrderDialog({ files, uniformType, outputDir: globalOutputDi
   const [mergeMode, setMergeMode] = useState<MergeMode>(uniformType ? "native" : "markdown");
   const [localOutputDir, setLocalOutputDir] = useState("");
   const boxRef = useRef<HTMLDivElement>(null);
+  // 뺀 줄 자리: 그 자리에 온 줄(마지막이었으면 앞 줄)의 빼기로. 둘이 남아 빼기가 꺼지면 그 줄의 다른 단추로 (누른 빼기가 줄과 함께 사라져 초점이 본문으로 빠졌다)
+  const removed = useFocusAfterRemove(items, () => boxRef.current?.querySelectorAll("[data-merge-row]"));
   const titleId = useId();
   // 키보드로 끄는 중에 누른 Esc 는 끌기만 취소한다 (상자는 닫지 않는다)
   const dragging = useRef(false);
@@ -261,7 +265,7 @@ export function MergeOrderDialog({ files, uniformType, outputDir: globalOutputDi
                   total={items.length}
                   onMoveUp={() => moveUp(idx)}
                   onMoveDown={() => moveDown(idx)}
-                  onRemove={() => removeItem(idx)}
+                  onRemove={() => { removed(file); removeItem(idx); }}
                 />
               ))}
             </SortableContext>

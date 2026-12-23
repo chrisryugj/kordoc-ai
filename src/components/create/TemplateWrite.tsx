@@ -3,7 +3,7 @@
  * 서식(표·상자·글꼴·항목 부호)은 견본 그대로, 내용만 새로 (ai_template_write). 공문서 게이트 지적은 열기 전에 보여 준다.
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { FileUp, Sparkles, X } from "lucide-react";
 import type { RpcResult } from "../../lib/contract";
 import { useApp } from "../../state/app";
@@ -11,6 +11,7 @@ import { rpc } from "../../lib/rpc";
 import { pickFiles } from "../../lib/native";
 import { baseName, stem } from "../../lib/format";
 import { useTask } from "../../hooks/useTask";
+import { useFocusAfterRemove } from "../../lib/focus-after-remove";
 import { Button } from "../ui/Button";
 import { ErrorLine, Note, Working } from "../common/Status";
 import { useCreate, workingFile } from "./session";
@@ -29,6 +30,10 @@ export function TemplateWrite({ path, name }: { path: string; name: string }) {
   const { openInEditor } = useCreate();
   const [instruction, setInstruction] = useState("");
   const [refs, setRefs] = useState<string[]>([]);
+  // 뺀 참고 문서 자리: 그 자리에 온 줄(마지막이었으면 앞 줄)의 빼기로, 다 빠졌으면 참고 문서 붙이기로
+  const refList = useRef<HTMLUListElement>(null);
+  const refAdd = useRef<HTMLButtonElement>(null);
+  const refRemoved = useFocusAfterRemove(refs, () => refList.current?.children, () => refAdd.current);
   // 다시 쓰기를 멈추거나 실패해도 앞서 쓴 문서와 "편집기에서 열기"는 남긴다 (그 문서는 작업 폴더에 있어 달리 찾을 길이 없다)
   const write = useTask<RpcResult<"ai_template_write">>({ keepOnFail: true });
   const open = useTask<void>();
@@ -57,18 +62,18 @@ export function TemplateWrite({ path, name }: { path: string; name: string }) {
       <textarea className="kd-textarea" rows={3} value={instruction} onChange={(e) => setInstruction(e.target.value)}
         placeholder="무슨 문서인가요? 예: 경로당 냉방기 교체 계획 보고, 민원 14건·예산은 참고 문서대로" aria-label="쓸 문서 지시" />
       {refs.length > 0 && (
-        <ul className="flex flex-col gap-1">
+        <ul ref={refList} className="flex flex-col gap-1">
           {refs.map((x) => (
             <li key={x} className="flex items-center gap-2 kd-small">
               <span className="kd-path flex-1">{baseName(x)}</span>
-              <button type="button" className="kd-icon-btn" onClick={() => setRefs(refs.filter((y) => y !== x))} aria-label={`${baseName(x)} 빼기`}><X size={12} /></button>
+              <button type="button" className="kd-icon-btn" onClick={() => { refRemoved(x); setRefs(refs.filter((y) => y !== x)); }} aria-label={`${baseName(x)} 빼기`}><X size={12} /></button>
             </li>
           ))}
         </ul>
       )}
       {write.busy ? <Working label="서식대로 쓰는 중" progress={write.progress} onCancel={write.cancel} /> : (
         <div className="flex flex-wrap gap-2">
-          <Button variant="ghost" size="sm" onClick={() => void pickFiles().then((p) => setRefs([...new Set([...refs, ...p])]))}><FileUp size={13} /> 참고 문서 붙이기</Button>
+          <Button ref={refAdd} variant="ghost" size="sm" onClick={() => void pickFiles().then((p) => setRefs([...new Set([...refs, ...p])]))}><FileUp size={13} /> 참고 문서 붙이기</Button>
           <Button size="sm" onClick={run} disabled={!instruction.trim() && !refs.length} data-tip="새 파일로 만듭니다. 서식 원본은 그대로입니다"><Sparkles size={13} /> 이 서식대로 쓰기</Button>
         </div>
       )}

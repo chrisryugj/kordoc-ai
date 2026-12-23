@@ -7,6 +7,7 @@ import { useApp } from "../../state/app";
 import { rpc } from "../../lib/rpc";
 import { pickFiles } from "../../lib/native";
 import { baseName, formatOf } from "../../lib/format";
+import { useFocusAfterRemove } from "../../lib/focus-after-remove";
 import { useChat } from "../../hooks/useChat";
 import { useTask } from "../../hooks/useTask";
 import { ScreenHeader } from "../shell/ScreenHeader";
@@ -35,6 +36,10 @@ function Ask() {
   const chat = useChat(paths);
   const menu = useFileMenu();
   const handled = useRef(0);
+  // 뺀 줄 자리: 그 자리에 온 줄(마지막이었으면 앞 줄)의 빼기로, 다 빠졌으면 문서 붙이기로 (누른 빼기가 줄과 함께 사라져 초점이 본문으로 빠졌다)
+  const list = useRef<HTMLUListElement>(null);
+  const attach = useRef<HTMLButtonElement>(null);
+  const removed = useFocusAfterRemove(paths, () => list.current?.children, () => attach.current);
 
   useEffect(() => {
     if (!assistantIntent || assistantIntent.nonce === handled.current) return;
@@ -59,19 +64,19 @@ function Ask() {
           )}
         </div>
         {paths.length === 0 ? <p className="kd-small kd-muted py-2">물어볼 문서를 끌어다 놓거나 붙이세요. 여러 문서에 함께 물어도 됩니다.</p> : (
-          <ul className="flex flex-col gap-1 py-2">
+          <ul ref={list} className="flex flex-col gap-1 py-2">
             {paths.map((p) => (
               <li key={p} className="kd-attach-item"
                 onContextMenu={(e) => menu.open(e, p, { after: [{ label: "붙인 문서에서 빼기", icon: <X size={14} />, onClick: () => setPaths((cur) => cur.filter((x) => x !== p)) }] })}>
                 <FormatBadge format={formatOf(p)} />
                 <span className="kd-small min-w-0 flex-1 font-semibold" style={{ overflowWrap: "anywhere" }}>{baseName(p)}</span>
-                <button type="button" className="kd-icon-btn" style={{ width: 26, height: 26 }} onClick={() => setPaths(paths.filter((x) => x !== p))} aria-label={`${baseName(p)} 빼기`}><X size={13} /></button>
+                <button type="button" className="kd-icon-btn" style={{ width: 26, height: 26 }} onClick={() => { removed(p); setPaths(paths.filter((x) => x !== p)); }} aria-label={`${baseName(p)} 빼기`}><X size={13} /></button>
               </li>
             ))}
           </ul>
         )}
         <div className="flex flex-col gap-1.5">
-          <Button variant="secondary" size="sm" onClick={() => void pickFiles().then((p) => setPaths((cur) => [...new Set([...cur, ...p])]))}><FileUp size={13} /> 문서 붙이기</Button>
+          <Button ref={attach} variant="secondary" size="sm" onClick={() => void pickFiles().then((p) => setPaths((cur) => [...new Set([...cur, ...p])]))}><FileUp size={13} /> 문서 붙이기</Button>
           {docs.length > 0 && <Button variant="ghost" size="sm" onClick={() => setPaths((cur) => [...new Set([...cur, ...docs.map((d) => d.path)])])}><BookOpenText size={13} /> 연 문서 {docs.length}개 가져오기</Button>}
         </div>
       </aside>

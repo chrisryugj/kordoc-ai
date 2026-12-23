@@ -15,6 +15,7 @@ import { FormatBadge } from "../common/FormatBadge";
 import { Button } from "../ui/Button";
 import { pickFiles } from "../../lib/native";
 import { baseName, formatOf } from "../../lib/format";
+import { useFocusAfterRemove } from "../../lib/focus-after-remove";
 
 /** AI 없이 시작하는 홈: 문서를 놓거나 고르면 할 수 있는 일을 바로 보인다 */
 function HomeDocs({ paths, setPaths }: { paths: string[]; setPaths: (p: string[]) => void }) {
@@ -25,6 +26,10 @@ function HomeDocs({ paths, setPaths }: { paths: string[]; setPaths: (p: string[]
   pathsRef.current = paths;
   const add = (p: string[]) => setPaths([...new Set([...pathsRef.current, ...p])]);
   useEffect(() => registerDrop("home", add), [registerDrop]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 뺀 칩 자리: 그 자리에 온 칩(마지막이었으면 앞 칩)의 빼기로, 다 빠졌으면 문서 고르기로 (누른 빼기가 칩과 함께 사라져 초점이 본문으로 빠졌다)
+  const chips = useRef<HTMLDivElement>(null);
+  const pick = useRef<HTMLButtonElement>(null);
+  const removed = useFocusAfterRemove(paths, () => chips.current?.children, () => pick.current);
   const one = paths.length === 1 ? paths[0] : null;
   const hangul = paths.length > 0 && paths.every((x) => ["hwp", "hwpx"].includes(formatOf(x)));
   const done = () => setPaths([]);
@@ -46,12 +51,12 @@ function HomeDocs({ paths, setPaths }: { paths: string[]; setPaths: (p: string[]
       </div>
       <div className="kd-ask kd-home-drop" data-drop="home" data-over={dragTarget === "home"}>
         {paths.length > 0 ? (
-          <div className="kd-ask-files" aria-label="넣은 문서">
+          <div ref={chips} className="kd-ask-files" aria-label="넣은 문서">
             {paths.map((x) => (
               <span key={x} className="kd-ask-file" title={x}>
                 <FormatBadge format={formatOf(x)} />
                 <span>{baseName(x)}</span>
-                <button type="button" onClick={() => setPaths(paths.filter((y) => y !== x))} aria-label={`${baseName(x)} 빼기`}><X size={13} /></button>
+                <button type="button" onClick={() => { removed(x); setPaths(paths.filter((y) => y !== x)); }} aria-label={`${baseName(x)} 빼기`}><X size={13} /></button>
               </span>
             ))}
           </div>
@@ -59,7 +64,7 @@ function HomeDocs({ paths, setPaths }: { paths: string[]; setPaths: (p: string[]
           <p className="kd-home-drop-hint">점검·가리기·PDF·한글로 바꿀 문서를 여기에 끌어다 놓거나 고르세요.</p>
         )}
         <div className="kd-ask-bar">
-          <Button size="sm" variant={paths.length ? "ghost" : "secondary"} onClick={() => void pickFiles({ title: "할 일이 있는 문서 고르기" }).then((p) => p.length && add(p))}><FileUp size={14} /> 문서 고르기</Button>
+          <Button ref={pick} size="sm" variant={paths.length ? "ghost" : "secondary"} onClick={() => void pickFiles({ title: "할 일이 있는 문서 고르기" }).then((p) => p.length && add(p))}><FileUp size={14} /> 문서 고르기</Button>
           {paths.length > 0 && actions.map((a) => <Button key={a.id} size="sm" variant={a.id === actions[0].id ? "primary" : "secondary"} onClick={a.run}>{a.icon} {a.label}</Button>)}
         </div>
       </div>
