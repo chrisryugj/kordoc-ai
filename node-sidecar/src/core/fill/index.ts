@@ -18,6 +18,7 @@ import {
 } from 'kordoc';
 import { outputFile, sameFile, stemOf } from '../output/index.js';
 import { kordocPages } from '../render/index.js';
+import { parseBytes } from '../converter/index.js';
 import { atomicWriteFile } from '../files/io.js';
 import { overwriteBacked, rememberMade } from '../files/backup.js';
 import { withVersionXml } from '../merge/hwpx-merge.js';
@@ -318,7 +319,9 @@ export async function formSchema(params: FormSchemaParams, signal?: AbortSignal)
 
   // 양식 칸은 원본 표 구조로 읽는다 (다른 양식 경로의 keepLayout 과 같다). 보이지 않는 틀 표를 풀면 "성명·작성일자" 칸을 못 찾았다(kordoc 4.25.35)
   // 표 오른쪽 끝의 빈 입력 칸도 지킨다(keepTrailingEmptyCols): 잘리면 "성명 | (빈칸) / 주소 | (빈칸)" 양식의 칸이 0개로 나왔다
-  const result = await parse(toArrayBuffer(buffer), { pages: pages?.trim() ? kordocPages(pages) : undefined, layoutTables: 'keep', keepTrailingEmptyCols: true });
+  // 큰 문서(풀린 XML 30MB~, 큰 PDF)는 작업자에서 읽는다(parseBytes): 여기서 kordoc parse 를 바로 불러 2만 행 표 문서(XML 66MB)의
+  // 칸 찾기가 엔진 스레드를 1.7초 멈췄다
+  const result = await parseBytes(buffer, { pages: pages?.trim() ? kordocPages(pages) : undefined, layoutTables: 'keep', keepTrailingEmptyCols: true }, undefined, signal);
   if (!result.success) {
     return { success: false, fields: [], confidence: 0, fillable: false, error: result.error };
   }
