@@ -6,6 +6,7 @@
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { setFlagsFromString } from 'node:v8';
 import { isMainThread } from 'node:worker_threads';
 import { RpcRouter } from './rpc/router.js';
 import { RPC_ERRORS, type JsonRpcRequest, type JsonRpcResponse } from './rpc/protocol.js';
@@ -31,6 +32,14 @@ import { enableChildLedger, sweepOrphanChildren } from './infra/child-ledger.js'
 // 앱은 JSON 이 아닌 줄을 버리지만, 응답처럼 생긴 줄은 그 id 의 호출 답으로 읽는다. 작업자 스레드의 console 도 엔진 stdout 으로
 // 나가므로 작업자에서도 돌린다 (이 파일이 작업자 입구다)
 console.log = console.info = console.debug = (...a: unknown[]) => console.error(...a);
+
+// Node 24 는 환경(작업자 스레드·프로세스)을 끝낼 때 스레드 사이 깨우기 핸들을 먼저 닫고, 그 뒤에야 "깨우지 말라"는 표시를 내린다
+// (src/env.cc RunCleanup: ClosePerEnvHandles → CleanupHandles. 상류 nodejs/node#67417 이 아직 열려 있다). 그 틈에 V8 이 배열 버퍼
+// 청소 스레드에서 네이티브 모듈이 만든 Buffer(sharp 결과 등)를 놓으면 닫히는 핸들을 깨우고, Windows 의 libuv 는 그것을 단언으로 잡아
+// 엔진이 통째로 죽는다("Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c, line 94", 종료 코드 0xC0000409:
+// 설치본 스모크에서 OCR 작업자를 끝낼 무렵 한 번). 배열 버퍼 청소를 그 환경의 스레드에서 하게 해 다른 스레드가 깨울 일을 없앤다.
+// V8 은 이 값을 청소할 때마다 읽고, 프로세스 전체 값이라 뒤에 띄우는 작업자에도 걸린다
+if (isMainThread) setFlagsFromString('--no-concurrent-array-buffer-sweeping');
 
 /** 짝 없는 서로게이트(글을 글자 중간에서 자른 확장 한자·이모지)를 U+FFFD 로 — Rust(serde_json)가 그 응답을 버려 호출이 시간 초과까지 멈춘다 */
 type Wf = string & { toWellFormed(): string; isWellFormed(): boolean };
