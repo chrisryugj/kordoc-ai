@@ -40,6 +40,11 @@ const NOTE_LOCAL = '조례 같은 자치법규는 법제처 현행 법령 목록
 /** 문서 하나에서 법제처에 물을 법령 수 상한 */
 const MAX_LAWS = 30;
 const NOTE_LIMIT = `법령이 많아 앞의 ${MAX_LAWS}개만 대조했습니다.`;
+/** 문서 하나에서 법제처에 묻는 데 쓰는 시간 상한. 받지 못함이 잇달아 두 번이면 그 갈래를 그만 묻는 규칙은 느리지만 실패하지 않는 서버에는
+ *  걸리지 않는다: 요청마다 9초(시간 초과 10초 바로 아래)면 인용 40개 문서(법령 상한 30개)에 요청 80번, 약 12분이었다(1/10 축척 실측 72.8초).
+ *  제때 답하는 법제처는 요청 사이 간격(0.15초)까지 쳐도 80번에 1분 안쪽이다 */
+const SLOW_BUDGET_MS = 3 * 60_000;
+const NOTE_SLOW = '법제처 응답이 느려 정해 둔 시간 안에 묻지 못한 인용은 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.';
 
 const ERR_AUTH = '법제처가 아이디(OC)를 확인하지 못했습니다. open.law.go.kr에 신청한 아이디가 맞는지, 신청할 때 등록한 IP 주소·도메인이 이 PC와 맞는지 확인하세요.';
 const ERR_NET = '법제처에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시험하세요.';
@@ -60,7 +65,7 @@ function lockedOcNote(): string | null {
     : '이번 실행에서 이 PC 의 암호 키를 읽지 못해 저장한 법제처 아이디(OC)를 풀지 못했습니다. 앱을 끝냈다 다시 켜세요.';
 }
 
-type Options = Pick<DrfOptions, 'base' | 'timeoutMs'> & { /** 오늘 (시험용, YYYY-MM-DD) */ today?: string };
+type Options = Pick<DrfOptions, 'base' | 'timeoutMs'> & { /** 오늘 (시험용, YYYY-MM-DD) */ today?: string; /** 법제처에 묻는 시간 상한 (시험용) */ budgetMs?: number };
 type Params = { text?: string; path?: string; ai?: boolean; as_of?: string };
 /** 그 당시 판을 물을 법령 수 상한 */
 const MAX_HISTORY = 10;
@@ -71,7 +76,7 @@ type Resolution =
   | { kind: 'found'; name: string; row: LawRow; arts?: Record<string, ArticleInfo> | null; then?: Then }
   | { kind: 'renamed'; name: string; current: string }
   | { kind: 'missing'; name: string; suggestion?: string }
-  | { kind: 'unchecked'; name: string; reason: 'local' | 'net' | 'limit' };
+  | { kind: 'unchecked'; name: string; reason: 'local' | 'net' | 'limit' | 'slow' };
 
 /** 자치법규는 target=law 에 없다: 조례·조례 시행규칙, 또는 ○○시·군·구·도로 시작하는 이름(못 찾았을 때만) */
 const isOrdinance = (name: string) => /조례(?: ?시행규칙)?$/.test(name);
@@ -166,7 +171,7 @@ const artName = (jo: number, branch?: number) => `제${jo}조${branch ? `의${br
 const unitName = (f: FoundCitation) => (f.subitem ? '목' : f.item ? '호' : f.paragraph ? '항' : '조문');
 
 /** 그 당시 판: arts(조문 목록) · none(그 당시 판을 못 찾음) · net(받지 못함) · limit(상한) */
-type Then = { arts: Record<string, ArticleInfo> } | { fail: 'none' | 'net' | 'limit' };
+type Then = { arts: Record<string, ArticleInfo> } | { fail: 'none' | 'net' | 'limit' | 'slow' };
 
 export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = {}): Promise<LawCheckResult> {
   const raw = await readText(p, signal);
@@ -190,6 +195,9 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
     return uncheckedAll(found, locked ?? NOTE_NO_OC, sentenceOf, locked ? '저장한 법제처 아이디(OC)를 풀지 못했습니다' : '법제처 Open API 아이디(OC)가 없습니다');
   }
   const o: DrfOptions = { ...opts, base: opts.base ?? testBase(), oc, signal };
+  // 묻는 시간이 상한을 넘으면 새 물음을 시작하지 않는다 (하던 물음은 요청마다의 시간 초과로 끝난다)
+  const startedAt = Date.now();
+  const late = () => Date.now() - startedAt > (opts.budgetMs ?? SLOW_BUDGET_MS);
 
   let asked = 0;
   // 받지 못함이 잇달아 두 번이면 그 갈래(검색·조문·연혁)는 더 묻지 않는다: 시간 초과마다 10초씩 기다린다.
@@ -209,6 +217,7 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
   const thenOf = async (name: string, row: LawRow): Promise<Then | undefined> => {
     if (!asOf || (row.ef && ymd(asOf.date) >= row.ef)) return undefined; // 그날 시행 중이던 판이 현행
     if (fails.history >= 2) return { fail: 'net' };
+    if (late()) return { fail: 'slow' };
     if (histAsked >= MAX_HISTORY) return { fail: 'limit' };
     histAsked++;
     try {
@@ -234,6 +243,7 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
     if (isOrdinance(first)) return { kind: 'unchecked', name: first, reason: 'local' };
     if (asked >= MAX_LAWS) return { kind: 'unchecked', name: first, reason: 'limit' };
     if (fails.search >= 2) return { kind: 'unchecked', name: first, reason: 'net' };
+    if (late()) return { kind: 'unchecked', name: first, reason: 'slow' };
     asked++;
     try {
       const seen: LawRow[] = [];
@@ -314,7 +324,7 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
   }
 
   const reasons = new Set<string>();
-  const histFails = new Set<'none' | 'net' | 'limit'>();
+  const histFails = new Set<'none' | 'net' | 'limit' | 'slow'>();
   let thinSentences = 0;
   let checked = false;
   /** 조문까지 대조한 인용 · 이름만 확인하고 조문을 받지 못한 인용 */
@@ -420,6 +430,7 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
     ...(reasons.has('net') || artFailed ? [netNote] : []),
     ...(reasons.has('local') ? [NOTE_LOCAL] : []),
     ...(reasons.has('limit') ? [NOTE_LIMIT] : []),
+    ...(reasons.has('slow') ? [NOTE_SLOW] : []),
   ];
 
   const checks = { done: [] as string[], skipped: [] as string[] };
@@ -439,10 +450,12 @@ export async function lawCheck(p: Params, signal?: AbortSignal, opts: Options = 
       if (citations.some((c) => c.as_of)) checks.done.push(`${asOfLabel} 당시 조문과 현행 비교`);
       if (histFails.has('net')) checks.skipped.push(`${asOfLabel} 당시 조문: 법제처에서 그 당시 판을 받지 못해 일부는 비교하지 못했습니다`);
       if (histFails.has('none')) checks.skipped.push(`${asOfLabel} 당시 조문: 그 당시 시행 중이던 판을 찾지 못해 일부는 비교하지 못했습니다`);
+      if (histFails.has('slow')) checks.skipped.push(`${asOfLabel} 당시 조문: 법제처 응답이 느려 일부는 비교하지 못했습니다`);
       if (histFails.has('limit')) checks.skipped.push(`${asOfLabel} 당시 조문: 법령이 많아 앞의 ${MAX_HISTORY}개 법령만 비교했습니다`);
     }
   }
   if (reasons.has('net')) checks.skipped.push(notice && !kinds.has('maint') ? '법제처가 오류 안내로 답한 인용은 법령 이름부터 확인하지 못했습니다' : '법제처에서 답을 받지 못한 인용은 법령 이름부터 확인하지 못했습니다');
+  if (reasons.has('slow')) checks.skipped.push('법제처 응답이 느려 시간 안에 묻지 못한 인용은 법령 이름부터 확인하지 못했습니다');
   if (reasons.has('local')) checks.skipped.push('조례 같은 자치법규는 법제처 현행 법령 목록에 없어 대조하지 않았습니다');
 
   return {
