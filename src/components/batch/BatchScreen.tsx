@@ -327,6 +327,8 @@ export function BatchScreen({ active }: { active: boolean }) {
   const pickTask = async (t: BatchTaskId) => {
     // 신구대조표는 비교 화면에서 (넣은 파일 앞 두 개를 고치기 전·후로)
     if (t === "compare") { startCompare(usable[0]?.path, usable[1]?.path); return; }
+    // 이미 고른 일을 다시 누른 것은 바꾸기가 아니다: 아래에서 결과 카드와 줄의 결과(만든 파일·실패 까닭)를 말없이 지웠다
+    if (t === task) return;
     if (!(await dropEdits())) return;
     setTask(t);
     run.reset();
