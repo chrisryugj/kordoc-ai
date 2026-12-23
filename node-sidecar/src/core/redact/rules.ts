@@ -39,6 +39,35 @@ const ADDRESS_BR = addressRe('(?:\\s|<br\\s*/?>|\\\\n)');
 /** 띄어쓰기·쉼표·괄호·칸 안 줄바꿈(<br>, JSON 의 \\n)은 두고 나머지를 가림 글자로 (kordoc 주소 가림과 같은 모양) */
 const maskOf = (s: string, maskChar: string) => s.replace(/<br\s*\/?>|\\n|[^\s,()]/g, (c) => (c.length > 1 ? c : maskChar));
 
+/** 괄호 참고항목 뒤에 이어 적은 상세주소: 주소 찾기 화면이 주는 기본 주소 "자양로 117 (자양동, 광진아파트)" 뒤에 "101동 1004호" 를
+ *  붙여 적은 꼴. kordoc·위 규칙 모두 괄호에서 끝나 동·호가 외부 AI 로 나가고 가린 사본에도 남았다. 주소가 닫는 괄호로 끝난 바로 뒤
+ *  (같은 줄, breaks 면 칸 안 줄바꿈도)의 동·층·호만 본다: 층만 있는 것("1층 민원실")·"2호선"·"3동 주민센터" 는 주소 뒤의 다른 글이다 */
+function tailRe(s: string): RegExp {
+  return new RegExp(`^((?:${s})*,?(?:${s})*)((?:(?:\\d{1,4}|[가-힣A-Za-z]{1,2})동(?:${s})*)?(?:(?:지하(?:${s})*)?\\d{1,3}층(?:${s})*)?[A-Za-z]?\\d{1,5}호(?!선|기|점|봉|\\d)|\\d{1,4}동(?=[ \\t]*(?:$|[\\n,.;|<)])))`);
+}
+const TAIL = tailRe('[ \\t]');
+const TAIL_BR = tailRe('(?:[ \\t]|<br\\s*/?>|\\\\n)');
+/** end(주소가 닫는 괄호로 끝난 바로 뒤) 에서 시작하는 상세주소. gap 은 그 앞의 빈칸·쉼표 */
+function tailAt(text: string, end: number, maskChar: string, breaks = false): { gap: string; hit: RedactHit } | undefined {
+  const m = (breaks ? TAIL_BR : TAIL).exec(text.slice(end, end + 80));
+  return m ? { gap: m[1], hit: { rule: 'address', index: end + m[1].length, length: m[2].length, masked: maskOf(m[2], maskChar) } } : undefined;
+}
+
+/** 닫는 괄호로 끝난 주소 걸림을 뒤따르는 상세주소 끝까지 늘린다 (한 주소 = 한 걸림: 되돌리기 대응표가 한 모양으로 찾는다).
+ *  tails 는 더 가릴 자리(상세주소만) */
+function extendTails(text: string, hits: RedactHit[], opts: Opts): { hits: RedactHit[]; tails: RedactHit[] } {
+  const tails: RedactHit[] = [];
+  const out = hits.map((h) => {
+    const end = h.index + h.length;
+    if (h.rule !== 'address' || text[end - 1] !== ')' || h.masked.length !== h.length) return h;
+    const t = tailAt(text, end, opts.maskChar || '●', opts.breaks);
+    if (!t || !notOverlapping([t.hit], hits).length) return h;
+    tails.push(t.hit);
+    return { ...h, length: t.hit.index + t.hit.length - h.index, masked: h.masked + t.gap + t.hit.masked };
+  });
+  return { hits: out, tails };
+}
+
 /** kordoc 이 놓친 주소 (도로명·지번 + 동·호). 시·군·구 이름 뒤부터. breaks 면 칸 안 줄바꿈(<br>)도 빈칸으로 */
 export function extraAddressHits(text: string, maskChar = '●', breaks = false): RedactHit[] {
   const out: RedactHit[] = [];
@@ -107,8 +136,10 @@ function mergeAddress(text: string, more: RedactHit[], base: RedactHit[]): { add
 function withAddress(text: string, base: { text: string; hits: RedactHit[] }, opts: Opts) {
   if (!(opts.rules ?? []).includes('address')) return base;
   const { add, drop } = mergeAddress(text, extraAddressHits(text, opts.maskChar || '●', opts.breaks), base.hits);
-  if (!add.length) return base;
-  return { ...base, text: applyHits(base.text, add), hits: [...base.hits.filter((b) => !drop.has(b)), ...add].sort((a, b) => a.index - b.index) };
+  const found = add.length ? { ...base, text: applyHits(base.text, add), hits: [...base.hits.filter((b) => !drop.has(b)), ...add].sort((a, b) => a.index - b.index) } : base;
+  // 괄호 참고항목 뒤의 상세주소까지
+  const ext = extendTails(text, found.hits, opts);
+  return ext.tails.length ? { ...found, text: applyHits(found.text, ext.tails), hits: ext.hits } : found;
 }
 
 export function redactText(text: string, opts: Opts = {}): ReturnType<typeof kordocText> {
@@ -812,5 +843,13 @@ export function redactForCloud(text: string, opts: Opts = {}): ReturnType<typeof
 /** kordoc 주소 규칙이 못 잡는 주소만 (같은 글에서 kordoc 이 잡은 곳과 겹치면 뺀다) */
 export function missedAddressHits(text: string, maskChar = '●'): RedactHit[] {
   const base = kordocMarkdown(text, { rules: ['address'], maskChar }).hits;
-  return notOverlapping(extraAddressHits(text, maskChar), base);
+  const extra = notOverlapping(extraAddressHits(text, maskChar), base);
+  // 괄호 참고항목 뒤의 상세주소: 찾은 주소가 닫는 괄호로 끝난 자리와, 엔진이 이미 가린 괄호("●)") 뒤 (가린 사본에서는 앞 주소가 걸리지 않는다)
+  const ends = new Set<number>();
+  for (const h of [...base, ...extra]) if (text[h.index + h.length - 1] === ')') ends.add(h.index + h.length);
+  const shut = `${maskChar})`;
+  for (let i = text.indexOf(shut); i >= 0; i = text.indexOf(shut, i + 1)) ends.add(i + shut.length);
+  const tails = [...ends].flatMap((end) => { const t = tailAt(text, end, maskChar); return t ? [t.hit] : []; });
+  if (!tails.length) return extra;
+  return [...extra, ...notOverlapping(tails, [...base, ...extra])].sort((a, b) => a.index - b.index);
 }
