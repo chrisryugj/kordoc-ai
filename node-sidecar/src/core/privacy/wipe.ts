@@ -10,7 +10,7 @@ import { lstatSync, readdirSync, rmSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dataDir } from '../../infra/config.js';
-import { betweenMarks } from '../files/backup.js';
+import { betweenMarks, markWiped } from '../files/backup.js';
 import { forgetWritten } from '../watch/written.js';
 
 /** 임시 폴더에서 이 앱이 만드는 이름 (각 모듈의 이름과 같게 둔다) */
@@ -102,7 +102,11 @@ export function wipeTraces(dirs: { data?: string; temp?: string } = {}): WipeRes
   const r: WipeResult = { removed: 0, skipped: 0 };
   rmEach(join(data, 'recovery'), () => true, r);
   rmEach(join(data, '작업 사본'), () => true, r);
+  // 지우기 앞뒤로 표지를 바꾼다: 다른 엔진(앱과 MCP)이 표를 읽고 바꿔 넣는 사이에 지우면 그 엔진이 옛 표를 되살렸다.
+  // 앞의 것은 지우기 전에 읽기 시작한 쓰기가, 뒤의 것은 표지를 본 뒤 지워지기 전의 표를 읽은 쓰기가 알아보게 (97차 k42)
+  markWiped(data);
   rmEach(data, (n) => WRITTEN_MARKS.test(n), r);
+  markWiped(data);
   forgetWritten();
   for (const temp of temps) {
     rmEach(temp, (n) => pickTemp(temp, n, r), r);

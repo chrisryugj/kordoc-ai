@@ -7,8 +7,8 @@
  * 편집기가 열 때 받은 표(token)로 가렸더니 엔진이 다시 켜진 뒤의 저장은 백업 없이 원본을 덮었다.
  */
 
-import { createHash } from 'node:crypto';
-import { createReadStream, existsSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { access, copyFile, constants, link, mkdir, readFile, rm, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { dataDir, getSettings } from '../../infra/config.js';
@@ -53,17 +53,33 @@ export async function sameAsLastWritten(path: string): Promise<boolean> {
     return false; // 내용을 확인할 수 없으면 기존 백업 절차가 덮어쓰기 가능 여부를 정한다
   }
 }
+/** 작업 흔적 지우기가 남기는 표지(앱 데이터 `traces-wiped`: 지운 시각과 난수뿐, 문서 이름·내용 없음). 지우기는 지우기 앞뒤로 이 값을 바꾼다.
+ *  기록 쓰기는 표를 읽기 전과 쓴 뒤의 값이 다르면 그사이 지워진 것으로 본다: 같은 앱 데이터를 쓰는 다른 엔진(앱과 MCP)의 지우기는
+ *  이 엔진의 쓰기 줄(marks)을 기다리지 않아, 읽어 둔 옛 표를 지운 뒤에 다시 써서 지운 경로가 통째로 되살아났다 (97차 k42) */
+const wipedFile = (data: string) => join(data, 'traces-wiped');
+export function markWiped(data = dataDir()): void {
+  try {
+    mkdirSync(data, { recursive: true });
+    writeFileSync(wipedFile(data), `${Date.now()}:${randomBytes(6).toString('hex')}`);
+  } catch { /* 표지를 못 써도 지우기는 한다 */ }
+}
+const wipedStamp = (): string => { try { return readFileSync(wipedFile(dataDir()), 'utf-8'); } catch { return ''; } };
+
 /** 앱이 쓴 판으로 적는다 (덮어쓰기 백업·쪽 다듬기 사본에 다시 쓰기가 sameAsLastWritten 으로 본다) */
 export function rememberWritten(path: string, bytes: Uint8Array, file = writtenFile): Promise<void> {
   return marks(async () => {
     const st = await stat(path);
+    const wiped = wipedStamp();
     const all = await readWritten(file);
+    const mark: WrittenMark = { size: bytes.byteLength, mtimeMs: st.mtimeMs, sha256: createHash('sha256').update(bytes).digest('hex') };
     delete all[pathKey(path)];
-    all[pathKey(path)] = { size: bytes.byteLength, mtimeMs: st.mtimeMs, sha256: createHash('sha256').update(bytes).digest('hex') };
+    all[pathKey(path)] = mark;
     // 최근 500개만
     const keep = Object.fromEntries(Object.entries(all).slice(-500));
     await mkdir(dataDir(), { recursive: true });
     await atomicWriteFile(file(), JSON.stringify(keep));
+    // 읽은 뒤 다른 엔진이 작업 흔적을 지웠으면 읽어 둔 옛 표는 버리고 이번 줄만 남긴다
+    if (wipedStamp() !== wiped) await atomicWriteFile(file(), JSON.stringify({ [pathKey(path)]: mark }));
   });
 }
 /** 기록 쓰기가 끝난 틈에 한다 (작업 흔적 지우기: 도는 기록 쓰기가 읽어 둔 옛 표를, 지운 뒤에 다시 써서 지운 경로가 되살아났다) */

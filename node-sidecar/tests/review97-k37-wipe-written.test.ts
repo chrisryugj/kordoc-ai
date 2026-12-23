@@ -47,7 +47,8 @@ describe('작업 흔적 지우기와 앱이 쓴 판 기록', () => {
     const r = wipeTraces({ data, temp });
     expect(r.skipped).toBe(0);
     expect(leftovers()).toEqual([]);
-    expect(readdirSync(data).sort()).toEqual(['inbox.json', 'settings.json']);
+    // traces-wiped: 지운 시각 표지(문서 이름·내용 없음, 97차 k42: 다른 엔진이 옛 표를 되살리지 않게)
+    expect(readdirSync(data).sort()).toEqual(['inbox.json', 'settings.json', 'traces-wiped']);
     // 결과 파일은 그대로
     for (const f of [edited, made, watched]) expect(existsSync(f)).toBe(true);
     // 기록이 없으니 다음 덮어쓰기는 모르는 판으로 보아 한 번 백업한다(조이는 쪽)
