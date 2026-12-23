@@ -15,7 +15,7 @@ import { sendProgress } from '../../infra/progress.js';
 import { errorText } from '../errors.js';
 import { parseDoc, readTextFile } from '../converter/index.js';
 import { csvDelimiter, parseCsv } from '../excel/csv.js';
-import { headerNames, tableGrid, tableMerges } from '../excel/index.js';
+import { headerNames, cellPlain, tableGrid, tableMerges } from '../excel/index.js';
 import { formatOf } from '../files/format.js';
 import { dropPartial, outputDir, outputFile, safeFileName, stemOf, uniquePath } from '../output/index.js';
 import { clearCells, hasBox, type CellAt } from '../fill/cells.js';
@@ -344,7 +344,14 @@ export async function mailMergePlan(p: MergeParams, signal?: AbortSignal): Promi
   const t = await loadTemplate(p.template, p.template_path);
   const { header, rows, hidden } = await readRoster(p.data_path);
   signal?.throwIfAborted();
-  return (await planMerge(p, t, header, rows, hidden, signal)).plan;
+  const { plan } = await planMerge(p, t, header, rows, hidden, signal);
+  // 화면에 보일 칸 이름·남는 값은 kordoc 칸 글의 표지를 걷는다("단가(US\$5)"·"면적(30m<sup>2</sup>)" 로 보였다).
+  // 엔진 안(채우기·남는 값 견주기)은 kordoc 꼴 그대로 쓴다
+  return {
+    ...plan,
+    columns: plan.columns.map((c) => ({ ...c, fields: c.fields.map(cellPlain) })),
+    fields: plan.fields.map((f) => ({ ...f, name: cellPlain(f.name), ...(f.value ? { value: cellPlain(f.value) } : {}) })),
+  };
 }
 
 export async function mailMerge(
