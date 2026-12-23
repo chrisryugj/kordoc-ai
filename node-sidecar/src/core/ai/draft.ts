@@ -82,8 +82,37 @@ const FIX_SCHEMA: JsonSchema = {
   additionalProperties: false,
 };
 
-/** 글 속 숫자 (앞 0 은 뺀다: "03" 과 "3" 은 같은 값) */
-const numberSet = (s: string) => [...new Set((s.match(/\d+/g) ?? []).map(Number))].sort((a, b) => a - b).join('|');
+const UNIT: Record<string, number> = { 천: 1e3, 만: 1e4, 십만: 1e5, 백만: 1e6, 천만: 1e7, 억: 1e8, 십억: 1e9, 백억: 1e10, 천억: 1e11, 조: 1e12 };
+/** 시각 표기: "오후 2시 30분"·"14시"·"14:30"·"14 : 30" ("3시간"·"24시각제" 는 아니다) */
+const CLOCK = /(?:(오전|오후)\s*)?(?<!\d)(\d{1,2})(?:\s*시(?![간각])(?:\s*(\d{1,2})\s*분)?|\s?:\s?(\d{2})(?!\d))/g;
+/** 수 하나: 자릿수 쉼표·소수(단위 앞에서만)·만·억·천 단위. 앞의 ' 는 두 자리 연도 */
+const AMOUNT = /(['’‘`]\s?)?(\d{1,3}(?:,\d{3})+|\d+)(?:(\.\d+)(?=\s?[천만억조]))?(?:(\s?)(천만|백만|십만|천억|백억|십억|조|억|만|천))?/g;
+
+/** 글 속 수의 값 (표기가 달라도 값이 같으면 같다): 앞 0·자릿수 쉼표·만·억·천 단위·오전과 오후·두 자리 연도.
+ *  숫자 글자만 견주었더니 표기법 고쳐 쓰기의 본래 일("오후 2시" → "14:00", "5천원" → "5,000원", "'26. 10. 5." → "2026. 10. 5.")이 모두 거절됐다 */
+function numberSet(s: string): string {
+  const out = new Set<string>();
+  const rest = s.replace(CLOCK, (_m, half: string | undefined, h: string, min: string | undefined, min2: string | undefined) => {
+    const hour = half === '오후' && Number(h) < 12 ? Number(h) + 12 : half === '오전' && Number(h) === 12 ? 0 : Number(h);
+    out.add(`${hour}:${Number(min ?? min2 ?? 0)}`);
+    return ' ';
+  });
+  // "1억 5천만"·"2만 5천" 처럼 큰 단위에서 작은 단위로 이어 적은 수는 한 값이다
+  let last: { value: number; unit: number; end: number } | undefined;
+  const values: number[] = [];
+  for (const m of rest.matchAll(AMOUNT)) {
+    const n = Number(m[2].replace(/,/g, '') + (m[3] ?? ''));
+    const unit = m[5] ? UNIT[m[5]] : 1;
+    const joined = last && last.unit > unit && unit > 1 && !rest.slice(last.end, m.index).trim();
+    if (joined) values[values.length - 1] = last!.value + n * unit;
+    // 두 자리 연도('26)는 네 자리로: 올해보다 뒤면 1900년대
+    else values.push(m[1] && m[2].length === 2 && !m[5] ? (n > (new Date().getFullYear() % 100) + 10 ? 1900 + n : 2000 + n) : Math.round(n * unit));
+    last = { value: values[values.length - 1], unit, end: m.index + m[0].length };
+  }
+  return [...out, ...[...new Set(values)].sort((a, b) => a - b)].join('|');
+}
+/** 수·시각 표기를 뺀 글: 줄의 글이 남았는지는 이것으로 본다 ("가. 일시: 오후 2시" → "가. 일시: 14:00" 은 글자로 보면 절반이 바뀐 줄이다) */
+const wordsOf = (s: string) => s.replace(/오전|오후/g, ' ').replace(/['’‘`]?\d[\d,.:]*\s?(?:천만|백만|십만|천억|백억|십억|[년월일시분조억만천])?/g, ' ');
 
 /** 고쳐 받은 글 → 그 줄에 넣을 글. 그 줄을 고친 글이 아니면 undefined (첫 초안의 줄 그대로).
  *  줄 번호만 보고 넣었더니 줄이 뒤바뀐 답은 항목 순서를 바꾸고, 고친 까닭을 적은 답은 그 줄의 내용을 지우고,
@@ -96,8 +125,11 @@ function fixedLine(orig: string, answer: string): string | undefined {
   // 글머리 기호·들여쓰기는 첫 초안의 것 (빼고 답하면 번호 없는 문단이 됐다). 기호가 없던 줄은 답 그대로
   const fixed = head.trim() ? head + gotBody.trimEnd() : text.trimEnd();
   const now = head.trim() ? gotBody : text;
-  // 첫 초안 글의 대부분이 남고 새 글이 대부분이 아니어야 그 줄을 고친 글이다. 숫자는 띄어쓰기·앞 0 말고는 같아야 한다
-  if (overlapRatio(body, now) < 0.6 || overlapRatio(now, body) < 0.4) return undefined;
+  // 첫 초안 글의 대부분이 남고 새 글이 대부분이 아니어야 그 줄을 고친 글이다. 수는 표기만 다르고 값이 같아야 한다
+  // 수뿐인 줄("2026.10.5.")은 견줄 글이 없다: 고친 줄도 수뿐이어야 한다
+  const [was, got] = [wordsOf(body), wordsOf(now)];
+  const kept = /[가-힣A-Za-z]/.test(was) ? overlapRatio(was, got) >= 0.6 && overlapRatio(got, was) >= 0.4 : !/[가-힣A-Za-z]/.test(got);
+  if (!kept) return undefined;
   if (numberSet(body) !== numberSet(now)) return undefined;
   return fixed;
 }
