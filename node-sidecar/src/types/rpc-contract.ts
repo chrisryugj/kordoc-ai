@@ -244,6 +244,8 @@ export interface RpcMethods {
   /** 서식대로 새로 쓰기 — 견본·양식의 서식은 두고 내용만 AI 가 지시·참고 문서대로 (kordoc 서식 베끼기 + 공문서 게이트). HWP 견본은 HWPX 로 낸다 */
   ai_template_write: [{ path: string; instruction: string; references?: string[]; output_path?: string }, {
     output_path: string; applied: number; skipped: string[]; redacted: number; converted: boolean;
+    /** 참고 문서를 일부만 읽고 썼을 때의 알림 (화면이 결과 아래에 보인다) */
+    note?: string;
     findings: Array<{ axis: '표기법' | '문체' | '윤문' | '구성'; rule: string; line: number; match: string; message: string; severity: 'error' | 'warning' | 'info'; suggest?: string }>;
   }];
   ai_fill_suggest: [{ fields: string[]; references: string[]; note?: string; instruction?: string; guides?: Record<string, string> }, { values: Record<string, string>; redacted: number; note?: string }];

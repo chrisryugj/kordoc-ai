@@ -86,6 +86,7 @@ export function TemplateWrite({ path, name }: { path: string; name: string }) {
             {r.findings.length ? ` 결재 전에 살필 것 ${r.findings.length}건이 있습니다.` : " 공문서 점검에서 걸린 곳이 없습니다."}
             {r.redacted ? ` 외부 AI로 보내기 전 개인정보 ${r.redacted}건을 가렸습니다.` : ""}
           </Note>
+          {r.note && <Note tone="warn">{r.note}</Note>}
           {r.findings.length > 0 && (
             <ul className="flex flex-col gap-1.5" aria-label="살필 것">
               {r.findings.map((f, i) => (

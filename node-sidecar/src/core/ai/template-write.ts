@@ -37,6 +37,8 @@ export interface TemplateWriteResult {
   redacted: number;
   /** HWP 견본이라 HWPX 로 만들었다 */
   converted: boolean;
+  /** 참고 문서를 일부만 읽고 썼을 때의 알림 */
+  note?: string;
 }
 
 const SYSTEM = [
@@ -141,6 +143,10 @@ export async function writeFromTemplate(p: TemplateWriteParams, signal: AbortSig
   // 못 쓰면 잡아 둔 빈 파일을 지운다
   const out = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_새로쓰기.hwpx`, claim: true });
   await atomicWriteFile(out, patched.data).catch(async (err) => { await rm(out, { force: true }).catch(() => undefined); throw err; });
+  // 참고 문서가 길어 일부만 읽었으면 알린다 (초안과 같은 문장: 전체를 읽고 쓴 문서처럼 보였다)
+  const note = refs.partial && refs.late ? `AI 답이 느려 ${refs.partial.total}부분으로 나눈 참고 문서를 앞에서부터 ${refs.partial.read}부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.`
+    : refs.partial ? `참고 문서가 길어 ${refs.partial.total}부분으로 나눈 뒤 처음부터 끝까지 고르게 ${refs.partial.read}부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.`
+    : refs.picked ? '참고 문서가 길어 지시와 가까운 부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.' : '';
   return {
     output_path: out,
     applied: patched.applied,
@@ -149,5 +155,6 @@ export async function writeFromTemplate(p: TemplateWriteParams, signal: AbortSig
     findings: gate.blocking.map((f) => ({ axis: f.axis, rule: f.rule, line: f.line, match: f.match, message: f.message, severity: f.severity, ...(f.suggest ? { suggest: f.suggest } : {}) })),
     redacted,
     converted,
+    ...(note ? { note } : {}),
   };
 }
