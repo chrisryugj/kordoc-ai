@@ -31,9 +31,20 @@ export function plainLinks(text: string): string {
   });
 }
 
-/** 표 → 칸 글 격자 (병합으로 덮인 칸은 빈 글, 링크는 글로) */
-export function tableGrid(t: IRTable): string[][] {
-  return Array.from({ length: t.rows }, (_, r) => Array.from({ length: t.cols }, (_, c) => plainLinks(t.cells[r]?.[c]?.text ?? '')));
+/** kordoc 이 칸 글에 넣은 표지를 걷는다: 첨자·밑줄 태그(<sup>·<sub>·<u>)는 빼고, 원문 글자 표시("\<u>"·"\$": 원문의 태그 꼴 글자와 $ 앞 역슬래시)는 글자로.
+ *  엑셀에 보이는 글과 같게: kordoc 4.26.1 부터 엑셀 칸의 첨자도 태그로 와서 통계표 "고용률1)" 이 "고용률<sup>1)</sup>" 로, "US$5" 는 "US\$5" 로
+ *  결과 엑셀·CSV·명부 열 이름에 찍혔다 */
+export function cellPlain(text: string): string {
+  if (!/[<$]/.test(text)) return text;
+  return text.replace(/(?<!\\)<\/?(?:su[bp]|u)>/g, '').replace(/\\(?=<\/?(?:su[bp]|u)>|\$)/g, '');
+}
+
+/** 표 → 칸 글 격자 (병합으로 덮인 칸은 빈 글, 링크는 글로, kordoc 표지는 걷고). raw: kordoc 이 읽지 않은 표(CSV)는 적힌 글자 그대로 */
+export function tableGrid(t: IRTable, raw = false): string[][] {
+  return Array.from({ length: t.rows }, (_, r) => Array.from({ length: t.cols }, (_, c) => {
+    const text = plainLinks(t.cells[r]?.[c]?.text ?? '');
+    return raw ? text : cellPlain(text);
+  }));
 }
 
 /** hi 번째 줄부터의 머리: 머리 줄에 합친 칸이 있으면 두 줄 (성명 | 연락처 > 전화·이메일, 부서 | 희망인원 > 남·여).
@@ -146,7 +157,7 @@ export async function tablesExtract(
   if (p.format === 'xlsx') {
     data = await buildXlsx(picked.map((t, n) => ({
       name: `표${n + 1}${t.page ? `_${t.page}쪽` : ''}`,
-      rows: tableGrid(t.table),
+      rows: tableGrid(t.table, csv),
       merges: tableMerges(t.table),
       header: t.table.hasHeader && t.kind === 'data',
     })));
@@ -158,7 +169,7 @@ export async function tablesExtract(
         rows.push([`[${title(t, n)}]`]);
       }
       // 펼쳐 넣으면(push(...)) 약 12.5만 줄 넘는 표에서 RangeError
-      for (const row of tableGrid(t.table)) rows.push(row);
+      for (const row of tableGrid(t.table, csv)) rows.push(row);
     });
     data = toCsv(rows);
   } else {
@@ -177,7 +188,7 @@ export async function tablesExtract(
       rows: t.table.rows,
       cols: t.table.cols,
       // 미리보기는 앞 다섯 줄만 격자로 (13만 줄 CSV 표를 미리보기 하나에 통째로 한 번 더 펼쳤다)
-      preview: tableGrid({ ...t.table, rows: Math.min(5, t.table.rows) }).map((r) => r.slice(0, 12).map((c) => (c.length > 40 ? `${c.slice(0, 40)}…` : c))),
+      preview: tableGrid({ ...t.table, rows: Math.min(5, t.table.rows) }, csv).map((r) => r.slice(0, 12).map((c) => (c.length > 40 ? `${c.slice(0, 40)}…` : c))),
     })),
     output_path: outPath,
   };
