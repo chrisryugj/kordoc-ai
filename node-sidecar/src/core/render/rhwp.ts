@@ -9,6 +9,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { ParseSuccess } from 'kordoc';
 import { logger } from '../../infra/logger.js';
 import { registerJob, runJob } from '../../infra/worker.js';
 
@@ -68,9 +69,15 @@ export function estimatePages(pageCount: number, markdown: string): number | nul
 
 /** kordoc 으로 쪽 수만 먼저 잰다(1만 쪽 문서도 1초 안). rhwp 로 열기엔 너무 크면 그 쪽 수, 아니면 null */
 export async function tooBigForRhwp(bytes: Uint8Array, password?: string): Promise<number | null> {
-  const { parse } = await import('kordoc');
-  const r = await parse(Buffer.from(bytes), { images: false, ocr: false, ...(password ? { password } : {}) }).catch(() => null);
-  if (!r?.success) return null;
+  // 큰 문서(풀린 XML 30MB~)는 작업자에서 읽는다(`parseBytes`): 여기서 kordoc parse 를 바로 부르면 2만 행 표 문서(XML 66MB)의
+  // 쪽 찾기·결재 전 점검·미리보기가 이 한 줄에서 엔진 스레드를 1.3~3.6초 멈췄다. 늦게 불러온다(converter 가 render 를 불러온다)
+  const { parseBytes } = await import('../converter/index.js');
+  const r = await parseBytes(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), { images: false, ocr: false, ...(password ? { password } : {}) }).catch(() => null);
+  return r?.success ? tooBigOf(r) : null;
+}
+
+/** 이미 읽은 결과(kordoc parse)로 같은 판정을 한다: 방금 읽은 문서를 쪽 수만 보려고 다시 읽지 않게 */
+export function tooBigOf(r: ParseSuccess): number | null {
   const n = r.metadata?.pageCount ?? r.pageCount ?? 0;
   // 구역 수만 온 문서는(HWPX·HWP 모두) 글 양으로 어림잡는다 (HWP 는 구역 수 1로 보아 큰 문서도 rhwp 로 열었다)
   const pages = (!knowsPages(r.metadata?.pageMode) && estimatePages(n, r.markdown ?? '')) || n;
