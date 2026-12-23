@@ -151,6 +151,56 @@ fn read_line_lossy(reader: &mut impl std::io::BufRead) -> Option<String> {
     }
 }
 
+/// 읽지 못한 답을 기다리던 호출이 받는 오류. 화면이 다시 보내는 표지("프로세스 종료")를 넣지 않는다: 같은 답이 또 온다
+const ENGINE_UNREADABLE: &str = "문서 엔진의 답을 읽지 못했습니다. 다시 시도하고, 같은 문서에서 계속되면 한글에서 열어 다른 이름으로 저장한 뒤 그 파일로 해 보세요.";
+
+/// 짝 없는 서로게이트 이스케이프(`\ud800`~`\udfff`)를 `\ufffd` 로 바꾼 줄 (바꿀 것이 없으면 None). 역슬래시는 JSON 글 안에만 있다.
+/// 엔진은 응답의 글 값만 고쳐 보내고(main.ts wellFormed) 객체 열쇠는 그대로 낸다: 글자 중간에서 잘린 칸 이름이 열쇠인 답을 serde_json 이 거절했다
+fn mend_surrogates(line: &str) -> Option<String> {
+    let b = line.as_bytes();
+    let unit = |i: usize| -> Option<u16> {
+        let hex = (b.get(i) == Some(&b'\\') && b.get(i + 1) == Some(&b'u')).then(|| line.get(i + 2..i + 6)).flatten()?;
+        hex.bytes().all(|c| c.is_ascii_hexdigit()).then(|| u16::from_str_radix(hex, 16).ok()).flatten()
+    };
+    let mut out = String::new();
+    let (mut i, mut from) = (0, 0);
+    while i < b.len() {
+        if b[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        match unit(i) {
+            Some(hi) if (0xD800..0xDC00).contains(&hi) && unit(i + 6).is_some_and(|lo| (0xDC00..0xE000).contains(&lo)) => i += 12,
+            Some(u) if (0xD800..0xE000).contains(&u) => {
+                out.push_str(&line[from..i]);
+                out.push_str("\\ufffd");
+                i += 6;
+                from = i;
+            }
+            Some(_) => i += 6,
+            None => i += 2,
+        }
+    }
+    (from > 0).then(|| out + &line[from..])
+}
+
+/// 엔진 stdout 한 줄을 응답·알림으로 읽는다. 짝 없는 서로게이트 때문에 못 읽은 줄은 고쳐 다시 읽고, 그래도 못 읽으면(128겹 넘는 값 등)
+/// 줄 머리의 id 로 그 호출에 오류 답을 만들어 준다: 버리기만 하면 기다리던 호출이 응답 상한(30분~6시간)까지 매달렸다.
+/// 엔진은 응답을 `{"jsonrpc":"2.0","id":<숫자>,…` 차례로 쓴다(main.ts writeResponse). id 를 못 찾으면(알림·엔진 것이 아닌 줄) None
+fn parse_line(line: &str) -> Option<JsonRpcResponse> {
+    let err = match serde_json::from_str::<JsonRpcResponse>(line) {
+        Ok(r) => return Some(r),
+        Err(e) => e,
+    };
+    if let Some(r) = mend_surrogates(line).and_then(|mended| serde_json::from_str::<JsonRpcResponse>(&mended).ok()) {
+        return Some(r);
+    }
+    tracing::warn!("[sidecar] stdout 파싱 실패: {} ({}B)", err, line.len());
+    let rest = line.strip_prefix(r#"{"jsonrpc":"2.0","id":"#)?;
+    let id = rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())].parse().ok()?;
+    Some(JsonRpcResponse::failed(id, ENGINE_UNREADABLE))
+}
+
 /// 엔진 입력을 쓰는 스레드. 보내기(Sender)가 버려지면 남은 줄을 다 쓰고 stdin 을 닫는다(엔진은 스스로 끝난다).
 /// 쓰다 실패하면(엔진 종료) 받는 쪽을 버려 그 뒤의 보내기는 바로 실패한다
 fn spawn_writer(mut stdin: impl Write + Send + 'static) -> std::io::Result<Sender<Vec<u8>>> {
@@ -308,13 +358,7 @@ impl SidecarManager {
                     if trimmed.is_empty() {
                         continue;
                     }
-                    let resp = match serde_json::from_str::<JsonRpcResponse>(trimmed) {
-                        Ok(r) => r,
-                        Err(e) => {
-                            tracing::warn!("[sidecar] stdout 파싱 실패: {} ({}B)", e, trimmed.len());
-                            continue;
-                        }
-                    };
+                    let Some(resp) = parse_line(trimmed) else { continue };
                     if resp.is_notification() {
                         if let Some(h) = h.as_ref() {
                             let method = resp.method.clone().unwrap_or_default();
@@ -676,6 +720,11 @@ static FAKE_ENGINE_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 #[path = "manager_hang_tests.rs"]
 mod hang_tests;
+
+/// 엔진이 낸 응답 줄을 읽지 못해도 기다리던 호출이 매달리지 않는지 보는 시험 (가짜 엔진)
+#[cfg(test)]
+#[path = "manager_line_tests.rs"]
+mod line_tests;
 
 #[cfg(test)]
 mod tests {

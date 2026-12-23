@@ -52,6 +52,11 @@ impl JsonRpcResponse {
         Self { jsonrpc: "2.0".into(), id: Some(id), result: Some(result), error: None, method: None, params: None }
     }
 
+    /// 엔진의 답을 읽지 못해 만든 오류 응답 (기다리던 호출을 바로 끝낸다)
+    pub fn failed(id: u64, message: &str) -> Self {
+        Self { jsonrpc: "2.0".into(), id: Some(id), result: None, error: Some(JsonRpcError { code: -32700, message: message.into(), data: None }), method: None, params: None }
+    }
+
     /// Extract result or convert error to AppError.
     pub fn extract_result(self) -> crate::error::AppResult<serde_json::Value> {
         if let Some(error) = self.error {
