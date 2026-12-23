@@ -9,7 +9,7 @@
 import { DEFAULT_REDACT_RULES, redactMarkdown as kordocMarkdown, redactText as kordocText, type RedactHit, type RedactRule } from 'kordoc';
 import { headTracker, type HeadCell } from './heads.js';
 
-/** breaks: 표 칸 안 줄바꿈(<br>)도 주소 사이 빈칸으로 본다 (외부 AI 로 보낼 글만. 문서 가리기는 kordoc 이 칸 글을 고쳐 쓰는 길이라 그대로) */
+/** breaks: 표 칸 안 줄바꿈(<br>)도 주소 사이 빈칸으로 본다 (외부 AI 로 보낼 글, 워드·엑셀의 가린 .md 사본. 한글 사본 손질 missedAddressHits 는 늘 본다) */
 interface Opts { rules?: readonly RedactRule[]; maskChar?: string; breaks?: boolean }
 
 // 평범한 행정 문장을 주소로 잡지 않게 좁힌다. 넓게 잡으면 "2026년도 추가 3명"·"광진구 평가 2회"·"필요시 추가로 10일" 같은 글의
@@ -28,7 +28,7 @@ function addressRe(s: string): RegExp {
   const unitHo = `(?:${s}*,?${s}*(?:[가-힣A-Za-z0-9]{1,15}${s}+)?\\d{1,4}동|${s}*\\d{1,5}호)`;
   // 산 번지("중앙동 산 12-3")도
   const lot = `[가-힣0-9]{1,10}(?:동|읍|면|리|가)${s}*(?:산${s}*)?\\d{1,5}(?:-\\d{1,5}(?:번지)?(?!\\d)|번지|(?!\\d)(?=${unitHo}))`;
-  const detail = `(?:${s}*,?${s}*(?:[가-힣A-Za-z0-9]{1,15}${s}+)?\\d{1,4}동)?(?:${s}*\\d{1,5}호)?(?:${s}*\\([가-힣0-9,·\\s]{1,20}\\))?`;
+  const detail = `(?:${s}*,?${s}*(?:[가-힣A-Za-z0-9]{1,15}${s}+)?\\d{1,4}동)?(?:${s}*\\d{1,5}호)?(?:${s}*\\((?:[가-힣0-9,·]|${s}){1,20}\\))?`;
   return new RegExp(`(${FIRST}${s}+(?:${NEXT}${s}+){0,2})((?:${road}|${lot})${detail})`, 'g');
 }
 const ADDRESS = addressRe('\\s');
@@ -885,18 +885,35 @@ function maskedAddressParen(text: string, end: number, maskChar: string): boolea
   return /^[\s,]*$/.test(inner) && text.slice(Math.max(0, open - 4), open).trimEnd().endsWith(maskChar);
 }
 
+/** 주소 바로 뒤에서 칸 안 줄이 바뀐다 ("자양로 117,<br>101동 1004호") */
+const BR_NEXT = /^[ \t]*,?[ \t]*<br\s*\/?>/i;
+/** 상세주소 뒤의 괄호 참고항목 (칸 안 줄바꿈을 사이에 두고도) */
+const PAREN_NEXT = /^(?:[ \t]|<br\s*\/?>)*\((?:[가-힣0-9,·\s]|<br\s*\/?>){1,20}\)/i;
+/** 엔진이 가린 주소(시·군·구 이름 뒤가 가림 글자·빈칸·쉼표·줄표뿐)가 칸 안 줄바꿈 앞에서 끝난 자리. 이름("홍●●")·번호("900101-●●●●●●●") 뒤는 아니다 */
+const MASKED_BR = /(?<=[가-힣](?:시|군|구|도)[ \t]+)([^\s가-힣A-Za-z0-9<>|()][^가-힣A-Za-z0-9<>|()]*)(?=,?[ \t]*<br\s*\/?>)/gi;
+
 /** kordoc 주소 규칙이 못 잡는 주소만 (같은 글에서 kordoc 이 잡은 곳과 겹치면 뺀다).
  *  tail: 이미 센 주소(엔진이 가렸거나 여기서 찾은 것)의 괄호 뒤에 이어진 상세주소. 마저 가리되 건수에는 더하지 않는다 */
 export function missedAddressHits(text: string, maskChar = '●'): Array<RedactHit & { tail?: true }> {
   const base = kordocMarkdown(text, { rules: ['address'], maskChar }).hits;
   const probe = narrow(text);
-  const extra = notOverlapping(widen(text, probe, extraAddressHits(probe, maskChar)), base);
+  // 칸 안 줄바꿈(<br>)을 넘는 주소도: 엔진은 칸 안 줄(문단)마다 보아 둘째 줄의 동·호가 가린 사본에 남았다
+  const extra = notOverlapping(widen(text, probe, extraAddressHits(probe, maskChar, true)), base);
   // 괄호 참고항목 뒤의 상세주소: 찾은 주소가 닫는 괄호로 끝난 자리와, 엔진이 이미 가린 괄호("●)") 뒤 (가린 사본에서는 앞 주소가 걸리지 않는다)
   const ends = new Set<number>();
-  for (const h of [...base, ...extra]) if (text[h.index + h.length - 1] === ')') ends.add(h.index + h.length);
+  for (const h of [...base, ...extra]) if (text[h.index + h.length - 1] === ')' || BR_NEXT.test(text.slice(h.index + h.length, h.index + h.length + 12))) ends.add(h.index + h.length);
   const shut = `${maskChar})`;
   for (let i = text.indexOf(shut); i >= 0; i = text.indexOf(shut, i + 1)) if (maskedAddressParen(text, i + shut.length, maskChar)) ends.add(i + shut.length);
-  const tails = [...ends].flatMap((end) => { const t = tailAt(probe, end, maskChar); return t ? [{ ...t.hit, tail: true as const }] : []; });
+  // 엔진이 가린 주소("광진구 ●●● ●●●") 바로 뒤에서 칸 안 줄이 바뀐 자리
+  for (const m of text.matchAll(MASKED_BR)) if (m[1].includes(maskChar)) ends.add(m.index + m[0].length);
+  const tails = [...ends].flatMap((end) => {
+    const t = tailAt(probe, end, maskChar, true);
+    if (!t) return [];
+    // 줄바꿈 뒤 상세주소에 이어 적은 괄호 참고항목("117,<br>101동 201호<br>(서초동, 서초아파트)")까지. 괄호 뒤 상세주소 뒤의 괄호는 다른 글이다
+    const more = text[end - 1] === ')' ? null : PAREN_NEXT.exec(text.slice(t.hit.index + t.hit.length, t.hit.index + t.hit.length + 60));
+    const hit = more ? { ...t.hit, length: t.hit.length + more[0].length, masked: t.hit.masked + maskOf(more[0], maskChar) } : t.hit;
+    return [{ ...hit, tail: true as const }];
+  });
   if (!tails.length) return extra;
   return [...extra, ...notOverlapping(tails, [...base, ...extra])].sort((a, b) => a.index - b.index);
 }

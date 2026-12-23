@@ -110,6 +110,8 @@ export function blindSpots(warnings: readonly string[] = []): { count: number; n
   return { count: objects + (history ? 1 : 0) + (preview ? 1 : 0) + (slack ? 1 : 0) + (unknown ? 1 : 0), notes, pictures };
 }
 
+/** 표 칸 안 줄바꿈 표지 */
+const BR = /<br\s*\/?>/gi;
 const norm = (s: string) => s.replace(/[\s\-–.()·,|]/g, '').toLowerCase();
 
 const SEP = /[\s\-–.()·,|]/g;
@@ -145,9 +147,11 @@ function coveredIn(keep: string, text: string, at: number, len: number): boolean
 export function keepMatcher(keep?: string[]): (s: string, text?: string, at?: number) => boolean {
   const list = (keep ?? []).map((raw) => ({ raw, n: norm(raw) })).filter((k) => k.n.length >= 2);
   if (!list.length) return () => false;
-  return (s: string, text?: string, at?: number) => {
+  return (hit: string, text?: string, at?: number) => {
+    // 칸 안 줄바꿈을 넘어 걸린 주소("시청로<br>123")도 남길 글("시청로 123")과 견준다
+    const s = hit.replace(BR, ' ');
     const n = norm(s);
-    return n.length >= 2 && list.some((k) => k.n === n || (k.n.includes(n) && (unitIn(k.raw, s) || (text !== undefined && at !== undefined && coveredIn(k.raw, text, at, s.length)))));
+    return n.length >= 2 && list.some((k) => k.n === n || (k.n.includes(n) && (unitIn(k.raw, s) || (text !== undefined && at !== undefined && coveredIn(k.raw, text, at, hit.length)))));
   };
 }
 
@@ -157,7 +161,8 @@ function summarize(hits: Array<{ rule: RedactRule; masked: string }>): RedactRes
   for (const h of hits) {
     const e = by.get(h.rule) ?? { count: 0, samples: new Set<string>() };
     e.count++;
-    if (e.samples.size < 3) e.samples.add(h.masked);
+    // 칸 안 줄바꿈을 넘어 걸린 주소의 가린 꼴에는 줄바꿈 표지(<br>)가 든다: 화면 견본에는 빈칸으로
+    if (e.samples.size < 3) e.samples.add(h.masked.replace(BR, ' '));
     by.set(h.rule, e);
   }
   return [...by].map(([rule, e]) => ({ rule, count: e.count, samples: [...e.samples] }));
@@ -421,7 +426,13 @@ async function finishHangul(d: FinishIn, stage: (message: string) => void, next:
           stage('놓친 주소 가리는 중');
           await patchInPlace(ask, report.output, out, format);
           // 본문 패치는 첫 쪽 미리보기 글·그림을 건드리지 않는다 → 거기 남은 주소를 마저 가린다
-          const pairs = extra.map((h) => [md.slice(h.index, h.index + h.length), h.masked] as const);
+          // 칸 안 줄바꿈을 넘는 주소는 줄마다 나눠 찾는다(첫 쪽 글·문서 정보에는 줄바꿈 표지가 없다). 나눈 조각은 한글이 든 것만:
+          // 숫자뿐인 조각("60")을 XML 전체에서 바꾸면 서식 값까지 바뀐다
+          const pairs = extra.flatMap((h) => {
+            const orig = md.slice(h.index, h.index + h.length).split(BR);
+            const masked = h.masked.split(BR);
+            return orig.length === 1 ? [[orig[0], h.masked] as const] : orig.map((o, k) => [o.trim(), (masked[k] ?? '').trim()] as const).filter(([o]) => /[가-힣]/.test(o));
+          });
           const { imageLeft } = await sealPreview(report.output, format, pairs, fresh);
           if (imageLeft) { leftover++; more.push('첫 쪽 미리보기 그림에 주소가 남아 있을 수 있습니다. 한글에서 다시 저장하면 새로 만들어집니다.'); }
           // 본문·표가 아닌 곳(머리말·글상자 등)에 있어 패치가 닿지 않은 주소
@@ -633,12 +644,13 @@ export async function redact(p: RedactParams, signal?: AbortSignal): Promise<Red
   const r = await parseDoc(p.path, { images: false, signal });
   const keep = keepMatcher(p.keep);
   // 워드·엑셀 표 칸에 나눠 적은 번호(| 900101 | - | 1234567 |)도 가린다: 이 길은 가린 뒤 다시 훑는 단계가 없어 "남은 곳 0"으로 나갔다
-  const masked = redactMarkdownCells(r.markdown, { rules, maskChar });
+  // 칸 안 줄바꿈(<br>)을 넘는 주소도: 줄마다 보면 둘째 줄의 동·호("자양로 117,<br>101동 1004호")가 가린 사본에 남았다
+  const masked = redactMarkdownCells(r.markdown, { rules, maskChar, breaks: true });
   const hits = masked.hits.filter((h) => !keep(r.markdown.slice(h.index, h.index + h.length), r.markdown, h.index));
   // 남길 것은 원문으로 되돌린다 (같은 길이라 자리 그대로)
   let text = masked.text;
   for (const h of masked.hits) if (!hits.includes(h)) text = text.slice(0, h.index) + r.markdown.slice(h.index, h.index + h.length) + text.slice(h.index + h.length);
-  const residual: RedactHit[] = hits.length ? redactMarkdownCells(text, { rules, maskChar }).hits.filter((h) => !keep(text.slice(h.index, h.index + h.length), text, h.index)) : [];
+  const residual: RedactHit[] = hits.length ? redactMarkdownCells(text, { rules, maskChar, breaks: true }).hits.filter((h) => !keep(text.slice(h.index, h.index + h.length), text, h.index)) : [];
   let outPath: string | undefined;
   if (!p.dry_run && hits.length) {
     outPath = await saveNew({ output_path: p.output_path, output_dir: p.output_dir, source: p.path, name: `${stem}_${p.suffix || '가림'}.md` }, text);
