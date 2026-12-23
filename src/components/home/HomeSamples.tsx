@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { FlaskConical } from "lucide-react";
 import { useApp } from "../../state/app";
 import { rpc } from "../../lib/rpc";
+import { baseName } from "../../lib/format";
 import type { RpcResult } from "../../lib/contract";
 import { Button } from "../ui/Button";
 import { VersionsDialog } from "../agent/VersionsDialog";
@@ -33,7 +34,7 @@ export function useStartSample() {
 }
 
 export function HomeSamples({ collapsed = false }: { collapsed?: boolean }) {
-  const { ready, ai, engine } = useApp();
+  const { ready, ai, engine, toast } = useApp();
   const aiOff = !ai?.configured;
   const [samples, setSamples] = useState<Samples | null>(null);
   const start = useStartSample();
@@ -70,6 +71,13 @@ export function HomeSamples({ collapsed = false }: { collapsed?: boolean }) {
             ))}
           </div>
           {samples.note && <p className="kd-small kd-muted mt-2">{samples.note}</p>}
+          {/* 예제를 새 판으로 바꾸며 남긴 백업: 고쳐 저장한 예제가 .bak 으로 옮겨졌는데 어디에도 보이지 않았다 */}
+          {samples.backups?.length ? (
+            <p className="kd-small kd-muted mt-2" data-sample-backups>
+              예제 문서를 새 판으로 바꿨습니다. 고쳐 저장한 예제 {samples.backups.length}개는 예제 폴더에 {baseName(samples.backups[0])}{samples.backups.length > 1 ? ` 외 ${samples.backups.length - 1}개` : ""} 이름으로 남겼습니다.{" "}
+              <button type="button" className="kd-link" onClick={() => void rpc("reveal_file", { path: samples.backups![0] }).catch(() => toast("예제 폴더를 열지 못했습니다. 파일 탐색기에서 직접 여세요.", "error"))}>폴더에서 보기</button>
+            </p>
+          ) : null}
           <VersionsDialog path={ver} onClose={() => setVer(null)} />
         </>
       )}

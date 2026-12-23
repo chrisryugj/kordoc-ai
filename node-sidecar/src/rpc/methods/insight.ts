@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeBackup } from '../../core/files/backup.js';
 import { serial } from '../../infra/list-file.js';
+import { SHIPPED_SAMPLES } from './samples-shipped.js';
 
 /** 설치본: <sidecar>/dist/bundle.mjs → <sidecar>/samples · 개발(tsc): dist/rpc/methods → ../../../samples */
 function bundledSamples(): string | null {
@@ -25,11 +26,12 @@ const samplesQueue = serial();
  *  그 자리의 파일이 앱이 복사해 둔 판(앱 데이터 samples-written.json: 파일 → 내용 지문)이 아니고 새 예제와도 다르면 덮어쓰기 전 백업과
  *  같은 이름 규칙(.bak, 있으면 날짜)으로 남긴 뒤 바꾼다. 기록이 없는 옛 판의 폴더는 새 예제와 다른 파일을 모두 모르는 판으로 본다.
  *  백업을 못 한 파일은 바꾸지 않고 그대로 둔다. index.json 은 맨 끝에 옮긴다(도중에 꺼지면 다음에 다시) */
-async function copySamples(src: string, dst: string): Promise<void> {
+async function copySamples(src: string, dst: string): Promise<string[]> {
   const marks = join(dataDir(), 'samples-written.json');
   let mine: Record<string, string> = {};
   try { mine = JSON.parse(readFileSync(marks, 'utf-8')) as Record<string, string>; } catch { /* 처음이거나 기록을 남기지 않던 판 */ }
   const next: Record<string, string> = {};
+  const backups: string[] = [];
   const files = (readdirSync(src, { recursive: true }) as string[]).filter((rel) => rel !== 'index.json' && statSync(join(src, rel)).isFile());
   for (const rel of [...files, 'index.json']) {
     const bytes = readFileSync(join(src, rel));
@@ -38,8 +40,9 @@ async function copySamples(src: string, dst: string): Promise<void> {
     let had: string | null = null;
     try { had = sha(readFileSync(to)); } catch { /* 아직 없는 파일 */ }
     if (had !== want) {
-      if (had && rel !== 'index.json' && had !== mine?.[rel]) {
-        try { await makeBackup(to); } catch { continue; }
+      // 지난 판들이 실어 보낸 그대로인 파일(SHIPPED_SAMPLES)도 앱이 둔 판이다: 기록을 남기지 않던 판에서 올린 PC 에서 손대지 않은 예제마다 .bak 이 생겼다
+      if (had && rel !== 'index.json' && had !== mine?.[rel] && !SHIPPED_SAMPLES.has(had)) {
+        try { backups.push(await makeBackup(to)); } catch { continue; }
       }
       mkdirSync(dirname(to), { recursive: true });
       writeFileSync(to, bytes);
@@ -47,7 +50,12 @@ async function copySamples(src: string, dst: string): Promise<void> {
     next[rel] = want;
   }
   try { writeFileSync(marks, JSON.stringify(next)); } catch { /* 못 적으면 다음 판에서 한 번 더 백업한다 */ }
+  return backups;
 }
+
+/** 이번 실행에서 예제를 새 판으로 바꾸며 남긴 백업: 홈의 예제 자리가 알린다. 예제 목록은 홈·대화·접수함이 따로 불러, 바꾼 그 호출에만 실으면
+ *  홈이 아닌 화면이 먼저 불렀을 때 아무 데도 보이지 않는다 */
+let sampleBackups: string[] = [];
 
 /** 예제는 앱 데이터 폴더로 복사해서 쓴다 — 사용자가 고쳐도 설치본 원본은 그대로 */
 async function samplesList() {
@@ -58,7 +66,7 @@ async function samplesList() {
   let fresh = true;
   try { fresh = JSON.parse(readFileSync(join(dst, 'index.json'), 'utf-8')).version !== srcIndex.version; } catch { /* 처음 */ }
   if (fresh) {
-    await copySamples(src, dst);
+    sampleBackups = await copySamples(src, dst);
     // 판 묶음(최종본 찾기)은 고친 차례가 수정 시각이다. 설치·git 은 시각을 남기지 않아 복사할 때 다시 매긴다
     for (const sc of srcIndex.scenarios) {
       for (const [f, h] of Object.entries(sc.hours_ago ?? {})) {
@@ -71,6 +79,7 @@ async function samplesList() {
     dir: dst,
     note: srcIndex.note,
     scenarios: srcIndex.scenarios.map(({ hours_ago: _h, ...sc }) => ({ ...sc, files: sc.files.map((f) => join(dst, f)).filter((f) => existsSync(f)) })),
+    ...(sampleBackups.length ? { backups: sampleBackups } : {}),
   };
 }
 
