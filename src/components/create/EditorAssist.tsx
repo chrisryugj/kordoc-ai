@@ -89,16 +89,27 @@ function FieldsTab() {
   );
 }
 
-function LintTab() {
+/** 지적·인용을 눌러 편집기의 그 자리로. 못 찾았으면 할 일을, 표 칸·글상자 안이면 어디로 옮겼는지를 알린다
+ *  ("편집기에서 그 글자를 찾지 못했습니다"만 떠서 할 일을 알 수 없었고, 검토 탭의 지적은 못 찾아도 아무 알림이 없었다) */
+function useJump() {
   const { toast } = useApp();
+  const { call } = useCreate();
+  return (text: string | undefined, what: "글자" | "인용") => {
+    if (!text) return;
+    void call("find", { text }).then((r) => {
+      if (!r.found) toast(`편집기에서 그 ${what}${what === "글자" ? "를" : "을"} 찾지 못했습니다. 점검한 뒤 문서를 고쳤으면 다시 점검하세요.`, "info");
+      else if (r.inside) toast("표나 글상자 안의 글입니다. 그 표가 놓인 자리로 옮겼으니 그 안에서 찾으세요.", "info");
+    }).catch((e) => toast(errorText(e), "error"));
+  };
+}
+
+function LintTab() {
+  const jump = useJump();
   const { call, editorState, docSeq } = useCreate();
   const lint = useTask<{ findings: LintFinding[]; counts: { error: number; warning: number; info: number } }>();
   // 편집기에 다른 문서를 열면 앞 문서의 결과는 지운다 (남으면 새 문서의 지적처럼 보이고, 눌러도 "찾지 못했습니다"만 뜬다)
   useEffect(() => lint.reset(), [docSeq, lint.reset]); // eslint-disable-line react-hooks/exhaustive-deps
-  const pick = (f: LintFinding) => {
-    if (!f.excerpt) return;
-    void call("find", { text: f.excerpt }).then((r) => { if (!r.found) toast("편집기에서 그 글자를 찾지 못했습니다", "info"); }).catch((e) => toast(errorText(e), "error"));
-  };
+  const pick = (f: LintFinding) => jump(f.excerpt, "글자");
   return (
     <div className="kd-assist-sec">
       <h3 className="kd-h3">표기법 검사</h3>
@@ -117,13 +128,11 @@ function LintTab() {
 }
 
 function LawTab() {
-  const { toast } = useApp();
+  const jump = useJump();
   const { call, editorState, docSeq } = useCreate();
   const law = useTask<RpcResult<"law_check">>();
   useEffect(() => law.reset(), [docSeq, law.reset]); // eslint-disable-line react-hooks/exhaustive-deps
-  const pick = (c: { text: string }) => {
-    void call("find", { text: c.text }).then((r) => { if (!r.found) toast("편집기에서 그 인용을 찾지 못했습니다", "info"); }).catch((e) => toast(errorText(e), "error"));
-  };
+  const pick = (c: { text: string }) => jump(c.text, "인용");
   return (
     <div className="kd-assist-sec">
       <h3 className="kd-h3">법령 근거 확인</h3>
@@ -272,7 +281,8 @@ function RewriteTab() {
 
 function ReviewTab() {
   const { ai } = useApp();
-  const { outputFile, call, docSeq } = useCreate();
+  const { outputFile, docSeq } = useCreate();
+  const jump = useJump();
   const review = useTask<{ summary: string; issues: ReviewIssue[]; lint: LintFinding[]; redacted: number }>();
   useEffect(() => review.reset(), [docSeq, review.reset]); // eslint-disable-line react-hooks/exhaustive-deps
   // 지금 편집기 내용으로 검토한다 (저장 창 없이, 고친 게 있으면 작업 사본으로)
@@ -289,7 +299,7 @@ function ReviewTab() {
         <>
           <div className="kd-inset p-3"><p className="kd-text">{review.result.summary}</p></div>
           <IssueList issues={review.result.issues} />
-          {review.result.lint.length > 0 && <LintList findings={review.result.lint} onPick={(f) => f.excerpt && void call("find", { text: f.excerpt })} />}
+          {review.result.lint.length > 0 && <LintList findings={review.result.lint} onPick={(f) => jump(f.excerpt, "글자")} />}
         </>
       )}
     </div>

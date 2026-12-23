@@ -48,8 +48,9 @@ export interface EditorOps {
   get_fields: [{ names: string[] }, { values: Record<string, string> }];
   /** 누름틀 채우기 — 한 트랜잭션(실행 취소 1단계) */
   put_fields: [{ values: Record<string, string> }, { applied: string[]; missing: string[] }];
-  /** 찾기: 글자를 찾아 그 자리로 커서·화면 이동 (표기법 결과 클릭) */
-  find: [{ text: string }, { found: boolean }];
+  /** 찾기: 글자를 찾아 그 자리로 커서·화면 이동 (표기법 결과 클릭).
+   *  inside: 표 칸·글상자 안의 글이라 그 표·글상자가 놓인 문단으로 옮겼다 */
+  find: [{ text: string }, { found: boolean; inside?: boolean }];
   /** 스튜디오 명령 (edit:find-replace · view:zoom-fit-width …). 대화상자 여는 명령은 allow_dialog.
    *  embed 프로필이라 file:open·file:save·file:print 같은 파일 명령은 없다(ok:false, reason 'unregistered') */
   command: [{ id: string; params?: Record<string, unknown>; allow_dialog?: boolean }, { ok: boolean; reason?: string }];

@@ -76,6 +76,22 @@ const paraLen = (d, s, p) => d.getParagraphLength(s, p);
 const paraText = (d, s, p) => { const n = paraLen(d, s, p); return n > 0 ? d.getTextRange(s, p, 0, n) : ''; };
 const charIds = (d, s, p, n) => { const ids = []; for (let o = 0; o < Math.max(n, 1); o += 1) ids.push(J(d.getCharPropertiesAt(s, p, o)).charShapeId); return ids; };
 
+/** 찾을 글이 있는 자리. 본문 문단이면 그 문단, 본문에 없고 표 칸·글상자 안에 있으면 그 표·글상자가 놓인 본문 문단(inside).
+ *  표기법 검사가 읽는 글(GetTextFile)에는 표 칸·글상자의 글도 들어 있어, 본문 문단만 보면 표 안의 지적은 찾지 못했다 */
+function findPlace(d, needle) {
+  for (let s = 0; s < d.getSectionCount(); s += 1) {
+    for (let p = 0; p < d.getParagraphCount(s); p += 1) {
+      const n = d.getParagraphLength(s, p);
+      if (n > 0 && d.getTextRange(s, p, 0, n).includes(needle)) return { section: s, paragraph: p };
+    }
+  }
+  let hits = [];
+  try { hits = JSON.parse(d.searchAllText(needle, true, true)); } catch { return null; }
+  // 수식 스크립트 안에서 찾은 것은 글 자리가 아니다
+  const h = hits.find((x) => x.equationControl === undefined && (x.cellContext || x.cellPath));
+  return h ? { section: h.sec, paragraph: h.cellContext ? h.cellContext.parentPara : h.para, inside: true } : null;
+}
+
 async function semantic(d, s, p) {
   const length = paraLen(d, s, p);
   const text = length > 0 ? d.getTextRange(s, p, 0, length) : '';
@@ -240,18 +256,23 @@ const ops = {
     const needle = String(text ?? '').trim();
     if (!needle) return { found: false };
     const d = await snapshotDoc();
+    let at;
+    let length = 0;
     try {
-      for (let s = 0; s < d.getSectionCount(); s += 1) {
-        for (let p = 0; p < d.getParagraphCount(s); p += 1) {
-          if (!paraText(d, s, p).includes(needle)) continue;
-          const r = await studio.focusTarget({ kind: 'body_paragraph', section: s, paragraph: p, charOffset: 0, length: paraLen(d, s, p) });
-          return { found: !!r.focused };
-        }
-      }
-      return { found: false };
+      at = findPlace(d, needle);
+      if (at) length = paraLen(d, at.section, at.paragraph);
     } finally {
       d.free?.();
     }
+    if (!at) return { found: false };
+    if (!at.inside) {
+      // 문단 고르기 계약은 4,000자까지만 받고 넘으면 거절한다: 그때는 아래처럼 커서만 옮긴다
+      const r = await studio.focusTarget({ kind: 'body_paragraph', section: at.section, paragraph: at.paragraph, charOffset: 0, length }).catch(() => null);
+      if (r?.focused) return { found: true };
+    }
+    // 표 칸·글상자 안의 글은 그 표가 놓인 문단으로 커서와 화면을 옮긴다 (편집기 AI 가 바꾼 곳을 보일 때와 같은 길)
+    await ops.agent({ method: 'reveal', args: [`${at.section}.${at.paragraph}`] });
+    return { found: true, ...(at.inside ? { inside: true } : {}) };
   },
   async command({ id, params: p, allow_dialog }) {
     const r = await studio.commands.execute(id, p || {}, { allowDialog: !!allow_dialog });
