@@ -9,7 +9,7 @@ import { BookmarkPlus, FileUp, FolderUp, LayoutList, Send, Square, X, Sparkles }
 import { useApp } from "../../state/app";
 import { pickFiles, pickFolder } from "../../lib/native";
 import { baseName, formatOf } from "../../lib/format";
-import { focusAfterRemove } from "../../lib/focus-after-remove";
+import { useFocusAfterRemove } from "../../lib/focus-after-remove";
 import { Button } from "../ui/Button";
 import { AiWhere, subscriptionProblem } from "../common/AiGate";
 import { FormatBadge } from "../common/FormatBadge";
@@ -65,16 +65,11 @@ export function AgentComposer({ paths, onPaths, onSend, onStop, busy, suggestion
   // 뺀 칩 자리: 다시 그린 뒤 그 자리에 온 칩(마지막이었으면 앞 칩)의 빼기로, 다 빠졌으면 입력 칸으로
   // (누른 빼기 단추가 칩과 함께 사라져 초점이 본문으로 빠졌다). 빼기를 받지 않은 때(다른 창이 이 대화의 일을 하는 중)는 옮기지 않는다
   const chips = useRef<HTMLDivElement>(null);
-  const refocus = useRef<{ at: number; count: number } | null>(null);
+  const removed = useFocusAfterRemove(paths, () => chips.current?.children, () => box.current);
   const remove = (p: string) => {
-    refocus.current = { at: paths.indexOf(p), count: paths.length };
+    removed(p);
     onPaths(paths.filter((x) => x !== p));
   };
-  useEffect(() => {
-    const r = refocus.current;
-    refocus.current = null;
-    if (r && paths.length < r.count) focusAfterRemove(chips.current?.children, r.at, box.current);
-  }, [paths]);
 
   useEffect(() => (dropName ? registerDrop(dropName, add) : undefined), [dropName, registerDrop]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (autoFocus) box.current?.focus(); }, [autoFocus]);
