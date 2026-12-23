@@ -557,11 +557,22 @@ function keepUserKeysHome(s: Obj): void {
   }
 }
 
+/** AI 주소·모델 이름의 앞뒤 빈칸을 뗀다. 화면은 저장할 때 다듬지만 손으로 고친 settings.json·기관 배포 설정의
+ *  "http://10.0.0.5:8000/v1 " 은 "/v1%20/chat/completions" 라는 없는 주소를, "gemma4 " 는 서버에 없는 모델을 불렀다 */
+function tidyAi(s: Obj): void {
+  if (!isObj(s.ai)) return;
+  for (const sec of Object.values(s.ai)) {
+    if (!isObj(sec)) continue;
+    for (const k of ['base_url', 'model', 'vision_model']) if (typeof sec[k] === 'string') sec[k] = (sec[k] as string).trim();
+  }
+}
+
 /** 기본값 < 기관 기본값 < 사용자 값 < 기관 고정값, 그리고 화면용 policy 표지 */
 function compose(): Settings {
   let s = structuredClone(DEFAULT_SETTINGS) as unknown as Obj;
   for (const layer of [policy?.defaults, dropAdminOnly(structuredClone(user)), policy?.locked]) if (layer) s = deepMerge(s, structuredClone(layer));
   keepUserKeysHome(s);
+  tidyAi(s);
   // 이 판이 모르는 구획은 화면에 보내지 않는다(파일에는 그대로 남겨 다음 판이 읽는다): 손으로 넣은 20만 칸 묶음이 설정 화면까지 갔다.
   // settings.json 을 손으로 고쳐 넣은 표지(policy·broken)도 버린다
   for (const k of Object.keys(s)) if (!Object.hasOwn(DEFAULT_SETTINGS, k)) delete s[k];
