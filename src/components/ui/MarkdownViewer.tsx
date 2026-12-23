@@ -10,7 +10,7 @@ import { Tooltip } from "./Tooltip";
 import { showMenu } from "./menu";
 import { useAsk } from "./useAsk";
 import { openExternal } from "../../lib/native";
-import { displayHref, isExternalHref, linkMismatch, showsOwnHref } from "../../lib/links";
+import { displayHref, hrefHost, isExternalHref, linkMismatch, showsOwnHref } from "../../lib/links";
 import { clipMarkdown } from "../../lib/markdown-clip";
 import { num } from "../../lib/format";
 import { Note } from "../common/Status";
@@ -41,10 +41,14 @@ async function copyText(text: string) {
   }
 }
 
+/** 바깥 주소의 그림인가 (http·https, 주소만 적은 "//호스트/…" 꼴: Windows 창에서는 http 로 풀린다) */
+const isOutsideImage = (src: unknown): src is string => typeof src === "string" && /^\s*(?:https?:)?\/\//i.test(src);
+
 const sanitizeSchema = {
   ...defaultSchema,
   tagNames: [
-    ...(defaultSchema.tagNames ?? []),
+    // picture·source 는 뺀다(안의 img 는 남는다): source 의 srcset 이 바깥 주소를 그대로 실었다
+    ...(defaultSchema.tagNames ?? []).filter((t) => t !== "source" && t !== "picture"),
     "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "colgroup", "col", "br",
   ],
   attributes: {
@@ -218,6 +222,11 @@ const Rendered = memo(function Rendered({ markdown, onLink }: { markdown: string
                 pre: (props) => <>{props.children}</>,
                 blockquote: (props) => <blockquote style={{ borderLeft: "3px solid var(--color-accent)", paddingLeft: "1em", margin: "0.75em 0", color: "var(--color-text-muted)", fontStyle: "italic" }} {...props} />,
                 hr: () => <hr style={{ border: "none", borderTop: "1px solid var(--color-border)", margin: "1.5em 0" }} />,
+                // 바깥 주소의 그림은 그리지 않고 글로 보인다: 받은 문서의 글에 든 <img src="https://…"> 를 그리면 보낸 쪽이 문서를 연 때와
+                // 이 PC 의 주소를 안다. 창의 CSP(img-src)가 한 번 더 막지만 그것 하나에 기대지 않는다. 문서 안 그림(상대 경로)은 그대로
+                img: ({ node: _node, src, alt, ...props }) => (isOutsideImage(src)
+                  ? <span className="kd-muted" data-outside-image="true" title={displayHref(src.trim().replace(/^\/\//, "https://"))}>[바깥 그림{alt ? ` "${alt}"` : ""}: {hrefHost(src.trim().replace(/^\/\//, "https://")) || "다른 곳"}에서 불러오는 그림이라 보이지 않게 했습니다]</span>
+                  : <img src={src} alt={alt ?? ""} {...props} />),
                 // 말풍선에 실제로 갈 주소 (링크 글만 보고 누르지 않게)
                 a: ({ href, ...props }) => <a style={{ color: "var(--color-accent)", textDecoration: "underline" }} href={href} {...props}
                   data-tip={isExternalHref(href) ? [props.title, displayHref(href)].filter(Boolean).join(" · ") : undefined}
