@@ -20,6 +20,7 @@ import { LocalServerPanel } from "./LocalServerPanel";
 import { SubscriptionPanel, subSlot, type SubProvider } from "./SubscriptionPanel";
 import { lockProps, PolicyLock, useLocked } from "./PolicyLock";
 import { Advanced, UnsavedBadge, useDirtyMark } from "./dirty";
+import { tidyAi } from "./ai-tidy";
 import "./AiSection.css";
 
 export type Route = "embedded" | "local" | "openai" | "cloud" | "subscription" | "none";
@@ -136,15 +137,19 @@ export function AiSection() {
 
   const save = async () => {
     setSaving(true);
-    const patch = {
-      ...draft, provider,
-      openai: { ...draft.openai, api_key: keys.openai || draft.openai.api_key },
-      gemini: { ...draft.gemini, api_key: keys.gemini || draft.gemini.api_key },
-      anthropic: { ...draft.anthropic, api_key: keys.anthropic || draft.anthropic.api_key },
-      local: { ...draft.local, api_key: keys.local || draft.local.api_key },
-    };
+    // 붙여 넣은 주소·모델·키의 앞뒤 빈칸은 떼고 보낸다 (끝 빈칸이 붙은 주소·모델은 연결이 안 되는데 칸에서는 보이지 않는다)
+    const tidy = tidyAi(draft);
+    // 빈칸뿐인 키 칸은 넣지 않은 것이다 (빈 값으로 보내면 저장된 키를 지운다)
+    const patch = tidyAi({
+      ...tidy, provider,
+      openai: { ...tidy.openai, api_key: keys.openai.trim() || tidy.openai.api_key },
+      gemini: { ...tidy.gemini, api_key: keys.gemini.trim() || tidy.gemini.api_key },
+      anthropic: { ...tidy.anthropic, api_key: keys.anthropic.trim() || tidy.anthropic.api_key },
+      local: { ...tidy.local, api_key: keys.local.trim() || tidy.local.api_key },
+    });
     const next = await saveSettings({ ai: patch });
-    if (next) { toast("AI 연결을 저장했습니다", "success"); setKeys(NO_KEYS); }
+    // 칸도 다듬은 값으로: 빈칸만 붙인 값은 저장한 값과 같아 아래 맞추기(savedAi)가 돌지 않고 「저장 안 함」이 남는다
+    if (next) { toast("AI 연결을 저장했습니다", "success"); setKeys(NO_KEYS); setDraft((d) => tidyAi(d)); }
     setSaving(false);
     return !!next;
   };
@@ -158,17 +163,17 @@ export function AiSection() {
     return rpc("ai_test", {});
   });
 
-  const shownModels = models.url === draft.openai.base_url ? models.items : [];
+  const shownModels = models.url === draft.openai.base_url.trim() ? models.items : [];
   const loadModels = () => void list.run(async () => {
-    const url = draft.openai.base_url;
-    const r = await rpc("ai_list_models", { base_url: url, ...(keys.openai ? { api_key: keys.openai } : {}) });
+    const url = draft.openai.base_url.trim();
+    const r = await rpc("ai_list_models", { base_url: url, ...(keys.openai.trim() ? { api_key: keys.openai.trim() } : {}) });
     setModels({ url, items: r.models });
     if (!draft.openai.model && r.models[0]) setDraft((d) => ({ ...d, openai: { ...d.openai, model: r.models[0] } }));
   });
 
   const loadCloudModels = () => void cloudList.run(async () => {
     const slot = cloud;
-    const r = await rpc("ai_list_models", { slot, ...(keys[slot] ? { api_key: keys[slot] } : {}) });
+    const r = await rpc("ai_list_models", { slot, ...(keys[slot].trim() ? { api_key: keys[slot].trim() } : {}) });
     setCloudModels((m) => ({ ...m, [slot]: r.models }));
     if (!r.models.length) throw new Error("이 키로 쓸 수 있는 모델을 찾지 못했습니다. 모델 이름을 직접 넣으세요.");
   });
@@ -260,7 +265,7 @@ export function AiSection() {
                   ) : (
                     <input className="kd-input" disabled={lk("ai.openai.model")} value={draft.openai.model} onChange={(e) => setDraft((d) => ({ ...d, openai: { ...d.openai, model: e.target.value } }))} placeholder="예: gemma4" aria-label="모델" />
                   )}
-                  <Button variant="secondary" onClick={loadModels} disabled={list.busy || !draft.openai.base_url || lk("ai.openai.model")} data-tip="이 주소의 서버에 있는 모델 이름을 가져옵니다"><RefreshCw size={13} /> 불러오기</Button>
+                  <Button variant="secondary" onClick={loadModels} disabled={list.busy || !draft.openai.base_url.trim() || lk("ai.openai.model")} data-tip="이 주소의 서버에 있는 모델 이름을 가져옵니다"><RefreshCw size={13} /> 불러오기</Button>
                 </div>
               </Field>
             </div>

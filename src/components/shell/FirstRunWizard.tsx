@@ -12,6 +12,7 @@ import { Note, StatusLine } from "../common/Status";
 import { Seg, SelectField, Switch, TextField } from "../common/Field";
 import { RouteTile, groupOf, routeOf, type Group, type Route } from "../settings/AiSection";
 import { firstChatModel } from "../settings/LocalServerPanel";
+import { tidyAi } from "../settings/ai-tidy";
 import { lockProps, useLocked } from "../settings/PolicyLock";
 import { errorText, invokeCmd, rpc } from "../../lib/rpc";
 import { pickFolder } from "../../lib/native";
@@ -153,8 +154,9 @@ export function FirstRunWizard() {
     const ai: Partial<Settings["ai"]> = { provider };
     if (route === "openai") ai.openai = { ...settings!.ai.openai, base_url: baseUrl, model };
     if (route === "local") ai.local = { ...settings!.ai.local, base_url: localUrl, model: localModel };
-    if (route === "cloud" && key) ai[cloud] = { ...settings!.ai[cloud], api_key: key };
-    const ok = await saveSettings({ org, privacy: { offline }, ...(withAi ? { ai } : {}) });
+    if (route === "cloud" && key.trim()) ai[cloud] = { ...settings!.ai[cloud], api_key: key };
+    // 붙여 넣은 주소·모델·키의 앞뒤 빈칸은 떼고 저장한다 (설정의 AI 연결과 같게)
+    const ok = await saveSettings({ org, privacy: { offline }, ...(withAi ? { ai: tidyAi(ai) } : {}) });
     setSaving(false);
     setSaveFailed(!ok);
     return !!ok;

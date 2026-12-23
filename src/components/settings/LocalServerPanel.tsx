@@ -30,7 +30,7 @@ export function LocalServerPanel({ value, onChange, keyInput, onKey, masked, key
   const list = useTask<void>();
   // 목록은 그 목록을 받은 주소와 함께 둔다 — 주소를 바꾸면 이전 서버의 모델이 보이지 않게
   const [models, setModels] = useState<{ url: string; items: string[] }>({ url: "", items: [] });
-  const shown = models.url === value.base_url ? models.items : [];
+  const shown = models.url === value.base_url.trim() ? models.items : [];
   const urlLocked = lk("ai.local.base_url");
 
   const scan = () => void find.run(async ({ signal }) => (await rpc("ai_local_servers", {}, { signal })).servers);
@@ -44,8 +44,9 @@ export function LocalServerPanel({ value, onChange, keyInput, onKey, masked, key
   };
 
   const loadModels = () => void list.run(async ({ signal }) => {
-    const url = value.base_url;
-    const r = await rpc("ai_list_models", { base_url: url, slot: "local", ...(keyInput ? { api_key: keyInput } : {}) }, { signal });
+    // 붙여 넣은 주소·키 끝의 빈칸은 떼고 묻는다 (저장도 같은 값으로: ai-tidy)
+    const url = value.base_url.trim();
+    const r = await rpc("ai_list_models", { base_url: url, slot: "local", ...(keyInput.trim() ? { api_key: keyInput.trim() } : {}) }, { signal });
     setModels({ url, items: r.models });
     if (!value.model && r.models.length) onChange({ model: firstChatModel(r.models) });
   });
@@ -84,7 +85,7 @@ export function LocalServerPanel({ value, onChange, keyInput, onKey, masked, key
             ) : (
               <input className="kd-input" disabled={lk("ai.local.model")} value={value.model} onChange={(e) => onChange({ model: e.target.value })} placeholder="예: gemma4" aria-label="모델" />
             )}
-            <Button variant="secondary" onClick={loadModels} disabled={list.busy || !value.base_url || lk("ai.local.model")} data-tip="이 주소의 프로그램에 있는 모델 이름을 가져옵니다"><RefreshCw size={13} /> 불러오기</Button>
+            <Button variant="secondary" onClick={loadModels} disabled={list.busy || !value.base_url.trim() || lk("ai.local.model")} data-tip="이 주소의 프로그램에 있는 모델 이름을 가져옵니다"><RefreshCw size={13} /> 불러오기</Button>
           </div>
         </Field>
       </div>
