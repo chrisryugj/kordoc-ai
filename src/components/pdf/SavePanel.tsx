@@ -153,9 +153,10 @@ export function SavePanel({ board, sel, opts, set, names, defaultDir, configured
 
       <section className="flex flex-col gap-2">
         <h2>저장할 곳</h2>
+        {/* 파일을 빼고 빈 쪽만 남은 책상은 첫 파일이 없다: 엔진은 설정의 저장 위치도 없으면 문서 폴더에 쓴다 */}
         <div className="kd-pdf-where" title={opts.outDir || defaultDir}>
           <FolderOpen size={14} className="flex-none" />
-          <span>{opts.outDir ? opts.outDir : !defaultDir ? "첫 파일이 있는 폴더" : configuredDir ? `${baseName(defaultDir)} 폴더 (설정의 저장 위치)` : `${baseName(defaultDir)} 폴더 (첫 파일이 있는 곳)`}</span>
+          <span>{opts.outDir ? opts.outDir : !defaultDir ? (board.files.length ? "첫 파일이 있는 폴더" : "문서 폴더") : configuredDir ? `${baseName(defaultDir)} 폴더 (설정의 저장 위치)` : `${baseName(defaultDir)} 폴더 (첫 파일이 있는 곳)`}</span>
         </div>
         <div className="flex gap-1.5">
           <Button size="sm" variant="secondary" data-tip="결과를 저장할 폴더를 고릅니다" onClick={() => void pickFolder().then((d) => d && set({ outDir: d }))}>폴더 바꾸기</Button>
@@ -179,8 +180,6 @@ export function SavePanel({ board, sel, opts, set, names, defaultDir, configured
   );
 }
 
-/** "몇 쪽씩" 숫자 칸. 치는 동안은 친 글자를 그대로 둔다: 값을 바로 1 이상으로 맞추면 지우는 순간 "1" 이 되어,
- *  2 를 지우고 10 을 친 것이 110 이 됐다. 1 이상인 수일 때만 값으로 받고, 칸을 벗어나면 받은 값으로 되돌린다 */
 function SaveDone({ result }: { result: SaveResult }) {
   const { toast } = useApp();
   // 파일을 옮겼거나 지웠으면 열리지 않는다 → 아무 일도 안 일어나는 것처럼 보이지 않게 알린다

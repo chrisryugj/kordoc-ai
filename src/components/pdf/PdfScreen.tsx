@@ -280,7 +280,8 @@ export function PdfScreen({ active }: { active: boolean }) {
     // _합본 은 쪽이 실제로 두 파일 이상에서 왔을 때만 (넣었다가 쪽을 다 지운 파일은 세지 않는다)
     const used = new Set(board.items.map((it) => it.file).filter(Boolean)).size;
     return {
-      all: typed || (board.files.length ? `${base}${used > 1 ? "_합본" : "_정리"}` : ""),
+      // 파일을 빼고 빈 쪽만 남은 책상도 저장될 이름을 보인다("PDF_정리"): 비워 두면 단추에 "1쪽 · .pdf" 가 보이고 실제로는 "PDF.pdf" 로 저장됐다
+      all: typed || (board.files.length || board.items.length ? `${base}${used > 1 ? "_합본" : "_정리"}` : ""),
       selected: selectedName(base, board.items, sel.keys),
       split: base,
     };
