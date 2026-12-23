@@ -707,11 +707,14 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                         />
                         <input
                           type="date"
+                          // 상한이 없으면 연도 칸이 여섯 자리까지 받는다: 네 자리에서 월 칸으로 넘어가게
+                          max="9999-12-31"
                           className="kd-input flex-none"
                           style={{ width: 132 }}
                           aria-label={`${f.label} 달력에서 고르기`}
                           onFocus={() => setFocusedLabel(f.label)}
-                          onChange={(e) => { if (e.target.value) setValue(f.label, isoToKoreanDate(e.target.value)); }}
+                          // 연-월-일 꼴일 때만 넣는다 (연도가 네 자리를 넘은 "20261-11-20" 이 값 칸에 그대로 들어갔다)
+                          onChange={(e) => { if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) setValue(f.label, isoToKoreanDate(e.target.value)); }}
                         />
                       </div>
                     ) : (
