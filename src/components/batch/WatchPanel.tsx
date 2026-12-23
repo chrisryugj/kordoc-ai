@@ -17,8 +17,10 @@ type Event = { id: string; path: string; ok: boolean; output_path?: string; erro
 
 export function WatchPanel({ active, onCount }: { active: boolean; onCount: (n: number) => void }) {
   const { ready, settings, noteWatches } = useApp();
-  /** 담을 폴더를 고르지 않았을 때 엔진이 쓰는 곳: 설정의 저장 폴더, 없으면 지켜볼 폴더 안 "변환 결과" */
-  const defaultOut = settings?.convert.output_dir ? `${baseName(settings.convert.output_dir)} (설정의 저장 폴더)` : "지켜볼 폴더 안 “변환 결과”";
+  /** 담을 폴더를 고르지 않았을 때 엔진이 쓰는 곳: 설정에서 바꾼 저장 폴더, 기본 저장 위치 그대로거나 비었으면 지켜볼 폴더 안 "변환 결과"
+   *  (core/watch startWatcher). 화면은 저장 위치가 기본값인지 알 수 없어 한쪽으로 잘라 말하지 않는다: 기본값인데 "설정의 저장 폴더"라고 적어
+   *  결과를 엉뚱한 폴더에서 찾게 했다. 바꾼 저장 폴더가 지켜볼 폴더의 위이거나 다른 지켜보기와 겹칠 때도 엔진은 "변환 결과" 로 돌린다. 실제로 담는 곳은 지켜보는 폴더 줄에 엔진이 알려 준 대로 보인다 */
+  const defaultOut = settings?.convert.output_dir ? "지켜볼 폴더 안 “변환 결과” (설정에서 저장 위치를 바꿨으면 대개 그 폴더. 시작하면 아래 담는 곳에 보입니다)" : "지켜볼 폴더 안 “변환 결과”";
   const [list, setList] = useState<Watch[]>([]);
   const [events, setEvents] = useState<Event[]>([]);
   const [dir, setDir] = useState("");
@@ -97,6 +99,7 @@ export function WatchPanel({ active, onCount }: { active: boolean; onCount: (n: 
                 <span className="kd-row-main">
                   <span className="kd-row-title block" title={w.dir}>{baseName(w.dir)}</span>
                   <span className="kd-row-desc block kd-num">{FORMAT_LABEL[w.format] ?? w.format}로 바꿈 · 지금까지 {num(w.processed)}개</span>
+                  <span className="kd-row-desc block" title={w.out_dir}>담는 곳: {baseName(w.out_dir)} 폴더</span>
                 </span>
                 <span className="kd-row-aside"><Button variant="secondary" size="sm" onClick={() => void stop(w.id)}><Square size={12} /> 그만 보기</Button></span>
               </div>
