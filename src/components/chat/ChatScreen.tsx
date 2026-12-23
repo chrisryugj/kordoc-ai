@@ -10,6 +10,7 @@ import { useApp } from "../../state/app";
 import { useChats } from "../../state/chats";
 import { rpc } from "../../lib/rpc";
 import { groupOf, type ChatMeta } from "../../lib/chat-store";
+import { useFocusAfterRemove } from "../../lib/focus-after-remove";
 import { AgentComposer } from "../agent/AgentComposer";
 import { AgentRun } from "../agent/AgentRun";
 import { sampleSuggestions, type Samples } from "../agent/suggestions";
@@ -24,6 +25,16 @@ function ChatItem({ c, active, running, onOpen, onRename, onRemove }: {
   const [draft, setDraft] = useState(c.title);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => { if (mode === "edit") input.current?.select(); }, [mode]);
+  // 휴지통을 누르면 줄이 묻는 줄로 바뀌며 누른 단추가 사라진다: 취소로 초점을 옮기고(지우기 확인과 같게), 취소하면 휴지통으로 되돌린다
+  // (초점이 본문으로 빠져 확인 단추까지 화면 처음부터 다시 가야 했다)
+  const cancel = useRef<HTMLButtonElement>(null);
+  const trash = useRef<HTMLButtonElement>(null);
+  const asked = useRef(false);
+  useEffect(() => {
+    if (mode === "confirm") { asked.current = true; cancel.current?.focus(); return; }
+    if (asked.current && mode === "view") trash.current?.focus();
+    asked.current = false;
+  }, [mode]);
 
   if (mode === "edit") {
     const done = () => { if (draft.trim()) onRename(draft); setMode("view"); };
@@ -41,7 +52,7 @@ function ChatItem({ c, active, running, onOpen, onRename, onRemove }: {
       <li className="kd-chatlist-item" data-active={active} data-mode="confirm">
         <span className="kd-chatlist-ask">이 대화를 지울까요?</span>
         <button type="button" className="kd-chatlist-act" data-danger="true" onClick={onRemove} aria-label="지우기"><Check size={15} /></button>
-        <button type="button" className="kd-chatlist-act" onClick={() => setMode("view")} aria-label="취소"><X size={15} /></button>
+        <button ref={cancel} type="button" className="kd-chatlist-act" onClick={() => setMode("view")} aria-label="취소"><X size={15} /></button>
       </li>
     );
   }
@@ -62,7 +73,7 @@ function ChatItem({ c, active, running, onOpen, onRename, onRemove }: {
       </button>
       <span className="kd-chatlist-acts">
         <button type="button" className="kd-chatlist-act" onClick={rename} aria-label={`${c.title} 이름 바꾸기`}><Pencil size={14} /></button>
-        <button type="button" className="kd-chatlist-act" onClick={() => setMode("confirm")} aria-label={`${c.title} 지우기`}><Trash2 size={14} /></button>
+        <button ref={trash} type="button" className="kd-chatlist-act" onClick={() => setMode("confirm")} aria-label={`${c.title} 지우기`}><Trash2 size={14} /></button>
       </span>
     </li>
   );
@@ -107,13 +118,18 @@ export function ChatScreen({ active }: { active: boolean }) {
   }, [chat.chats]);
 
   const empty = chat.turns.length === 0;
+  // 지운 대화 자리: 그 자리에 온 대화(마지막이었으면 앞 대화)의 휴지통으로, 다 지웠으면 새 대화로 (확인 단추가 줄과 함께 사라져 초점이 본문으로 빠졌다)
+  const listBox = useRef<HTMLElement>(null);
+  const newBtn = useRef<HTMLButtonElement>(null);
+  const ids = useMemo(() => chat.chats.map((c) => c.id), [chat.chats]);
+  const removed = useFocusAfterRemove(ids, () => listBox.current?.querySelectorAll(".kd-chatlist-item"), () => newBtn.current, "지우기");
 
   return (
     <div className="kd-screen" hidden={!active}>
       <div className="kd-chatapp" data-list={chat.chats.length > 0}>
-        <aside className="kd-chatlist" aria-label="대화 목록">
+        <aside ref={listBox} className="kd-chatlist" aria-label="대화 목록">
           <div className="kd-chatlist-top">
-            <Button variant="secondary" className="w-full" onClick={() => chat.newChat()}><MessageSquarePlus size={16} /> 새 대화</Button>
+            <Button ref={newBtn} variant="secondary" className="w-full" onClick={() => chat.newChat()}><MessageSquarePlus size={16} /> 새 대화</Button>
           </div>
           <div className="kd-chatlist-scroll">
             {groups.length === 0 && <p className="kd-chatlist-none">시킨 일이 여기에 대화로 남습니다. 앱을 다시 켜도 이어서 시킬 수 있습니다.</p>}
@@ -123,7 +139,7 @@ export function ChatScreen({ active }: { active: boolean }) {
                 <ul>
                   {g.items.map((c) => (
                     <ChatItem key={c.id} c={c} active={c.id === chat.chatId} running={c.id === chat.runningId}
-                      onOpen={() => chat.openChat(c.id)} onRename={(t) => chat.rename(c.id, t)} onRemove={() => chat.remove(c.id)} />
+                      onOpen={() => chat.openChat(c.id)} onRename={(t) => chat.rename(c.id, t)} onRemove={() => { removed(c.id); chat.remove(c.id); }} />
                   ))}
                 </ul>
               </section>
