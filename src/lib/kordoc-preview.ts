@@ -53,6 +53,7 @@ export class KordocPreview implements PageEngine {
   }
 
   async render(page: number): Promise<Blob> {
+    const source = this.source;
     if (!this.id) await this.opening;
     const ask = async () => (await rpc("preview_pages", { id: this.id!, pages: [page + 1] })).pages[0]?.svg ?? "";
     let svg: string;
@@ -64,6 +65,9 @@ export class KordocPreview implements PageEngine {
       // 쪽을 받는 사이 엔진이 죽은 것도 같다: 그대로 던지면 그 문서 미리보기가 rhwp(1,000쪽 넘으면 글 보기)로 넘어가 그대로 남고,
       // rhwp 가 센 쪽 수로 점검 지적의 "n쪽에서 보기"가 다른 쪽으로 갔다. 다시 여는 것은 한 번뿐이라 그 쪽이 엔진을 죽여도 고리가 되지 않는다
       if (!(errorText(e).startsWith("PREVIEW_GONE") || isEngineDead(e)) || this.disposed) throw e;
+      // 답을 기다리는 사이 다른 문서를 열었다: 이 쪽은 앞 문서 몫이다. 여기서 다시 열면 지금 문서를 한 번 더 열어(엔진은 두 번 연 것으로 세고
+      // 화면은 한 번만 닫아 그 조판이 "보는 문서"로 남았다) 앞 문서의 쪽 번호로 지금 문서의 쪽을 받아 왔다. 끊긴 요청으로 끝낸다
+      if (this.source !== source) throw new DOMException("미리보기를 닫았습니다", "AbortError");
       await this.reopen();
       svg = await ask();
     }
