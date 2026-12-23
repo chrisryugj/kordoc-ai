@@ -46,6 +46,9 @@ function groundNumbers(value: string, known: Set<number>): string {
 // 줄 머리 번호 뒤에 날짜가 이어지면("3. 14.(토)") 그 번호는 월이다 → 값 숫자로 본다. 회차는 "제1회"만 뼈대로 본다("제15회"는 값)
 const FRAME_NUMBER = /^[ \t]*(?:\d{1,2}[.)]|\(\d{1,2}\))(?=\s)(?!\s*\d{1,2}\s*(?:\.|\(|일))|(?:붙임|별첨|별지)\s*\d{1,2}(?=[.\s]|$)|제\s?1\s?(?:회|차|기)|\d{1,2}\s?(?:부|매)(?=[\s.,)]|$)/gm;
 
+/** 칸 이름 견주기: 괄호 덧말("(필수)")·빈칸·쌍점·별표를 뺀 글 (다 빼면 빈 글이 되는 이름은 그대로) */
+const keyOf = (name: string) => name.replace(/\([^)]*\)|\[[^\]]*\]/g, '').replace(/[\s:：*※]/g, '') || name.replace(/\s/g, '');
+
 const plain = (x: unknown) => typeof x === 'string' || typeof x === 'number';
 /** AI 가 준 값 → 칸에 넣을 글 (빠진 값·null 은 빈 글). 글·숫자와 그 배열이 아니면(객체·참거짓) undefined: 글로 바꾸면 "[object Object]" 가 된다.
  *  칸 채우기·항목 뽑기·작업 도구 서식 채우기가 같이 쓴다 */
@@ -103,8 +106,26 @@ export async function suggestFill(params: FillParams, signal: AbortSignal): Prom
     throw new Error('AI 응답을 칸 값으로 읽지 못했습니다. 다시 시도하거나 더 큰 모델을 고르세요.');
   }
   // 칸 이름을 키로 한 객체가 아닌 답(null·배열·글)은 모든 칸을 비우고 알린다: null 이면 영어 TypeError 로 실패했다
-  const shapeOff = !raw || typeof raw !== 'object' || Array.isArray(raw);
+  let shapeOff = !raw || typeof raw !== 'object' || Array.isArray(raw);
   if (shapeOff) raw = {};
+  const has = (o: Record<string, unknown>) => fields.some((f) => f in o);
+  // 한 겹 감싼 답({"values": {...}}): 칸 이름이 하나도 없고 열쇠 하나의 값이 객체면 그 안을 본다
+  const inner = Object.values(raw);
+  if (!has(raw) && inner.length === 1 && inner[0] && typeof inner[0] === 'object' && !Array.isArray(inner[0])) raw = inner[0] as Record<string, unknown>;
+  // 칸 이름이 조금 다른 답(빈칸·쌍점·"(필수)" 를 빼거나 붙임)은 같은 칸으로 본다. 스키마를 강제하지 못하는 연결에서
+  // 값이 말없이 버려져 모든 칸이 빈 채 알림도 없었다. 줄인 이름이 같은 칸·열쇠가 둘이면 어느 것인지 몰라 넣지 않는다
+  const loose = (keys: string[]) => {
+    const by = new Map<string, string[]>();
+    for (const k of keys) by.set(keyOf(k), [...(by.get(keyOf(k)) ?? []), k]);
+    return by;
+  };
+  const [mine, theirs] = [loose(fields), loose(Object.keys(raw).filter((k) => !fields.includes(k)))];
+  for (const f of fields) {
+    const same = theirs.get(keyOf(f));
+    if (!(f in raw) && mine.get(keyOf(f))!.length === 1 && same?.length === 1) raw[f] = raw[same[0]];
+  }
+  // 맞는 칸 이름이 하나도 없으면 꼴이 다른 답이다 (모든 칸이 비었는데 "채울 것이 없었다" 로 읽혔다)
+  if (!has(raw) && Object.keys(raw).length) shapeOff = true;
   /** 글자·숫자(와 그 배열)가 아닌 칸 값: 객체는 "[object Object]" 로 칸에 들어갔다 → 빈칸 */
   const odd: string[] = [];
   const sources = [instruction, note, org, today, refs, received?.ref ?? '', ...Object.values(guides)].join('\n');
