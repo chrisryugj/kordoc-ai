@@ -436,11 +436,11 @@ function pick(raw: Obj, shape: Obj, at: string, drop: (path: string, why: string
       // 목록 칸(결재선·더 쉬는 날·지출조서 칸 대응)은 설정 저장과 같은 상한·항목 꼴로 받는다: 문서가 100개까지라 적은 더 쉬는 날 101개를
       // 그대로 받아, 화면이 내 기관 정보를 통째로 저장할 때 상한에 걸려 사용자가 한 칸도 저장하지 못했다
       const ok = ITEM_OK[setting(path)];
-      const what = ok === itemText ? '글자 목록' : '{ "header": …, "field": … } 목록';
+      const what = ok === itemText ? '글자 목록' : `{ "header": 글자, "field": 글자 } 목록(글자는 ${MAX_ITEM_TEXT}자까지)`;
       if (!Array.isArray(v) || !ok) drop(path, `${what}이 아님`);
       else if (v.length > MAX_ITEMS) drop(path, `${MAX_ITEMS}개까지 넣을 수 있음(지금 ${v.length.toLocaleString('en-US')}개)`);
       else if (v.every(ok)) out[k] = structuredClone(v);
-      else drop(path, v.every((x) => (ok === itemText ? typeof x === 'string' : isObj(x))) ? `항목 글은 ${MAX_ITEM_TEXT}자까지 넣을 수 있음` : `${what}이 아님`);
+      else drop(path, ok === itemText && v.every((x) => typeof x === 'string') ? `항목 글은 ${MAX_ITEM_TEXT}자까지 넣을 수 있음` : `${what}이 아님`);
     } else if (typeof v === 'string' && /dir$/.test(k) && dirProblem(v)) {
       // 모든 저장을 막는 저장 위치(공유 폴더 UNC 등)는 그 값만 빼고 기본 위치(문서\KorDoc AI 결과)로
       drop(path, dirProblem(v)!);
