@@ -5,7 +5,7 @@
  * 그림은 CLI 와 같은 자리(`images/<문서 이름>/`)에 저장하고 본문 참조를 그 경로로 고친다.
  */
 
-import { mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, readFile, rm, rmdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { blocksToChunks, blocksToMarkdown, parse, renderHtml, type IRBlock, type ParseOptions, type ParseResult, type ParseSuccess } from 'kordoc';
 import iconv from 'iconv-lite';
@@ -18,7 +18,7 @@ import { csvDelimiter, parseCsv } from '../excel/csv.js';
 import { formatOf, TEXT_FORMATS } from '../files/format.js';
 import { atomicWriteFile } from '../files/io.js';
 import { zipXmlBytes } from '../files/zip-read.js';
-import { batchOutput, outputFile, stemOf, uniquePath } from '../output/index.js';
+import { batchOutput, claimDir, outputFile, stemOf } from '../output/index.js';
 import { assertPageSpec, kordocPages } from '../render/index.js';
 import { markdownToPlain } from './plain.js';
 import { plainTextMarkdown, textBlocks } from './text-blocks.js';
@@ -229,7 +229,8 @@ export async function convert(p: ConvertParams & { path: string; save?: boolean;
   const images = outPath ? (r.images ?? []) : [];
   const docStem = outPath ? stemOf(outPath).replace(/\.chunks$/, '') : stemOf(p.path);
   // 그림 폴더는 결과 파일과 따로 겹침을 피한다: 확장자만 다른 결과(보고서.md·보고서.html)가 images/보고서 를 같이 쓰면 뒤의 것이 앞 문서의 그림을 덮었다
-  const imgDir = outPath && images.length ? uniquePath(join(dirname(outPath), 'images', docStem)) : undefined;
+  // 고르기만 하지 않고 만들면서 잡는다(claimDir): 같은 이름 문서를 md 와 html 로 함께 바꾸면 둘이 같은 폴더를 골라 한 문서의 그림이 다른 문서의 그림으로 덮였다
+  const imgDir = outPath && images.length ? claimDir(join(dirname(outPath), 'images', docStem)) : undefined;
   const folder = imgDir ? basename(imgDir) : docStem;
   // 링크에서 뜻이 갈리는 글자(빈칸·괄호·#·%·?)만 바꾼다: 한글 이름은 메모장으로 열어도 읽히게 그대로
   // encodeURIComponent 는 괄호를 바꾸지 않아 직접 적는다(짝 없는 ")" 에서 마크다운 링크 주소가 끊겼다: "붙임1) 계획")
@@ -261,7 +262,12 @@ export async function convert(p: ConvertParams & { path: string; save?: boolean;
 
   if (outPath) {
     // 옆에 다 쓴 뒤 바꿔 넣는다: 최종 이름에 바로 쓰다 꺼지면 반쪽 결과가 남았다. 못 쓰면 잡아 둔 빈 파일을 지운다
-    await atomicWriteFile(outPath, content).catch(async (err) => { await rm(outPath, { force: true }).catch(() => undefined); throw err; });
+    await atomicWriteFile(outPath, content).catch(async (err) => {
+      await rm(outPath, { force: true }).catch(() => undefined);
+      // 잡아 둔 빈 그림 폴더도 남기지 않는다
+      if (imgDir) await rmdir(imgDir).catch(() => undefined);
+      throw err;
+    });
     if (imgDir) {
       await mkdir(imgDir, { recursive: true });
       // 이름은 끝 이름만: 그림 이름에 경로가 섞여 와도 그림 폴더 밖에 쓰지 않게

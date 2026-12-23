@@ -128,6 +128,14 @@ describe('이름을 잡지 않던 자리', () => {
     expect(new Set(r.map((x) => x.output_dir)).size).toBe(2);
     for (const x of r) expect(readdirSync(x.output_dir).sort()).toEqual(x.outputs.map((o) => basename(o)).sort());
   }, 60_000);
+  it('변환 그림 폴더: 확장자만 다른 결과 둘(md·html)이 그림 폴더 하나를 같이 쓰지 않는다', async () => {
+    const r = await both<{ output_path: string }>('convert', (i) => ({ path: withImages[i], format: i ? 'html' : 'md', save: true, images: true }));
+    distinct(r.map((x) => x.output_path));
+    const dirs = r.map((x) => /(images\/[^/"]+)\/image_/.exec(readFileSync(x.output_path, 'utf-8'))?.[1]);
+    expect(new Set(dirs.map((d) => decodeURIComponent(d!))).size).toBe(2);
+    // 그림 수: 가 1장, 나 2장
+    dirs.forEach((d, i) => expect(readdirSync(join(dirname(r[i].output_path), decodeURIComponent(d!)))).toHaveLength(i + 1));
+  }, 60_000);
   it('문서 편집 첫 저장(fresh)', async () => {
     const s = await Promise.all(forms.map((f) => call<{ session_id: string }>('edit_open', { input_path: f })));
     const out = join(env.out, '신청서_편집.hwpx');
