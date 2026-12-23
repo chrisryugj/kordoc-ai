@@ -303,6 +303,19 @@ function readPolicyFile(source: string): PolicyJson & { value: Obj } {
 
 const KIND: Record<string, string> = { string: '글자', number: '숫자', boolean: 'true·false' };
 
+/** 목록 항목 글의 상한(직위·쉬는 날 한 줄·머리 칸 이름)과 목록 칸의 항목 수 상한 */
+export const MAX_ITEM_TEXT = 200;
+export const MAX_ITEMS = 100;
+export const itemText = (x: unknown): boolean => typeof x === 'string' && x.length <= MAX_ITEM_TEXT;
+/** 목록 칸의 항목 꼴 (설정 경로 → 검사). 결재선은 직위 글자, 지출조서 칸 대응은 머리 칸·넣을 값 글자.
+ *  기관 배포 설정(pick)과 settings.json(config dropBadShapes)이 같이 쓴다 */
+export const ITEM_OK: Record<string, (x: unknown) => boolean> = {
+  'org.approval_line': itemText,
+  // 더 쉬는 날("2026-12-24 기관 휴무" 줄): 빠져 있어 글자 아닌 항목·1MB 한 줄도 그대로 들어갔다(64차)
+  'org.holidays': itemText,
+  'receipt.columns': (x) => isObj(x) && itemText(x.header) && itemText(x.field),
+};
+
 /** 정해진 값만 받는 자리 (대소문자·앞뒤 빈칸은 맞춰 받는다) */
 const ENUMS: Record<string, readonly string[]> = {
   'ai.provider': ['none', 'embedded', 'openai', 'local', 'gemini', 'anthropic', 'claude-code', 'codex', 'gemini-cli'],
@@ -420,9 +433,14 @@ function pick(raw: Obj, shape: Obj, at: string, drop: (path: string, why: string
       const sub = pick(v, shape[k] as Obj, path, drop, pinned, note);
       if (Object.keys(sub).length) out[k] = sub;
     } else if (Array.isArray(shape[k])) {
-      // 배열은 결재선(직위 글자 목록)뿐
-      if (Array.isArray(v) && v.every((x) => typeof x === 'string')) out[k] = [...v];
-      else drop(path, '글자 목록이 아님');
+      // 목록 칸(결재선·더 쉬는 날·지출조서 칸 대응)은 설정 저장과 같은 상한·항목 꼴로 받는다: 문서가 100개까지라 적은 더 쉬는 날 101개를
+      // 그대로 받아, 화면이 내 기관 정보를 통째로 저장할 때 상한에 걸려 사용자가 한 칸도 저장하지 못했다
+      const ok = ITEM_OK[setting(path)];
+      const what = ok === itemText ? '글자 목록' : '{ "header": …, "field": … } 목록';
+      if (!Array.isArray(v) || !ok) drop(path, `${what}이 아님`);
+      else if (v.length > MAX_ITEMS) drop(path, `${MAX_ITEMS}개까지 넣을 수 있음(지금 ${v.length.toLocaleString('en-US')}개)`);
+      else if (v.every(ok)) out[k] = structuredClone(v);
+      else drop(path, v.every((x) => (ok === itemText ? typeof x === 'string' : isObj(x))) ? `항목 글은 ${MAX_ITEM_TEXT}자까지 넣을 수 있음` : `${what}이 아님`);
     } else if (typeof v === 'string' && /dir$/.test(k) && dirProblem(v)) {
       // 모든 저장을 막는 저장 위치(공유 폴더 UNC 등)는 그 값만 빼고 기본 위치(문서\KorDoc AI 결과)로
       drop(path, dirProblem(v)!);
