@@ -36,7 +36,7 @@ export function EditStep({ visible }: { visible: boolean }) {
         </div>
         {/* PDF 가져오기는 편집기를 덮지 않으니 멈추기를 여기에 둔다 */}
         {ready && opening && openingPdf && stopBtn}
-        <Tooltip content="실행 취소 (Ctrl+Z)"><button type="button" className="kd-icon-btn" disabled={!ready || opening} onClick={() => history("undo")} aria-label="실행 취소"><Undo2 size={16} /></button></Tooltip>
+        <Tooltip content="되돌리기 (Ctrl+Z)"><button type="button" className="kd-icon-btn" disabled={!ready || opening} onClick={() => history("undo")} aria-label="되돌리기"><Undo2 size={16} /></button></Tooltip>
         <Tooltip content="다시 실행 (Ctrl+Shift+Z)"><button type="button" className="kd-icon-btn" disabled={!ready || opening} onClick={() => history("redo")} aria-label="다시 실행"><Redo2 size={16} /></button></Tooltip>
         <Button variant="secondary" onClick={() => void saveCurrent()} disabled={!canSave || saving} data-tip="지금 문서를 한글 파일로 저장합니다"><Save size={14} /> {saving ? "저장하는 중" : "저장"}</Button>
         <Button onClick={() => setStep("output")} disabled={!canSave} data-tip="PDF 저장, 인쇄, 도장 찍기">출력으로 <ArrowRight size={14} /></Button>

@@ -173,7 +173,7 @@ export function TemplateForm({ name, fields, initial, onFinish, finishLabel, bus
 
       {compact ? (
         <div>
-          <Button size="lg" onClick={() => void finish()} disabled={busy} data-tip="넣은 값을 편집기의 칸에 넣습니다. 실행 취소 한 번이면 되돌립니다">{finishLabel}</Button>
+          <Button size="lg" onClick={() => void finish()} disabled={busy} data-tip="넣은 값을 편집기의 칸에 넣습니다. 편집기의 되돌리기 한 번이면 넣기 전으로 돌아갑니다">{finishLabel}</Button>
         </div>
       ) : (
         <ActionBar error={error} status={!empty.length ? "칸을 모두 채웠습니다" : mainEmpty ? "다 채우지 않아도 됩니다. 남은 칸은 편집기에서 채워도 됩니다" : "필요한 칸은 채웠습니다. 나머지는 편집기에서 채워도 됩니다"}>

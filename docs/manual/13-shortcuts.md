@@ -101,7 +101,7 @@
 | 키 | 하는 일 |
 | --- | --- |
 | Ctrl+S, Alt+S | 저장 |
-| Ctrl+Z | 실행 취소 |
+| Ctrl+Z | 되돌리기 |
 | Ctrl+Shift+Z | 다시 실행 |
 
 넣기 (Ctrl+N, …)

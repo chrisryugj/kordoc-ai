@@ -67,7 +67,7 @@ describe.skipIf(!hasDom)("편집기로 여는 동안", () => {
     expect(cover?.textContent).toContain("큰 문서.hwpx");
     expect(cover?.querySelector("button")?.textContent).toContain("멈추기");
     expect(document.querySelector("iframe")?.tabIndex).toBe(-1);
-    expect(button("실행 취소")?.disabled).toBe(true);
+    expect(button("되돌리기")?.disabled).toBe(true);
     expect(button("다시 실행")?.disabled).toBe(true);
 
     await act(async () => { button("멈추기")!.click(); });
@@ -99,7 +99,7 @@ describe.skipIf(!hasDom)("편집기로 여는 동안", () => {
     expect(ctx!.openingPdf).toBe(true);
     expect(document.querySelector(".kd-editor-cover")).toBeNull();
     expect(document.querySelector(".kd-edit-bar")?.textContent).toContain("가져오기 창에서 고르세요");
-    expect(button("실행 취소")?.disabled).toBe(true);
+    expect(button("되돌리기")?.disabled).toBe(true);
     await act(async () => { button("멈추기")!.click(); });
     await act(async () => { await done; });
     expect(await done).toBe(false);

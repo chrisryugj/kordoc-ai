@@ -82,7 +82,7 @@ function FieldsTab() {
         put.result.missing.length
           ? <Note tone="warn">{put.result.applied.length}칸을 넣었습니다. 찾지 못한 칸: {put.result.missing.join(", ")}</Note>
           : put.result.applied.length
-            ? <Note tone="ok">{put.result.applied.length}칸을 넣었습니다. 편집기의 실행 취소 한 번이면 모두 되돌립니다.</Note>
+            ? <Note tone="ok">{put.result.applied.length}칸을 넣었습니다. 편집기의 되돌리기 한 번이면 넣기 전으로 돌아갑니다.</Note>
             : <Note tone="info">바꾼 칸이 없어 넣지 않았습니다. 위 칸에 값을 적은 뒤 누르세요.</Note>
       )}
     </div>
@@ -233,7 +233,7 @@ function RewriteTab() {
     const st = await call("state", {});
     if (st.changeSeq !== replaced) {
       setReplaced(null);
-      toast("바꿔 넣은 뒤 문서가 또 바뀌어 되돌리지 않았습니다. 편집기에서 실행 취소(Ctrl+Z, 맥은 ⌘Z)를 차례로 눌러 되돌리세요.", "info");
+      toast("바꿔 넣은 뒤 문서가 또 바뀌어 되돌리지 않았습니다. 편집기에서 되돌리기(Ctrl+Z, 맥은 ⌘Z)를 차례로 누르세요.", "info");
       return;
     }
     await call("undo", {});
