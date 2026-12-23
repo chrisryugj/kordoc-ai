@@ -4,11 +4,12 @@
  * size="sm" 은 한 줄짜리(이미 고를 것이 있는 자리에서 "다른 파일" 넣기).
  */
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { FileUp, X } from "lucide-react";
 import { useApp } from "../../state/app";
 import { pickFiles, type FileFilter } from "../../lib/native";
 import { baseName, formatOf } from "../../lib/format";
+import { focusAfterRemove } from "../../lib/focus-after-remove";
 import { Button } from "../ui/Button";
 import { FormatBadge } from "./FormatBadge";
 import "./FileDrop.css";
@@ -37,9 +38,18 @@ export function FileDrop({ drop, files, onAdd, onRemove, multiple = false, filte
   const { dragTarget } = useApp();
   const pick = () => void pickFiles({ multiple, ...(filters ? { filters } : {}) }).then((p) => { if (p.length) onAdd(p); });
   const empty = files.length === 0;
+  // 뺀 줄 자리: 다시 그린 뒤 그 자리에 온 줄(마지막 줄이었으면 앞 줄)의 빼기로, 다 빠졌으면 파일 고르기로
+  // (누른 빼기 단추가 줄과 함께 사라져 초점이 본문으로 빠졌다). 줄 수가 실제로 줄었을 때만 옮긴다
+  const box = useRef<HTMLDivElement>(null);
+  const refocus = useRef<{ at: number; count: number } | null>(null);
+  useEffect(() => {
+    const r = refocus.current;
+    refocus.current = null;
+    if (r && files.length < r.count) focusAfterRemove(box.current?.querySelectorAll(".kd-filedrop-item"), r.at, box.current?.querySelector<HTMLElement>("button"));
+  }, [files]);
 
   return (
-    <div className="kd-filedrop" data-drop={drop} data-size={size} data-empty={empty || undefined} data-over={dragTarget === drop || undefined}>
+    <div ref={box} className="kd-filedrop" data-drop={drop} data-size={size} data-empty={empty || undefined} data-over={dragTarget === drop || undefined}>
       {empty ? (
         <div className="kd-filedrop-empty">
           <span className="kd-filedrop-icon" aria-hidden="true"><FileUp size={size === "sm" ? 16 : 22} /></span>
@@ -56,7 +66,7 @@ export function FileDrop({ drop, files, onAdd, onRemove, multiple = false, filte
               <li key={f} className="kd-filedrop-item">
                 <FormatBadge format={formatOf(f)} />
                 <span className="kd-filedrop-name" title={f}>{baseName(f)}</span>
-                {onRemove && <button type="button" className="kd-icon-btn" aria-label={`${baseName(f)} 빼기`} onClick={() => onRemove(f)}><X size={14} /></button>}
+                {onRemove && <button type="button" className="kd-icon-btn" aria-label={`${baseName(f)} 빼기`} onClick={() => { refocus.current = { at: files.indexOf(f), count: files.length }; onRemove(f); }}><X size={14} /></button>}
               </li>
             ))}
           </ul>

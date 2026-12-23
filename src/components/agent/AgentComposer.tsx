@@ -9,6 +9,7 @@ import { BookmarkPlus, FileUp, FolderUp, LayoutList, Send, Square, X, Sparkles }
 import { useApp } from "../../state/app";
 import { pickFiles, pickFolder } from "../../lib/native";
 import { baseName, formatOf } from "../../lib/format";
+import { focusAfterRemove } from "../../lib/focus-after-remove";
 import { Button } from "../ui/Button";
 import { AiWhere, subscriptionProblem } from "../common/AiGate";
 import { FormatBadge } from "../common/FormatBadge";
@@ -61,6 +62,20 @@ export function AgentComposer({ paths, onPaths, onSend, onStop, busy, suggestion
   onPathsRef.current = onPaths;
   const add = (p: string[]) => onPathsRef.current([...new Set([...pathsRef.current, ...p])]);
 
+  // 뺀 칩 자리: 다시 그린 뒤 그 자리에 온 칩(마지막이었으면 앞 칩)의 빼기로, 다 빠졌으면 입력 칸으로
+  // (누른 빼기 단추가 칩과 함께 사라져 초점이 본문으로 빠졌다). 빼기를 받지 않은 때(다른 창이 이 대화의 일을 하는 중)는 옮기지 않는다
+  const chips = useRef<HTMLDivElement>(null);
+  const refocus = useRef<{ at: number; count: number } | null>(null);
+  const remove = (p: string) => {
+    refocus.current = { at: paths.indexOf(p), count: paths.length };
+    onPaths(paths.filter((x) => x !== p));
+  };
+  useEffect(() => {
+    const r = refocus.current;
+    refocus.current = null;
+    if (r && paths.length < r.count) focusAfterRemove(chips.current?.children, r.at, box.current);
+  }, [paths]);
+
   useEffect(() => (dropName ? registerDrop(dropName, add) : undefined), [dropName, registerDrop]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (autoFocus) box.current?.focus(); }, [autoFocus]);
   // 글 길이에 맞춰 입력창 높이를 늘린다 (다섯 줄까지)
@@ -109,13 +124,13 @@ export function AgentComposer({ paths, onPaths, onSend, onStop, busy, suggestion
     <div className="flex flex-col gap-2.5">
       <div className="kd-ask" data-drop={dropName} data-over={!!dropName && dragTarget === dropName}>
         {paths.length > 0 && (
-          <div className="kd-ask-files" aria-label="붙인 파일">
+          <div ref={chips} className="kd-ask-files" aria-label="붙인 파일">
             {paths.map((p) => (
               <span key={p} className="kd-ask-file" title={p}
                 onContextMenu={(e) => menu.open(e, p, { after: [{ label: "붙인 파일에서 빼기", icon: <X size={14} />, onClick: () => onPaths(paths.filter((x) => x !== p)) }] })}>
                 <FormatBadge format={formatOf(p)} />
                 <span>{baseName(p)}</span>
-                <button type="button" onClick={() => onPaths(paths.filter((x) => x !== p))} aria-label={`${baseName(p)} 빼기`}><X size={13} /></button>
+                <button type="button" onClick={() => remove(p)} aria-label={`${baseName(p)} 빼기`}><X size={13} /></button>
               </span>
             ))}
           </div>
