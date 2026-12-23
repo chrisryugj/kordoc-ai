@@ -187,6 +187,21 @@ export function plainText(s: string, html = false): string {
 
 /** 걸린 조각을 감싼 낱말들 (앞뒤로 한 낱말씩 더, 40자 안에서) */
 export function contextOf(text: string, start: number, end: number): string {
+  const html = isHtmlRow(text);
+  if (html) {
+    // 병합 칸 표의 줄("<tr><td>…</td><td>…</td></tr>")은 칸 사이에 빈칸이 없다: 걸린 칸 안에서만 낱말을 넓힌다(칸 안 줄바꿈 <br> 은 넘는다).
+    // 줄 전체에서 빈칸을 찾아 "1팀주간2026.7.2까지비번" 처럼 이웃 칸 글이 붙고, 속성이 든 태그 앞에서 끊겨 "<td" 가 남았다
+    const EDGE = /<\/?(?:t[dhr]|table)\b[^>]*>/gi;
+    let from = 0;
+    let to = text.length;
+    for (const m of text.matchAll(EDGE)) {
+      if (m.index + m[0].length <= start) from = m.index + m[0].length;
+      else if (m.index >= end) { to = m.index; break; }
+    }
+    text = text.slice(from, to);
+    start -= from;
+    end -= from;
+  }
   let s = start;
   let e = end;
   while (s > 0 && !/\s/.test(text[s - 1])) s--;
@@ -201,7 +216,7 @@ export function contextOf(text: string, start: number, end: number): string {
   if (e - ps <= 40) s = ps;
   const ne = grow(1);
   if (ne - s <= 40) e = ne;
-  return plainText(text.slice(s, e), isHtmlRow(text));
+  return plainText(text.slice(s, e), html);
 }
 
 /** kordoc 지적 하나를 화면용으로 — text 가 있으면 낱말 단위 발췌·낱말 경계까지 넓힌 고칠 거리 */

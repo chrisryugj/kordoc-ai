@@ -80,7 +80,7 @@ describe('47차 지적 발췌와 쪽', () => {
     writeFileSync(path, Buffer.from(await markdownToHwpx(md)));
     const { precheck } = await import(`${SRC}/core/gongmun/precheck.ts`);
     const r = await precheck({ path });
-    const inTable = r.items.filter((x: { rule?: string; context?: string }) => x.rule === 'WEEKDAY_MISMATCH' || (x.rule === 'DATE_NO_SPACE' && /비고|<t/.test(x.context ?? '')));
+    const inTable = r.items.filter((x: { rule?: string; context?: string }) => x.rule === 'WEEKDAY_MISMATCH' || (x.rule === 'DATE_NO_SPACE' && /^2026\.11\.05\. 개최$|<t/.test(x.context ?? '')));
     expect(inTable.length).toBeGreaterThanOrEqual(2);
     for (const x of inTable) {
       expect(x.context).not.toMatch(/<\/?t[dhr]\b/);
