@@ -134,7 +134,7 @@ export function AppProvider({ toast, children }: { toast: (msg: string, type?: T
   const engine = useSidecar();
   const ready = engine.status === "ready";
   // 아주 큰 문서로 무거운 일을 시작하면 한 번 알린다 (본창·문서 카드 창이 같이 쓴다)
-  useEffect(() => onHeavyDoc((message) => toast(message, "info")), [toast]);
+  useEffect(() => onHeavyDoc((message, type) => toast(message, type)), [toast]);
   const [screen, setScreen] = useState<Screen>("home");
   const [settings, setSettings] = useState<Settings | null>(null);
   const [ai, setAi] = useState<AiStatus | null>(null);

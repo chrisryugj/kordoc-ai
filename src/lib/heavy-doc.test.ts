@@ -4,11 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
 let heavy = new Set<string>();
 let weighFails = false;
+let slowWeigh: Promise<unknown> | null = null;
 vi.mock("./mock-sidecar", () => ({
   mockCall: async (method: string, params: Record<string, unknown>) => {
     calls.push({ method, params });
     if (method === "doc_weight") {
       if (weighFails) throw new Error("문서 엔진이 멈췄습니다");
+      if (slowWeigh) { const p = slowWeigh; slowWeigh = null; return p; }
       return { heavy: heavy.has(String(params.path)) };
     }
     return {};
@@ -32,6 +34,7 @@ describe("큰 문서 알림", () => {
     told = [];
     heavy = new Set([BIG]);
     weighFails = false;
+    slowWeigh = null;
     forgetHeavyDocs();
     off = onHeavyDoc((m) => told.push(m));
   });
@@ -98,6 +101,50 @@ describe("큰 문서 알림", () => {
     await rpc("precheck", { path: BIG });
     await tick();
     expect(weighed()).toEqual([]);
+  });
+
+  it("표지 답이 늦어도(네트워크 드라이브·바쁜 엔진) 원래 호출은 기다리지 않고 바로 가고 끝난다", async () => {
+    let answer: (v: unknown) => void = () => {};
+    slowWeigh = new Promise((r) => { answer = r; });
+    await expect(rpc("precheck", { path: BIG })).resolves.toEqual({});
+    await rpc("lint", { path: BIG });
+    await tick();
+    // 표지는 아직 안 왔다: 일 둘은 이미 끝났고, 같은 문서를 묻는 중에는 다시 묻지 않는다
+    expect(calls.map((c) => c.method)).toEqual(["doc_weight", "precheck", "lint"]);
+    expect(told).toEqual([]);
+    answer({ heavy: true });
+    await tick();
+    expect(told).toEqual([heavyDocText(BIG)]);
+  });
+
+  it("여러 문서를 잇달아 시작하면 문서마다 한 번씩만 묻고, 큰 문서만 알린다 (보통 문서는 기억에 남기지 않는다)", async () => {
+    const many = Array.from({ length: 600 }, (_, i) => `/문서/묶음/공문 ${i}.hwpx`);
+    heavy = new Set([many[7], many[300]]);
+    for (const p of many) await rpc("template_add", { path: p });
+    await tick();
+    expect(weighed().length).toBe(600);
+    expect(told).toEqual([heavyDocText(many[7]), heavyDocText(many[300])]);
+    // 폴더·그림·PDF 경로도 문서 엔진이 아니라고 답할 뿐이다 (알리지 않는다)
+    await rpc("doc_info", { path: "/문서/스캔.pdf" });
+    await rpc("doc_info", { path: "/문서/사진.png" });
+    await tick();
+    expect(told.length).toBe(2);
+    // 큰 문서 둘만 기억한다: 다시 시작하면 그 둘은 묻지 않고 나머지는 다시 본다(그사이 한글에서 고쳐 커질 수 있다)
+    calls.length = 0;
+    for (const p of many) await rpc("template_add", { path: p });
+    await tick();
+    expect(weighed().length).toBe(598);
+    expect(told.length).toBe(2);
+  });
+
+  it("오래 보이는 알림 종류로 알린다 (4초짜리는 60자 넘는 문장을 다 읽기 전에 닫힌다)", async () => {
+    const kinds: string[] = [];
+    off();
+    off = onHeavyDoc((_m, type) => kinds.push(type));
+    await rpc("precheck", { path: BIG });
+    await tick();
+    expect(kinds).toEqual(["error"]);
+    expect(heavyDocText(BIG).length).toBeGreaterThan(60);
   });
 
   it("알림 글은 화면 말 사전을 지킨다", () => {

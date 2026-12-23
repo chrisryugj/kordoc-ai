@@ -14,7 +14,9 @@ const HEAVY_STARTS = new Set([
 export const heavyDocText = (path: string) =>
   `${baseName(path)}: 이 문서는 표나 글이 아주 많아 처리에 메모리를 많이 씁니다. 다른 프로그램을 닫고 진행하세요.`;
 
-type Tell = (message: string) => void;
+/** 알림 종류는 오래 보이는 것(12초)으로: 파일 이름까지 60자가 넘는 문장이라 4초짜리 알림은 다 읽기 전에 닫힌다 */
+export const HEAVY_DOC_TOAST = "error" as const;
+type Tell = (message: string, type: typeof HEAVY_DOC_TOAST) => void;
 let tell: Tell | null = null;
 /** 이미 알렸거나 지금 묻는 중인 문서 */
 const told = new Set<string>();
@@ -34,7 +36,7 @@ export function heavyStart(method: string, params: Record<string, unknown>, weig
   void weigh(path).then(
     (w) => {
       // 큰 문서가 아니면 다음에 다시 본다 (그사이 한글에서 고쳐 커질 수 있다)
-      if ((w as { heavy?: unknown } | null)?.heavy === true) tell?.(heavyDocText(path));
+      if ((w as { heavy?: unknown } | null)?.heavy === true) tell?.(heavyDocText(path), HEAVY_DOC_TOAST);
       else told.delete(path);
     },
     () => { told.delete(path); },
