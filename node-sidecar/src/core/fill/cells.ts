@@ -9,8 +9,9 @@
  */
 
 import JSZip from 'jszip';
-import { applySplices, buildParagraphSplices, parse, scanSectionXml, type FormFieldSchema, type IRBlock, type ScanCell, type ScanTable, type SpliceEdit } from 'kordoc';
+import { applySplices, buildParagraphSplices, scanSectionXml, type FormFieldSchema, type IRBlock, type ScanCell, type ScanTable, type SpliceEdit } from 'kordoc';
 import { entryText } from '../files/zip-read.js';
+import { parseBytes } from '../converter/index.js';
 import { redactText } from '../redact/rules.js';
 
 /** 표 블록마다 문서 차례 표 번호(칸 안 표는 그 표 바로 뒤: 채우기 결과 target 의 표 번호와 같다)와 최상위 블록 번호 */
@@ -232,7 +233,8 @@ export async function writeChoiceCells(buf: ArrayBuffer, cells: ChoiceCell[], bl
 
 /** 칸 찾기와 같이 읽은 표 칸 글(eachTable 차례) */
 async function rereadTables(b: ArrayBuffer): Promise<string[][][] | null> {
-  const r = await parse(b, { layoutTables: 'keep', keepTrailingEmptyCols: true, reflowPages: false });
+  // 큰 문서(풀린 XML 30MB~)는 작업자에서 읽는다(parseBytes)
+  const r = await parseBytes(Buffer.from(b), { layoutTables: 'keep', keepTrailingEmptyCols: true, reflowPages: false });
   if (!r.success) return null;
   const after: string[][][] = [];
   eachTable(r.blocks, (x) => after.push(x.table!.cells.map((row) => row.map((c) => c?.text ?? ''))));
