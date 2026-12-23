@@ -143,15 +143,17 @@ function coveredIn(keep: string, text: string, at: number, len: number): boolean
 
 /** 남길 것인가: 같은 글이거나(띄어쓰기·하이픈 무시) 남길 글 안에 낱말째 들어 있으면("가온시청 031-123-4567" 안의 번호).
  *  글자 일부만 겹치면 남기지 않는다: 남길 것 "김민수" 가 남의 이름 "김민"을, "시청로 123" 이 이웃 주소 "시청로 1" 을 남겼다.
- *  원문(text)과 자리(at)를 주면 원문에서 남길 글이 나온 자리가 걸린 곳을 덮을 때도 남긴다(주소 찾기가 "시청로 123" 의 "시청로 1" 만 잡은 것) */
-export function keepMatcher(keep?: string[]): (s: string, text?: string, at?: number) => boolean {
+ *  원문(text)과 자리(at)를 주면 원문에서 남길 글이 나온 자리가 걸린 곳을 덮을 때도 남긴다(주소 찾기가 "시청로 123" 의 "시청로 1" 만 잡은 것).
+ *  part: 걸린 글이 앞 주소에서 떼어 낸 상세주소(동·호)다. 남길 글 안의 낱말로는 보지 않는다: 남길 글 "… 한빛로 123, 202동 303호" 가
+ *  다른 주소의 괄호 뒤 "202동 303호" 를 남겨 "●●● ●● (●●●, ●●●●●) 202동 303호" 가 되었다 (남길 글이 그 동·호 자체이거나 원문에서 덮을 때만 남긴다) */
+export function keepMatcher(keep?: string[]): (s: string, text?: string, at?: number, part?: boolean) => boolean {
   const list = (keep ?? []).map((raw) => ({ raw, n: norm(raw) })).filter((k) => k.n.length >= 2);
   if (!list.length) return () => false;
-  return (hit: string, text?: string, at?: number) => {
+  return (hit: string, text?: string, at?: number, part?: boolean) => {
     // 칸 안 줄바꿈을 넘어 걸린 주소("시청로<br>123")도 남길 글("시청로 123")과 견준다
     const s = hit.replace(BR, ' ');
     const n = norm(s);
-    return n.length >= 2 && list.some((k) => k.n === n || (k.n.includes(n) && (unitIn(k.raw, s) || (text !== undefined && at !== undefined && coveredIn(k.raw, text, at, hit.length)))));
+    return n.length >= 2 && list.some((k) => k.n === n || (k.n.includes(n) && ((!part && unitIn(k.raw, s)) || (text !== undefined && at !== undefined && coveredIn(k.raw, text, at, hit.length)))));
   };
 }
 
@@ -409,9 +411,9 @@ async function finishHangul(d: FinishIn, stage: (message: string) => void, next:
     // 사본 글은 그 글에서 더 가렸을 뿐이라 거기서 못 찾으면 사본에서도 못 찾는다. 찾거나 남길 글을 되살렸으면 사본을 읽어 예전대로 한다
     const same = !isMd && outText === undefined && !restoredCopy && report.output ? await verified() : null;
     const guess = same !== null ? overlayMarks(same, d.cli.marks, maskChar) : null;
-    const none = guess !== null && missedAddressHits(guess, maskChar).every((h) => keep(guess.slice(h.index, h.index + h.length), guess, h.index));
+    const none = guess !== null && missedAddressHits(guess, maskChar).every((h) => keep(guess.slice(h.index, h.index + h.length), guess, h.index, h.tail));
     const md = none ? '' : isMd ? await readFile(target, 'utf-8') : outText ?? (report.output ? await readKeep(target) : (await original(true).catch(() => null)) ?? '');
-    const kept = (h: { index: number; length: number }, from = h.index) => keep(md.slice(from, h.index + h.length), md, from);
+    const kept = (h: { index: number; length: number; tail?: true }, from = h.index) => keep(md.slice(from, h.index + h.length), md, from, from === h.index && h.tail);
     const extra: ReturnType<typeof missedAddressHits> = [];
     for (const h of none ? [] : missedAddressHits(md, maskChar)) {
       if (kept(h) || (h.owner && kept(h, h.owner.index))) continue;
@@ -439,16 +441,25 @@ async function finishHangul(d: FinishIn, stage: (message: string) => void, next:
           // 본문 패치는 첫 쪽 미리보기 글·그림을 건드리지 않는다 → 거기 남은 주소를 마저 가린다
           // 칸 안 줄바꿈을 넘는 주소는 줄마다 나눠 찾는다(첫 쪽 글·문서 정보에는 줄바꿈 표지가 없다). 나눈 조각은 한글이 든 것만:
           // 숫자뿐인 조각("60")을 XML 전체에서 바꾸면 서식 값까지 바뀐다
+          // 상세주소(tail)는 앞 주소와 묶어 찾는다(앞 주소가 이미 가려졌으면 그 가린 꼴과): 동·호만 따로 바꾸면 같은 동·호가 든 남길 글까지 가린다
           const pairs = extra.flatMap((h) => {
-            const orig = md.slice(h.index, h.index + h.length).split(BR);
-            const masked = h.masked.split(BR);
-            return orig.length === 1 ? [[orig[0], h.masked] as const] : orig.map((o, k) => [o.trim(), (masked[k] ?? '').trim()] as const).filter(([o]) => /[가-힣]/.test(o) && !keep(o));
+            let from = h.owner?.index ?? h.index;
+            // 칸 안 줄바꿈 앞의 가린 주소까지 (줄마다 나눈 뒤 동·호만 남은 조각은 아래에서 남길 글과 견준다)
+            if (h.tail && !h.owner) for (let br: RegExpExecArray | null; from > 0 && h.index - from < 80;) {
+              if (md[from - 1] === maskChar || ' \t,()'.includes(md[from - 1])) from--;
+              else if ((br = /<br\s*\/?>$/i.exec(md.slice(Math.max(0, from - 6), from)))) from -= br[0].length;
+              else break;
+            }
+            const lead = h.owner ? h.owner.masked + md.slice(h.owner.index + h.owner.length, h.index) : md.slice(from, h.index);
+            const orig = md.slice(from, h.index + h.length).split(BR);
+            const masked = (lead + h.masked).split(BR);
+            return orig.length === 1 ? [[orig[0], lead + h.masked] as const] : orig.map((o, k) => [o.trim(), (masked[k] ?? '').trim()] as const).filter(([o]) => /[가-힣]/.test(o) && !keep(o));
           });
           const { imageLeft } = await sealPreview(report.output, format, pairs, fresh);
           if (imageLeft) { leftover++; more.push('첫 쪽 미리보기 그림에 주소가 남아 있을 수 있습니다. 한글에서 다시 저장하면 새로 만들어집니다.'); }
           // 본문·표가 아닌 곳(머리말·글상자 등)에 있어 패치가 닿지 않은 주소
           const back = await readKeep(report.output);
-          const still = missedAddressHits(back, maskChar).filter((h) => !keep(back.slice(h.index, h.index + h.length), back, h.index)).length;
+          const still = missedAddressHits(back, maskChar).filter((h) => !keep(back.slice(h.index, h.index + h.length), back, h.index, h.tail)).length;
           if (still) { leftover += still; more.push(`주소 ${still}곳은 가리지 못했습니다. 눈으로 확인하세요.`); }
         }
       }
