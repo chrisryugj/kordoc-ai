@@ -10,7 +10,7 @@ import type { RpcResult } from "../../lib/contract";
 type MailMergePlan = RpcResult<"mail_merge_plan">;
 import { rpc, errorText } from "../../lib/rpc";
 import { FILTERS, pickFiles } from "../../lib/native";
-import { baseName, joinPath } from "../../lib/format";
+import { baseName, joinPath, num } from "../../lib/format";
 import { useTask } from "../../hooks/useTask";
 import { Button } from "../ui/Button";
 import { Check, Field, Seg, SelectField } from "../common/Field";
@@ -220,7 +220,7 @@ export function MailMergeResult({ message, result }: { message: string; result: 
           {merge.result && <SavedFile path={merge.result.path} label={`한 파일로 합쳤습니다${merge.result.missed ? ` (${merge.result.missed}장은 넣지 못했습니다. 만든 폴더의 문서를 확인하세요)` : ""}`} />}
           {pdf.busy && <Working label="합본 PDF를 만드는 중" progress={pdf.progress} onCancel={pdf.cancel} />}
           <ErrorLine message={pdf.error} />
-          {pdf.result && <SavedFile path={pdf.result.output_path} label={`${pdf.result.page_count}쪽짜리 합본 PDF를 만들었습니다${pdf.result.failed?.length ? ` (${pdf.result.failed.length}장은 넣지 못했습니다. 만든 폴더의 문서를 확인하세요)` : ""}`} />}
+          {pdf.result && <SavedFile path={pdf.result.output_path} label={`${num(pdf.result.page_count)}쪽짜리 합본 PDF를 만들었습니다${pdf.result.failed?.length ? ` (${pdf.result.failed.length}장은 넣지 못했습니다. 만든 폴더의 문서를 확인하세요)` : ""}`} />}
           {pdf.result?.warnings?.map((w) => <Note key={w} tone="warn">{w}</Note>)}
           {print.busy && <Working label="프린터로 보내는 중" progress={print.progress} onCancel={print.cancel} />}
           <ErrorLine message={print.error} />

@@ -12,7 +12,7 @@ import { useCreate, visibleField } from "./session";
 import { rpc, errorText, isAbort } from "../../lib/rpc";
 import { printErrorText } from "../../lib/print-errors";
 import { pickFiles, pickSavePath } from "../../lib/native";
-import { backupNotice, baseName, formatOf, joinPath, stem } from "../../lib/format";
+import { backupNotice, baseName, formatOf, joinPath, num, stem } from "../../lib/format";
 import { firstPage } from "../../lib/rhwp-preview";
 import { KordocPreview } from "../../lib/kordoc-preview";
 import { useTask } from "../../hooks/useTask";
@@ -361,7 +361,7 @@ export function OutputStep({ active }: { active: boolean }) {
               <ErrorLine message={redact.error} />
               {redact.result?.output_path && (
                 <>
-                  <SavedFile path={redact.result.output_path} label={`개인정보 ${redact.result.total}건을 가린 사본을 저장했습니다`} />
+                  <SavedFile path={redact.result.output_path} label={`개인정보 ${num(redact.result.total)}건을 가린 사본을 저장했습니다`} />
                   {redact.result.residual > 0 && <Note tone="warn">다시 검사했더니 의심 {redact.result.residual}곳이 남았습니다. 사본을 열어 확인하세요.</Note>}
                   {redact.result.notes?.map((n) => <Note key={n} tone="warn">{n}</Note>)}
                   {!!redact.result.unchecked_rules?.length && <Note tone="info">여기서는 고른 항목(번호·전자우편)만 가립니다. 이름·주소까지 가리려면 문서 보기의 개인정보 가리기 도구를 쓰세요.</Note>}
@@ -385,7 +385,7 @@ export function OutputStep({ active }: { active: boolean }) {
                 <div><Button variant="secondary" disabled={prepping} onClick={doBundle}><Combine size={14} /> 합본 만들기{attach.length ? ` (본문 + 붙임 ${attach.length}건)` : ""}</Button></div>
               )}
               <ErrorLine message={bundle.error} />
-              {bundle.result && <SavedFile path={bundle.result.output_path} label={`${bundle.result.page_count}쪽짜리 합본을 저장했습니다`} />}
+              {bundle.result && <SavedFile path={bundle.result.output_path} label={`${num(bundle.result.page_count)}쪽짜리 합본을 저장했습니다`} />}
               {/* 빠진 붙임을 알린다 (말없이 빠진 합본을 그대로 결재·발송하지 않게) */}
               {!!bundle.result?.failed?.length && (
                 <Note tone="warn">

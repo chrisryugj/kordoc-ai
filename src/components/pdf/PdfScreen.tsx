@@ -317,7 +317,7 @@ export function PdfScreen({ active }: { active: boolean }) {
         ...(opts.shrink ? { shrink: "normal" as const } : {}),
         ...(opts.fitA4 ? { fit_a4: true } : {}),
       }, { signal, onProgress });
-      void notifySystem("KorDoc AI: PDF 작업 끝", r.outputs.length > 1 ? `PDF ${r.outputs.length}개를 저장했습니다` : `${r.outputs[0].page_count}쪽짜리 PDF를 저장했습니다`);
+      void notifySystem("KorDoc AI: PDF 작업 끝", r.outputs.length > 1 ? `PDF ${r.outputs.length}개를 저장했습니다` : `${num(r.outputs[0].page_count)}쪽짜리 PDF를 저장했습니다`);
       return { kind: "pdf", outputs: r.outputs, secured: r.secured };
       // 완전 종료가 물을 일 이름 (책상을 저장한 뒤 "그림으로 저장"이 도는 중이면 책상 물음이 없어 묻지 않고 끊었다)
     }, kind === "images" ? "PDF 쪽을 그림으로 저장" : "PDF 저장").then((r) => {

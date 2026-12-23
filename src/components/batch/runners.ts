@@ -5,7 +5,7 @@ import type { BatchTaskId } from "../../state/app";
 import type { TaskCtx } from "../../hooks/useTask";
 import { rpc, errorText, isAbort, type Progress } from "../../lib/rpc";
 import { engineBack, EngineGone, engineGone } from "../../lib/engine-back";
-import { baseName, dirName, joinPath, stem } from "../../lib/format";
+import { baseName, dirName, joinPath, num, stem } from "../../lib/format";
 import { joinTo, mergeOrgOn, type BatchOpts } from "./tasks";
 import { shrinkParams, shrinkSummary } from "../workbench/tools/ShrinkTool";
 
@@ -48,7 +48,7 @@ async function splitPdf(env: RunEnv, f: FileEntry) {
   const size = opts.pdfSplit === "each" ? 1 : Math.max(1, Math.floor(opts.pdfEvery));
   const groups: number[][] = [];
   for (let p = 1; p <= src.page_count; p += size) groups.push(Array.from({ length: Math.min(size, src.page_count - p + 1) }, (_, i) => p + i));
-  if (groups.length < 2) return { empty: true, note: `${src.page_count}쪽이라 나눌 것 없음` };
+  if (groups.length < 2) return { empty: true, note: `${num(src.page_count)}쪽이라 나눌 것 없음` };
   const digits = Math.max(2, String(groups.length).length);
   // 이름과 폴더만 준다: 엔진이 "<이름>_나누기" 새 폴더를 만들고 있으면 "(2)" 폴더로 (우클릭 나누기와 같다).
   // 조각마다 경로를 직접 주면 다시 나눌 때 앞 조각과 "_01 (2)" 가 한 폴더에 섞였다
@@ -76,7 +76,7 @@ const batchRow = (r: BatchItemResult): RowState => {
 
 type RedactItem = RpcResult<"redact_batch">["results"][number];
 const redactRow = (it: RedactItem): RowState => (it.ok
-  ? { status: "ok", output: it.output_path, note: `${it.total ?? 0}건 가림${it.residual ? `, 남은 의심 ${it.residual}곳 확인 필요` : ""}${it.notes?.length ? ` · ${it.notes.join(" ")}` : ""}`, ...(it.residual || it.notes?.length ? { warn: true } : {}) }
+  ? { status: "ok", output: it.output_path, note: `${num(it.total ?? 0)}건 가림${it.residual ? `, 남은 의심 ${it.residual}곳 확인 필요` : ""}${it.notes?.length ? ` · ${it.notes.join(" ")}` : ""}`, ...(it.residual || it.notes?.length ? { warn: true } : {}) }
   : { status: "fail", error: it.error });
 
 /** 진행 비율이 줄지 않게 한다: 앞 알림보다 비율이 낮은 알림은 글(과 끝난 파일)만 받고 수는 앞 것을 둔다.
@@ -280,7 +280,7 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
       const r = await rpc("bundle_pdf", { paths, page_numbers: false, output_path: joinPath(dir, `${name}.pdf`) }, o);
       r.failed.forEach((x) => env.setRow(x.path, { status: "fail", error: x.error }));
       files.filter((f) => !r.failed.some((x) => x.path === f.path)).forEach((f) => { const w = noteFor(r.file_notes, f); env.setRow(f.path, w ? { status: "ok", note: w, warn: true } : { status: "ok" }); });
-      return { kind: "single", message: `${r.page_count}쪽짜리 PDF 한 권으로 합쳤습니다${r.failed.length ? ` (${r.failed.length}개는 넣지 못함)` : ""}`, path: r.output_path, notes: r.warnings ?? [] };
+      return { kind: "single", message: `${num(r.page_count)}쪽짜리 PDF 한 권으로 합쳤습니다${r.failed.length ? ` (${r.failed.length}개는 넣지 못함)` : ""}`, path: r.output_path, notes: r.warnings ?? [] };
     }
     case "split":
       return { kind: "files", ...(await eachFile(env, async (f, step) => {
@@ -292,7 +292,7 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
       return { kind: "files", ...(await eachFile(env, async (f, step) => {
         const r = await rpc("ocr", { input_path: f.path, ...(opts.outDir ? { output_path: joinPath(opts.outDir, `${stem(f.name)}.md`) } : {}) }, step);
         if (!r.success) throw new Error(r.error || "글자를 읽지 못했습니다");
-        return { output: r.output_path, note: r.page_count ? `${r.page_count}쪽 읽음` : undefined };
+        return { output: r.output_path, note: r.page_count ? `${num(r.page_count)}쪽 읽음` : undefined };
       })) };
     case "tables":
       return { kind: "files", ...(await eachFile(env, async (f, step) => {
@@ -321,7 +321,7 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
       const r = await rpc("bundle_pdf", { paths, page_numbers: opts.pageNumbers, ...(opts.watermark ? { watermark: opts.watermark } : {}), ...(opts.outDir ? { output_path: joinPath(opts.outDir, `${stem(files[0].name)}${files.length > 1 ? `_외${files.length - 1}건` : ""}_합본.pdf`) } : {}) }, o);
       r.failed.forEach((x) => env.setRow(x.path, { status: "fail", error: x.error }));
       files.filter((f) => !r.failed.some((x) => x.path === f.path)).forEach((f) => { const w = noteFor(r.file_notes, f); env.setRow(f.path, w ? { status: "ok", note: w, warn: true } : { status: "ok" }); });
-      return { kind: "single", message: `${r.page_count}쪽짜리 합본을 만들었습니다${r.failed.length ? ` (${r.failed.length}개는 넣지 못함)` : ""}`, path: r.output_path, notes: r.warnings ?? [] };
+      return { kind: "single", message: `${num(r.page_count)}쪽짜리 합본을 만들었습니다${r.failed.length ? ` (${r.failed.length}개는 넣지 못함)` : ""}`, path: r.output_path, notes: r.warnings ?? [] };
     }
     case "collect": {
       paths.forEach((p) => env.setRow(p, { status: "run" }));
