@@ -15,16 +15,20 @@ const LINK = new RegExp(`\\[(?!\\s*\\d+(?:\\s*,\\s*\\d+)*\\s*\\])([^\\]]*)\\]\\(
 
 /** 줄 안 표시: 그림·링크·굵게·취소선·코드·태그·이스케이프 */
 // 이스케이프한 글자(\< \* \_)는 먼저 사용자 영역 글자로 바꿔 둔다: 표시를 걷은 뒤에 풀면 "\<Enter>" 가 태그로 지워져 "\" 만 남았다
-const hide = (s: string) => s.replace(/\\([\\`*_{}[\]()#+\-.!|~<>"'=:^])/g, (_m, c: string) => String.fromCharCode(0xe000 + c.charCodeAt(0)));
+// kordoc 4.26.5~ 는 원문 글자 "&lt;"·"&amp;"·"&copy;" 의 & 를 "\&" 로 낸다(문단·GFM 표). 안 풀면 "\<태그\>"·"\&copy;" 가 됐다.
+// HTML 표 칸은 엔티티로만 적으므로(원문 "&lt;" 는 "&amp;lt;") 거기서는 "\&" 가 원문의 역슬래시다
+const ESCAPED = /\\([\\`*_{}[\]()#+\-.!|~<>"'=:^&])/g;
+const ESCAPED_HTML = /\\([\\`*_{}[\]()#+\-.!|~<>"'=:^])/g;
+const hide = (s: string, html: boolean) => s.replace(html ? ESCAPED_HTML : ESCAPED, (_m, c: string) => String.fromCharCode(0xe000 + c.charCodeAt(0)));
 const unhide = (s: string) => s.replace(/[-]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xe000));
 
-function inline(s: string, br: string): string {
+function inline(s: string, br: string, html = false): string {
   // 그 영역 글자가 원래 든 글(기호 글꼴)은 감추기를 쓰지 않고 예전처럼 끝에서 이스케이프를 푼다 (감추면 원래 글자가 바뀐다)
-  if (/[-]/.test(s)) return strip(s, br).replace(/\\([\\`*_{}[\]()#+\-.!|~<>"'=:^])/g, '$1');
-  return unhide(strip(hide(s), br));
+  if (/[-]/.test(s)) return strip(s, br, html).replace(html ? ESCAPED_HTML : ESCAPED, '$1');
+  return unhide(strip(hide(s, html), br, html));
 }
 
-function strip(s: string, br: string): string {
+function strip(s: string, br: string, html: boolean): string {
   return s
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(LINK, '$1')
@@ -35,7 +39,8 @@ function strip(s: string, br: string): string {
     .replace(/(?<![\p{L}\p{N}])__(?=\S)([\s\S]*?\S)__(?![\p{L}\p{N}])/gu, '$1')
     .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
-    .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m);
+    // 문단·GFM 표의 "\&lt;" 는 엔티티가 아니라 원문 글자다 (위 ESCAPED 가 푼다)
+    .replace(html ? /&(amp|lt|gt|quot|#39|nbsp);/g : /(?<!\\)&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m);
 }
 
 /** GFM 표 한 줄 → 칸 (escaped `\|` 는 칸 경계가 아니다) */
@@ -51,7 +56,7 @@ function htmlTable(html: string): string {
   const rows = html.match(/<tr[\s\S]*?<\/tr>/gi) ?? [];
   return rows
     .map((tr) => (tr.match(/<t[hd][^>]*>[\s\S]*?<\/t[hd]>/gi) ?? [])
-      .map((td) => inline(td.replace(/^<t[hd][^>]*>|<\/t[hd]>$/gi, ''), ' ').replace(/\s+/g, ' ').trim())
+      .map((td) => inline(td.replace(/^<t[hd][^>]*>|<\/t[hd]>$/gi, ''), ' ', true).replace(/\s+/g, ' ').trim())
       .join('\t'))
     .join('\n');
 }
@@ -75,8 +80,8 @@ function outerTables(md: string, fn: (table: string) => string): string {
 }
 
 /** 이미 푼 글을 다음 단계(표 태그 찾기·줄마다 표시 걷기)에 다시 넘길 때: 칸 글의 "<table>"·"<b>" 같은 글자가 태그로 읽혀
- *  끝없이 돌거나 지워졌다 */
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+ *  끝없이 돌거나 지워졌다. 역슬래시도 겹쳐 적는다: 다음 단계가 칸 글의 "\\&"·"\\*" 를 이스케이프로 읽어 역슬래시를 지운다 */
+const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** 칸 안의 표는 한 줄 글로 (바깥 표의 칸 하나에 들어간다) */
 function flattenInner(table: string): string {

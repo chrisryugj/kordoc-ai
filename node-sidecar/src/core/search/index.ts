@@ -55,8 +55,9 @@ function excerpt(text: string, start: number, end: number): string {
 }
 
 const ENTITY: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' };
-/** 마크다운 이스케이프(\~ \* \_ …)와 HTML 엔티티를 글자로 */
-const plainMarks = (s: string) => s.replace(/\\([\\`*_{}[\]()#+\-.!|~<>])/g, '$1').replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_m, k: string) => ENTITY[k]);
+/** 마크다운 이스케이프(\~ \* \_ …)와 HTML 엔티티를 글자로. 한 번에 훑는다: kordoc 4.26.5~ 가 원문 글자 "&lt;" 를 "\&lt;" 로 내는데
+ *  이스케이프를 푼 뒤 엔티티를 풀면 "\<" 가 되어 문서에 있는 "&lt;태그" 를 찾지 못했다 */
+const plainMarks = (s: string) => s.replace(/\\([\\`*_{}[\]()#+\-.!|~<>&])|&(amp|lt|gt|quot|#39|nbsp);/g, (_m, c: string | undefined, k: string) => c ?? ENTITY[k]);
 
 /** 찾을 글 → 글자 사이의 빈칸(줄바꿈 포함)을 건너뛰고 영문 대소문자만 가리지 않는 정규식. 빈칸뿐이면 null */
 function queryPattern(query: string): RegExp | null {
