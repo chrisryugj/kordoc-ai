@@ -12,6 +12,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { getSettings } from '../../infra/config.js';
 import { insideReal, validatePath } from '../../infra/pathGuard.js';
+import { outOfPair } from '../../../studio-plugin/whole-cut.mjs';
 
 /** 확장자 뺀 파일 이름. 맥 우클릭·끌어 놓기 경로는 자소가 갈라진(NFD) 이름이라, 결과 파일이 윈도에서 깨지지 않게 완성형(NFC)으로 */
 export function stemOf(path: string): string {
@@ -37,7 +38,8 @@ export function safeFileName(name: string, fallback = '문서'): string {
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^[.\s]+|[.\s]+$/g, '');
-  if (s.length > 80) s = s.slice(0, 80).trim();
+  // 두 칸짜리 글자(확장 한자·그림 문자)의 가운데에서 자르지 않는다: 반쪽 글자는 파일 이름에서 "�" 가 된다
+  if (s.length > 80) s = s.slice(0, outOfPair(s, 80, -1)).trim();
   if (!s) s = fallback;
   if (RESERVED.test(s)) s = `_${s}`;
   return s;

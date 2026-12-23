@@ -5,6 +5,7 @@ import { mkdir } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
 import { getSettings } from '../../infra/config.js';
 import { validatePath } from '../../infra/pathGuard.js';
+import { outOfPair } from '../../../studio-plugin/whole-cut.mjs';
 
 export function uniquePath(p: string): string {
   if (!existsSync(p)) return p;
@@ -18,7 +19,8 @@ export function uniquePath(p: string): string {
 
 /** 파일 이름에 못 쓰는 글자 걷기 */
 export function safeName(name: string): string {
-  return name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 120) || '결과';
+  const s = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim();
+  return s.slice(0, outOfPair(s, 120, -1)) || '결과';
 }
 
 export async function resolveOutputPath(explicit: string | undefined, defaultName: string, nearPath: string): Promise<string> {

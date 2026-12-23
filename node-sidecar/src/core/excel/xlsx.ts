@@ -5,6 +5,7 @@
  */
 
 import JSZip from 'jszip';
+import { outOfPair } from '../../../studio-plugin/whole-cut.mjs';
 
 export interface Sheet {
   name: string;
@@ -55,9 +56,11 @@ function textWidth(s: string): number {
 }
 
 function sheetName(name: string, used: Set<string>): string {
-  const base = (name.replace(/[[\]:*?/\\]/g, ' ').trim() || '시트').slice(0, 31);
+  // 두 칸짜리 글자(확장 한자·그림 문자)를 반으로 자르지 않는다
+  const head = (s: string, max: number) => s.slice(0, outOfPair(s, max, -1));
+  const base = head(name.replace(/[[\]:*?/\\]/g, ' ').trim() || '시트', 31);
   let n = base;
-  for (let i = 2; used.has(n.toLowerCase()); i++) n = `${base.slice(0, 31 - String(i).length - 1)}_${i}`;
+  for (let i = 2; used.has(n.toLowerCase()); i++) n = `${head(base, 31 - String(i).length - 1)}_${i}`;
   used.add(n.toLowerCase());
   return n;
 }

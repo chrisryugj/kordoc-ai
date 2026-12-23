@@ -12,6 +12,7 @@ import { stemOf } from '../output/index.js';
 import { entryText } from '../files/zip-read.js';
 import { errorText } from '../errors.js';
 import { replaceSpans, xmlSpans, type XmlSpan } from '../files/xml-scan.js';
+import { outOfPair } from '../../../studio-plugin/whole-cut.mjs';
 
 const RESAVE = '통합 문서의 시트 목록을 읽지 못했습니다. 엑셀에서 열어 다른 이름으로 저장(xlsx)한 뒤 다시 넣으세요.';
 const EMPTY = '내용이 없는 빈 파일(0바이트)입니다. 저장이 끝나지 않았을 수 있으니 원본을 다시 받아 넣으세요.';
@@ -118,8 +119,8 @@ const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** 엑셀이 받는 시트 이름으로 — \ / ? * [ ] : 는 못 쓰고, 앞뒤 ' 도 안 되고, 31자까지 (파일 이름을 그대로 쓰면 통합 문서가 깨진다) */
 export function safeSheetName(raw: string): string {
-  const s = raw.replace(/[\\/?*[\]:]/g, ' ').replace(/^'+|'+$/g, '').replace(/\s+/g, ' ').trim().slice(0, 31).trim();
-  return s || 'Sheet';
+  const s = raw.replace(/[\\/?*[\]:]/g, ' ').replace(/^'+|'+$/g, '').replace(/\s+/g, ' ').trim();
+  return s.slice(0, outOfPair(s, 31, -1)).trim() || 'Sheet';
 }
 
 /** existing 은 소문자로 담는다 (엑셀은 시트 이름의 대소문자를 가리지 않는다) */

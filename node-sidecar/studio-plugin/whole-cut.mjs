@@ -15,7 +15,13 @@ const TIGHT = `[${D}A-Za-z_@＠.．%+＋~～\\-‐-―−－]+`;
 const JOIN = `(?:(?<=[${D}\\-–.)])\\s{0,3}(?:<br\\s*/?>|\\\\n|[|()/·])?\\s{0,3}(?=[(+\\-–${D}])|\\s{1,3}(?=[@＠])|(?<=[@＠])\\s{1,3}|(?<=${D})\\s?[가-힣]\\s?(?=${D}{4}))`;
 const WHOLE = [new RegExp(`${TIGHT}(?:${JOIN}${TIGHT})*`, 'gu'), new RegExp(TIGHT, 'gu')];
 
-/** at: 자를 자리(UTF-16). dir 이 음수면 덩이 앞으로, 양수면 덩이 뒤로 옮긴 자리 (덩이 가운데가 아니면 그대로) */
+/** at 이 두 칸짜리 글자(서로게이트 짝: 확장 한자·그림 문자)의 가운데면 그 글자 바깥 자리 (dir 이 음수면 앞, 양수면 뒤).
+ *  반쪽 글자는 파일 이름·화면에서 "�" 가 된다 */
+export function outOfPair(text, at, dir) {
+  return at > 0 && at < text.length && /[\uD800-\uDBFF]/.test(text[at - 1]) && /[\uDC00-\uDFFF]/.test(text[at]) ? at + (dir < 0 ? -1 : 1) : at;
+}
+
+/** at: 자를 자리(UTF-16). dir 이 음수면 덩이 앞으로, 양수면 덩이 뒤로 옮긴 자리 (덩이 가운데가 아니면 그대로). 두 칸짜리 글자의 가운데도 피한다 */
 export function outOfNumber(text, at, dir) {
   if (at <= 0 || at >= text.length) return Math.max(0, Math.min(text.length, at));
   const from = Math.max(0, at - REACH);
@@ -31,5 +37,5 @@ export function outOfNumber(text, at, dir) {
       return dir < 0 ? s : e;
     }
   }
-  return at;
+  return outOfPair(text, at, dir);
 }
