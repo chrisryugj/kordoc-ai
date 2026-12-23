@@ -118,10 +118,11 @@ async fn awake_timeout<F: std::future::Future>(limit: Duration, fut: F) -> Resul
 }
 
 /// 넣은 파일 수만큼 오래 걸리는 메서드 (이름이 _batch 로 끝나는 것 말고)
-const BATCH_METHODS: [&str; 18] = [
+const BATCH_METHODS: [&str; 19] = [
     "collect_gather", "collect_run", "search_files", "inbox_add", "style_apply", "mail_merge", "merge_files", "bundle_pdf",
     "pdf_compose", "pdf_to_images", "print_files", "receipt_read", "org_corpus_add", "template_add", "agent_tool_run", "images_to_hwpx",
-    "ai_extract", "collect_fields",
+    // 용량 줄이기: 한도를 주면 그림 줄이기 세 단계·쪽을 그림으로 두 단계를 모든 쪽에 한다 (쪽 수에 비례, 스캔 5,000쪽이면 맥북에서 34분)
+    "ai_extract", "collect_fields", "pdf_shrink",
 ];
 
 /// 엔진을 다시 켰을 때 화면에 보내는 이벤트 (화면 src/state/app.tsx 가 듣고 폴더 지켜보기를 다시 건다)
@@ -934,6 +935,25 @@ mod tests {
         let _ = tx.send(JsonRpcResponse::synthetic(id, serde_json::json!({ "fields": [] })));
         assert!(call.await.unwrap().is_ok());
         assert_eq!(timeout_for("collect_fields"), timeout_for("collect_run"));
+    }
+
+    /// 97차 k27: 용량 줄이기(pdf_shrink)는 한도(target_mb)를 주면 그림 줄이기를 세 단계(가볍게·보통·강하게) 모두 모든 그림에, 쪽을 그림으로
+    /// 바꾸기를 두 단계 모두 모든 쪽에 한다. 쪽 수에 비례한다(맥북 실측 A4 300dpi 스캔 200쪽 81초·500쪽은 그 2.5배, 쪽당 0.4초:
+    /// 쪽 상한 5,000쪽이면 34분, 서너 배 느린 사무용 PC 는 1,500쪽부터 30분을 넘는다). 같은 꼴로 쪽 수에 비례하는 글자 읽기·쪽마다 그림 저장은
+    /// 6시간인데 이것만 30분이라, 다 줄여 가던 일이 "작업이 너무 오래 걸려 멈췄습니다"로 버려진다. 진행 알림·멈추기는 그림·쪽마다 있다
+    #[cfg(not(windows))]
+    #[tokio::test(start_paused = true)]
+    async fn shrinking_a_long_scan_is_not_cut_at_thirty_minutes() {
+        let mgr = SidecarManager::new();
+        *mgr.stdin.lock().unwrap() = Some((1, spawn_writer(std::io::sink()).unwrap()));
+        let m = Arc::clone(&mgr);
+        let call = tokio::spawn(async move { m.call("pdf_shrink", Some(serde_json::json!({ "path": "/가온/스캔 3000쪽.pdf", "target_mb": 10, "allow_raster": true }))).await });
+        tokio::time::sleep(Duration::from_secs(45 * 60)).await;
+        assert!(!call.is_finished(), "긴 스캔 문서를 줄이는 중에 끊겼다");
+        let (id, tx) = mgr.pending.lock().unwrap().drain().next().expect("기다리는 호출");
+        let _ = tx.send(JsonRpcResponse::synthetic(id, serde_json::json!({ "output_path": null })));
+        assert!(call.await.unwrap().is_ok());
+        assert_eq!(timeout_for("pdf_shrink"), timeout_for("pdf_to_images"));
     }
 
     #[cfg(unix)]
