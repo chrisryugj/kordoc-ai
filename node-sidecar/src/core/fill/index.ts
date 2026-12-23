@@ -19,7 +19,7 @@ import {
 import { outputFile, sameFile, stemOf } from '../output/index.js';
 import { kordocPages } from '../render/index.js';
 import { atomicWriteFile } from '../files/io.js';
-import { overwriteBacked, rememberWritten } from '../files/backup.js';
+import { overwriteBacked, rememberMade } from '../files/backup.js';
 import { withVersionXml } from '../merge/hwpx-merge.js';
 import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
@@ -471,7 +471,7 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
     else {
       await atomicWriteFile(outPath, filledBuf).catch(async (err) => { await rm(outPath, { force: true }).catch(() => undefined); throw err; });
       // 저장 창에서 고른 자리에 새로 만든 파일도 앱이 쓴 판으로 적는다 (같은 이름으로 다시 저장할 때 앱이 방금 만든 판을 백업하지 않게)
-      if (output_path) await rememberWritten(outPath, filledBuf).catch(() => undefined);
+      if (output_path) await rememberMade(outPath, filledBuf).catch(() => undefined);
     }
   }
 

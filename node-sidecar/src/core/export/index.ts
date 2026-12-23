@@ -8,7 +8,7 @@
 import { hasBookmarks, isSigned, lossNote, pinHiddenLayers, saveCopied, unreadablePages, type PdfLoss } from './pdf-safe.js';
 import { readFile, stat } from 'node:fs/promises';
 import { atomicWriteFile } from '../files/io.js';
-import { overwriteBacked, rememberWritten } from '../files/backup.js';
+import { overwriteBacked, rememberMade } from '../files/backup.js';
 import { basename, join } from 'node:path';
 import { blocksToMarkdown, extractClickHereFields, fillHwpx, renderHtml } from 'kordoc';
 import { PDFDocument } from 'pdf-lib';
@@ -213,7 +213,7 @@ async function savePdf(bytes: Uint8Array, opts: { name: string; source: string; 
       if (overwrite) return { path, backup: await overwriteBacked(path, bytes) };
       await atomicWriteFile(path, bytes, false);
       // 저장 창에서 고른 자리에 새로 만든 파일도 앱이 쓴 판으로 적는다: 안 적으면 같은 이름으로 다시 저장할 때 앱이 방금 만든 PDF 를 .bak 으로 남기고 알렸다
-      if (opts.output_path) await rememberWritten(path, bytes).catch(() => undefined);
+      if (opts.output_path) await rememberMade(path, bytes).catch(() => undefined);
       return { path };
     } catch (err) {
       if (overwrite || (err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;

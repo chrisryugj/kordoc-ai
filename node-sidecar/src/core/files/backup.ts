@@ -28,35 +28,46 @@ type WrittenMark = { size: number; mtimeMs: number; sha256?: string };
 /** 표 고치기는 하나씩 (두 저장이 겹치면 한쪽 기록이 사라져 다음 저장이 백업을 또 만든다) */
 const marks = serial();
 
-async function readWritten(): Promise<Record<string, WrittenMark>> {
-  try { return JSON.parse(await readFile(writtenFile(), 'utf-8')) as Record<string, WrittenMark>; } catch { return {}; }
+/** 경로를 받아 새로 만든 결과(PDF로 저장·합본 PDF·서식 채우기·write_file 의 새 파일)의 기록, 최근 500개. 편집기 저장·덮어쓰기의 기록과 따로 둔다:
+ *  여러 파일 화면이 저장 폴더를 정해 PDF 로 바꾸면 파일마다 한 줄이라, 한 표에 섞었더니 600개를 바꾼 뒤 그 전에 편집기로 저장하던 문서의
+ *  기록이 밀려나 다음 저장이 앱이 쓴 판을 날짜 백업으로 또 남겼다 */
+const madeFile = () => join(dataDir(), 'results-written.json');
+
+async function readWritten(file = writtenFile): Promise<Record<string, WrittenMark>> {
+  try { return JSON.parse(await readFile(file(), 'utf-8')) as Record<string, WrittenMark>; } catch { return {}; }
 }
 export async function sameAsLastWritten(path: string): Promise<boolean> {
-  const mark = (await readWritten())[pathKey(path)];
-  if (!mark?.sha256) return false; // 이전 버전의 기록은 다음 저장에서 한 번 백업한다
+  const key = pathKey(path);
+  // 두 표 어느 쪽에든 적힌 판이면 앱이 쓴 판이다 (새로 만든 뒤 덮어쓴 파일은 두 표에 다 있다)
+  const marks = [(await readWritten())[key], (await readWritten(madeFile))[key]].filter((m) => m?.sha256); // 이전 버전의 기록(지문 없음)은 다음 저장에서 한 번 백업한다
+  if (!marks.length) return false;
   const st = await stat(path);
-  if (st.size !== mark.size || Math.abs(st.mtimeMs - mark.mtimeMs) >= 2) return false;
+  const near = marks.filter((m) => st.size === m.size && Math.abs(st.mtimeMs - m.mtimeMs) < 2);
+  if (!near.length) return false;
   try {
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(path)) hash.update(chunk);
-    return hash.digest('hex') === mark.sha256;
+    const digest = hash.digest('hex');
+    return near.some((m) => m.sha256 === digest);
   } catch {
     return false; // 내용을 확인할 수 없으면 기존 백업 절차가 덮어쓰기 가능 여부를 정한다
   }
 }
 /** 앱이 쓴 판으로 적는다 (덮어쓰기 백업·쪽 다듬기 사본에 다시 쓰기가 sameAsLastWritten 으로 본다) */
-export function rememberWritten(path: string, bytes: Uint8Array): Promise<void> {
+export function rememberWritten(path: string, bytes: Uint8Array, file = writtenFile): Promise<void> {
   return marks(async () => {
     const st = await stat(path);
-    const all = await readWritten();
+    const all = await readWritten(file);
     delete all[pathKey(path)];
     all[pathKey(path)] = { size: bytes.byteLength, mtimeMs: st.mtimeMs, sha256: createHash('sha256').update(bytes).digest('hex') };
     // 최근 500개만
     const keep = Object.fromEntries(Object.entries(all).slice(-500));
     await mkdir(dataDir(), { recursive: true });
-    await atomicWriteFile(writtenFile(), JSON.stringify(keep));
+    await atomicWriteFile(file(), JSON.stringify(keep));
   });
 }
+/** 경로를 받아 새로 만든 결과를 앱이 쓴 판으로 적는다 (같은 이름으로 다시 저장할 때 앱이 방금 만든 판을 백업하지 않게). 기록은 madeFile 에 */
+export const rememberMade = (path: string, bytes: Uint8Array): Promise<void> => rememberWritten(path, bytes, madeFile);
 /** 이 PC 시각으로 "20261114-171230" */
 function stamp(): string {
   const d = new Date();
@@ -159,7 +170,7 @@ export async function writeFileBacked(p: { path: string; data_b64: string; overw
   if (!p.overwrite || typeof p.data_b64 !== 'string') {
     const r = await writeFileB64(p);
     // 새로 만든 파일도 앱이 쓴 판으로 적는다: 안 적으면 같은 이름으로 다시 저장할 때 앱이 방금 만든 판을 .bak 으로 남기고 알렸다
-    await rememberWritten(p.path, Buffer.from(p.data_b64, 'base64')).catch(() => undefined);
+    await rememberMade(p.path, Buffer.from(p.data_b64, 'base64')).catch(() => undefined);
     return r;
   }
   const backup = await writeWithBackup(p.path, Buffer.from(p.data_b64, 'base64'), () => writeFileB64(p));
