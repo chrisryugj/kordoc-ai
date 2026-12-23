@@ -49,12 +49,17 @@ const FRAME_NUMBER = /^[ \t]*(?:\d{1,2}[.)]|\(\d{1,2}\))(?=\s)(?!\s*\d{1,2}\s*(?
 /** 칸 이름 견주기: 괄호 덧말("(필수)")·빈칸·쌍점·별표를 뺀 글 (다 빼면 빈 글이 되는 이름은 그대로) */
 const keyOf = (name: string) => name.replace(/\([^)]*\)|\[[^\]]*\]/g, '').replace(/[\s:：*※]/g, '') || name.replace(/\s/g, '');
 
+/** 칸 이름의 괄호 덧말 (빈칸 빼고). 덧말이 서로 다른 이름은 다른 칸이다: "금액(천원)" 칸에 "금액(원)" 의 값이,
+ *  "주소(자택)" 칸에 "주소(직장)" 의 값이 들어갔다. 한쪽에만 있으면("생년월일" · "생년월일(필수)") 같은 칸 */
+const tagsOf = (name: string) => (name.match(/\([^)]*\)|\[[^\]]*\]/g) ?? []).map((t) => t.slice(1, -1).replace(/\s/g, '')).filter(Boolean).join('|');
+const sameTags = (a: string, b: string) => !tagsOf(a) || !tagsOf(b) || tagsOf(a) === tagsOf(b);
+
 const plain = (x: unknown) => typeof x === 'string' || typeof x === 'number';
 /** AI 가 준 값 → 칸에 넣을 글 (빠진 값·null 은 빈 글). 글·숫자와 그 배열이 아니면(객체·참거짓) undefined: 글로 바꾸면 "[object Object]" 가 된다.
  *  칸 채우기·항목 뽑기·작업 도구 서식 채우기가 같이 쓴다 */
 /** 값이 아니라 모른다는 말: 모르는 칸은 "" 로 두라고 해도 모델은 "null"·"N/A"·"(알 수 없음)" 을 적고 네모 칸에는 "true" 를 적는다.
- *  서식에 쓰는 값("없음"·"해당 없음"·"미정")은 아니다 */
-const NOT_A_VALUE = /^[\s("'“‘[<]*(?:null|undefined|none|n\/?a|nan|true|false|알\s?수\s?없(?:음|습니다)|모름|정보\s?없음|확인\s?불가|빈\s?문자열)?[\s)"'”’\]>.]*$/i;
+ *  서식에 쓰는 값("없음"·"해당 없음"·"미정")은 아니다. "NA" 는 빗금이 있을 때만: 영문 성 칸의 "NA"(나 씨)가 비워졌다 */
+const NOT_A_VALUE = /^[\s("'“‘[<]*(?:null|undefined|none|n\/a|nan|true|false|알\s?수\s?없(?:음|습니다)|모름|정보\s?없음|확인\s?불가|빈\s?문자열)?[\s)"'”’\]>.]*$/i;
 
 export function cellText(v: unknown, sep = '\n'): string | undefined {
   if (v == null) return '';
@@ -126,7 +131,7 @@ export async function suggestFill(params: FillParams, signal: AbortSignal): Prom
   const [mine, theirs] = [loose(fields), loose(Object.keys(raw).filter((k) => !fields.includes(k)))];
   for (const f of fields) {
     const same = theirs.get(keyOf(f));
-    if (!(f in raw) && mine.get(keyOf(f))!.length === 1 && same?.length === 1) raw[f] = raw[same[0]];
+    if (!(f in raw) && mine.get(keyOf(f))!.length === 1 && same?.length === 1 && sameTags(f, same[0])) raw[f] = raw[same[0]];
   }
   // 맞는 칸 이름이 하나도 없으면 꼴이 다른 답이다 (모든 칸이 비었는데 "채울 것이 없었다" 로 읽혔다)
   if (!has(raw) && Object.keys(raw).length) shapeOff = true;
