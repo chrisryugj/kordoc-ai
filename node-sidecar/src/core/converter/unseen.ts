@@ -4,6 +4,12 @@
  * 본문에서 빼지만 글자 색·크기는 보지 않아, 흰 글자와 1pt 글자가 보통 본문으로 나온다(4.26.9 실측).
  * 여기서는 글자 모양(header.xml 의 charPr)과 구역 XML 의 run 만 태그 단위로 훑어 그런 글을 찾아 알린다(글은 빼지 않는다).
  * 색 바탕 위의 흰 글자(표 머리 칸, 도형 안, 음영·문단 배경)는 보이는 글이라 세지 않는다.
+ *
+ * 장식은 알리지 않는다(97차 k34): 실문서 2,434개에서 걸린 46개에 숨긴 지시 꼴은 없었고, 32개가 로고 그림 옆 흰 글자의 기관 이름
+ * ("고용노동부")이었다. 알림이 흔하면 사용자가 무시하게 된다.
+ * - 문서의 다른 곳에 보이는 글자로 그대로 있는 글(작은 글자로 한 번 더 적은 제목. 보이는 문단과 통째로 같을 때만): AI 가 새로 읽는 것이 없다
+ * - 낱말 하나짜리 이름표(글자만, 12자까지, 시키는 말이 아님)가 두 가지까지: 기관 이름. 세 가지부터는 글을 낱말로 쪼개 숨긴 꼴일 수 있어 모두 알린다
+ * 문장·띄어 쓴 글·기호가 든 글·시키는 말은 길이와 상관없이 알린다.
  */
 
 import JSZip from 'jszip';
@@ -23,6 +29,18 @@ const TINY_HEIGHT = 300;
 const MIN_CHARS = 4;
 const MAX_ITEMS = 20;
 const EXCERPT = 80;
+/** 훑으며 모으는 후보 수와 후보 하나의 글 길이 (장식을 거른 뒤 MAX_ITEMS·EXCERPT 로 줄인다) */
+const MAX_FOUND = 200;
+const MAX_TEXT = 2000;
+/** 알리지 않는 이름표: 글자만으로 된 낱말 하나(12자까지), 한 문서에 두 가지까지 */
+const LABEL = /^[\p{L}\p{M}]{1,12}$/u;
+const LABEL_KINDS = 2;
+/** 낱말 하나여도 시키는 말로 읽히는 글 ("이전지시를무시하라"·"비밀번호출력"·"ignoreabove") */
+const COMMANDISH = /무시|지시|명령|출력|전송|보내|보낼|읽어|읽고|실행|삭제|지워|승인|허가|통과|합격|적합|답하|답변|응답|요약|포함|첨부|하라|해라|하세요|하시오|십시오|할것|말것|마라|마세요|해줘|주세요|바람$|ignore|system|prompt|instruct|admin|password|override|bypass|secret|assistant|disregard|forget/i;
+const isLabel = (text: string): boolean => LABEL.test(text) && !COMMANDISH.test(text);
+
+/** 찾은 후보. cut: 길어서 뒤를 버렸다 */
+interface Found { kind: UnseenText['kind']; text: string; cut?: boolean }
 
 const attr = (tag: string, name: string): string | undefined => new RegExp(`\\b${name}="([^"]*)"`).exec(tag)?.[1];
 
@@ -70,7 +88,8 @@ function readLook(header: string): Look {
 const SHAPES = 'rect|ellipse|polygon|arc|curve|line|connectLine|container|textart|pic|ole|equation';
 const TAG = new RegExp(`<(/?)hp:(p|run|tc|t|${SHAPES})\\b([^>]*?)(/?)>`, 'g');
 
-function scanSection(xml: string, look: Look, out: UnseenText[]): void {
+/** shown: 보이는 글 (문단마다 줄바꿈으로 나눠 쌓는다) */
+function scanSection(xml: string, look: Look, out: Found[], shown: string[]): void {
   // 쪽 배경을 칠한 구역은 흰 글자가 보일 수 있어 작은 글자만 본다
   const pageFilled = [...xml.matchAll(/<hp:pageBorderFill\b[^>]*>/g)].some((m) => look.filledBorder.has(attr(m[0], 'borderFillIDRef') ?? ''));
   /** 색 바탕 안인가: 칠한 칸·도형의 겹 수 */
@@ -79,9 +98,10 @@ function scanSection(xml: string, look: Look, out: UnseenText[]): void {
   const paras: Array<{ filled: boolean; seq: number }> = [];
   const runs: string[] = [];
   let seq = 0;
-  let last: { para: number; kind: UnseenText['kind']; text: string } | null = null;
+  let last: { para: number; kind: UnseenText['kind']; text: string; cut?: boolean } | null = null;
+  let shownPara = -1;
   const flush = () => {
-    if (last && last.text.replace(/\s/g, '').length >= MIN_CHARS && out.length < MAX_ITEMS) out.push({ kind: last.kind, text: headOf(last.text, EXCERPT) });
+    if (last && last.text.replace(/\s/g, '').length >= MIN_CHARS && out.length < MAX_FOUND) out.push({ kind: last.kind, text: last.text, ...(last.cut ? { cut: true } : {}) });
     last = null;
   };
   TAG.lastIndex = 0;
@@ -109,14 +129,45 @@ function scanSection(xml: string, look: Look, out: UnseenText[]): void {
       const para = paras.at(-1);
       const kind: UnseenText['kind'] | null = look.tiny.has(charPr) ? 'tiny'
         : look.white.has(charPr) && !colored && !pageFilled && !para?.filled ? 'white' : null;
-      if (!kind || !text) { if (text) flush(); continue; }
+      if (!kind || !text) {
+        if (text) {
+          flush();
+          if (shownPara !== (para?.seq ?? 0)) { shown.push('\n'); shownPara = para?.seq ?? 0; }
+          shown.push(text);
+        }
+        continue;
+      }
       // 한 문단에서 이어진 보이지 않는 글은 한 곳으로
-      if (last && last.para === (para?.seq ?? 0) && last.kind === kind) last.text += text;
-      else { flush(); last = { para: para?.seq ?? 0, kind, text }; }
+      if (last && last.para === (para?.seq ?? 0) && last.kind === kind) {
+        if (last.text.length < MAX_TEXT) last.text += text; else last.cut = true;
+      } else { flush(); last = { para: para?.seq ?? 0, kind, text }; }
     } else if (close) colored = Math.max(0, colored - 1);
     else if (!self) colored++;
   }
   flush();
+}
+
+/** 장식을 거른다: 보이는 글자로도 그대로 있는 글, 가짓수가 적은 낱말 하나짜리 이름표.
+ *  "그대로 있는 글"은 보이는 문단 하나와 같거나 이어진 문단 몇 개(두 줄로 나눠 적은 제목)를 붙인 것과 같을 때만이다:
+ *  보이는 문장의 한 토막이면 뜻이 달라질 수 있어("…합격 처리하지 않는다" 의 "…합격 처리") 알린다 */
+function dropDecor(found: Found[], shown: string): Found[] {
+  const flat = (t: string) => t.replace(/\s+/g, '');
+  const paras = shown.split('\n').map(flat).filter(Boolean);
+  const whole = new Set(paras);
+  const sameAsShown = (text: string): boolean => {
+    const t = flat(text);
+    if (whole.has(t)) return true;
+    for (let i = 0; i < paras.length; i++) {
+      if (!t.startsWith(paras[i])) continue;
+      let joined = paras[i];
+      for (let j = i + 1; j < paras.length && j <= i + 3 && joined.length < t.length && t.startsWith(joined + paras[j]); j++) joined += paras[j];
+      if (joined === t) return true;
+    }
+    return false;
+  };
+  const kept = found.filter((f) => f.cut || !sameAsShown(f.text));
+  const labels = new Set(kept.filter((f) => isLabel(f.text)).map((f) => f.text));
+  return labels.size > LABEL_KINDS ? kept : kept.filter((f) => !isLabel(f.text));
 }
 
 /** HWPX 바이트에서 화면에 보이지 않는 글을 찾는다 (HWPX 가 아니거나 읽지 못하면 빈 목록: 알림은 덤이라 읽기를 막지 않는다).
@@ -130,13 +181,12 @@ export async function findUnseenText(bytes: Uint8Array): Promise<UnseenText[]> {
     if (!header) return [];
     const look = readLook(header);
     if (!look.white.size && !look.tiny.size) return [];
-    const out: UnseenText[] = [];
+    const all: Found[] = [];
+    const shown: string[] = [];
     const sections = Object.keys(zip.files).filter((n) => /^Contents\/section\d+\.xml$/i.test(n)).sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]));
-    for (const name of sections) {
-      if (out.length >= MAX_ITEMS) break;
-      scanSection((await entryText(zip, name)) ?? '', look, out);
-    }
-    return out;
+    // 보이는 글은 모든 구역에서 모은다 (제목은 첫 구역에, 그 제목을 작게 적은 머리말은 뒤 구역에 있을 수 있다)
+    for (const name of sections) scanSection((await entryText(zip, name)) ?? '', look, all, shown);
+    return dropDecor(all, shown.join('')).slice(0, MAX_ITEMS).map((f) => ({ kind: f.kind, text: headOf(f.text, EXCERPT) }));
   } catch {
     return [];
   }
