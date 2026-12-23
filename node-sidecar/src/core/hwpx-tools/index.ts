@@ -1,6 +1,6 @@
 /** 한글 문서 손질 — 도장 찍기(seal) · 고친 글 반영(patch_document) · HWPX 구조 검사(validate_hwpx) */
 
-import { atomicWriteFile } from '../files/io.js';
+import { writeClaimed } from '../files/io.js';
 import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import JSZip from 'jszip';
@@ -134,8 +134,10 @@ export async function seal(p: { path: string; image_path: string; anchor: string
     if (!placed) return { ...NOT_PLACED };
     r = placed;
   }
-  const outPath = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_날인.hwpx` });
-  await atomicWriteFile(outPath, await withVersionXml(new Uint8Array(r.buffer)));
+  const sealed = await withVersionXml(new Uint8Array(r.buffer));
+  // 이름은 빈 파일로 먼저 잡는다: 고르기만 하면 같은 이름을 고른 다른 작업(다른 창·MCP 엔진)과 겹칠 때 뒤 작업이 앞 결과를 덮었다
+  const outPath = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_날인.hwpx`, claim: true });
+  await writeClaimed(outPath, sealed);
   // 기호로 적은 (인)은 우리 글로 셀 수 없어 남은 자리 수를 알리지 않는다
   const others = viaSymbol ? 0 : Math.max(0, signSpots(texts, anchor) - r.placed.length);
   return { output_path: outPath, placed: r.placed.length, anchor: picks[0].anchor, ...(others ? { others } : {}) };
@@ -158,9 +160,10 @@ export async function patchDocument(p: { path: string; markdown: string; output_
   const original = new Uint8Array(await readFile(p.path));
   const r = fmt === 'hwpx' ? await patchHwpx(original, p.markdown) : await patchHwp(original, p.markdown);
   if (!r.success || !r.data) throw new Error(r.error || '고친 글을 반영하지 못했습니다.');
-  const outPath = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_수정.${fmt}` });
   // 예전 판으로 만든 문서에는 version.xml 이 없다 → 고친 사본에는 넣어 둔다 (엄격한 판독기가 거부하지 않게)
-  await atomicWriteFile(outPath, fmt === 'hwpx' ? await withVersionXml(new Uint8Array(r.data)) : r.data);
+  const patched = fmt === 'hwpx' ? await withVersionXml(new Uint8Array(r.data)) : r.data;
+  const outPath = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_수정.${fmt}`, claim: true });
+  await writeClaimed(outPath, patched);
   return {
     output_path: outPath,
     applied: r.applied,

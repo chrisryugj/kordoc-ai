@@ -5,7 +5,7 @@
 
 import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { atomicWriteFile } from '../files/io.js';
+import { writeClaimed } from '../files/io.js';
 import { formatOf } from '../files/format.js';
 import { blocksToMarkdown, collectTableBlocks, extractTables, formatFillValue, type IRTable } from 'kordoc';
 import { decodeText, parseBytes } from '../converter/index.js';
@@ -197,8 +197,9 @@ export async function tablesExtract(
   } else {
     data = picked.map((t, n) => `## ${title(t, n)}\n\n${blocksToMarkdown([{ type: 'table', table: t.table }]).trim()}\n`).join('\n');
   }
-  const outPath = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_표.${p.format}` });
-  await atomicWriteFile(outPath, data);
+  // 이름은 빈 파일로 먼저 잡는다: 고르기만 하면 같은 이름을 고른 다른 작업(다른 창·MCP 엔진)과 겹칠 때 뒤 작업이 앞 결과를 덮었다
+  const outPath = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_표.${p.format}`, claim: true });
+  await writeClaimed(outPath, data);
   sendProgress({ current: 2, total: 2, message: `표 ${picked.length}개 저장함` });
 
   return {

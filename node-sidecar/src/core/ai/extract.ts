@@ -3,7 +3,7 @@
  * 행에는 열 값과 함께 "파일"(문서 이름) 칸이 맨 앞에 붙는다.
  */
 
-import { atomicWriteFile } from '../files/io.js';
+import { writeClaimed } from '../files/io.js';
 import { basename, extname } from 'node:path';
 import type { BatchItemResult } from '../../types/rpc-contract.js';
 import { ask, contextCharBudget, parseJsonLoose, type JsonSchema } from '../../infra/llm/index.js';
@@ -106,10 +106,12 @@ export async function extractTable(
   const header = columns.includes(FILE_COL) ? columns : [FILE_COL, ...columns];
   const first = stemOf(params.paths[0]);
   const name = `${first}${params.paths.length > 1 ? ` 외 ${params.paths.length - 1}건` : ''} 추출표.xlsx`;
-  const outPath = await resolveOutputPath(params.output_path, name, params.paths[0]);
   const table = rows.map((r) => header.map((h) => r[h] ?? ''));
-  const data = extname(outPath).toLowerCase() === '.csv' ? writeCsv(header, table) : await writeXlsx(header, table);
-  await atomicWriteFile(outPath, data);
+  // 표를 다 만든 뒤 이름을 빈 파일로 잡고 쓴다: 고르기만 하면 같은 이름을 고른 다른 작업과 겹칠 때 뒤 작업이 앞 결과를 덮었다
+  const csv = extname(params.output_path ?? name).toLowerCase() === '.csv';
+  const data = csv ? writeCsv(header, table) : await writeXlsx(header, table);
+  const outPath = await resolveOutputPath(params.output_path, name, params.paths[0]);
+  await writeClaimed(outPath, data);
   sendProgress({ current: params.paths.length, total: params.paths.length, message: `${rows.length}건 저장 완료` });
   const read = partial.filter((p) => !failed.some((f) => f.path === p));
   return { rows, output_path: outPath, failed, ...(read.length ? { partial: read } : {}), ...(masked.length ? { masked } : {}), ...(blanked.length ? { blanked } : {}) };

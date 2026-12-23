@@ -9,7 +9,7 @@
  * 한글·워드 등은 PDF로 바꾼 뒤 줄인다(export 의 docToPdf).
  */
 
-import { atomicWriteFile } from '../files/io.js';
+import { writeClaimed } from '../files/io.js';
 import { inflateSync } from 'node:zlib';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, type PDFObject } from 'pdf-lib';
 import { docToPdf } from '../export/index.js';
@@ -252,8 +252,8 @@ async function shrinkBody(p: ShrinkParams, source: Uint8Array, signal?: AbortSig
     if (isPdf) {
       return { output_path: null, before_bytes: before, after_bytes: before, level_used: null, images: 0, images_shrunk: 0, under_target: true, text_kept: true, note: `이미 한도 ${p.target_mb}MB 안(${mb(before)})이라 줄이지 않았습니다.` };
     }
-    const outPath = outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: p.path, name: `${stemOf(p.path)}.pdf` });
-    await atomicWriteFile(outPath, source);
+    const outPath = outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: p.path, name: `${stemOf(p.path)}.pdf`, claim: true });
+    await writeClaimed(outPath, source);
     return { output_path: outPath, before_bytes: before, after_bytes: before, level_used: null, images: 0, images_shrunk: 0, under_target: true, text_kept: true, note: `PDF로 바꿨습니다(${mb(before)}). 이미 한도 안이라 더 줄이지 않았습니다.` };
   }
 
@@ -302,8 +302,9 @@ async function shrinkBody(p: ShrinkParams, source: Uint8Array, signal?: AbortSig
   }
   // 마지막 줄이기가 끝난 뒤 온 멈춤도 본다 (멈췄는데 파일을 쓰고 성공으로 끝났다)
   signal?.throwIfAborted();
-  const outPath = outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: p.path, name: `${stemOf(p.path)}_용량줄임.pdf` });
-  await atomicWriteFile(outPath, best.bytes);
+  // 이름은 빈 파일로 먼저 잡는다: 고르기만 하면 같은 이름을 고른 다른 작업(다른 창·MCP 엔진)과 겹칠 때 뒤 작업이 앞 결과를 덮었다
+  const outPath = outputFile({ output_path: p.output_path, output_dir: p.output_dir, source: p.path, name: `${stemOf(p.path)}_용량줄임.pdf`, claim: true });
+  await writeClaimed(outPath, best.bytes);
   const notes: string[] = [`${mb(before)} → ${mb(after)}`];
   if (target && !underTarget) notes.push(`한도 ${p.target_mb}MB를 아직 넘습니다${p.allow_raster ? '' : '. "쪽을 그림으로 바꿔서라도 줄이기"를 켜면 더 줄일 수 있습니다'}`);
   if (!textKept) notes.push('쪽을 그림으로 바꿔 글자 복사·검색이 되지 않습니다');

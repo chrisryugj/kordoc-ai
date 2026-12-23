@@ -4,7 +4,7 @@
  */
 
 import { mkdir, readFile } from 'node:fs/promises';
-import { atomicWriteFile } from '../files/io.js';
+import { atomicWriteFile, writeClaimed } from '../files/io.js';
 import { basename, join } from 'node:path';
 import { extractClickHereFields, extractFormFields, type IRBlock } from 'kordoc';
 import type { BatchItemResult } from '../../types/rpc-contract.js';
@@ -14,8 +14,7 @@ import { parseDoc } from '../converter/index.js';
 import { cellPlain } from '../excel/index.js';
 import { buildXlsx } from '../excel/xlsx.js';
 import { formatOf } from '../files/format.js';
-import { dropPartial, outputDir, outputFile, safeFileName, stemOf, uniquePath } from '../output/index.js';
-import { existsSync } from 'node:fs';
+import { dropPartial, outputDir, outputFile, resultDir, safeFileName, stemOf } from '../output/index.js';
 
 export async function extractImages(p: { path: string; output_dir?: string; allow_empty?: boolean }, signal?: AbortSignal): Promise<{ output_dir: string; count: number }> {
   const r = await parseDoc(p.path, { images: true, ocr: 'off', signal });
@@ -24,24 +23,27 @@ export async function extractImages(p: { path: string; output_dir?: string; allo
     if (p.allow_empty) return { output_dir: '', count: 0 };
     throw new Error('이 문서에는 꺼낼 그림이 없습니다.');
   }
-  const dir = p.output_dir ?? uniquePath(join(outputDir({ source: p.path }), `${safeFileName(stemOf(p.path))}_그림`));
-  // 미리 있던 폴더(사용자가 고른 폴더)는 멈춰도 지우지 않는다
-  const made = !existsSync(dir);
+  // 엔진이 짓는 폴더는 만들면서 잡는다(resultDir): 이름만 고르면 같은 이름 문서를 함께 꺼내는 다른 작업과 한 폴더에 섞여 같은 이름 그림을 서로 덮었다
+  const own = p.output_dir ? undefined : resultDir(join(outputDir({ source: p.path }), `${safeFileName(stemOf(p.path))}_그림`));
+  const dir = p.output_dir ?? own!.path;
   await mkdir(dir, { recursive: true });
   const written: string[] = [];
   try {
     for (const img of images) {
       // 그림마다 멈춤을 본다: 안 보면 멈춘 뒤에도 수백 장을 끝까지 썼다
       signal?.throwIfAborted();
-      const file = uniquePath(join(dir, safeFileName(img.filename, 'image')));
+      const name = safeFileName(img.filename, 'image');
+      const file = outputFile({ output_path: join(dir, name), name, claim: true });
       written.push(file);
       await atomicWriteFile(file, img.data);
     }
   } catch (err) {
-    // 멈추거나 쓰다 실패하면 이번에 쓴 그림을 지우고, 엔진이 만든 폴더는 비었으면 지운다
-    await dropPartial(written, made ? dir : undefined);
+    // 멈추거나 쓰다 실패하면 이번에 쓴 그림을 지우고, 엔진이 만든 폴더는 비었으면 지운다 (미리 있던 폴더·사용자가 고른 폴더는 지우지 않는다)
+    await dropPartial(written);
+    own?.release(true);
     throw err;
   }
+  own?.release(false);
   return { output_dir: dir, count: images.length };
 }
 
@@ -113,7 +115,8 @@ export async function collectRun(
   }
   if (!rows.length) throw new Error(`모을 수 있는 문서가 없습니다. ${failed[0]?.error ?? ''}`.trim());
   const data = await buildXlsx([{ name: '취합', header: true, rows: [['파일', ...p.fields], ...rows] }]);
-  const outPath = outputFile({ output_path: p.output_path, source: p.paths[0], name: `취합_${p.fields.length}칸_${rows.length}건.xlsx` });
-  await atomicWriteFile(outPath, data);
+  // 이름은 빈 파일로 먼저 잡는다: 고르기만 하면 같은 이름을 고른 다른 작업(다른 창·MCP 엔진)과 겹칠 때 뒤 작업이 앞 결과를 덮었다
+  const outPath = outputFile({ output_path: p.output_path, source: p.paths[0], name: `취합_${p.fields.length}칸_${rows.length}건.xlsx`, claim: true });
+  await writeClaimed(outPath, data);
   return { output_path: outPath, rows: rows.length, failed };
 }

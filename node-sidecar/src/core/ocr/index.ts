@@ -5,7 +5,7 @@
  */
 
 import { readFile } from 'node:fs/promises';
-import { atomicWriteFile } from '../files/io.js';
+import { writeClaimed } from '../files/io.js';
 import { basename } from 'node:path';
 import { parse, type OcrProvider } from 'kordoc';
 import { ask, getProvider } from '../../infra/llm/index.js';
@@ -83,9 +83,10 @@ export async function ocr(params: OcrParams, signal: AbortSignal): Promise<OcrRe
     return { success: false, output_path: '', markdown: '', engine, error };
   }
   // 화면에서 읽어 보기만 할 때(save: false)는 파일을 만들지 않는다 (누를 때마다 원본 옆에 .md 가 말없이 생기지 않게)
-  const outputPath = params.save === false ? '' : outputFile({ output_path: params.output_path, source: input_path, name: `${stemOf(input_path)}.md` });
+  // 이름은 빈 파일로 먼저 잡는다: 고르기만 하면 같은 이름을 고른 다른 작업(다른 창·MCP 엔진)과 겹칠 때 뒤 작업이 앞 결과를 덮었다
+  const outputPath = params.save === false ? '' : outputFile({ output_path: params.output_path, source: input_path, name: `${stemOf(input_path)}.md`, claim: true });
   // 옆에 다 쓴 뒤 바꿔 넣는다: 제자리로 쓰다 엔진이 꺼지면 결과 이름에 반쪽 글이 남았다
-  if (outputPath) await atomicWriteFile(outputPath, result.markdown);
+  if (outputPath) await writeClaimed(outputPath, result.markdown);
   logger.info(`[ocr] done → ${outputPath ? basename(outputPath) : '(저장 안 함)'} (${result.markdown.length}자)`);
   return {
     success: true,

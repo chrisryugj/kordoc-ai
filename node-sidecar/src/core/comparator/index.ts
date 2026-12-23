@@ -16,7 +16,7 @@ import { buildXlsx } from '../excel/xlsx.js';
 import { outputFile, stemOf } from '../output/index.js';
 import { parseFailure } from '../errors.js';
 import { zipXmlBytes } from '../files/zip-read.js';
-import { atomicWriteFile } from '../files/io.js';
+import { writeClaimed } from '../files/io.js';
 
 type Row = CompareResult['rows'][number];
 interface Seg { text: string; changed: boolean }
@@ -567,9 +567,10 @@ export async function compareDocs(
     }]);
   }
   signal?.throwIfAborted();
-  const outPath = outputFile({ output_path: p.output_path, source: p.new_path, name: `${stemOf(p.new_path)}_신구대조표.${p.export}` });
+  // 이름은 빈 파일로 먼저 잡는다: 고르기만 하면 같은 이름을 고른 다른 작업(다른 창·MCP 엔진)과 겹칠 때 뒤 작업이 앞 결과를 덮었다
+  const outPath = outputFile({ output_path: p.output_path, source: p.new_path, name: `${stemOf(p.new_path)}_신구대조표.${p.export}`, claim: true });
   // 결과 파일은 옆에 다 쓴 뒤 바꿔 넣는다(쓰다 꺼지면 반쪽 대조표가 남았다)
-  await atomicWriteFile(outPath, data);
+  await writeClaimed(outPath, data);
   return { stats: diff.stats, rows, output_path: outPath };
 }
 
@@ -597,7 +598,7 @@ export async function compareHwpx(
   const buf = await markdownToHwpx(md, { gongmun: { preset: 'official', endMark: false }, profile });
   // 멈췄으면 쓰지 않는다 (화면은 저장을 지웠는데 엔진이 파일을 썼다)
   signal?.throwIfAborted();
-  const outPath = outputFile({ output_path: p.output_path, source: p.new_path, name: `${stemOf(p.new_path)}_신구조문대비표.hwpx` });
-  await atomicWriteFile(outPath, Buffer.from(buf));
+  const outPath = outputFile({ output_path: p.output_path, source: p.new_path, name: `${stemOf(p.new_path)}_신구조문대비표.hwpx`, claim: true });
+  await writeClaimed(outPath, Buffer.from(buf));
   return { output_path: outPath, stats: diff.stats };
 }

@@ -118,6 +118,11 @@ export async function atomicWriteFile(path: string, data: Uint8Array | string, o
   }
 }
 
+/** 이름을 먼저 잡아 둔(outputFile claim: 빈 파일) 자리에 결과를 쓴다. 쓰기가 실패하면 잡아 둔 빈 파일을 남기지 않는다 */
+export function writeClaimed(path: string, data: Uint8Array | string): Promise<void> {
+  return atomicWriteFile(path, data).catch(async (err) => { await rm(path, { force: true }).catch(() => undefined); throw err; });
+}
+
 export const READ_ONLY = '읽기 전용 파일이라 덮어쓰지 않았습니다. 다른 이름으로 저장하거나, 파일 속성에서 읽기 전용을 끈 뒤 다시 저장하세요.';
 
 export async function writeFileB64(p: { path: string; data_b64: string; overwrite?: boolean }): Promise<{ path: string }> {
