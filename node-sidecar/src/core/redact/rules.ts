@@ -10,7 +10,8 @@ import { DEFAULT_REDACT_RULES, redactMarkdown as kordocMarkdown, redactText as k
 import { headTracker, type HeadCell } from './heads.js';
 
 /** breaks: 표 칸 안 줄바꿈(<br>)도 주소 사이 빈칸으로 본다 (외부 AI 로 보낼 글, 워드·엑셀의 가린 .md 사본. 한글 사본 손질 missedAddressHits 는 늘 본다) */
-interface Opts { rules?: readonly RedactRule[]; maskChar?: string; breaks?: boolean }
+/** lines: 쪽 글(PDF 글자층·글자 읽기 결과)의 줄바꿈도 괄호 뒤 상세주소 사이 빈칸으로 본다 (칸 안 두 줄 주소가 쪽 글에서는 줄바꿈으로 갈린다) */
+interface Opts { rules?: readonly RedactRule[]; maskChar?: string; breaks?: boolean; lines?: boolean }
 
 // 평범한 행정 문장을 주소로 잡지 않게 좁힌다. 넓게 잡으면 "2026년도 추가 3명"·"광진구 평가 2회"·"필요시 추가로 10일" 같은 글의
 // 낱말과 숫자가 가려져, 외부 AI 로 보내는 글과 가린 사본의 뜻이 달라진다 (그런데도 결과는 정상처럼 보인다):
@@ -49,7 +50,7 @@ const maskOf = (s: string, maskChar: string) => s.replace(/<br\s*\/?>|\\n|[^\s,(
  *  괄호에 동 이름만 든 주소 뒤의 건물 이름("(자양동) 광진오피스텔 1004호")도 본다: 모두 그대로 나갔다 */
 function tailRe(s: string): RegExp {
   const sp = `(?:${s})*`;
-  const stop = '(?=[ \\t]*(?:$|[\\n,.;|<)]))';
+  const stop = '(?=[ \\t]*(?:$|[\\r\\n,.;|<)]))';
   const lives = '(?=(?:에서?|로|의)?[ \\t]*(?:거주|사는|살고|살던|소재|전입|입주|이사|세대))';
   const not = '(?!선|기|점|봉|\\d)';
   const counted = '(?![ \\t]*(?:규모|이상|이하|미만|초과|내외|가량|정도|공급|건설|건립))';
@@ -76,9 +77,10 @@ function tailRe(s: string): RegExp {
 }
 const TAIL = tailRe('[ \\t]');
 const TAIL_BR = tailRe('(?:[ \\t]|<br\\s*/?>|\\\\n)');
+const TAIL_NL = tailRe('(?:[ \\t]|\\r?\\n)');
 /** end(주소가 닫는 괄호로 끝난 바로 뒤) 에서 시작하는 상세주소. gap 은 그 앞의 빈칸·쉼표. probe 는 전각 숫자를 반각으로 바꾼 같은 자리의 글 */
-function tailAt(probe: string, end: number, maskChar: string, breaks = false): { gap: string; hit: RedactHit } | undefined {
-  const m = (breaks ? TAIL_BR : TAIL).exec(probe.slice(end, end + 80));
+function tailAt(probe: string, end: number, maskChar: string, breaks = false, lines = false): { gap: string; hit: RedactHit } | undefined {
+  const m = (lines ? TAIL_NL : breaks ? TAIL_BR : TAIL).exec(probe.slice(end, end + 80));
   return m ? { gap: m[1], hit: { rule: 'address', index: end + m[1].length, length: m[2].length, masked: maskOf(m[2], maskChar) } } : undefined;
 }
 
@@ -89,7 +91,7 @@ function extendTails(text: string, probe: string, hits: RedactHit[], opts: Opts)
   const out = hits.map((h) => {
     const end = h.index + h.length;
     if (h.rule !== 'address' || text[end - 1] !== ')' || h.masked.length !== h.length) return h;
-    const t = tailAt(probe, end, opts.maskChar || '●', opts.breaks);
+    const t = tailAt(probe, end, opts.maskChar || '●', opts.breaks, opts.lines);
     if (!t || !notOverlapping([t.hit], hits).length) return h;
     tails.push(t.hit);
     return { ...h, length: t.hit.index + t.hit.length - h.index, masked: h.masked + t.gap + t.hit.masked };
