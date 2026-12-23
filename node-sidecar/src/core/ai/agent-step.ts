@@ -237,6 +237,7 @@ const looksLikeJson = (text: string) => /\{\s*"(say|calls)"/.test(text);
 /** 편집기 AI 한 차례 답 글자 상한 */
 const AGENT_ANSWER_CHARS = 240_000;
 const EMPTY_ANSWER = 'AI가 빈 답을 보내 일을 하지 못했습니다. 다시 시도하거나 설정 › AI 연결에서 다른 모델을 고르세요.';
+const BROKEN_ANSWER = 'AI 답의 형식이 깨져 읽지 못했습니다. 다시 시도하거나 설정 › AI 연결에서 다른 모델을 고르세요.';
 /** 한 차례에 실행할 도구 호출 상한. 넘는 호출은 하지 않고 dropped 로 센다(화면 루프가 "나눠 부르라"는 결과로 알린다).
  *  상한이 없어 한 차례 3,000개가 그대로 실행되고 대화가 3,000번 저장됐다 */
 export const AGENT_MAX_CALLS = 25;
@@ -277,13 +278,25 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
     try {
       reply = parseJsonLoose(r.text);
     } catch {
-      if (looksLikeJson(r.text)) throw new Error('AI 답의 형식이 깨져 읽지 못했습니다. 다시 시도하거나 설정 › AI 연결에서 다른 모델을 고르세요.');
+      if (looksLikeJson(r.text)) throw new Error(BROKEN_ANSWER);
       // JSON 이 아니면 한 말로 본다 (도구 없이 끝)
       return { text: said(r.text.trim()), calls: [], redacted: r.redacted };
     }
   }
+  // 틀({say, calls}) 없이 호출만 낸 답도 호출로 읽는다: 호출 하나({"tool", "args"})는 calls 가 없다고 버려져 한 일 없이
+  // "끝났습니다." 가 떴고, 호출 배열([{"tool", …}])은 JSON 글이 그대로 대화창에 떴다
+  const isCall = (c: unknown) => !!c && typeof c === 'object' && !Array.isArray(c) && typeof (c as { tool?: unknown }).tool === 'string';
+  if (Array.isArray(reply) && reply.length && reply.every(isCall)) reply = { calls: reply };
+  else if (isCall(reply) && !('say' in reply) && !('calls' in reply)) reply = { calls: [reply] };
   // 답 덩이가 객체가 아니면(배열·숫자) 한 말이다: "[0.3] 문단의 … 바꿀까요?" 를 배열 [0.3] 으로 읽어 말이 사라지고 "끝났습니다" 만 떴다
   if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return { text: said(r.text.trim()), calls: [], redacted: r.redacted };
+  // say·calls 가 둘 다 없는 덩이는 할 말 없이 끝난 답이 아니다: 다른 열쇠에 든 글 하나({"answer": "…"})면 그 글이 할 말이고,
+  // 아니면 형식 오류로 알린다 (빈 말로 내면 화면이 "끝났습니다." 를 그렸다)
+  if (!('say' in reply) && !('calls' in reply)) {
+    const only = Object.values(reply).filter((v) => typeof v === 'string' && v.trim());
+    if (only.length !== 1) throw new Error(BROKEN_ANSWER);
+    return { text: said(only[0] as string), calls: [], redacted: r.redacted };
+  }
   // 외부 AI 로 보내며 가린 값이 도구 인자에 실려 오면 되돌린다: 편집기 AI 의 고쳐 쓰기·칸 채우기가 문서의 연락처를 ● 로 바꿨다
   const unmask = (v: unknown, writes: boolean, keep = false): unknown => typeof v === 'string' ? (keep ? restoreWith(typed, v) : r.restore(v))
     : Array.isArray(v) ? v.map((x) => unmask(x, writes, keep))
