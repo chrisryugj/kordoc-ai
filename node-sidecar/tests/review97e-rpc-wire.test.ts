@@ -88,3 +88,21 @@ describe('진행 알림을 JSON 으로 못 바꿀 때', () => {
     expect(await call('__progress_bigint')).toEqual({ jsonrpc: '2.0', id: expect.any(Number), result: { done: true } });
   });
 });
+
+describe('의존 패키지가 console 로 쓴 글', () => {
+  it('stdout 에 섞이지 않고 로그(stderr)로 간다: stdout 은 JSON-RPC 전용이고, 응답처럼 생긴 줄은 다른 호출의 답으로 읽힌다', async () => {
+    const from = raw.length;
+    const first = nextId;
+    expect(await call('__console')).toMatchObject({ result: { ok: true } });
+    expect(await call('ping')).toMatchObject({ result: 'pong' });
+    const strangers = raw.slice(from).filter((line) => {
+      try {
+        const msg = JSON.parse(line) as Line;
+        return !(typeof msg.id === 'number' && msg.id >= first) && !(msg.id === undefined && msg.method);
+      } catch { return true; }
+    });
+    expect(strangers).toEqual([]);
+    expect(logs).toContain('[lib] loaded');
+    expect(logs).toContain('[lib] debug');
+  });
+});

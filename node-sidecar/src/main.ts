@@ -26,6 +26,11 @@ import { sweepHandwritingLeftovers } from './core/ai/models.js';
 import { removeMcpConfig } from './core/mcp-setup/index.js';
 import { enableChildLedger, sweepOrphanChildren } from './infra/child-ledger.js';
 
+// stdout 은 JSON-RPC 전용이다: 의존 패키지가 console.log·info·debug 로 쓰는 글(내장 AI 의 info·debug 로그 등)은 stderr(로그)로 돌린다.
+// 앱은 JSON 이 아닌 줄을 버리지만, 응답처럼 생긴 줄은 그 id 의 호출 답으로 읽는다. 작업자 스레드의 console 도 엔진 stdout 으로
+// 나가므로 작업자에서도 돌린다 (이 파일이 작업자 입구다)
+console.log = console.info = console.debug = (...a: unknown[]) => console.error(...a);
+
 /** 짝 없는 서로게이트(글을 글자 중간에서 자른 확장 한자·이모지)를 U+FFFD 로 — Rust(serde_json)가 그 응답을 버려 호출이 시간 초과까지 멈춘다 */
 const wellFormed = (_k: string, v: unknown): unknown => (typeof v === 'string' ? (v as string & { toWellFormed(): string }).toWellFormed() : v);
 
