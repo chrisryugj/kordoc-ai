@@ -79,12 +79,14 @@ function locked<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 const BROKEN_NOTICE = '문서 모음 목록 파일이 깨져 새로 시작했습니다. 문서를 다시 넣으세요(넣어 둔 사본은 그대로 있습니다).';
-/** 깨진 목록을 옆에 옮겨 두었다는 알림: 옮겨 둔 파일(index.json.broken-시각)이 지금 목록보다 새로우면(다음에 저장할 때까지) 목록마다 싣는다.
- *  파일로 본다: 엔진 메모리에 두면 MCP 엔진이 먼저 읽어 옮겼을 때 앱 화면에는 알림 없이 빈 목록만 보였다 */
+/** 깨진 목록을 옆에 옮겨 두었다는 알림: 옮겨 둔 파일(index.json.broken-시각)이 있고 목록 파일이 없는 동안(다음에 저장할 때까지) 목록마다 싣는다.
+ *  파일로 본다: 엔진 메모리에 두면 MCP 엔진이 먼저 읽어 옮겼을 때 앱 화면에는 알림 없이 빈 목록만 보였다.
+ *  시각은 견주지 않는다: 옮긴 시각은 엔진 시계, 목록의 수정 시각은 파일 시스템 시계라 백업에서 되살린 목록(옛 수정 시각)·시계가 늦은
+ *  파일 서버·Windows 의 파일 시각 눈금(약 16ms)에서 목록을 되살리거나 다시 저장한 뒤에도 알림이 남았다(97차) */
 function brokenNotice(): string {
   try {
-    const at = Math.max(0, ...readdirSync(root()).filter((f) => f.startsWith('index.json.broken-')).map((f) => Number(f.slice('index.json.broken-'.length)) || 0));
-    return at && at > (statSync(indexPath(), { throwIfNoEntry: false })?.mtimeMs ?? 0) ? BROKEN_NOTICE : '';
+    if (existsSync(indexPath())) return '';
+    return readdirSync(root()).some((f) => f.startsWith('index.json.broken-')) ? BROKEN_NOTICE : '';
   } catch {
     return '';
   }
