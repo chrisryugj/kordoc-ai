@@ -226,10 +226,30 @@ export function splitCellHits(markdown: string, opts: Opts = {}): RedactHit[] {
   return out;
 }
 
+/** 전각 숫자(０-９)와 그 옆의 전각 줄표(－)를 반각으로 바꾼 글 (글자 수·자리 그대로). 한 덩이로 적힌 전각 번호는 kordoc 이 가리지만,
+ *  우리 쪽에서 이어 보는 규칙(칸에 나눠 적은 번호·줄바꿈으로 갈린 번호·차량번호·전화 열)은 반각 숫자만 보아 전각으로 쓴 같은 번호가
+ *  그대로 나갔다 → 이 규칙들은 바꾼 글에서 찾고(narrow), 보낼 글에는 원래 글자를 둔다(widen). 줄표는 전각 숫자 옆의 것만:
+ *  통계 표의 빈 값 "－" 까지 바꾸면 반각 문서에서 재어 둔 범위가 달라진다 */
+const WIDE_DIGIT = /[０-９]/;
+const narrow = (s: string): string => (WIDE_DIGIT.test(s)
+  ? s.replace(/[０-９]|(?<=[０-９])－|－(?=[０-９])/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+  : s);
+/** 반각으로 바꾼 글(probe)에서 찾은 걸림의 가린 꼴을 원래 글(source) 글자로: 가리지 않고 남긴 글자는 원래 글자(전각) 그대로 */
+function widen(source: string, probe: string, hits: RedactHit[]): RedactHit[] {
+  if (source === probe) return hits;
+  return hits.map((h) => {
+    if (h.masked.length !== h.length) return h;
+    let masked = '';
+    for (let k = 0; k < h.length; k++) masked += h.masked[k] === probe[h.index + k] ? source[h.index + k] : h.masked[k];
+    return masked === h.masked ? h : { ...h, masked };
+  });
+}
+
 /** redactMarkdown + 칸에 나눠 적은 번호 (워드·엑셀 가린 사본, 결재 전 점검) */
 export function redactMarkdownCells(markdown: string, opts: Opts = {}): ReturnType<typeof kordocMarkdown> {
   const base = redactMarkdown(markdown, opts);
-  const more = notOverlapping(splitCellHits(markdown, opts), base.hits);
+  const probe = narrow(markdown);
+  const more = notOverlapping(widen(markdown, probe, splitCellHits(probe, opts)), base.hits);
   if (!more.length) return base;
   return { ...base, text: applyHits(base.text, more), hits: [...base.hits, ...more].sort((a, b) => a.index - b.index) };
 }
@@ -714,8 +734,9 @@ function crossing(hits: RedactHit[]): (p: number, q: number) => boolean {
 
 /** 줄이 바뀌어 갈린 번호·전자우편을 붙인 글. 붙여 본 글에서 가릴 것이 그 자리를 넘어 걸릴 때만 붙이고, 아니면 원래 글(줄바꿈 그대로)로 둔다:
  *  숫자 사이 줄바꿈을 다 지웠더니 칸 안 두 줄 "12⏎30"·"2026-10-01⏎2026-10-05"·"1,000⏎2,000" 이 "1230"·"2026-10-012026-10-05" 로 나갔다 */
-function joinBreaks(text: string, opts: Opts): string {
-  const gaps = gapsOf(text);
+function joinBreaks(text: string, opts: Opts, probe = text): string {
+  // probe: 전각 숫자를 반각으로 바꾼 같은 길이의 글. 갈린 자리는 거기서 찾고, 붙인 글은 원래 글자로 만든다
+  const gaps = gapsOf(probe);
   if (!gaps.length) return text;
   const rules = opts.rules ?? DEFAULT_REDACT_RULES;
   for (let pass = 0; pass < 2; pass++) {
@@ -728,12 +749,12 @@ function joinBreaks(text: string, opts: Opts): string {
     for (const g of gaps) {
       const w = g.joined ?? (trying.has(g) ? g.ways[pass] : undefined);
       if (w === undefined) continue;
-      trial += text.slice(i, g.from);
+      trial += probe.slice(i, g.from);
       at.set(g, trial.length);
       trial += w;
       i = g.to;
     }
-    trial += text.slice(i);
+    trial += probe.slice(i);
     const hits = [...redactMarkdown(trial, opts).hits, ...cloudExtraHits(trial, opts)];
     const any = crossing(hits);
     const email = crossing(hits.filter((h) => h.rule === 'email'));
@@ -770,18 +791,22 @@ export function redactForCloud(text: string, opts: Opts = {}): ReturnType<typeof
   // 보낼 글·되돌리기 대응표(source)·걸린 자리가 모두 뺀 글 기준이라 자리가 어긋나지 않는다(보이지 않는 글자라 뜻은 그대로)
   // 글에 든 그림(data URI)은 짧은 표지로: kordoc 은 data:image 가 든 줄을 통째로 건너뛰어 같은 줄의 전화·전자우편이 그대로 나갔다
   // (외부 AI 에는 쓸모없는 긴 글이기도 하다)
-  const source = joinBreaks(text.replace(INVISIBLE, '').replace(DATA_URI, '(그림)'), o);
+  const clean = text.replace(INVISIBLE, '').replace(DATA_URI, '(그림)');
+  const source = joinBreaks(clean, o, narrow(clean));
+  // 전각 숫자로 쓴 번호: 아래 우리 규칙은 반각으로 바꾼 글(probe, 자리 그대로)에서 찾고 가린 꼴만 원래 글자로 되돌린다(widen)
+  const probe = narrow(source);
   const base = redactMarkdownCells(source, o);
   // 칸에 나눠 적은 번호: JSON 칸 배열과 HTML 표 줄 (마크다운 표 줄은 redactMarkdownCells 가 본다)
-  const rows = notOverlapping([...jsonRowHits(source, o), ...htmlRowHits(source, o)], base.hits);
-  const more = [...rows, ...notOverlapping(cloudExtraHits(source, o), [...base.hits, ...rows])];
+  const rows = notOverlapping([...jsonRowHits(probe, o), ...htmlRowHits(probe, o)], base.hits);
+  const more = [...rows, ...notOverlapping(cloudExtraHits(probe, o), [...base.hits, ...rows])];
   // 다른 모양 숫자로 쓴 번호 (아라비아·수학·동그라미 숫자, 숫자 옆 키릴 О)
   // 펼쳐 넘기지 않는다: 걸린 곳이 12만 곳쯤을 넘으면 인자 한도로 영어 스택 넘침이었다(64차, CSV 글 보기와 같은 꼴)
-  for (const h of notOverlapping(jsonGridHits(source, o), [...base.hits, ...more])) more.push(h);
-  for (const h of notOverlapping(gluedHits(source, o), [...base.hits, ...more])) more.push(h);
-  for (const h of notOverlapping(oddDigitHits(source, o), [...base.hits, ...more])) more.push(h);
+  for (const h of notOverlapping(jsonGridHits(probe, o), [...base.hits, ...more])) more.push(h);
+  for (const h of notOverlapping(gluedHits(probe, o), [...base.hits, ...more])) more.push(h);
+  for (const h of notOverlapping(oddDigitHits(probe, o), [...base.hits, ...more])) more.push(h);
   if (!more.length) return { ...base, source };
-  return { ...base, text: applyHits(base.text, more), hits: [...base.hits, ...more].sort((a, b) => a.index - b.index), source };
+  const added = widen(source, probe, more);
+  return { ...base, text: applyHits(base.text, added), hits: [...base.hits, ...added].sort((a, b) => a.index - b.index), source };
 }
 
 /** kordoc 주소 규칙이 못 잡는 주소만 (같은 글에서 kordoc 이 잡은 곳과 겹치면 뺀다) */
