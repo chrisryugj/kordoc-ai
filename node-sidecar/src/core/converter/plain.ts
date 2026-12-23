@@ -21,7 +21,15 @@ const LINK = new RegExp(`\\[(?!\\s*\\d+(?:\\s*,\\s*\\d+)*\\s*\\])([^\\]]*)\\]\\(
 // 나머지 역슬래시는 원문 글자다 (겹친 것으로 풀어 공유 폴더 "\\서버\폴더" 의 역슬래시 하나가 빠졌다)
 const ESCAPED = /\\([\\`*_{}[\]()#+\-.!|~<>"'=:^&$])/g;
 const ESCAPED_HTML = /\\(\$)/g;
-const hide = (s: string, html: boolean) => s.replace(html ? ESCAPED_HTML : ESCAPED, (_m, c: string) => String.fromCharCode(0xe000 + c.charCodeAt(0)));
+/** 수식 "$…$"·"$$…$$": kordoc 이 LaTeX 그대로 낸다. 원문의 "$" 는 늘 "\$" 라, 이스케이프 다음 차례로 훑으면 맨 "$" 는 수식의 시작이다 */
+export const MATH = String.raw`\$\$(?:\\[\s\S]|[^\\$])+\$\$|\$(?:\\[^\n]|[^\\$\n])+\$`;
+const ESCAPED_OR_MATH = new RegExp(`${ESCAPED.source}|${MATH}`, 'g');
+const ESCAPED_HTML_OR_MATH = new RegExp(`${ESCAPED_HTML.source}|${MATH}`, 'g');
+const HIDDEN_BACKSLASH = String.fromCharCode(0xe000 + 92);
+// 수식 안의 역슬래시는 표기가 아니라 수식 글자다("\\" 행렬 줄 나눔·"\{" 집합 괄호·"\$"): 풀리지 않게 역슬래시만 감춰 둔다
+// (이스케이프로 풀어 행렬의 줄이 붙고 집합 괄호가 묶음 괄호가 됐다)
+const hide = (s: string, html: boolean) => s.replace(html ? ESCAPED_HTML_OR_MATH : ESCAPED_OR_MATH,
+  (m, c: string | undefined) => (c === undefined ? m.replace(/\\/g, HIDDEN_BACKSLASH) : String.fromCharCode(0xe000 + c.charCodeAt(0))));
 const unhide = (s: string) => s.replace(/[-]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xe000));
 
 function inline(s: string, br: string, html = false): string {

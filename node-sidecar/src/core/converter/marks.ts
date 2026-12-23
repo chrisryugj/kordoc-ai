@@ -8,13 +8,14 @@
  *  자리마다 따로 둔 풀기 목록이 이 셋을 섞어, 병합 칸과 블록 글의 "\\서버\폴더"·"AT\&T" 에서 역슬래시가 빠지고
  *  원문 글자 "\<b>" 가 태그로 지워져 "\" 만 남았다 */
 
-import { outerTables } from './plain.js';
+import { MATH, outerTables } from './plain.js';
 
 const ENTITY: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' };
 // 이스케이프와 엔티티는 한 번에 훑는다: 이스케이프를 푼 뒤 엔티티를 풀면 "\&lt;" 가 "<" 가 된다
-const MD_MARKS = /\\([\\`*_{}[\]()#+\-.!|~<>&$=^])|&(amp|lt|gt|quot|#39|nbsp);/g;
-const HTML_MARKS = /\\(\$)|&(amp|lt|gt|quot|#39|nbsp);/g;
-const unmark = (re: RegExp) => (s: string) => s.replace(re, (_m, c: string | undefined, k: string) => c ?? ENTITY[k]);
+// 수식("$…$")은 그대로 둔다: 그 안의 "\\"·"\{"·"\$" 는 표기가 아니라 수식 글자다 (이스케이프 다음 차례로 훑어 맨 "$" 만 수식으로 본다)
+const MD_MARKS = new RegExp(String.raw`\\([\\\`*_{}[\]()#+\-.!|~<>&$=^])|&(amp|lt|gt|quot|#39|nbsp);|` + MATH, 'g');
+const HTML_MARKS = new RegExp(String.raw`\\(\$)|&(amp|lt|gt|quot|#39|nbsp);|` + MATH, 'g');
+const unmark = (re: RegExp) => (s: string) => s.replace(re, (m, c: string | undefined, k: string | undefined) => c ?? (k ? ENTITY[k] : m));
 
 /** 문단·GFM 표 칸의 표기를 푼다 */
 export const unmarkMd = unmark(MD_MARKS);

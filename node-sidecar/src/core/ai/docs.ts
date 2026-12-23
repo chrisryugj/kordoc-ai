@@ -6,6 +6,7 @@ import { blocksToChunks, type ParseOptions } from 'kordoc';
 import { getSettings } from '../../infra/config.js';
 import { sendProgress } from '../../infra/progress.js';
 import { decodeText, parseBytes } from '../converter/index.js';
+import { MATH } from '../converter/plain.js';
 import { outOfHit, outOfNumber } from '../redact/cut.js';
 import { headCount } from '../redact/heads.js';
 import { bm25Scores } from './bm25.js';
@@ -108,10 +109,13 @@ function splitLong(text: string): string[] {
   return out;
 }
 
+const MD_ESCAPED = new RegExp(String.raw`\\([\\\`*_{}\[\]()#+\-.!~$<>&])|` + MATH, 'g');
+
 /** 마크다운 이스케이프 풀기 — 표 칸 경계(\|)는 남긴다. "\<"·"\&" 도 푼다: 본문의 "<A안>"·"&lt;붙임&gt;" 이 AI 에 주는 글과
- *  근거 발췌에 "\<A안>"·"\&lt;붙임\&gt;" 로 실렸다 */
+ *  근거 발췌에 "\<A안>"·"\&lt;붙임\&gt;" 로 실렸다. 수식("$…$")은 그대로 둔다: 그 안의 "\\"·"\{" 를 풀어 모델이 행렬의 줄이 붙고
+ *  집합 괄호가 빠진 수식을 받았다 */
 export function unescapeMd(t: string): string {
-  return t.replace(/\\([\\`*_{}\[\]()#+\-.!~$<>&])/g, '$1');
+  return t.replace(MD_ESCAPED, (m, c: string | undefined) => c ?? m);
 }
 
 const headingOnly = (t: string) => t.split('\n').every((l) => !l.trim() || /^#{1,6}\s/.test(l));
