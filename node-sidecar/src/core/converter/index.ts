@@ -5,6 +5,7 @@
  * 그림은 CLI 와 같은 자리(`images/<문서 이름>/`)에 저장하고 본문 참조를 그 경로로 고친다.
  */
 
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm, rmdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { blocksToChunks, blocksToMarkdown, parse, renderHtml, type IRBlock, type ParseOptions, type ParseResult, type ParseSuccess } from 'kordoc';
@@ -227,64 +228,72 @@ export async function convert(p: ConvertParams & { path: string; save?: boolean;
   signal?.throwIfAborted();
   // 이름은 빈 파일로 잡는다(claim): 같은 이름 결과를 동시에 만드는 변환 둘이 한 이름을 골라 뒤 결과가 앞 결과를 덮었다
   const outPath = save ? outputFile({ output_dir: p.output_dir, source: p.path, name: stemOf(p.path) + EXT[format], claim: true }) : undefined;
-  const images = outPath ? (r.images ?? []) : [];
-  const docStem = outPath ? stemOf(outPath).replace(/\.chunks$/, '') : stemOf(p.path);
-  // 그림 폴더는 결과 파일과 따로 겹침을 피한다: 확장자만 다른 결과(보고서.md·보고서.html)가 images/보고서 를 같이 쓰면 뒤의 것이 앞 문서의 그림을 덮었다
-  // 고르기만 하지 않고 만들면서 잡는다(claimDir): 같은 이름 문서를 md 와 html 로 함께 바꾸면 둘이 같은 폴더를 골라 한 문서의 그림이 다른 문서의 그림으로 덮였다
-  const imgDir = outPath && images.length ? claimDir(join(dirname(outPath), 'images', docStem)) : undefined;
-  const folder = imgDir ? basename(imgDir) : docStem;
-  // 링크에서 뜻이 갈리는 글자(빈칸·괄호·#·%·?)만 바꾼다: 한글 이름은 메모장으로 열어도 읽히게 그대로
-  // encodeURIComponent 는 괄호를 바꾸지 않아 직접 적는다(짝 없는 ")" 에서 마크다운 링크 주소가 끊겼다: "붙임1) 계획")
-  const link = `images/${folder.replace(/[ ()#%?]/g, (ch) => ({ '(': '%28', ')': '%29' } as Record<string, string>)[ch] ?? encodeURIComponent(ch))}/`;
-  const linked = (t: string) => (images.length
-    ? t.replace(/!\[image\]\(image_/g, `![image](${link}image_`).replace(/(<img\b[^>]*\bsrc=")image_/g, `$1${link}image_`)
-    : t);
-  const markdown = linked(r.markdown);
+  // 이름을 잡은 뒤의 어떤 실패에도 잡아 둔 결과 파일과 그림 폴더를 지운다: 쓰기 실패만 치웠더니, 그림 폴더를 만들 수 없을 때
+  // (결과 폴더에 images 라는 파일이 있거나 images 폴더가 읽기 전용) 0바이트 결과 파일이 남았다
+  let imgDir: string | undefined;
+  let hadImages = true;
+  try {
+    const images = outPath ? (r.images ?? []) : [];
+    const docStem = outPath ? stemOf(outPath).replace(/\.chunks$/, '') : stemOf(p.path);
+    // 그림 폴더는 결과 파일과 따로 겹침을 피한다: 확장자만 다른 결과(보고서.md·보고서.html)가 images/보고서 를 같이 쓰면 뒤의 것이 앞 문서의 그림을 덮었다
+    // 고르기만 하지 않고 만들면서 잡는다(claimDir): 같은 이름 문서를 md 와 html 로 함께 바꾸면 둘이 같은 폴더를 골라 한 문서의 그림이 다른 문서의 그림으로 덮였다
+    hadImages = !!outPath && existsSync(join(dirname(outPath), 'images'));
+    imgDir = outPath && images.length ? claimDir(join(dirname(outPath), 'images', docStem)) : undefined;
+    const folder = imgDir ? basename(imgDir) : docStem;
+    // 링크에서 뜻이 갈리는 글자(빈칸·괄호·#·%·?)만 바꾼다: 한글 이름은 메모장으로 열어도 읽히게 그대로
+    // encodeURIComponent 는 괄호를 바꾸지 않아 직접 적는다(짝 없는 ")" 에서 마크다운 링크 주소가 끊겼다: "붙임1) 계획")
+    const link = `images/${folder.replace(/[ ()#%?]/g, (ch) => ({ '(': '%28', ')': '%29' } as Record<string, string>)[ch] ?? encodeURIComponent(ch))}/`;
+    const linked = (t: string) => (images.length
+      ? t.replace(/!\[image\]\(image_/g, `![image](${link}image_`).replace(/(<img\b[^>]*\bsrc=")image_/g, `$1${link}image_`)
+      : t);
+    const markdown = linked(r.markdown);
 
-  let content: string;
-  const source = formatOf(p.path);
-  // 글 파일은 parseDoc 이 글만 준다(CSV 는 표 블록까지): 구조 자료는 여기서 블록을 나누고, 웹 페이지는 CSV 를 표로·TXT 를 줄 모양 그대로 낸다 (PDF 만들기와 같게)
-  const blocks = source === 'txt' || source === 'md' ? textBlocks(r.markdown, source === 'md') : r.blocks;
-  if (format === 'html') content = renderHtml(source === 'csv' && blocks.length ? blocksToMarkdown(blocks) : source === 'txt' ? plainTextMarkdown(r.markdown) : markdown);
-  else if (format === 'chunks') content = JSON.stringify(blocksToChunks(blocks), null, 2);
-  else if (format === 'json') {
-    content = JSON.stringify({
-      fileType: r.fileType,
-      pageCount: r.pageCount,
-      metadata: r.metadata,
-      outline: r.outline,
-      warnings: r.warnings,
-      blocks,
-      pages: r.pages,
-      images: images.map((i) => ({ filename: i.filename, mimeType: i.mimeType, path: link + i.filename })),
-    }, (_k, v) => (v instanceof Uint8Array ? undefined : v), 2);
-  } else if (format === 'txt' && !TEXT_FORMATS.has(source)) content = markdownToPlain(markdown);
-  else content = markdown;
+    let content: string;
+    const source = formatOf(p.path);
+    // 글 파일은 parseDoc 이 글만 준다(CSV 는 표 블록까지): 구조 자료는 여기서 블록을 나누고, 웹 페이지는 CSV 를 표로·TXT 를 줄 모양 그대로 낸다 (PDF 만들기와 같게)
+    const blocks = source === 'txt' || source === 'md' ? textBlocks(r.markdown, source === 'md') : r.blocks;
+    if (format === 'html') content = renderHtml(source === 'csv' && blocks.length ? blocksToMarkdown(blocks) : source === 'txt' ? plainTextMarkdown(r.markdown) : markdown);
+    else if (format === 'chunks') content = JSON.stringify(blocksToChunks(blocks), null, 2);
+    else if (format === 'json') {
+      content = JSON.stringify({
+        fileType: r.fileType,
+        pageCount: r.pageCount,
+        metadata: r.metadata,
+        outline: r.outline,
+        warnings: r.warnings,
+        blocks,
+        pages: r.pages,
+        images: images.map((i) => ({ filename: i.filename, mimeType: i.mimeType, path: link + i.filename })),
+      }, (_k, v) => (v instanceof Uint8Array ? undefined : v), 2);
+    } else if (format === 'txt' && !TEXT_FORMATS.has(source)) content = markdownToPlain(markdown);
+    else content = markdown;
 
-  if (outPath) {
-    // 옆에 다 쓴 뒤 바꿔 넣는다: 최종 이름에 바로 쓰다 꺼지면 반쪽 결과가 남았다. 못 쓰면 잡아 둔 빈 파일을 지운다
-    await atomicWriteFile(outPath, content).catch(async (err) => {
-      await rm(outPath, { force: true }).catch(() => undefined);
-      // 잡아 둔 빈 그림 폴더도 남기지 않는다
-      if (imgDir) await rmdir(imgDir).catch(() => undefined);
-      throw err;
-    });
-    if (imgDir) {
-      await mkdir(imgDir, { recursive: true });
-      // 이름은 끝 이름만: 그림 이름에 경로가 섞여 와도 그림 폴더 밖에 쓰지 않게
-      for (const img of images) await atomicWriteFile(join(imgDir, basename(img.filename.replace(/\\/g, '/'))), img.data);
+    if (outPath) {
+      // 옆에 다 쓴 뒤 바꿔 넣는다: 최종 이름에 바로 쓰다 꺼지면 반쪽 결과가 남았다. 못 쓰면 아래 catch 가 잡아 둔 것을 지운다
+      await atomicWriteFile(outPath, content);
+      if (imgDir) {
+        await mkdir(imgDir, { recursive: true });
+        // 이름은 끝 이름만: 그림 이름에 경로가 섞여 와도 그림 폴더 밖에 쓰지 않게
+        for (const img of images) await atomicWriteFile(join(imgDir, basename(img.filename.replace(/\\/g, '/'))), img.data);
+      }
     }
+    // 화면에 보이지 않는 글(흰 글자·아주 작은 글자)은 kordoc 이 보통 본문으로 낸다: 뽑은 글에는 있는데 문서를 연 사람은 못 보는 글이
+    // 있다고 알린다 (받은 문서에 AI 만 읽는 지시를 그렇게 넣는다). 못 읽으면 알림만 없다
+    const unseen = source === 'hwpx' ? unseenNote(await findUnseenText(await readFile(p.path).catch(() => new Uint8Array()))) : undefined;
+    return {
+      ...(outPath ? { output_path: outPath } : {}),
+      content,
+      page_count: r.pageCount ?? r.metadata?.pageCount,
+      warnings: [...parseWarnings(r, ocrAsked(p.ocr)), ...(unseen ? [unseen] : [])],
+      ...(p.page_texts && format === 'md' && r.pages?.length ? { page_texts: r.pages.map((x) => ({ page: x.pageNumber, content: linked(x.markdown) })) } : {}),
+    };
+  } catch (err) {
+    if (outPath) await rm(outPath, { force: true }).catch(() => undefined);
+    // 그림 폴더는 이번에 새로 잡은 것이라 통째로, 이번에 생긴 images 폴더는 비었을 때만
+    if (imgDir) await rm(imgDir, { recursive: true, force: true }).catch(() => undefined);
+    if (outPath && !hadImages) await rmdir(join(dirname(outPath), 'images')).catch(() => undefined);
+    throw err;
   }
-  // 화면에 보이지 않는 글(흰 글자·아주 작은 글자)은 kordoc 이 보통 본문으로 낸다: 뽑은 글에는 있는데 문서를 연 사람은 못 보는 글이
-  // 있다고 알린다 (받은 문서에 AI 만 읽는 지시를 그렇게 넣는다). 못 읽으면 알림만 없다
-  const unseen = source === 'hwpx' ? unseenNote(await findUnseenText(await readFile(p.path).catch(() => new Uint8Array()))) : undefined;
-  return {
-    ...(outPath ? { output_path: outPath } : {}),
-    content,
-    page_count: r.pageCount ?? r.metadata?.pageCount,
-    warnings: [...parseWarnings(r, ocrAsked(p.ocr)), ...(unseen ? [unseen] : [])],
-    ...(p.page_texts && format === 'md' && r.pages?.length ? { page_texts: r.pages.map((x) => ({ page: x.pageNumber, content: linked(x.markdown) })) } : {}),
-  };
 }
 
 export async function convertBatch(p: ConvertParams & { paths: string[] }, signal: AbortSignal): Promise<{ results: BatchItemResult[]; output_dir: string }> {
