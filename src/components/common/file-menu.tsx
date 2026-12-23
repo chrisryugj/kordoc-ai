@@ -21,7 +21,7 @@ interface Options {
   before?: ContextMenuEntry[];
   /** 맨 아래에 놓을 일 (목록에서 빼기 등) */
   after?: ContextMenuEntry[];
-  /** 이미 문서 화면이면 "문서 화면에서 열기"를 뺀다 */
+  /** 이미 문서 보기면 "문서 보기에서 열기"를 뺀다 */
   inWorkbench?: boolean;
   /** 폴더 경로 (열기·편집 없이 폴더 열기만) */
   folder?: boolean;
@@ -36,7 +36,7 @@ export function useFileMenu() {
     const copy = (text: string, done: string) => void navigator.clipboard.writeText(text).then(() => toast(done, "success"), () => toast("복사하지 못했습니다", "error"));
     // BMP 는 여러 파일 화면의 그림 도구만 받는다: 문서 화면·AI 로 넘기면 "열 수 없는 형식"만 나온다
     const here: ContextMenuEntry[] = inCard() || o.folder || fmt === "unknown" || isBmp(path) ? [] : [
-      ...(o.inWorkbench ? [] : [{ label: "문서 화면에서 열기", icon: <FileText size={14} />, onClick: () => openDocs([path]) }]),
+      ...(o.inWorkbench ? [] : [{ label: "문서 보기에서 열기", icon: <FileText size={14} />, onClick: () => openDocs([path]) }]),
       ...(isHangul(fmt) ? [{ label: "편집기에서 고치기", icon: <FilePen size={14} />, onClick: () => startCreate({ path }) }] : []),
       { label: "AI에게 시키기", icon: <Sparkles size={14} />, onClick: () => askWork({ paths: [path] }) },
     ];

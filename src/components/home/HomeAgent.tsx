@@ -41,7 +41,7 @@ function HomeDocs({ paths, setPaths }: { paths: string[]; setPaths: (p: string[]
     // PDF 만 넣었으면 바꿀 것이 없다 ("쓸 수 있는 형식이 없습니다")
     { id: "pdf", icon: <FileOutput size={15} />, label: "PDF로 저장", show: paths.some((x) => formatOf(x) !== "pdf"), run: () => { startBatch({ paths, task: "pdf" }); done(); } },
     { id: "hwpx", icon: <FileType2 size={15} />, label: "한글로 바꾸기", show: !hangul || paths.some((x) => formatOf(x) === "hwp"), run: () => { startBatch({ paths, task: "hwpx" }); done(); } },
-    { id: "open", icon: <BookOpenText size={15} />, label: "문서 화면에서 보기", show: docsOnly, run: () => { openDocs(paths); done(); } },
+    { id: "open", icon: <BookOpenText size={15} />, label: "문서 보기에서 열기", show: docsOnly, run: () => { openDocs(paths); done(); } },
   ].filter((a) => a.show);
   return (
     <section className="kd-home-ask" aria-labelledby="home-ask-t">
@@ -118,7 +118,7 @@ function HomeAsk({ paths, setPaths }: { paths: string[]; setPaths: (p: string[])
         onLockedOpen={() => { if (chat.runningId) chat.openChat(chat.runningId); go("chat"); }}
         dropName="home"
         offHint="AI 없이 쓰는 기능은 아래 빠른 작업에서."
-        extra={<Button size="sm" variant="ghost" onClick={() => openDocs(paths)}><BookOpenText size={14} /> 문서 화면에서 보기</Button>}
+        extra={<Button size="sm" variant="ghost" onClick={() => openDocs(paths)}><BookOpenText size={14} /> 문서 보기에서 열기</Button>}
       />
       {chat.chats.length > 0 && (
         <button type="button" className="kd-home-resume" onClick={() => { chat.openChat(chat.chats[0].id); go("chat"); }}>

@@ -3,7 +3,7 @@
  *  - AI 꺼짐: 입력창 아래 AI 켜기 패널
  *  - 예제 칩 → 받은 공문 읽기 → 기안문 만들기 → 결과 카드(원본 그대로), 원본 바이트 불변 → 이어서 "결재 전 점검"
  *  - 첨부 본문 보강 → 도구를 안 쓴 답변 재시도 → 한 쪽 HWPX 결과 파일
- *  - 문서 화면 "AI에게 시키기" → 홈 입력창에 그 문서가 붙음
+ *  - 문서 보기 "AI에게 시키기" → 홈 입력창에 그 문서가 붙음
  *  - 문서 카드(?card=, 최종본 찾기): 다른 판 3개, 최종은 "교육계획_최종 (2)", 이름의 '최종'보다 나중 판을 짚음
  *
  * 사용: node scripts/e2e-ui/o-home-agent.mjs --port 7742 --out <스크린샷 폴더>
@@ -200,7 +200,7 @@ try {
   check('첨부 보강: 수정본이 한 쪽으로 렌더되고 원문과 추가 내용이 있음', rendered.page_count === 1 && rendered.pages.length === 1 && revisionBody.content.includes(sourceText) && revisionBody.content.includes(addedText));
   await ui.shot(join(OUT, '04-chat-attachment-revision.png'));
 
-  // 문서 화면 → AI에게 시키기 → 그 문서를 붙인 새 대화
+  // 문서 보기 → AI에게 시키기 → 그 문서를 붙인 새 대화
   await fetch(`${RELAY}/emit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event: 'open-files', payload: [versions[0]] }) });
   await sleep(1500);
   await page.click('.kd-nav-item[data-screen="workbench"]');
@@ -210,7 +210,7 @@ try {
   await ui.click('AI에게 시키기');
   await sleep(800);
   const now = await page.evaluate(() => ({ screen: document.querySelector('.kd-nav-item[aria-current="page"]')?.getAttribute('data-screen'), files: [...document.querySelectorAll('.kd-convo .kd-ask-file')].map((e) => e.textContent) }));
-  check('문서 화면 AI에게 시키기 → AI 대화에 그 문서가 붙음', now.screen === 'chat' && now.files.some((t) => t.includes(basename(versions[0]))), JSON.stringify(now));
+  check('문서 보기 AI에게 시키기 → AI 대화에 그 문서가 붙음', now.screen === 'chat' && now.files.some((t) => t.includes(basename(versions[0]))), JSON.stringify(now));
   check('화면 오류 없음 (본창)', ui.errors.length === 0, ui.errors.slice(0, 3).join(' | '));
   await ui.browser.close();
 

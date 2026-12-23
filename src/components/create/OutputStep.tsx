@@ -364,7 +364,7 @@ export function OutputStep({ active }: { active: boolean }) {
                   <SavedFile path={redact.result.output_path} label={`개인정보 ${redact.result.total}건을 가린 사본을 저장했습니다`} />
                   {redact.result.residual > 0 && <Note tone="warn">다시 검사했더니 의심 {redact.result.residual}곳이 남았습니다. 사본을 열어 확인하세요.</Note>}
                   {redact.result.notes?.map((n) => <Note key={n} tone="warn">{n}</Note>)}
-                  {!!redact.result.unchecked_rules?.length && <Note tone="info">여기서는 고른 항목(번호·전자우편)만 가립니다. 이름·주소까지 가리려면 문서 화면의 개인정보 가리기 도구를 쓰세요.</Note>}
+                  {!!redact.result.unchecked_rules?.length && <Note tone="info">여기서는 고른 항목(번호·전자우편)만 가립니다. 이름·주소까지 가리려면 문서 보기의 개인정보 가리기 도구를 쓰세요.</Note>}
                 </>
               )}
               {/* 가릴 것이 없으면 엔진이 사본을 만들지 않는다 → 아무 반응 없이 끝나지 않게 알린다 */}

@@ -1,7 +1,7 @@
 /**
  * 우클릭 메뉴
  *  - 웹뷰 기본 메뉴(새로 고침·뒤로)는 막고, 글 쓰는 칸은 기본 메뉴를 그대로 둔다. 고른 글이 있으면 복사 메뉴
- *  - 홈 최근 문서: 문서 화면에서 열기·폴더에서 보기·경로 복사·최근 목록에서 빼기
+ *  - 홈 최근 문서: 문서 보기에서 열기·폴더에서 보기·경로 복사·최근 목록에서 빼기
  *  - 키보드: 화살표·End·Esc, 닫으면 초점이 누른 곳으로 돌아온다. 화면 끝에서는 반대쪽으로 펼친다
  *  - 문서 보기 연 문서 목록(닫기·다른 문서 모두 닫기), 접수함 줄(끝냄·목록에서 빼기… → 한 번 더 묻기)
  *  - PDF 작업: 여러 쪽 고름 머리글·고른 쪽만 저장, 파일 칩, 빈 바탕, 더 보기의 책상 비우기
@@ -101,7 +101,7 @@ try {
   await page.waitForSelector(row, { timeout: 20000 });
   await rightClick(row);
   const recentItems = await labels();
-  check('최근 문서 메뉴: 열기·편집기·AI·기본 프로그램·폴더·복사·빼기', has(recentItems, '문서 화면에서 열기', '편집기에서 고치기', 'AI에게 시키기', '기본 프로그램으로 열기', '폴더에서 보기', '경로 복사', '파일 이름 복사', '최근 목록에서 빼기'), recentItems.join('|'));
+  check('최근 문서 메뉴: 열기·편집기·AI·기본 프로그램·폴더·복사·빼기', has(recentItems, '문서 보기에서 열기', '편집기에서 고치기', 'AI에게 시키기', '기본 프로그램으로 열기', '폴더에서 보기', '경로 복사', '파일 이름 복사', '최근 목록에서 빼기'), recentItems.join('|'));
   check('메뉴 이름에 파일 이름 (화면 읽기)', (await page.$eval(MENU, (e) => e.getAttribute('aria-label'))).includes('보고서.hwpx'));
   await ui.shot(join(OUT, 's-01-recent.png'));
 
@@ -112,7 +112,7 @@ try {
   const last = await page.evaluate(() => document.activeElement?.textContent ?? '');
   await page.keyboard.press('ArrowDown');
   const wrap = await page.evaluate(() => document.activeElement?.textContent ?? '');
-  check('화살표·End: 첫 항목 → 끝 항목 → 다시 첫 항목', first.includes('문서 화면에서 열기') && last.includes('최근 목록에서 빼기') && wrap.includes('문서 화면에서 열기'), `${first} / ${last} / ${wrap}`);
+  check('화살표·End: 첫 항목 → 끝 항목 → 다시 첫 항목', first.includes('문서 보기에서 열기') && last.includes('최근 목록에서 빼기') && wrap.includes('문서 보기에서 열기'), `${first} / ${last} / ${wrap}`);
   await page.keyboard.press('Escape');
   await sleep(150);
   check('Esc 뒤 초점이 누른 줄로 돌아온다', await page.evaluate((s) => document.activeElement === document.querySelector(s), row));
@@ -141,14 +141,14 @@ try {
 
   // ── 문서 보기: 연 문서 목록 ──
   await rightClick(row);
-  await ui.click('문서 화면에서 열기', { within: MENU });
+  await ui.click('문서 보기에서 열기', { within: MENU });
   await page.waitForSelector('.kd-wb', { timeout: 20000 });
   await ui.emitOpen([LETTER], '연 문서 2');
   const item = `${scr} .kd-docitem`;
   await page.waitForSelector(item, { timeout: 20000 });
   await rightClick(item);
   const docItems = await labels();
-  check('연 문서 메뉴: 문서 화면에서 열기는 없고 닫기·다른 문서 모두 닫기', !has(docItems, '문서 화면에서 열기') && has(docItems, '편집기에서 고치기', '닫기', '다른 문서 모두 닫기'), docItems.join('|'));
+  check('연 문서 메뉴: 문서 보기에서 열기는 없고 닫기·다른 문서 모두 닫기', !has(docItems, '문서 보기에서 열기') && has(docItems, '편집기에서 고치기', '닫기', '다른 문서 모두 닫기'), docItems.join('|'));
   await ui.shot(join(OUT, 's-02-doclist.png'));
   await ui.click('다른 문서 모두 닫기', { within: MENU });
   await sleep(300);
@@ -242,7 +242,7 @@ try {
   await page.waitForSelector(`${scr} .kd-ask-file`, { timeout: 10000 });
   await rightClick(`${scr} .kd-ask-file`);
   const chipMenu = await labels();
-  check('붙인 파일 메뉴: 열기·폴더·붙인 파일에서 빼기', has(chipMenu, '문서 화면에서 열기', '폴더에서 보기', '붙인 파일에서 빼기'), chipMenu.join('|'));
+  check('붙인 파일 메뉴: 열기·폴더·붙인 파일에서 빼기', has(chipMenu, '문서 보기에서 열기', '폴더에서 보기', '붙인 파일에서 빼기'), chipMenu.join('|'));
   await ui.click('붙인 파일에서 빼기', { within: MENU });
   check('붙인 파일에서 빼기', (await page.$$eval(`${scr} .kd-ask-file`, (e) => e.length)) === 0);
 

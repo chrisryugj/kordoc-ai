@@ -86,7 +86,7 @@ function Ask() {
           <div className="kd-chat-inner">
             <ChatThread items={chat.items} onCite={onCite} empty={(
               <Empty icon={<MessageSquareText size={30} />} title={paths.length ? "붙인 문서에 물어보세요" : "먼저 문서를 붙이세요"}>
-                <span className="block">답에 붙은 번호를 누르면 근거가 있는 쪽을 문서 화면에서 엽니다.</span>
+                <span className="block">답에 붙은 번호를 누르면 근거가 있는 쪽을 문서 보기에서 엽니다.</span>
                 {paths.length > 0 && (
                   <span className="mt-3 flex flex-wrap justify-center gap-1.5">
                     {SUGGEST.map((s) => <button key={s} type="button" className="kd-chip" onClick={() => send(s)}>{s}</button>)}

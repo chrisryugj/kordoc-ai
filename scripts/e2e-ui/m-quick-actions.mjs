@@ -177,7 +177,7 @@ try {
   check('여러 파일 한꺼번에 열기(폴더) → 그 화면에 안의 문서', (await screenNow()) === 'batch' && batchFiles >= 3, `${await screenNow()} ${batchFiles}개`);
   await link('precheck', HWPX);
   await page.waitForFunction(() => document.body.innerText.includes('결재 전') && document.querySelector('.kd-nav-item[aria-current="page"]')?.dataset.screen === 'workbench', { timeout: 60000 }).catch(() => undefined);
-  check('결재 전 점검 → 문서 화면 검토', (await screenNow()) === 'workbench');
+  check('결재 전 점검 → 문서 보기 검토', (await screenNow()) === 'workbench');
   const RECEIPT = join(OUT, '영수증_마트.png');
   copyFileSync(join(ROOT, 'node-sidecar', 'tests', 'fixtures', 'receipts', 'mart.png'), RECEIPT);
   await link('receipt', RECEIPT);

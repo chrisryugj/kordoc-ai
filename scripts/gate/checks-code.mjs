@@ -66,7 +66,7 @@ function vitest(area, name, cwd) {
 }
 
 /** 같은 클래스를 두 스타일 파일이 맨 앞 선택자로 정의하면 한쪽 화면이 깨진다
- *  (실측: 일 시키기 타임라인 .kd-steps 가 새로 쓰기 단계 표시와, 이어서 칩 .kd-next 가 문서 화면 상자와 부딪힘) */
+ *  (실측: 일 시키기 타임라인 .kd-steps 가 새로 쓰기 단계 표시와, 이어서 칩 .kd-next 가 문서 보기 상자와 부딪힘) */
 function cssCollisions(area) {
   const files = [];
   const walk = (d) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p); else if (p.endsWith('.css')) files.push(p); } };

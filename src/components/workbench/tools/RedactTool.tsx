@@ -213,11 +213,11 @@ export function RedactTool({ doc, info, autoPreview }: ToolProps & { autoPreview
                 {s.unscanned && !s.notes?.length ? `글자를 읽지 못한 곳이 ${num(s.unscanned)}곳${s.unscanned_pages?.length ? `(${s.unscanned_pages.join("·")}쪽)` : ""} 있습니다. ` : ""}
                 {s.unscanned_pages?.length && s.notes?.length ? `${s.unscanned_pages.join("·")}쪽은 글자를 읽지 못했습니다. ` : ""}
                 {s.residual > (s.unscanned ?? 0) && !s.notes?.length ? "가린 뒤 다시 검사했더니 개인정보로 보이는 곳이 남았습니다. " : ""}
-                {opened ? "문서 화면에 연 사본을" : "저장한 사본을 열어"} 직접 확인한 뒤 내보내세요.
+                {opened ? "문서 보기에 연 사본을" : "저장한 사본을 열어"} 직접 확인한 뒤 내보내세요.
               </span>
             </Note>
           )}
-          <SavedFile path={s.output_path} label={`${num(s.total)}건을 가린 사본을 저장${opened ? "하고 문서 화면에 열었습니다" : "했습니다"}`} />
+          <SavedFile path={s.output_path} label={`${num(s.total)}건을 가린 사본을 저장${opened ? "하고 문서 보기에 열었습니다" : "했습니다"}`} />
           {s.pdf_path && <SavedFile path={s.pdf_path} label="PDF로도 저장했습니다" />}
           {s.residual === 0 && <Note tone="ok">가린 뒤 다시 검사했더니 고른 항목에서 남은 곳이 없습니다.{uncheckedLine(s)}</Note>}
           {/* 남은 곳이 없어도 엔진이 알릴 것이 있으면 보인다 ("PDF로도 저장"이 안 됐을 때 등) */}

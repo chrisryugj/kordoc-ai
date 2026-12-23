@@ -1,6 +1,6 @@
 /**
  * PDF 용량 줄이기 화면 검증 — 결재 첨부 한도
- *  - 문서 화면: PDF 를 열고 내보내기 탭의 PDF 용량 줄이기 → 강하게 → 줄기 전·후 크기
+ *  - 문서 보기: PDF 를 열고 내보내기 탭의 PDF 용량 줄이기 → 강하게 → 줄기 전·후 크기
  *  - 여러 파일 한꺼번에 › PDF 용량 줄이기: 한도 직접 입력 → 파일 둘 → 행마다 줄기 전·후 크기, 원본은 그대로
  *  - 외톨이 줄·화면 오류
  *
@@ -58,7 +58,7 @@ try {
   await page.evaluate(() => [...document.querySelectorAll('[data-tool="shrink"] button')].find((b) => b.textContent.includes('용량 줄이기'))?.click());
   await ui.waitText('용량을 줄인 PDF를 저장했습니다', 120000);
   const msg = await page.evaluate(() => document.querySelector('[data-tool="shrink"] .kd-note')?.textContent ?? '');
-  check('문서 화면: 줄기 전·후 크기와 줄인 비율', /MB → .+줄임/.test(msg), msg);
+  check('문서 보기: 줄기 전·후 크기와 줄인 비율', /MB → .+줄임/.test(msg), msg);
   await ui.shot(join(OUT, '01-tool.png'));
 
   await page.evaluate(() => document.querySelector('.kd-nav-item[data-screen="batch"]')?.click());

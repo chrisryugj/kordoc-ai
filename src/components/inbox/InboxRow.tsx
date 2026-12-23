@@ -199,7 +199,7 @@ function InboxDetail({ item, today, done, onUpdate, onRemove, onReply, replyLabe
       </section>
 
       <div className="kd-inbox-acts">
-        <Button variant="secondary" size="sm" onClick={() => openDocs([item.path])} data-tip="문서 화면에서 본문을 읽고 검토·내보내기를 합니다."><ExternalLink size={13} /> 열기</Button>
+        <Button variant="secondary" size="sm" onClick={() => openDocs([item.path])} data-tip="문서 보기에서 본문을 읽고 검토·내보내기를 합니다."><ExternalLink size={13} /> 열기</Button>
         <Button size="sm" onClick={onReply} data-tip={replyTip}><Reply size={13} /> {replyLabel}</Button>
         <Button variant="secondary" size="sm" onClick={() => onUpdate({ status: done ? "todo" : "done" })}>{done ? "할 일로 되돌리기" : "끝냄으로 표시"}</Button>
         <Button variant="secondary" size="sm" onClick={checkLaw} disabled={law.busy}

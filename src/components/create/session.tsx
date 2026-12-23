@@ -54,7 +54,7 @@ export const workingFile = async (name: string) => (await rpc("working_path", { 
 const NOT_READY = "한글 편집기가 아직 열리지 않았습니다. 잠시 뒤 다시 시도하세요.";
 const FIELDS_LOST = "한글 편집기가 열리지 않아 채운 칸 값을 저장할 수 없습니다. 앱을 다시 켠 뒤 서식을 다시 채우세요.";
 const OPEN_FAILED = "한글 편집기가 이 문서를 열지 못해 편집기를 닫았습니다. 고치지 않은 그대로 저장·출력하거나, 문서를 다시 열어 보세요.";
-const BIG_STOPPED = "한글 편집기가 2분 안에 이 문서를 열지 못해 멈췄습니다. 고치지 않은 그대로 저장·출력하거나 문서 화면에서 내용을 보세요.";
+const BIG_STOPPED = "한글 편집기가 2분 안에 이 문서를 열지 못해 멈췄습니다. 고치지 않은 그대로 저장·출력하거나 문서 보기에서 내용을 보세요.";
 const PDF_STOPPED = "PDF 가져오기가 10분 안에 끝나지 않아 편집기를 닫았습니다. 다시 열어 가져오기 창에서 가져오기를 누르세요.";
 /** 여는 동안 멈추기를 눌렀다 (편집기를 내려야 큰 문서 열기가 멈춘다). 편집기 자리에 "문서 열기를 멈췄습니다" 제목 아래 보인다 */
 export const OPEN_STOPPED = "고치지 않은 그대로 저장·출력하거나, 문서를 다시 열어 보세요.";
@@ -568,7 +568,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       const pages = await rpc("doc_info", { path, exact_pages: true }).then((d) => d.page_count ?? 0, () => 0);
       if (pages > RHWP_MAX_PAGES && (await askUser({
         title: "쪽이 아주 많은 문서",
-        body: <p className="kd-text">이 문서는 {pages.toLocaleString("ko-KR")}쪽입니다. 한글 편집기로 열면 오래 걸릴 수 있고, 2분 안에 열리지 않으면 멈춥니다. 내용만 보려면 문서 화면에서 여세요.</p>,
+        body: <p className="kd-text">이 문서는 {pages.toLocaleString("ko-KR")}쪽입니다. 한글 편집기로 열면 오래 걸릴 수 있고, 2분 안에 열리지 않으면 멈춥니다. 내용만 보려면 문서 보기에서 여세요.</p>,
         choices: [{ id: "cancel", label: "취소", variant: "ghost" }, { id: "open", label: "그래도 열기" }],
       })) !== "open") return false;
       if (!(await settleCurrent())) return false;
