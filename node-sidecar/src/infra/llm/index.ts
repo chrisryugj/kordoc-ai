@@ -140,9 +140,9 @@ const wordAfter = (s: string) => /^(?:\s|<\/?t[dhr]\b[^<>]*>|\||[-.·])*([가-�
 /** 가린 모양마다 원래 값들: 보낸 글과 같은 가리기로 (칸에 나눠 적은 번호·끊긴 번호까지), 자리는 끊긴 곳을 붙인 글(r.source) 기준.
  *  모두 ● 인 꼴은 보낸 글에서 그 꼴 바로 앞에 있던 낱말(시·구 이름, 표의 앞 칸 글)과 함께 묶는다: 앞 낱말이 다르면 다른 값이다
  *  (명부의 칸에 나눠 적은 전화 가운데 칸 "●●●●" 는 사람마다 같은 모양이라 모양만 보면 되돌릴 수 없었다. 칸 단위 대응표) */
-function masksOf(source: string): Map<string, { masked: string; originals: Set<string>; before: Set<string>; after?: string }> {
+function masksOf(source: string): Map<string, { masked: string; originals: Set<string>; before: Set<string>; after?: string; flat?: true }> {
   const r = redactForCloud(source, { rules: CLOUD_RULES });
-  type Entry = { masked: string; originals: Set<string>; before: Set<string>; after?: string };
+  type Entry = { masked: string; originals: Set<string>; before: Set<string>; after?: string; flat?: true };
   const byMask = new Map<string, Entry>();
   const add = (key: string, masked: string, original: string, w: string, after?: string) => {
     if (!byMask.has(key)) byMask.set(key, { masked, originals: new Set(), before: new Set(), ...(after === undefined ? {} : { after }) });
@@ -178,22 +178,30 @@ function masksOf(source: string): Map<string, { masked: string; originals: Set<s
   for (const [masked, original] of flat) flatOf.set(masked, (flatOf.get(masked) ?? new Set()).add(original));
   // 견줄 꼴은 다른 가린 꼴과 그것을 한 줄로 편 꼴 (제 원래 꼴은 줄바꿈이 있어 들지 않는다. 편 꼴이 같은 것은 위에서 두 값으로 걸렀다)
   const shapes = [...byMask.values()].map((e) => e.masked.replace(LINE_BREAKS, ' '));
-  for (const [masked, originals] of flatOf) if (originals.size === 1 && shapes.filter((k) => k.includes(masked)).length <= 1) add(masked, masked, [...originals][0], '');
+  for (const [masked, originals] of flatOf) {
+    if (originals.size !== 1 || shapes.filter((k) => k.includes(masked)).length > 1) continue;
+    add(masked, masked, [...originals][0], '');
+    byMask.get(masked)!.flat = true;
+  }
   return byMask;
 }
 
 /** 사용자 글에 그 가림 꼴이 이미 있는가 (사용자가 가려 둔 자리). 모두 ● 인 꼴은 같은 길이의 ● 덩이로만 본다:
  *  글자열로 찾으면 미리 가린 "900101-1●●●●●●" 안의 "●●●●" 도 있다고 보아, 문서에 하나뿐인 주소 "시청로1" 을 되돌리지 않고 ● 로 썼다 */
-function userMasked(literal: string): (masked: string) => boolean {
+function userMasked(literal: string): (masked: string, flat?: boolean) => boolean {
   if (!literal.includes('●')) return () => false;
   const runs = new Set(dotRuns(literal));
-  return (masked) => (allDots(masked) ? runs.has(masked) : literal.includes(masked));
+  // 줄바꿈을 넘어 걸린 주소의 한 줄 꼴(flat)은 가려 둔 자리도 한 줄로 편 글에서 찾는다: 글자 그대로만 보았더니 줄이 바뀐 채 가려 둔
+  // 다른 사람의 주소("광진구 ●●● ●●●<br>●●●● ●●●●●")를 답이 한 줄로 옮겨 적으면 그 자리에 꼴이 같은 이 주소가 들어갔다.
+  // 한 줄 꼴만이다: 모든 꼴을 편 글과 견주면 줄마다 가려 둔 이름("●●●⏎●●●")이 주소의 가린 꼴 "●●● ●●●" 과 같아져 되돌리던 주소가 ● 로 남는다
+  let flatLiteral: string | undefined;
+  return (masked, flat) => (allDots(masked) ? runs.has(masked) : literal.includes(masked) || (!!flat && (flatLiteral ??= literal.replace(LINE_BREAKS, ' ')).includes(masked)));
 }
 
 /** 서로 다른 값이 같은 모양으로 가려져 되돌릴 수 없는 가림 모양 (같은 구·같은 길이 주소 둘, 끝 4자리가 같은 전화 둘) */
 export function ambiguousMasks(source: string, literal = source): string[] {
   const mine = userMasked(literal);
-  return [...new Set([...masksOf(source).values()].filter((e) => e.originals.size > 1 && !mine(e.masked)).map((e) => e.masked))];
+  return [...new Set([...masksOf(source).values()].filter((e) => e.originals.size > 1 && !mine(e.masked, e.flat)).map((e) => e.masked))];
 }
 
 /** 가린 모양 → 원래 값 (모두 ● 인 꼴은 셋째 칸에 보낸 글에서 그 꼴 앞에 있던 낱말, 넷째 칸에 가를 때만 뒤 낱말.
@@ -205,7 +213,7 @@ export function maskTable(source: string, literal = source): MaskTable {
   // 가린 모양에는 늘 ● 가 든다: 글에 ● 가 없으면 모양마다 글 전체를 훑지 않는다 (명부 1만 줄에서 2초 넘게 걸렸다)
   const mine = userMasked(literal);
   return [...byMask.values()]
-    .filter((e) => e.originals.size === 1 && !mine(e.masked))
+    .filter((e) => e.originals.size === 1 && !mine(e.masked, e.flat))
     .map((e): [string, string, string[]?, string?] => (allDots(e.masked)
       ? [e.masked, [...e.originals][0], [...e.before], ...(e.after === undefined ? [] : [e.after])] as [string, string, string[], string?]
       : [e.masked, [...e.originals][0]]))
