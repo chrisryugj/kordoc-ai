@@ -46,7 +46,9 @@ const DOC_SAY = /붙임|(?:제출|송부|회신|통보|보고|안내|협조|참�
 const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
 /** 영어 문장 줄 (낱말 셋 이상, 글자와 문장부호만: 누리집 주소·전자우편·전화 줄은 아니다) */
 const ENGLISH = /^\s*[A-Za-z][A-Za-z',.!?;:-]*(?: +[A-Za-z',.!?;:-]+){2,}\s*$/;
-const isTalk = (line: string) => line.trim().length <= 100 && !DOC_LINE.test(line) && !DOC_SAY.test(line)
+/** 읽는 사람을 부르는 줄("주민 여러분께 알려 드립니다."·"귀하의 …")은 문서 글이다 */
+const TO_READER = /귀하|여러분|귀\s?(?:기관|부서|청|사|원|교|단체|회)/;
+const isTalk = (line: string) => line.trim().length <= 100 && !DOC_LINE.test(line) && !DOC_SAY.test(line) && !TO_READER.test(line)
   && (/[가-힣]/.test(line) ? /(?:니다|세요|어요|아요|게요|까요|이죠)[.!~\s]*[:：]?\s*$|[:：]\s*$/.test(line) : ENGLISH.test(line));
 /** 빈 줄·가로줄을 빼면 max 줄 안의 말뿐인가 (빈 묶음도 참) */
 const allTalk = (lines: string[], max: number) => {
@@ -55,6 +57,14 @@ const allTalk = (lines: string[], max: number) => {
 };
 /** 맺음 인사: "도움이 되셨길 바랍니다"·"필요한 부분이 있으면 말씀해 주세요"·영어 줄. 민원 답변의 "궁금하신 점은 총무과로 말씀해 주세요" 는 문서 글이다 */
 const CLOSING = /도움이\s?(?:되|됐)[^\n]{0,12}(?:바랍니다|좋겠습니다)|(?:수정|추가|보완|변경|필요한)[^\n]{0,30}(?:말씀해|알려)\s?주(?:세요|십시오)|^[^가-힣]*$/;
+/** 맺음 인사 꼴이어도 문서 글인 줄: 민원 답변의 "이번 답변이 도움이 되셨기를 바랍니다.", 받을 곳·기한·전화를 적은 안내
+ *  ("변경이 있으면 10. 5.까지 총무과로 알려 주세요"). 모델의 맺음 인사는 받을 곳을 적지 않는다("수정이 필요하면 언제든지 말씀해 주세요") */
+const DOC_CLOSING = /(?:답변|회신|민원)(?![^\n]*초안)[^\n]*도움이|\d|(?:으로|로|까지|(?<!저)에게|(?<!저)께)\s+(?:말씀해|알려)/;
+/** 영어로 건넨 말. 영문 초안에서는 영어 문장이 문서 글이라("Thank you for your cooperation.") 이 꼴만 건넨 말로 본다 */
+const ENGLISH_SAY = /\b(?:let me know|feel free|hope (?:this|it|that)|if you (?:need|have|want|would)|happy to|here(?:'s| is| are)|sure|certainly|of course|okay)\b/i;
+const hangul = (l: string) => /[가-힣]/.test(l);
+/** 한글 없는 줄이 건넨 말인가: 한글 문서에 낀 영어 줄이거나 영어로 건넨 말의 꼴일 때만 (rest = 그 줄 밖의 문서 글) */
+const saidInEnglish = (line: string, rest: string[]) => hangul(line) || ENGLISH_SAY.test(line) || rest.some(hangul);
 /** 첫 줄의 대답 말: "네, 작성해 드리겠습니다."·"알겠습니다. …"·"Sure! Here is …" (제목 줄이 없는 답에서도 걷는다) */
 const ANSWERING = /^\s*(?:(?:네|예|물론(?:입니다|이죠)?|알겠습니다|좋습니다)[,.!]|[^가-힣]*$)/;
 
@@ -68,17 +78,22 @@ export function unwrapDraft(text: string): string {
   if (open >= 0 && allTalk(lines.slice(0, open), 2)) {
     const close = lines.map((l, i) => (i > open && /^\s*```\s*$/.test(l) ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
     if (close < 0) lines = lines.slice(open + 1);
-    else if (allTalk(lines.slice(close + 1), 3)) lines = lines.slice(open + 1, close);
+    else if (allTalk(lines.slice(close + 1), 3)) {
+      // 울타리 안이 초안일 때만: 제목 없는 전산 안내문은 앞뒤 안내 문장이 문서이고 울타리 안은 명령어 한 줄이다
+      const [inner, outer] = [lines.slice(open + 1, close), [...lines.slice(0, open), ...lines.slice(close + 1)]];
+      if (inner.some((l) => /^#\s+\S/.test(l)) || inner.join('').length > outer.join('').length) lines = inner;
+    }
   }
   // "# 제목" 위의 말, 제목 줄이 없으면 첫 줄의 대답 말
   const title = lines.findIndex((l) => /^#\s+\S/.test(l));
   if (title > 0 && allTalk(lines.slice(0, title), 2)) lines = lines.slice(title);
-  else if (title < 0 && lines.length > 1 && isTalk(lines[0]) && ANSWERING.test(lines[0])) lines = lines.slice(1);
+  else if (title < 0 && lines.length > 1 && isTalk(lines[0]) && ANSWERING.test(lines[0]) && saidInEnglish(lines[0], lines.slice(1))) lines = lines.slice(1);
   // 맺음 인사: 끝의 가로줄과 빈 줄 뒤 말 한 줄
   for (let n = 0; n < 2; n++) {
     while (lines.length && (!lines.at(-1)!.trim() || RULE.test(lines.at(-1)!))) lines.pop();
     const last = lines.at(-1) ?? '';
     if (lines.length < 3 || lines.at(-2)!.trim() || !isTalk(last) || !CLOSING.test(last)) break;
+    if (DOC_CLOSING.test(last) || !saidInEnglish(last, lines.slice(0, -1))) break;
     lines.pop();
   }
   return lines.join('\n').trim();
