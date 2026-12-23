@@ -63,9 +63,10 @@ function htmlTable(html: string): string {
     .join('\n');
 }
 
-/** 맨 바깥 표마다 fn, 표 밖 글에는 rest (칸 안 표는 깊이로 건너뛴다: 짧게 맞추는 정규식은 안쪽 표의 닫는 태그에서 멈춰 바깥 칸 글이 붙었다) */
+/** 맨 바깥 표마다 fn, 표 밖 글에는 rest (칸 안 표는 깊이로 건너뛴다: 짧게 맞추는 정규식은 안쪽 표의 닫는 태그에서 멈춰 바깥 칸 글이 붙었다).
+ *  "\<table>" 은 본문에 글자로 적힌 것이다: 표 태그로 읽으면 "\</table>" 까지의 문단이 통째로 빠졌다 */
 export function outerTables(md: string, fn: (table: string) => string, rest: (text: string) => string = (text) => text): string {
-  const re = /<(\/?)table\b[^>]*>/gi;
+  const re = /(?<!\\)<(\/?)table\b[^>]*>/gi;
   let out = '';
   let from = 0;
   let depth = 0;
