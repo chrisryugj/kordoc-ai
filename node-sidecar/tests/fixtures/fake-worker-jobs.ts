@@ -10,6 +10,16 @@ import type { RpcHandler } from '../../src/rpc/protocol.js';
 registerJob('__ok', async (d: { n: number }) => ({ n: d.n, thread: threadId }));
 // 처리 안 된 예외: 라이브러리의 타이머·이벤트 콜백에서 던진 오류는 잡의 Promise 가 잡지 못한다
 registerJob('__late_throw', () => new Promise(() => { setTimeout(() => { (undefined as unknown as { pages: number }).pages.toFixed(); }, 20); }));
+// 처리 안 된 Promise 거절: 안쪽 일이 실패했는데 잡의 Promise 는 끝나지 않는다
+registerJob('__late_reject', () => new Promise(() => { setTimeout(() => { void Promise.reject(new Error('inner step failed: boom')); }, 20); }));
+// 늦게 처리하는 거절은 실패가 아니다
+registerJob('__late_handled', async () => {
+  const p = Promise.reject(new Error('handled later'));
+  await new Promise((r) => setTimeout(r, 300));
+  await p.catch(() => undefined);
+  await new Promise((r) => setTimeout(r, 3500));
+  return { ok: true };
+});
 // 강제 종료: 네이티브 모듈이 작업자를 끝냈다
 registerJob('__exit', () => new Promise(() => { setTimeout(() => process.exit(3), 20); }));
 // 끝나지 않는 일 (멈춤 신호로 끝낸다)

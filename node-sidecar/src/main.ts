@@ -11,6 +11,7 @@ import { RpcRouter } from './rpc/router.js';
 import { RPC_ERRORS, type JsonRpcRequest, type JsonRpcResponse } from './rpc/protocol.js';
 import { registerAllMethods } from './rpc/methods/index.js';
 import { logger, setLogLevel } from './infra/logger.js';
+import { requestContext } from './infra/progress.js';
 import { followAppPolicy, getSettings, noteAppPolicy } from './infra/config.js';
 import { hasSecretKey } from './infra/secret-box.js';
 import { flushUsage } from './infra/usage.js';
@@ -73,10 +74,34 @@ function sendResult(id: number | string | null, result: unknown): void {
   writeResponse({ jsonrpc: '2.0', id, result });
 }
 
-// 프로세스 안정성: 미처리 에러 로깅 (사일런트 크래시 방지)
-process.on('unhandledRejection', (reason) => {
+/** 처리 안 된 거절을 이만큼 기다려도 아무도 받지 않으면 실패로 본다 (먼저 만든 Promise 를 나중에 await 하는 코드는 곧 받는다) */
+const LOST_GRACE_MS = 2000;
+/** 아직 아무도 받지 않은 거절 */
+const lostRejections = new Set<Promise<unknown>>();
+/** 요청을 오류로 끝내는 길 (주 스레드의 라우터가 선 뒤) */
+let failRequest: ((key: number | string, err: Error) => boolean) | undefined;
+
+// 프로세스 안정성: 미처리 에러 로깅 (사일런트 크래시 방지).
+// 처리 안 된 거절(콜백 안의 async 함수가 던짐 등)에 기대던 요청은 끝나지 않는다: 로그만 남기면 응답이 나가지 않아 앱 쪽 호출이
+// 응답 상한(30분~6시간)까지 매달렸다. 유예 뒤에도 받지 않은 거절이면 그 요청(이 처리기는 거절된 Promise 의 요청 문맥에서 돈다)을
+// 오류로 끝내고, 작업자 스레드는 처리 안 된 예외처럼 그 스레드를 끝낸다(runJob 이 "도중에 멈췄습니다"로 알린다)
+process.on('unhandledRejection', (reason, promise) => {
   logger.error(`[main] unhandledRejection: ${reason}`);
+  const key = requestContext.getStore()?.key;
+  if (isMainThread && key === undefined) return;
+  lostRejections.add(promise);
+  setTimeout(() => {
+    if (!lostRejections.delete(promise)) return;
+    if (!isMainThread) {
+      logger.error(`[worker] 받지 않은 거절로 작업자를 끝냄: ${reason}`);
+      process.exit(1);
+    }
+    if (failRequest?.(key!, new Error('작업 도중 오류가 나서 끝내지 못했습니다. 다시 시도하세요. 같은 문서에서 계속되면 한글에서 열어 다른 이름으로 저장한 뒤 그 파일로 해 보세요.'))) {
+      logger.error(`[rpc] id=${key} 받지 않은 거절로 요청을 오류로 끝냄: ${reason}`);
+    }
+  }, LOST_GRACE_MS).unref();
 });
+process.on('rejectionHandled', (promise) => { lostRejections.delete(promise); });
 process.on('uncaughtException', (err) => {
   logger.error(`[main] uncaughtException: ${err.message}`);
   process.exit(1);
@@ -130,6 +155,7 @@ async function main(): Promise<void> {
 
   const router = new RpcRouter();
   registerAllMethods(router);
+  failRequest = (key, err) => router.failRequest(key, err);
 
   // 바깥 AI 에이전트용 MCP 서버로 뜬 경우 (install_mcp_config 가 등록한 명령: 동봉 Node + 이 번들 + --mcp)
   if (process.argv.includes('--mcp')) { runMcpServer(router, APP_VERSION); return; }

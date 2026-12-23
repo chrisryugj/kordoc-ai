@@ -8,8 +8,8 @@ import type { JsonRpcNotification } from '../rpc/protocol.js';
 import type { ProgressData } from '../types/index.js';
 import { logger } from './logger.js';
 
-/** id = JSON-RPC id(Rust 가 매김), stream = 프론트가 params.__stream 으로 붙인 호출 표지 */
-export const requestContext = new AsyncLocalStorage<{ id: number | string | null; stream?: string }>();
+/** id = JSON-RPC id(Rust 가 매김), stream = 프론트가 params.__stream 으로 붙인 호출 표지, key = 라우터가 그 요청을 찾는 열쇠(id 없는 요청은 따로 매긴다) */
+export const requestContext = new AsyncLocalStorage<{ id: number | string | null; stream?: string; key?: number | string }>();
 
 /** MCP 로 뜬 엔진은 stdout 이 MCP 통신 전용이라 앱 알림(진행률·AI 토큰)을 내지 않는다 */
 let muted = false;

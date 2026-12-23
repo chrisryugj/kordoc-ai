@@ -19,6 +19,8 @@ export class RpcRouter {
   private methods = new Map<string, RpcHandler>();
   /** 활성 요청의 AbortController (cancel용) */
   private active = new Map<number | string, AbortController>();
+  /** 돌고 있는 요청을 밖에서 오류로 끝내는 길 (failRequest) */
+  private failers = new Map<number | string, (err: Error) => void>();
   /** 프론트 호출 표지(__stream) → AbortController — 프론트는 Rust 가 매긴 id 를 모르므로 이걸로 취소 */
   private streams = new Map<string, AbortController>();
   /** 돌고 있는 호출이 없을 때 온 취소의 표지 → 받은 시각 */
@@ -116,7 +118,10 @@ export class RpcRouter {
     try {
       // 대기열이 찼거나 기다리다 취소돼도 응답은 나가야 한다 (try 밖이면 응답 없이 끝나 앱이 시간 초과까지 기다렸다)
       if (isHeavy) { await this.acquireSlot(lane, ac.signal); acquired = true; }
-      const result = await requestContext.run({ id: id ?? null, stream }, () => handler(params, ac.signal));
+      // 처리기와 "밖에서 끝냄"을 겨룬다: 처리 안 된 Promise 거절에 기대던 처리기는 끝나지 않아 응답이 나가지 않았다
+      const lost = new Promise<never>((_, reject) => { this.failers.set(reqId, reject); });
+      lost.catch(() => undefined);
+      const result = await Promise.race([requestContext.run({ id: id ?? null, stream, key: reqId }, () => handler(params, ac.signal)), lost]);
       try { recordUsage(method, params, result); } catch { /* 집계 실패가 작업 결과를 막지 않는다 */ }
       return { result };
     } catch (err) {
@@ -128,9 +133,19 @@ export class RpcRouter {
       return { error: { code: RPC_ERRORS.INTERNAL_ERROR, message } };
     } finally {
       this.active.delete(reqId);
+      this.failers.delete(reqId);
       if (stream) this.streams.delete(stream);
       if (acquired) this.releaseSlot(lane);
     }
+  }
+
+  /** 돌고 있는 요청을 오류로 끝내고 그 일을 멈춘다 (key: requestContext 의 key). 이미 끝난 요청이면 false */
+  failRequest(key: number | string, err: Error): boolean {
+    const fail = this.failers.get(key);
+    if (!fail) return false;
+    fail(err);
+    this.active.get(key)?.abort();
+    return true;
   }
 
   /** 엔진을 끌 때: 돌고 있는(대기 중 포함) 요청을 모두 멈춘다 */
