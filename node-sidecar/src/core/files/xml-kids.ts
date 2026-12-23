@@ -2,7 +2,7 @@
  *
  * 구역 XML 을 통째로 DOM(xmldom)으로 세우면 힙이 XML 의 약 32배다: 2만 행 표 HWPX(1.6MB, 구역 XML 66MB)를 나누거나
  * 서식을 읽을 때 작업자 하나가 3~5GB 를 썼다. 범위만 알면 작은 조각만 DOM 으로 세울 수 있다(`xml-lazy.ts`).
- * 태그 여닫음 깊이만 센다(이름이 맞는지는 보지 않는다). 읽지 못하는 꼴(DOCTYPE, 안 닫힌 태그)은 던진다.
+ * 태그 여닫음 깊이만 센다(이름이 맞는지는 보지 않는다). 읽지 못하는 꼴(요소 안의 DOCTYPE, 안 닫힌 태그)은 던진다.
  */
 
 export interface XmlKid {
@@ -31,13 +31,29 @@ function tagEnd(xml: string, lt: number): number {
   throw bad();
 }
 
-/** 주석·CDATA·처리 지시가 끝난 바로 뒤 자리. 그런 것이 아니면 -1 */
-function skipOther(xml: string, lt: number): number {
+/** 주석·CDATA·처리 지시가 끝난 바로 뒤 자리. 그런 것이 아니면 -1. top: 문서 맨 위(뿌리 요소 밖)면 DOCTYPE 도 건너뛴다 */
+function skipOther(xml: string, lt: number, top = false): number {
   const c = xml.charCodeAt(lt + 1);
   if (c === 63) return after(xml, '?>', lt + 2);
   if (c !== 33) return -1;
   if (xml.startsWith('<!--', lt)) return after(xml, '-->', lt + 4);
   if (xml.startsWith('<![CDATA[', lt)) return after(xml, ']]>', lt + 9);
+  if (top && xml.startsWith('<!DOCTYPE', lt)) return doctypeEnd(xml, lt);
+  throw bad();
+}
+
+/** DOCTYPE 이 끝난 바로 뒤 자리 (따옴표 안과 안쪽 선언 `[ … ]` 의 `>` 는 건너뛴다) */
+function doctypeEnd(xml: string, lt: number): number {
+  let depth = 0;
+  for (let j = lt + 9; j < xml.length; j++) {
+    const c = xml.charCodeAt(j);
+    if (c === 34 || c === 39) {
+      j = xml.indexOf(c === 34 ? '"' : "'", j + 1);
+      if (j < 0) break;
+    } else if (c === 91) depth++;
+    else if (c === 93) depth--;
+    else if (c === 62 && depth <= 0) return j + 1;
+  }
   throw bad();
 }
 
@@ -57,8 +73,8 @@ function nameAt(xml: string, lt: number): string {
   return xml.slice(lt + 1, j);
 }
 
-/** xml 의 [from, to) 를 한 요소의 속으로 보고 바로 아래 노드를 차례로 낸다 */
-export function* xmlKids(xml: string, from: number, to: number): Generator<XmlKid> {
+/** xml 의 [from, to) 를 한 요소의 속으로 보고 바로 아래 노드를 차례로 낸다. top: 문서 맨 위를 훑는다(DOCTYPE 을 글·주석처럼 이름 없는 노드로 낸다) */
+export function* xmlKids(xml: string, from: number, to: number, top = false): Generator<XmlKid> {
   let i = from;
   while (i < to) {
     const lt = xml.indexOf('<', i);
@@ -67,7 +83,7 @@ export function* xmlKids(xml: string, from: number, to: number): Generator<XmlKi
       return;
     }
     if (lt > i) yield { name: '', start: i, end: lt, openEnd: lt, closeStart: lt };
-    const other = skipOther(xml, lt);
+    const other = skipOther(xml, lt, top);
     if (other >= 0) {
       yield { name: '', start: lt, end: other, openEnd: other, closeStart: other };
       i = other;
@@ -98,9 +114,9 @@ export function* xmlKids(xml: string, from: number, to: number): Generator<XmlKi
   }
 }
 
-/** 문서 뿌리 요소 (앞의 XML 선언·주석은 건너뛴다) */
+/** 문서 뿌리 요소 (앞의 XML 선언·주석·DOCTYPE 은 건너뛴다: 구역을 통째로 DOM 으로 세우던 때는 DOCTYPE 이 든 구역도 읽혔다) */
 export function xmlRoot(xml: string): XmlKid {
-  for (const k of xmlKids(xml, 0, xml.length)) if (k.name) return k;
+  for (const k of xmlKids(xml, 0, xml.length, true)) if (k.name) return k;
   throw bad();
 }
 
