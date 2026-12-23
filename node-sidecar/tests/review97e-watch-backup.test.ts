@@ -133,7 +133,8 @@ describe('지켜보기 결과 기록(watch-written.json)', () => {
     expect(await (await import('../src/core/watch/written.js')).writeResult(f, '앱이 쓴 글 3', write)).toBe(`${f}.bak`);
   });
 
-  it('결과 자리를 잠깐 볼 수 없으면(없는 것이 아님) 쓰지 않는다', async () => {
+  // Windows 는 255자를 넘는 이름을 없는 파일(ENOENT)로 답해 이 방법으로는 '볼 수 없음'을 만들 수 없다
+  it.skipIf(process.platform === 'win32')('결과 자리를 잠깐 볼 수 없으면(없는 것이 아님) 쓰지 않는다', async () => {
     const f = join(env.work, 'x'.repeat(300) + '.md');
     let wrote = false;
     await expect(writeResult(f, '글', () => { wrote = true; return Promise.resolve(); })).rejects.toMatchObject({ code: 'ENAMETOOLONG' });

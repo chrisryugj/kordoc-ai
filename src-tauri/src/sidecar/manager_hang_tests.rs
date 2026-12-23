@@ -3,6 +3,7 @@
 //! ping 에는 답하고 doc_info 를 받으면 주 스레드가 멈추는 가짜 엔진으로 본다. 판정은 시간이 아니라 결과 글자.
 
 use super::*;
+#[cfg(not(windows))]
 use crate::sidecar::hung::{ENGINE_HUNG, ENGINE_KILLER};
 
 const STUCK: &str = "/x/멈추는 문서.hwpx";
@@ -97,6 +98,9 @@ process.stdin.on('end', () => process.exit(0));
 
 /// 97차 k17: 매개변수 없는 호출(받은 공문 목록·설정 읽기)이 잇달아 엔진을 멈추게 해 막히면 "이 문서를 처리하다 … 한글에서 열어 다른 이름으로
 /// 저장한 뒤 그 파일로 해 보거나" 라고 알렸다: 지목한 문서가 없어 할 수 없는 안내다. 막힌 호출은 엔진에 가지 않으므로 엔진 없이 본다
+// Windows 시험 실행 파일에는 설치본의 매니페스트(공용 컨트롤 6)가 없다: call 을 부르면 창 코드까지 링크돼 시험 전체가
+// STATUS_ENTRYPOINT_NOT_FOUND 로 켜지지 않는다(5회차부터 Windows Rust 시험이 통째로 안 돌았다). 문장 고르기는 hung.rs 의 시험이 Windows 에서도 본다
+#[cfg(not(windows))]
 #[test]
 fn blocked_call_without_a_document_is_not_told_to_resave_the_document() {
     tauri::async_runtime::block_on(async {

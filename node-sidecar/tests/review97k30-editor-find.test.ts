@@ -16,7 +16,8 @@ beforeAll(async () => {
 });
 
 /** host.js 의 findPlace 를 그 글 그대로 (중계 페이지는 브라우저에서만 돈다) */
-const hostJs = readFileSync(join(__dirname, '..', 'editor-host', 'host.js'), 'utf8');
+// Windows 에서 내려받은 저장소는 줄 끝이 \r\n 이라 아래 정규식이 함수를 찾지 못했다
+const hostJs = readFileSync(join(__dirname, '..', 'editor-host', 'host.js'), 'utf8').replace(/\r\n/g, '\n');
 const src = /\nfunction findPlace\(d, needle\) \{[\s\S]*?\n\}\n/.exec(hostJs)?.[0];
 type Place = { section: number; paragraph: number; inside?: boolean } | null;
 const findPlace = (d: HwpDocument, needle: string): Place => {
