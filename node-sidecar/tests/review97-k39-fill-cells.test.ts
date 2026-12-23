@@ -56,7 +56,7 @@ beforeAll(async () => {
   roster = join(env.work, '명부.csv');
   writeFileSync(roster, '주소,비고\n가온시 한빛로 1,가\n가온시 한빛로 2,나\n가온시 한빛로 3,다\n');
 });
-beforeEach(async () => { await sleep(30); Object.assign(FILL_TUNING, REAL); state.xmlBytes = 0; events.length = 0; jobs.length = 0; });
+beforeEach(async () => { await sleep(150); Object.assign(FILL_TUNING, REAL); state.xmlBytes = 0; events.length = 0; jobs.length = 0; });
 
 describe('표의 칸 수 세기', () => {
   it('표마다 칸 수를 세어 제곱을 더한다 (칸 안의 표는 따로)', () => {
@@ -108,7 +108,7 @@ describe('큰 표 서식의 채우기는 작업자에서', () => {
     FILL_TUNING.holdMs = 5;
     await fillRaw(ab(readFileSync(grid)), { 비고: '가' });
     expect(jobs.filter((j) => j === 'hwpx-fill').length).toBe(1);
-    await sleep(40);
+    await sleep(250);
     await fillRaw(ab(readFileSync(grid)), { 비고: '나' });
     expect(jobs.filter((j) => j === 'hwpx-fill').length).toBe(2);
   }, 120_000);

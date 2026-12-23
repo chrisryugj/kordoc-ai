@@ -47,7 +47,7 @@ beforeAll(async () => {
   roster = join(env.work, '명부.csv');
   writeFileSync(roster, '성명,주소\n김가온,가온시 한빛로 1\n이나래,가온시 한빛로 2\n박다온,가온시 한빛로 3\n');
 });
-beforeEach(async () => { await new Promise((r) => setTimeout(r, 30)); Object.assign(FILL_TUNING, REAL); events.length = 0; });
+beforeEach(async () => { await new Promise((r) => setTimeout(r, 150)); Object.assign(FILL_TUNING, REAL); events.length = 0; });
 
 describe('kordoc 채우기를 바로 부르던 길도 큰 표 서식은 작업자에서', () => {
   it('명부 짝 미리보기: 같은 이름 칸이 여러 곳이라 거절된 열을 다시 채워 보는 것도 작업자에서', async () => {

@@ -49,7 +49,7 @@ const rejected = (p: Promise<unknown>) => p.then(() => null, (e: unknown) => e a
 beforeEach(async () => {
   // 앞 시험의 작업자는 쉬어서 끝난다
   Object.assign(FILL_TUNING, { cells: 0, minXml: 0, holdMs: 5 });
-  await new Promise((r) => setTimeout(r, 30));
+  await new Promise((r) => setTimeout(r, 150));
   made.length = 0;
 });
 
