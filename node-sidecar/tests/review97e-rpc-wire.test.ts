@@ -82,3 +82,9 @@ describe('결과를 JSON 으로 못 바꿀 때', () => {
     expect((r as Line).error?.message).toMatch(/결과가 너무 커서.*줄여/);
   });
 });
+
+describe('진행 알림을 JSON 으로 못 바꿀 때', () => {
+  it('그 알림만 버리고 일은 끝까지 한다 (알림 쓰기가 던지면 하던 일이 영어 오류로 실패했다)', async () => {
+    expect(await call('__progress_bigint')).toEqual({ jsonrpc: '2.0', id: expect.any(Number), result: { done: true } });
+  });
+});

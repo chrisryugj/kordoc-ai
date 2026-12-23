@@ -6,6 +6,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { JsonRpcNotification } from '../rpc/protocol.js';
 import type { ProgressData } from '../types/index.js';
+import { logger } from './logger.js';
 
 /** id = JSON-RPC id(Rust 가 매김), stream = 프론트가 params.__stream 으로 붙인 호출 표지 */
 export const requestContext = new AsyncLocalStorage<{ id: number | string | null; stream?: string }>();
@@ -18,7 +19,15 @@ export function sendNotification(method: string, params: Record<string, unknown>
   if (muted) return;
   const notification: JsonRpcNotification = { jsonrpc: '2.0', method, params };
   // 짝 없는 서로게이트는 U+FFFD 로 (main.ts writeResponse 와 같은 이유)
-  process.stdout.write(JSON.stringify(notification, (_k, v: unknown) => (typeof v === 'string' ? (v as string & { toWellFormed(): string }).toWellFormed() : v)) + '\n');
+  let line: string;
+  try {
+    line = JSON.stringify(notification, (_k, v: unknown) => (typeof v === 'string' ? (v as string & { toWellFormed(): string }).toWellFormed() : v));
+  } catch (err) {
+    // JSON 으로 못 바꾸는 알림은 그것만 버린다: 던지면 알림을 낸 일(파일을 다 만든 일괄 작업)이 영어 오류로 실패했다
+    logger.warn(`[notify] ${method} 알림을 JSON 으로 바꾸지 못해 보내지 않음: ${err}`);
+    return;
+  }
+  process.stdout.write(line + '\n');
 }
 
 function currentId(explicit?: number | string): number | string | null | undefined {
