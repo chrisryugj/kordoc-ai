@@ -543,7 +543,7 @@ export function DocEditor({ file, sidecarCall, outputDir, showToast, onClose, on
             </span>
           </Button>
           {savedAt && (
-            <button onClick={() => onOpenFolder(savedPath ?? savePath)} className="p-1.5 rounded-md hover-bg-tertiary" aria-label="저장 위치 열기" title="저장 위치 열기">
+            <button onClick={() => onOpenFolder(savedPath ?? savePath)} className="p-1.5 rounded-md hover-bg-tertiary" aria-label="폴더에서 보기" title="폴더에서 보기">
               <FolderOpen size={15} />
             </button>
           )}

@@ -152,7 +152,7 @@ export function SavePanel({ board, sel, opts, set, names, defaultDir, configured
       </details>
 
       <section className="flex flex-col gap-2">
-        <h2>저장 위치</h2>
+        <h2>저장할 곳</h2>
         <div className="kd-pdf-where" title={opts.outDir || defaultDir}>
           <FolderOpen size={14} className="flex-none" />
           <span>{opts.outDir ? opts.outDir : !defaultDir ? "첫 파일이 있는 폴더" : configuredDir ? `${baseName(defaultDir)} 폴더 (설정의 저장 위치)` : `${baseName(defaultDir)} 폴더 (첫 파일이 있는 곳)`}</span>

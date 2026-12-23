@@ -65,7 +65,7 @@ try {
   const target = join(OUT, `교육수요조사서_채움_${Date.now()}.hwpx`);
   await ui.dialog([target]);
   await ui.click('HWPX 저장', { within: DLG });
-  await page.waitForFunction((d) => document.querySelector(d)?.innerText.includes('저장 위치 열기'), { timeout: 30000 }, DLG);
+  await page.waitForFunction((d) => document.querySelector(d)?.innerText.includes('폴더에서 보기'), { timeout: 30000 }, DLG);
   check('HWPX 저장: 저장 창에서 고른 곳에', existsSync(target), target);
   await ui.shot(join(OUT, '12-fill-saved.png'));
   for (const w of [1280, 1024]) {

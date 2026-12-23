@@ -818,7 +818,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                   )}
                   {fillResult.output_path && (
                     <button type="button" className="kd-link kd-small" onClick={() => onOpenFolder(fillResult.output_path)}>
-                      <FolderOpen size={12} /> 저장 위치 열기
+                      <FolderOpen size={12} /> 폴더에서 보기
                     </button>
                   )}
                 </div>
