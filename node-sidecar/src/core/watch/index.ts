@@ -45,8 +45,9 @@ interface Watcher {
   done: Map<string, string>;
   /** 다시 훑기의 기준: 원본 경로 → 마지막으로 본 판 (시작 때 있던 문서는 변환하지 않음) */
   seen: Map<string, string>;
-  /** 원본이 잠겼거나 결과를 쓸 수 없어 다시 해 볼 원본 (실패 알림은 처음 한 번만) */
-  locked: Set<string>;
+  /** 원본이 잠겼거나 결과를 쓸 수 없어 다시 해 볼 원본 → 알린 까닭. 같은 까닭은 한 번만 알리고, 까닭이 바뀌면 다시 알린다
+   *  (읽기 전용 결과로 알린 문서가 그 뒤 백업을 못 해 막혔는데 화면에는 옛 까닭만 남았다) */
+  locked: Map<string, string>;
   /** 읽었지만 결과를 쓰지 못한 글 (원본 경로 → 판·글): 다음 훑기에서는 읽지 않고 쓰기만 다시 한다 */
   unsaved: Map<string, { ver: string; text: string }>;
   /** 방금 쓸 수 없던 결과 폴더와 그 오류 (기다리는 문서마다 폴더를 다시 두드리지 않게 잠깐만 기억) */
@@ -172,12 +173,13 @@ function shutOut(w: Watcher, dir: string): unknown {
   return err;
 }
 
-/** 처리한 것으로 적지 않고 다음 다시 훑기 때 또 해 본다. 알림은 처음 한 번 */
+/** 처리한 것으로 적지 않고 다음 다시 훑기 때 또 해 본다. 알림은 까닭마다 한 번 */
 function retryLater(w: Watcher, path: string, err: unknown): void {
   w.seen.delete(path);
-  if (w.locked.has(path) || !watchers.has(w.id)) return;
-  w.locked.add(path);
-  sendNotification('watch_event', { id: w.id, path, ok: false, error: errorText(err) });
+  const error = errorText(err);
+  if (w.locked.get(path) === error || !watchers.has(w.id)) return;
+  w.locked.set(path, error);
+  sendNotification('watch_event', { id: w.id, path, ok: false, error });
 }
 
 async function pump(w: Watcher): Promise<void> {
@@ -334,7 +336,7 @@ async function rescan(w: Watcher): Promise<void> {
 async function forgetGone(w: Watcher, docs: Map<string, string>): Promise<void> {
   const gone: string[] = [];
   // locked 도: 다시 해 보기를 기다리는 원본은 seen 에 없어, 그사이 지우면 들고 있던 문서 글(unsaved)과 알린 기록이 그만 보기까지 남았다
-  for (const path of new Set([...w.seen.keys(), ...w.done.keys(), ...w.locked])) {
+  for (const path of new Set([...w.seen.keys(), ...w.done.keys(), ...w.locked.keys()])) {
     if (docs.has(path) || w.timers.has(path) || w.queue.includes(path) || converting.has(path)) continue;
     const missing = await stat(path).then(() => false, (err: NodeJS.ErrnoException) => err.code === 'ENOENT');
     if (!missing) continue;
@@ -473,7 +475,7 @@ async function startWatcher(p: { dir: string; out_dir?: string; format?: WatchFo
   const w: Watcher = {
     // 다시 걸면 처음 건 시각을 그대로 둔다: 지금 시각으로 바꾸면 화면이 그 값을 기억해, 엔진이 연달아 또 꺼지면 첫 정지 사이 들어온 문서를 영영 안 바꿨다
     id, dir: p.dir, out_dir: outDir, format: p.format ?? 'md', processed: 0, started_at: new Date(Number.isFinite(sinceMs) ? sinceMs : Date.now()).toISOString(),
-    misses: 0, timers: new Map(), done: new Map(), seen, locked: new Set(), unsaved: new Map(), shut: new Map(), queue: [], busy: false, ctrl: new AbortController(),
+    misses: 0, timers: new Map(), done: new Map(), seen, locked: new Map(), unsaved: new Map(), shut: new Map(), queue: [], busy: false, ctrl: new AbortController(),
   };
   for (const path of skipped) w.done.set(path, seen.get(path)!);
   attach(w);
