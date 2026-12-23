@@ -239,6 +239,20 @@ function versionRank(markers: string[]): number {
   return r;
 }
 
+/** 이름에 적힌 판 차례 (순위가 같은 판끼리): 수정2 > 수정, v3 > v2(v1.10 > v1.9), 날짜가 늦은 것. 둘 다 같은 종류의 표시가 있을 때만 견준다.
+ *  번호만 붙은 이름((2)·_2)은 내려받기 번호일 수 있어 보지 않는다. 양수면 a 가 뒤 판 */
+function nameOrder(a: string[], b: string[]): number {
+  const word = (ms: string[]) => { const m = ms.find((x) => /[가-힣]|final|draft|copy|rev|ver/i.test(x)); return m ? Number(/(\d+)$/.exec(m)?.[1] ?? 1) : null; };
+  const ver = (ms: string[]) => /^v\s*(\d+(?:\.\d+)*)$/i.exec(ms.find((x) => /^v\s*\d/i.test(x)) ?? '')?.[1].split('.').map(Number) ?? null;
+  const date = (ms: string[]) => { const m = ms.find((x) => /^\d[\d.\-_]{4,}\d$/.test(x)); return m ? Number(m.replace(/\D/g, '').slice(-6)) : null; };
+  const [wa, wb] = [word(a), word(b)];
+  if (wa !== null && wb !== null && wa !== wb) return wa - wb;
+  const [va, vb] = [ver(a), ver(b)];
+  if (va && vb) for (let i = 0; i < Math.max(va.length, vb.length); i++) if ((va[i] ?? 0) !== (vb[i] ?? 0)) return (va[i] ?? 0) - (vb[i] ?? 0);
+  const [da, db] = [date(a), date(b)];
+  return da !== null && db !== null ? da - db : 0;
+}
+
 const mostCommon = (xs: string[]) => {
   const n = new Map<string, number>();
   for (const x of xs) if (x) n.set(x, (n.get(x) ?? 0) + 1);
@@ -484,7 +498,7 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
   // 같은 부서가 고쳐 다시 낸 문서(…_수정.hwpx)는 가장 늦게 고친 판만 합계에 넣는다. 둘 다 넣으면 그 부서가 합계에 두 번 들어갔다.
   // 같은 부서의 같은 문서인지는 판 표시(수정·최종·(2)·날짜)를 뗀 이름으로 본다: 사람마다 따로 낸 문서(…_홍길동)는 모두 센다.
   // 엑셀 제출본은 한 파일에 여러 줄이 정상이라 파일 단위로, 한 부서만 든 파일만 본다 (여러 부서를 모은 표는 판이 아니다)
-  const byDept = new Map<string, Array<{ rows: GatherRow[]; file: string; at: number; mark: number; excel: boolean }>>();
+  const byDept = new Map<string, Array<{ rows: GatherRow[]; file: string; at: number; mark: number; markers: string[]; excel: boolean }>>();
   // 담당자·작성자 칸 값도 열쇠에 넣는다: 같은 부서 세 사람이 낸 "조사서.hwpx·조사서 (1).hwpx·조사서 (2).hwpx"(내려받기 번호)를
   // 한 문서의 판으로 보아 마지막 것만 셌다(6+3+2 중 2). 사람이 다르면 판이 아니다
   const personKeys = columns.filter((c) => isPersonLabel(c.label)).map((c) => c.key);
@@ -497,18 +511,20 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
     const key = `${dept}|${core}|${byPerson ? personOf(list) : ''}`;
     // 번호만 다른 이름(_1·_2·(1))은 판일 수도, 같은 부서 두 팀이 따로 낸 파일일 수도 있다
     const numbered = markers.length > 0 && markers.every((m) => /^\(?\d{1,2}\)?$/.test(m));
-    byDept.set(key, [...(byDept.get(key) ?? []), { rows: list, file: shown(path), at, mark: versionRank(markers), excel: !byPerson && (numbered || !markers.length) }]);
+    byDept.set(key, [...(byDept.get(key) ?? []), { rows: list, file: shown(path), at, mark: versionRank(markers), markers, excel: !byPerson && (numbered || !markers.length) }]);
   };
   // 부서를 모르는 문서도 사람 칸 값이 있으면 그 사람의 판으로 가린다: 빼면 같은 사람이 고쳐 다시 낸 판(신청서_김가온_수정)이
   // 앞 판과 함께 합계에 들어갔다(3+1 = 4 가 6). 사람도 모르면 누구의 판인지 가릴 수 없어 그대로 센다
   const named = (row: GatherRow) => personKeys.some((k) => norm(row.cells.get(k) ?? ''));
   for (const [row, path] of docRows) if (!row.skip && (row.dept || named(row))) await addVersion(row.dept, path, [row]);
   for (const x of excelFiles) await addVersion(x.dept, x.path, x.rows, false);
-  // 이름의 판 표시(최종 > 수정 > 날짜·번호)를 먼저, 같으면 수정 시각: 고친 판을 먼저 내려받아 시각이 옛 판보다 이르면 옛 판이 합계에 들어갔다
+  // 이름의 판 표시(최종 > 수정 > 날짜·번호)를 먼저, 같으면 이름에 적힌 차례(v3 > v2, 늦은 날짜, 수정2 > 수정), 그것도 같으면 수정 시각:
+  // 고친 판을 먼저 내려받아 시각이 옛 판보다 이르면 옛 판이 합계에 들어갔다. 순위가 같은 v2·v3 는 시각만 보아 v3 를 먼저 받았거나
+  // 시각이 같으면(묶음 파일을 푼 것) 넣은 차례대로 v2 의 값이 합계에 들어갔다
   const rowKey = (r: GatherRow) => [...r.cells.values()].map((v) => norm(v)).join('|');
   for (const list of byDept.values()) {
     if (list.length < 2) continue;
-    list.sort((a, b) => b.mark - a.mark || b.at - a.at);
+    list.sort((a, b) => b.mark - a.mark || nameOrder(b.markers, a.markers) || b.at - a.at);
     const newest = new Set(list[0].rows.map(rowKey));
     for (const v of list.slice(1)) {
       // 번호만 다른 엑셀은 줄이 겹칠 때만 같은 문서의 판이다: 같은 부서 두 팀이 낸 _1·_2 파일을 판으로 묶어 한쪽이 빠졌다
