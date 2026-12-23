@@ -118,10 +118,12 @@ describe('40차: 폴더 지켜보기', () => {
     try {
       const f = join(dir, 'doc.hwpx');
       const when = new Date('2026-01-01');
-      writeFileSync(f, Buffer.alloc(1000, 1)); utimesSync(f, when, when);
+      // 끝 레코드가 있어야 다 써진 ZIP 문서다: 끝 없이 읽히는 방금 바뀐 문서는 쓰는 중으로 보고 미룬다(97차 8회차)
+      const zip = (size: number, fill: number) => Buffer.concat([Buffer.alloc(size - 22, fill), Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(18)]);
+      writeFileSync(f, zip(1000, 1)); utimesSync(f, when, when);
       await until(() => events().length > 0, 15_000);
       const tmp = join(env.base, 'other.hwpx');
-      writeFileSync(tmp, Buffer.alloc(2000, 2)); utimesSync(tmp, when, when);
+      writeFileSync(tmp, zip(2000, 2)); utimesSync(tmp, when, when);
       renameSync(tmp, f);
       await until(() => readFileSync(join(out, 'doc_hwpx.md'), 'utf8').endsWith(' 2000'), 20_000);
       expect(readFileSync(join(out, 'doc_hwpx.md'), 'utf8')).toMatch(/ 2000$/);

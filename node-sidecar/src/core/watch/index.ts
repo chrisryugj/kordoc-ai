@@ -202,6 +202,9 @@ async function pump(w: Watcher): Promise<void> {
         const text = kept?.ver === verOf(st) ? kept.text : (await convert({ path, format: w.format, save: false, images: false }, w.ctrl.signal)).content;
         // 바꾸는 동안 그만 보기를 눌렀으면 결과를 쓰지도 알리지도 않는다
         if (!watchers.has(w.id)) break;
+        // 읽힌 문서도 쓰는 중일 수 있다: 3분의 2만 써진 PDF 는 앞쪽 쪽이 읽혀서 덜 써진 글이 결과로 나가고 성공으로 알렸다.
+        // 방금 바뀌었고 끝이 없으면(또는 읽는 사이 바뀌었으면) 결과를 쓰지 않고 다음 훑기(또는 바뀜 신호)에서 다시 본다
+        if (kept?.ver !== verOf(st) && await stillWriting(path, st)) { w.seen.delete(path); continue; }
         w.unsaved.set(path, { ver: verOf(st), text });
         await mkdir(dirname(out), { recursive: true });
         // 결과 파일은 같은 원본이 바뀔 때마다 덮는다: 쓰다 끊기면 앞 결과까지 잃지 않게 옆에 쓴 뒤 바꿔 넣는다.
@@ -259,7 +262,7 @@ async function hasEnd(path: string, size: number): Promise<boolean> {
   }
 }
 
-/** 못 읽은 문서가 아직 써지는 중인가: 바꾸는 사이 크기·수정 시각이 바뀌었거나, 바뀐 지 writingMs 안인데 끝이 없다.
+/** 방금 읽어 본 문서(읽혔든 못 읽었든)가 아직 써지는 중인가: 바꾸는 사이 크기·수정 시각이 바뀌었거나, 바뀐 지 writingMs 안인데 끝이 없다.
  *  복사는 원본 수정 시각을 지키므로 바뀐 시각(ctime)도 본다 */
 async function stillWriting(path: string, before: { size: number; mtimeMs: number }): Promise<boolean> {
   const now = await stat(path).catch(() => null);
