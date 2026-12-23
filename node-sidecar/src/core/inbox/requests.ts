@@ -67,20 +67,27 @@ const isStop = (w: string) => !/^[가-힣A-Za-z0-9·()「」『』[\]]+$/.test(w
  *  목적어가 없으면 이유 절 동사 앞 명사: "지출요청 하오니" · "배정요청하오니" → "지출요청" · "배정요청" */
 function objectPhrase(clause: string): string | undefined {
   const words = clause.trim().replace(/[\s,]+$/, '').split(/\s+/);
+  // "…를 위하여·위해" 의 목적어는 까닭이지 할 일이 아니다: "발굴·소멸 처리를 위하여 … 구입 의뢰하오니 처리" 에서 "발굴·소멸 처리" 를 골라
+  // "대한 발굴·소멸 처리 처리" 가 됐다. 그 목적어는 건너뛰고, 다른 목적어가 없으면 의뢰·요청한 일(이유 절 동사 앞 명사)을 쓴다
+  const purpose = (k: number) => /^(?:위하여|위해|위해서|위한)$/.test(words[k + 1] ?? '');
   let i = words.length - 1;
-  while (i >= 0 && !/[을를]$/.test(words[i])) i--;
+  let skipped = false;
+  while (i >= 0 && (!/[을를]$/.test(words[i]) || purpose(i))) { if (/[을를]$/.test(words[i])) skipped = true; i--; }
   let head: string;
+  let lone = false;
   if (i >= 0) head = words[i].replace(/[을를]$/, '');
   else {
     const verb = words[words.length - 1].replace(/(?:하오니|이오니|오니|하니|으니|이니|하므로|므로)$/, '');
     i = verb ? words.length - 1 : words.length - 2;
     head = verb || words[i] || '';
-    // "제출 하오니 처리"처럼 동사 명사 하나뿐이면 뜻이 없어 원문을 둔다
-    if (head.length <= 2 || isStop(head)) return undefined;
+    if (isStop(head)) return undefined;
+    // "제출 하오니 처리"처럼 동사 명사 하나뿐이면 뜻이 없어 원문을 둔다 (목적어를 건너뛴 때는 앞 명사가 붙으면 쓴다: "복원화서비스 구입 의뢰")
+    lone = head.length <= 2;
+    if (lone && !skipped) return undefined;
   }
   const out = [head];
   for (let j = i - 1; j >= 0 && out.length < 5 && !isStop(words[j]); j--) out.unshift(words[j]);
-  return out.join(' ');
+  return lone && out.length < 2 ? undefined : out.join(' ');
 }
 
 /** 마지막 가름 자리에서 앞 절·뒤 할 일로 */
@@ -103,7 +110,9 @@ function cutClause(t: string): string {
   if (!hard) return t;
   if (wordCount(hard.rest) >= 2 && !GENERIC.test(hard.rest)) return hard.rest;
   const obj = objectPhrase(hard.head);
-  return obj ? `${obj} ${hard.rest.replace(/^적극(?:적으로)?\s+/, '')}` : t;
+  const rest = hard.rest.replace(/^적극(?:적으로)?\s+/, '');
+  // 목적어가 남은 낱말로 끝나면 한 번만 적는다: "보조금 2차 교부를 신청하오니 교부" 가 "보조금 2차 교부 교부" 가 됐다
+  return obj ? (obj.split(' ').pop() === rest ? obj : `${obj} ${rest}`) : t;
 }
 
 /** "…는/은" 앞말(누가 하는지) 걷기: "참가를 희망하는 시·군은 참가 신청서와 …" → "참가 신청서와 …" */
@@ -124,7 +133,8 @@ function dropTopic(t: string): string {
 
 /** 요청 문장 → 할 일 한 줄 (항목 기호·기한·끝맺음·배경 절·주어 걷기) */
 export function requestText(sentence: string): string {
-  let t = stripUntil(sentence).trim();
+  // 기한을 지운 괄호에 물결·문장부호만 남으면 괄호째 뺀다: "제출(~10월 23일 까지)" 가 "제출(~)" 로 남았다
+  let t = stripUntil(sentence).replace(/\s*[(（][\s~∼～\-–·,.:]*[)）]/g, '').trim();
   while (MARKER.test(t)) t = t.replace(MARKER, '').trim();
   t = t
     .replace(/^(?:그리고|아울러|또한|이에|따라서|한편)\s*,?\s*/, '')
