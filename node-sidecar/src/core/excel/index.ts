@@ -9,6 +9,7 @@ import { atomicWriteFile } from '../files/io.js';
 import { formatOf } from '../files/format.js';
 import { blocksToMarkdown, collectTableBlocks, extractTables, type IRTable } from 'kordoc';
 import { decodeText, parseBytes } from '../converter/index.js';
+import { unmarkIr } from '../converter/marks.js';
 import type { TablesResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
 import { registerJob, runJob } from '../../infra/worker.js';
@@ -36,7 +37,7 @@ export function plainLinks(text: string): string {
  *  결과 엑셀·CSV·명부 열 이름에 찍혔다 */
 export function cellPlain(text: string): string {
   if (!/[<$]/.test(text)) return text;
-  return text.replace(/(?<!\\)<\/?(?:su[bp]|u)>/g, '').replace(/\\(?=<\/?(?:su[bp]|u)>|\$)/g, '');
+  return unmarkIr(text.replace(/(?<!\\)<\/?(?:su[bp]|u)>/g, ''));
 }
 
 /** 표 → 칸 글 격자 (병합으로 덮인 칸은 빈 글, 링크는 글로, kordoc 표지는 걷고). raw: kordoc 이 읽지 않은 표(CSV)는 적힌 글자 그대로 */

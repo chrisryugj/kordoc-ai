@@ -10,6 +10,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { blocksToMarkdown, type BlockDiff, type IRBlock } from 'kordoc';
 import type { CompareVisualResult, VisualChange, VisualMark, VisualSide } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
+import { unmarkIr, unmarkMd } from '../converter/marks.js';
 import { formatOf } from '../files/format.js';
 import { tooBigForRhwp } from '../render/rhwp.js';
 import { kordocPages } from '../render/kordoc-preview.js';
@@ -175,15 +176,14 @@ export function alignText(b?: IRBlock): string {
   }
   if (b.children?.length) return b.children.map(alignText).join('\n');
   // 줄 머리의 목록 기호·번호만 뺀다 (본문의 "2026. 11. 5." 같은 날짜는 이스케이프돼 있어 남는다), 그다음 이스케이프를 푼다
-  return pageText(blocksToMarkdown([b]).replace(/^[\s>#*\-+]*(?:\d+\.\s+)?/gm, ''));
+  return pageText(blocksToMarkdown([b]).replace(/^[\s>#*\-+]*(?:\d+\.\s+)?/gm, ''), true);
 }
 
 /** 블록 글 → 쪽에 찍힌 글: 첨자·밑줄 표지(<sup>·<sub>·<u>, 원문 글자 "\<sub>" 는 남김)와 사설 영역 글머리 글자는 쪽 글에 없어
- *  그 문단은 바뀐 자리 상자와 쪽을 못 찾았다(코퍼스 40문서 중 9문서 12블록) */
-const pageText = (s: string) => unescapeMd(s.replace(INLINE_LINK, '$1').replace(/(?<!\\)<\/?(?:su[pb]|u)>/g, '')).replace(/[\u{E000}-\u{F8FF}\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}]/gu, '');
-
-/** 블록 글의 마크다운 이스케이프(\$·\~·\* …)는 쪽에 없는 글자라 뺀다 */
-const unescapeMd = (s: string) => s.replace(/\\([\\`*_{}[\]()#+\-.!|~$<>])/g, '$1');
+ *  그 문단은 바뀐 자리 상자와 쪽을 못 찾았다(코퍼스 40문서 중 9문서 12블록).
+ *  표기는 글의 꼴에 맞춰 푼다(converter/marks): 블록 글(IR)은 "\$"·"\<sup>" 꼴뿐이고, md(마크다운으로 바꾼 블록)만 이스케이프를 푼다.
+ *  블록 글을 마크다운처럼 풀어 "C:\_work\(3).hwp" 의 역슬래시가 빠지고 쪽 글과 어긋나 표시 상자가 조각났다 */
+const pageText = (s: string, md = false) => (md ? unmarkMd : unmarkIr)(s.replace(INLINE_LINK, '$1').replace(/(?<!\\)<\/?(?:su[pb]|u)>/g, '')).replace(/[\u{E000}-\u{F8FF}\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}]/gu, '');
 
 /** ins: 이쪽에 바뀐 글자가 없는 바뀜(다른 쪽에 낱말만 넣음·뺌)에서 다른 쪽 글이 들어갈 자리(이쪽 글자 차례) */
 interface Unit { chars: string[]; mask: boolean[]; ins?: number }

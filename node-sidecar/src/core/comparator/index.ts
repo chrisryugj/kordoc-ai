@@ -11,6 +11,7 @@ import { blocksToMarkdown, diffBlocks, markdownToHwpx, parse, type BlockDiff, ty
 import type { CompareResult } from '../../types/rpc-contract.js';
 import { sendProgress } from '../../infra/progress.js';
 import { registerJob, runJob } from '../../infra/worker.js';
+import { unmarkIr, unmarkMd } from '../converter/marks.js';
 import { buildXlsx } from '../excel/xlsx.js';
 import { outputFile, stemOf } from '../output/index.js';
 import { parseFailure } from '../errors.js';
@@ -25,14 +26,15 @@ const IMAGE_MARK = /!\[[^\]]*\]\([^)]*\)|!image\s*\([^)]*\)/g;
 
 export const INLINE_LINK = /(?<![!\\])\[([^\]]*)\]\(((?:https?:|mailto:|tel:)[^)]*)\)/gi;
 
-/** 밑줄과 각주 별표의 장식은 무시하되 수식 첨자와 링크 목적지는 대조표에도 남긴다. */
-const plain = (t: string) => t
+/** 밑줄과 각주 별표의 장식은 무시하되 수식 첨자와 링크 목적지는 대조표에도 남긴다.
+ *  md: 블록을 마크다운으로 바꾼 글(blocksToMarkdown). 블록 글(IR)은 표기가 "\$"·"\<sup>" 꼴뿐이라 마크다운처럼 풀면
+ *  "\\192.168.0.5\총무과" 가 "\192.168.0.5\총무과", "C:\_work\(3).hwp" 가 "C:_work(3).hwp" 로 보였다 */
+const plain = (t: string, md = false) => (md ? unmarkMd : unmarkIr)(t
   .replace(/(?<!\\)<\/?u>/g, '')
   .replace(/(?<!\\)<sup>\*<\/sup>/g, '*')
   .replace(/(?<!\\)<sup>/g, '^(').replace(/(?<!\\)<sub>/g, '_(').replace(/(?<!\\)<\/su[pb]>/g, ')')
   .replace(INLINE_LINK,
-    (_, label, url) => url === 'http://' + label || url === label ? label : label + ' (' + url + ')')
-  .replace(/\\([\\`*_{}[\]()#+\-.!|<>~$])/g, '$1');
+    (_, label, url) => url === 'http://' + label || url === label ? label : label + ' (' + url + ')'));
 
 /** 칸 속 가운뎃점과 칸 경계를 구분한다. 병합 범위는 첫 칸에 표시한다.
  *  before(옛 표)를 주면 칸 안 그림 바이트가 달라진 칸의 그림 표지를 "[그림 바뀜]"으로 (사진만 바꾼 칸이 양쪽 같은 글로 나왔다) */
@@ -96,7 +98,7 @@ export function blockText(b?: IRBlock, before?: IRBlock): string {
   if (b.type === 'image') return '[그림]';
   if (b.type === 'separator') return '';
   if (b.type === 'table' && b.table) return tableText(b.table, before?.type === 'table' ? before.table : undefined).normalize('NFC');
-  return (plain(blocksToMarkdown([b]).trim()) + note).normalize('NFC');
+  return (plain(blocksToMarkdown([b]).trim(), true) + note).normalize('NFC');
 }
 
 /** 그림 블록의 바이트 지문 (없으면 빈 글) */
