@@ -156,7 +156,12 @@ export async function writeWithBackup(path: string, bytes: Uint8Array, write: ()
 /** write_file(RPC): 있는 파일을 덮을 때는 편집기 저장과 같은 백업 규칙을 거친다. 한글 편집기가 열리지 않은 문서의 "다른 이름으로 저장"이
  *  이 길로 쓰는데(화면 session.tsx saveTo), 저장 창에서 고른 있는 파일의 앞 판이 .bak 없이 사라졌다. 덮어쓰기가 아니면 있는 파일은 거절 그대로 */
 export async function writeFileBacked(p: { path: string; data_b64: string; overwrite?: boolean }): Promise<{ path: string; backup_path?: string }> {
-  if (!p.overwrite || typeof p.data_b64 !== 'string') return writeFileB64(p);
+  if (!p.overwrite || typeof p.data_b64 !== 'string') {
+    const r = await writeFileB64(p);
+    // 새로 만든 파일도 앱이 쓴 판으로 적는다: 안 적으면 같은 이름으로 다시 저장할 때 앱이 방금 만든 판을 .bak 으로 남기고 알렸다
+    await rememberWritten(p.path, Buffer.from(p.data_b64, 'base64')).catch(() => undefined);
+    return r;
+  }
   const backup = await writeWithBackup(p.path, Buffer.from(p.data_b64, 'base64'), () => writeFileB64(p));
   return { path: p.path, ...(backup ? { backup_path: backup } : {}) };
 }

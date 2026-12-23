@@ -19,7 +19,7 @@ import {
 import { outputFile, sameFile, stemOf } from '../output/index.js';
 import { kordocPages } from '../render/index.js';
 import { atomicWriteFile } from '../files/io.js';
-import { overwriteBacked } from '../files/backup.js';
+import { overwriteBacked, rememberWritten } from '../files/backup.js';
 import { withVersionXml } from '../merge/hwpx-merge.js';
 import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
@@ -468,7 +468,11 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
     // 읽기 전용이면 거절하고, 앱이 쓴 판이 아니면(다른 사람이 채워 둔 같은 이름 파일) 앞 판을 백업한다
     if (overwrite) backup = await overwriteBacked(outPath, filledBuf);
     // 쓰기가 실패하면 새로 잡아 둔 빈 파일은 지운다(남으면 0바이트 "_채움.hwpx" 가 폴더에 남았다)
-    else await atomicWriteFile(outPath, filledBuf).catch(async (err) => { await rm(outPath, { force: true }).catch(() => undefined); throw err; });
+    else {
+      await atomicWriteFile(outPath, filledBuf).catch(async (err) => { await rm(outPath, { force: true }).catch(() => undefined); throw err; });
+      // 저장 창에서 고른 자리에 새로 만든 파일도 앱이 쓴 판으로 적는다 (같은 이름으로 다시 저장할 때 앱이 방금 만든 판을 백업하지 않게)
+      if (output_path) await rememberWritten(outPath, filledBuf).catch(() => undefined);
+    }
   }
 
   // 두 이름이 같은 표 칸을 가리키면("구분|성명" 표의 줄 이름 "신청인"과 머리 칸 "성명") 뒤에 쓴 값만 남는다:
