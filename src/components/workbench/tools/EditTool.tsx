@@ -9,6 +9,7 @@ import { callRaw, rpc } from "../../../lib/rpc";
 import { useTask } from "../../../hooks/useTask";
 import { detectFileType } from "../../../utils/fileType";
 import { Button } from "../../ui/Button";
+import { useAsk } from "../../ui/useAsk";
 import { ErrorLine, Note, Working } from "../../common/Status";
 import { FillWizard } from "../../fill/FillWizard";
 import { DocEditor } from "../../edit/DocEditor";
@@ -22,6 +23,18 @@ export function EditTool({ doc, info }: ToolProps) {
   const hwpx = info.format === "hwpx";
   const file = { path: doc.path, name: doc.name, size: info.size, type: detectFileType(doc.name) };
   const reveal = (p: string) => void rpc("reveal_file", { path: p }).catch(() => toast(`저장 위치: ${p}`, "info"));
+  const { ask, dialog } = useAsk();
+  /** 눌러 고치기는 문서를 문서 엔진 안에 통째로 펴 둔다: 아주 큰 문서(풀린 본문 30MB~)는 여는 동안 다른 작업이 멈추고(2만 행 표 문서 2.6초,
+   *  크기에 비례) 메모리 1.4GB 가 닫을 때까지 남는다. 열기 전에 묻는다 (표지를 못 받으면 묻지 않고 연다) */
+  const openEdit = async () => {
+    const weight = await rpc("doc_weight", { path: doc.path }).catch(() => null);
+    if (weight?.heavy && (await ask({
+      title: "아주 큰 문서",
+      body: <p className="kd-text">이 문서는 표나 글이 아주 많아 미리보기에서 눌러 고치기로 열면 오래 걸립니다. 여는 동안 다른 작업이 잠시 멈추고 메모리도 많이 씁니다. 글자 몇 곳만 고칠 것이면 한글에서 고치는 편이 빠릅니다.</p>,
+      choices: [{ id: "cancel", label: "취소", variant: "ghost" }, { id: "open", label: "그래도 열기" }],
+    })) !== "open") return;
+    setOpen("edit");
+  };
 
   return (
     <div className="flex flex-col gap-3">
@@ -39,7 +52,7 @@ export function EditTool({ doc, info }: ToolProps) {
           <span className="kd-row-desc block">{hwpx ? "표의 이름 칸에 명부 값을 넣습니다." : "HWPX 문서에서 씁니다. 한글 편집기에서 HWPX로 저장하세요."}</span>
         </span>
       </button>
-      <button type="button" className="kd-bigaction" disabled={!hwpx} onClick={() => setOpen("edit")}>
+      <button type="button" className="kd-bigaction" disabled={!hwpx} onClick={() => void openEdit()}>
         <SquarePen size={20} />
         <span className="min-w-0">
           <span className="kd-row-title block">미리보기에서 눌러 고치기</span>
@@ -68,6 +81,7 @@ export function EditTool({ doc, info }: ToolProps) {
       {open === "edit" && createPortal(
         <DocEditor file={file} sidecarCall={callRaw} outputDir={settings?.convert.output_dir ?? ""} showToast={toast}
           onClose={() => setOpen("")} onOpenFolder={reveal} />, document.body)}
+      {dialog}
     </div>
   );
 }
