@@ -78,7 +78,8 @@ export async function createWorkSkill(deps: {
       // 멈추면 엔진 안에서 돌던 작업도 함께 멈춘다
       // scope: 사용자가 맡긴 것만 열게 한다 (붙인 파일·폴더, 이 대화에서 만든 파일, 요청에 적은 파일).
       // 문서 속 글이 모델에게 다른 파일을 읽으라고 시켜도 엔진이 막는다
-      const scope = { files: [...new Set([...deps.files(), ...outputs, ...seen])], said: deps.said?.() ?? [] };
+      // made: 이 대화에서 앱이 만든 파일. 결과 열기(open_result)는 이것만 연다 (붙인 받은 문서를 Word·Excel 로 열지 않게)
+      const scope = { files: [...new Set([...deps.files(), ...outputs, ...seen])], said: deps.said?.() ?? [], made: [...outputs] };
       const r = await rpc("agent_tool_run", { name: call.name, input: call.input ?? {}, scope }, { signal });
       for (const f of r.seen ?? []) if (!seen.includes(f)) seen.push(f);
       if (r.files?.length) {

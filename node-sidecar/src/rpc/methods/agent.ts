@@ -17,7 +17,8 @@ export function registerAgent(router: RpcRouter): void {
     let saved = 0;
     // scope: 화면이 넘긴 "사용자가 맡긴 것" (붙인 파일·한 말). 있으면 그 밖의 파일을 막는다
     const sc = p.scope && typeof p.scope === 'object' && !Array.isArray(p.scope) ? (p.scope as Record<string, unknown>) : null;
-    const scope = sc ? { files: strList(sc.files) ?? [], said: strList(sc.said) ?? [] } : undefined;
+    // made: 이 대화에서 앱이 만든 파일 (결과 열기는 이것만 연다)
+    const scope = sc ? { files: strList(sc.files) ?? [], said: strList(sc.said) ?? [], made: strList(sc.made) ?? [] } : undefined;
     const r = await runWorkTool(name, input, routerDispatch(router, signal, (m, params, result) => { saved += savedMinutes(m, params, result); }), { app: true, scope });
     return { ...r, ...(saved && !r.isError ? { saved_min: saved } : {}) };
   });

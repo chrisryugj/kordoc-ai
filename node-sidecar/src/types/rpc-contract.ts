@@ -262,8 +262,9 @@ export interface RpcMethods {
   /** 지시문과 도구 목록. 같은 목록을 MCP(번들 --mcp)도 쓴다 (앱 전용 도구는 빼고) */
   agent_tools: [Record<string, never>, { system: string; tools: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> }];
   /** 도구 하나 실행 — 결과는 늘 새 파일(원본·기존 파일을 덮지 않음). files = 만든 파일 */
-  /** scope: 사용자가 맡긴 것(붙인 파일·폴더와 이 대화에서 만든 파일, 사용자가 한 말). 주면 그 밖의 파일은 열지 않는다. seen: 도구가 찾아 준 파일(다른 판) */
-  agent_tool_run: [{ name: string; input: Record<string, unknown>; scope?: { files: string[]; said: string[] } }, { output: string; summary: string; isError?: boolean; files?: string[]; seen?: string[]; /** 손으로 할 때 걸릴 분(효과 집계 기준 가정치) */ saved_min?: number }];
+  /** scope: 사용자가 맡긴 것(붙인 파일·폴더와 이 대화에서 만든 파일, 사용자가 한 말). 주면 그 밖의 파일은 열지 않는다. seen: 도구가 찾아 준 파일(다른 판).
+   *  made: 이 대화에서 앱이 만든 파일(앞선 도구 결과의 files 를 화면이 모은 것). 결과 열기(open_result)는 이것만 연다 */
+  agent_tool_run: [{ name: string; input: Record<string, unknown>; scope?: { files: string[]; said: string[]; made?: string[] } }, { output: string; summary: string; isError?: boolean; files?: string[]; seen?: string[]; /** 손으로 할 때 걸릴 분(효과 집계 기준 가정치) */ saved_min?: number }];
 
   // ── 직장인 문서 작업 묶음 (methods/documents.ts — A) ──
   /** PDF·워드·스캔본·엑셀 → 고칠 수 있는 한글(HWPX). 레이아웃 그대로가 아니라 글·표를 다시 조판 */

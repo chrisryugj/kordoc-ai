@@ -96,3 +96,17 @@ describe("createWorkSkill 맥락", () => {
     expect(r.output).toContain(`- ${MADE}`);
   });
 });
+
+describe("createWorkSkill 범위(scope)", () => {
+  it("만든 파일은 scope.made 로 따로 넘긴다: 결과 열기는 이것만 연다 (붙인 문서는 made 에 없다)", async () => {
+    const { rpc } = await import("./rpc");
+    const sent = () => (vi.mocked(rpc).mock.calls.filter((c) => c[0] === "agent_tool_run").at(-1)![1] as { scope: { files: string[]; made: string[] } }).scope;
+    const s = await createWorkSkill({ files: () => [ATTACHED], onFiles: () => {}, outputs: ["C:\\결과\\지난 요약.hwpx"] });
+    await run(s, "write_document");
+    expect(sent().made).toEqual(["C:\\결과\\지난 요약.hwpx"]);
+    await run(s, "open_result", { path: MADE });
+    expect(sent().made).toEqual(["C:\\결과\\지난 요약.hwpx", MADE]);
+    expect(sent().made).not.toContain(ATTACHED);
+    expect(sent().files).toContain(ATTACHED);
+  });
+});

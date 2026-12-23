@@ -34,10 +34,11 @@ beforeAll(() => {
   symlinkSync(tool, link);
 });
 
-const scope = { files: [dir], said: ['이 폴더 문서 정리해 줘'] };
+// 97차 k34 부터: 붙인 폴더에 있던 결과 형식 파일도 이 대화에서 만든 것(made)일 때만 연다 (review97-k34-open-made)
+const scope = { files: [dir], said: ['이 폴더 문서 정리해 줘'], made: [html, link, pdf] };
 
 describe('open_result: AI 가 여는 파일', () => {
-  it('붙인 폴더의 .html·결과 이름의 링크(실행 파일)는 열지 않는다, 결과 PDF 는 연다', async () => {
+  it('이 대화에서 만든 것이어도 .html·결과 이름의 링크(실행 파일)는 열지 않는다, 만든 결과 PDF 는 연다', async () => {
     const d = vi.fn(async () => true) as unknown as Dispatch;
     const a = await runWorkTool('open_result', { path: html }, d, { app: true, scope });
     expect(a.isError).toBe(true);
@@ -48,6 +49,13 @@ describe('open_result: AI 가 여는 파일', () => {
     const c = await runWorkTool('open_result', { path: pdf }, d, { app: true, scope });
     expect(c.isError).toBeFalsy();
     expect(d).toHaveBeenCalledWith('open_file', { path: pdf });
+  });
+
+  it('붙인 폴더에 있던 PDF 는 이 대화에서 만든 것이 아니면 열지 않는다', async () => {
+    const d = vi.fn(async () => true) as unknown as Dispatch;
+    const r = await runWorkTool('open_result', { path: pdf }, d, { app: true, scope: { files: [dir], said: ['이 폴더 문서 정리해 줘'], made: [] } });
+    expect(r.isError).toBe(true);
+    expect(d).not.toHaveBeenCalled();
   });
 });
 

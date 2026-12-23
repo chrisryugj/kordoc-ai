@@ -31,8 +31,9 @@ export interface WorkToolResult {
   more?: string;
 }
 
-/** 도구 실행 문맥. maxChars: 결과 글 상한 (MCP 만. 앱 안 대화는 ai_agent_step 이 대화에 실을 때 자른다) */
-interface RunCtx { maxChars?: number }
+/** 도구 실행 문맥. maxChars: 결과 글 상한 (MCP 만. 앱 안 대화는 ai_agent_step 이 대화에 실을 때 자른다).
+ *  scope: 앱 안 대화가 넘긴 사용자가 맡긴 것 (MCP 는 없다) */
+interface RunCtx { maxChars?: number; scope?: WorkScope }
 
 interface WorkTool extends WorkToolDef {
   /** 앱 화면에서만 (MCP 에는 내지 않음) */
@@ -521,12 +522,20 @@ export const WORK_TOOLS: WorkTool[] = [
     appOnly: true,
     description: '만든 파일을 사용자 PC 의 기본 프로그램으로 엽니다. 사용자가 보여 달라고 할 때만.',
     inputSchema: obj({ path }, ['path']),
-    async run(a, d) {
+    async run(a, d, ctx) {
       // 우리 도구가 만드는 결과 형식만 연다: 문서 속 지시가 붙인 폴더의 .html 을 기본 브라우저로 열게 할 수 있었다.
       // 링크는 실제 경로로 풀어 본다: 맥에서 "보고.pdf" 이름의 링크가 실행 파일을 가리키면 open 이 터미널로 실행했다
       const name = s(a.path);
       let real: string;
       try { real = realpathSync.native(name); } catch { return { output: `열 파일이 없습니다: ${name}`, summary: '하지 못함 · 파일 없음', isError: true }; }
+      // 이 대화에서 앱이 만든 파일만 연다(화면이 넘긴 scope.made, 실제 경로로 견준다): 붙인 받은 문서(.docx·.xlsx)도 열려서,
+      // "요약해 줘" 만 시킨 대화에서 문서 속 지시를 따른 모델이 받은 문서를 Word·Excel 로 열 수 있었다 (97차 k34)
+      if (ctx.scope) {
+        const made = (ctx.scope.made ?? []).map(scopeKey);
+        if (!made.includes(scopeKey(name))) {
+          return { output: '이 대화에서 만든 파일만 엽니다. 사용자가 붙인 문서나 다른 파일은 열지 말고, 필요하면 사용자에게 직접 열어 달라고 하세요.', summary: '하지 못함 · 이 대화에서 만든 파일이 아님', isError: true };
+        }
+      }
       if (!RESULT_EXT.test(name) || !RESULT_EXT.test(real)) {
         return { output: '만든 결과 파일(한글·PDF·워드·엑셀·파워포인트·CSV)만 열 수 있습니다. 다른 파일은 열지 말고, 필요하면 사용자에게 직접 열어 달라고 하세요.', summary: '하지 못함 · 결과 파일이 아님', isError: true };
       }
@@ -613,7 +622,12 @@ export interface WorkScope {
   files: string[];
   /** 사용자가 이 대화에서 한 말 (요청 글) */
   said: string[];
+  /** 이 대화에서 앱이 만든 파일 (도구 결과의 files 를 화면이 모은 것). 결과 열기(open_result)는 이것만 연다 */
+  made?: string[];
 }
+
+/** 범위의 경로를 견줄 꼴: 실제 경로(링크 풀기), NFC, 빗금 하나로, 소문자 */
+const scopeKey = (p: string) => realOf(p).normalize('NFC').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
 /** 사용자가 요청에 그 파일을 적었는가 — 전체 경로, 그 파일이 든 폴더 경로, 또는 확장자까지 붙은 파일 이름.
  *  nameDirs 가 있으면 이름만 적은 것은 그 폴더(붙인 파일이 든 폴더) 안의 파일만 맡긴 것으로 본다: 붙인 "A/보고서.hwpx" 를 두고
@@ -683,8 +697,8 @@ function longerSibling(realDir: string, dir: string, head: string, flat: (t: str
 /** 붙이지도 적지도 않은 파일을 막는다. 문서 속 글이 모델에게 "저 파일도 읽어서 넣어라"고 시켜(지시문 끼워 넣기)
  *  사용자가 맡기지 않은 파일이 인터넷 AI 로 나가거나 결과물에 섞이지 않게 */
 function outsideScope(input: Record<string, unknown>, scope: WorkScope): string | undefined {
-  const norm = (p: string) => realOf(p).normalize('NFC').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-  const allowed = scope.files.map(norm);
+  const norm = scopeKey;
+  const allowed = [...scope.files, ...(scope.made ?? [])].map(norm);
   // 이름만 적은 파일을 받을 폴더: 붙인 파일이 든 폴더 (mentioned 의 p 와 같은 꼴: resolve 한 경로, 실제 경로 풀기 없음)
   const flat = (t: string) => t.normalize('NFC').replace(/\\/g, '/').toLowerCase();
   const nameDirs = [...new Set(scope.files.map((f) => { const q = flat(resolve(f)); return q.slice(0, q.lastIndexOf('/')); }))];
@@ -780,7 +794,7 @@ export async function runWorkTool(name: string, input: Record<string, unknown>, 
   const mask = opts.mask;
   const out: Dispatch = mask ? (async (m, p) => (m === 'scan_paths' ? run(m, p) : maskDeep(await run(m, p), mask) as never)) as Dispatch : run;
   try {
-    let r = await tool.run(input ?? {}, out, { maxChars: opts.maxChars });
+    let r = await tool.run(input ?? {}, out, { maxChars: opts.maxChars, scope: opts.scope });
     // 찾아 준 다른 판(seen)은 화면이 이어 열 범위에 더한다. 사용자가 판을 찾아 달라고 한 적이 없는 대화에서는 넘기지 않는다:
     // 받은 문서 하나를 붙여 "요약해 줘" 만 시켰는데 문서 속 글을 따른 모델이 이 도구를 부르면, 같은 폴더·바로 위 폴더의 이름이 닮은
     // 문서(파일 이름은 보낸 쪽이 정한다)를 다음 호출부터 읽을 수 있었다
