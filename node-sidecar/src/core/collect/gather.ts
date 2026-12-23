@@ -83,6 +83,22 @@ const LETTER_HEAD = /^(?:수신자?|경유|참조|제목)$/;
 /** 명단 머리 줄의 끝 칸에만 오는 낱말: "이름표 | 값" 짝 꼴 서식의 첫 줄 끝 칸(값)에는 오지 않는다 */
 const LAST_HEAD = /^(?:비고|서명|확인|날인|특이사항)$/;
 
+/** 그림 칸 글: 문서를 읽으면 칸에 든 그림이 "![image](image_007.wmf)" 글로 온다(표 격자는 링크 풀기를 거쳐 "!image (image_007.wmf)",
+ *  그림 파일을 못 꺼낸 그림은 "[이미지: image_007.wmf]"). 결재란의 서명 그림이 든 칸("07/15⏎![image](image_002.bmp)")·서명 열·로고 칸이
+ *  그 글 그대로 결과 엑셀에 찍혔다(97차 k40: 실제 공문 149개를 하나씩 수합하면 21개). 글이 함께 든 칸은 그림 글만 빼고, 그림뿐인 칸은
+ *  "(그림)" 으로 적는다(비우면 서명한 칸이 안 한 칸으로 보이고, 채운 칸이 서명뿐인 서식이 빈 서식으로 빠진다). 그림 글이 없는 칸은 손대지 않는다 */
+const PICTURE = /!\[image\]\([^)\n]*\)|!image \(image_\d+\.\w+\)|\[이미지: image_\d+\.\w+\]/g;
+const noPictures = (s: string): string => {
+  if (!/image/.test(s) || s.search(PICTURE) < 0) return s;
+  const rest = s.replace(PICTURE, '').replace(/[ \t]*\n(?=\s*(?:\n|$))/g, '').trim();
+  return rest || (s.trim() ? '(그림)' : '');
+};
+/** 칸 이름·값에서 그림 칸 글을 뺀다. 이름이 그림뿐인 칸은 칸이 아니다 */
+const withoutPictures = (fields: Array<{ label: string; value: string }>) => fields.flatMap((f) => {
+  const label = noPictures(f.label);
+  return label === '(그림)' ? [] : [{ label, value: noPictures(f.value) }];
+});
+
 /** 한글 제출물 속 명단형 표(머리 줄 + 자료 줄 둘 이상, 첫 칸이 연번·번호): 엑셀 제출물처럼 줄마다 한 행으로 읽는다.
  *  "이름: 값" 서식으로 읽으면 첫 줄만, 그것도 머리 칸끼리 짝을 지어("연번 → 성명") 엉뚱한 열·값이 나왔다.
  *  머리가 두 줄(희망인원 > 남·여)이면 합친 칸이 덮은 자리가 빈 글이라 머리 이름으로 본다(빈칸으로 보아 명단을 통째로 놓쳤다).
@@ -338,12 +354,12 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
       else {
         const d = await readFormDoc(path, signal);
         const list = listTable(d.tables);
-        const doc: DocSub = { kind: 'doc', path, fields: formFields(d.fields), text: d.markdown, title: docTitle(d.markdown) };
+        const doc: DocSub = { kind: 'doc', path, fields: withoutPictures(formFields(d.fields)), text: d.markdown, title: docTitle(d.markdown) };
         if (list) {
           // 위 정보 표의 부서·담당자·연락처 칸은 명단 줄마다 붙인다 (명단 표만 읽어 그 칸이 빠졌다)
           // 부서 칸은 붙이지 않는다(수합이 맞춘 부서 열과 겹친다)
-          const extra = d.fields.filter((f) => ['담당자', '연락처'].includes(colKey(f.label)) && f.value.trim() && !list.header.some((h) => colKey(h) === colKey(f.label)));
-          subs.push({ kind: 'excel', path, header: [...list.header, ...extra.map((f) => f.label)], rows: list.rows.map((r) => [...r, ...extra.map((f) => f.value)]), text: d.markdown, ...(list.dropped ? { dropped: list.dropped, droppedTables: true } : {}), ...(list.labels ? { grid: { labels: list.labels, head: headKey(list.header), pairs: !!list.pairs, doc } } : {}) });
+          const extra = withoutPictures(d.fields).filter((f) => ['담당자', '연락처'].includes(colKey(f.label)) && f.value.trim() && !list.header.some((h) => colKey(h) === colKey(f.label)));
+          subs.push({ kind: 'excel', path, header: [...list.header, ...extra.map((f) => f.label)], rows: list.rows.map((r) => [...r.map(noPictures), ...extra.map((f) => f.value)]), text: d.markdown, ...(list.dropped ? { dropped: list.dropped, droppedTables: true } : {}), ...(list.labels ? { grid: { labels: list.labels, head: headKey(list.header), pairs: !!list.pairs, doc } } : {}) });
         } else subs.push(doc);
       }
       // 파일마다 알린다: 화면은 끝날 때까지 모든 파일을 "하는 중"으로 두었다
