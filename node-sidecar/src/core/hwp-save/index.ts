@@ -14,6 +14,7 @@ import { logger } from '../../infra/logger.js';
 import { basename } from 'node:path';
 import { pathKey, writeWithBackup } from '../files/backup.js';
 import { readFileChecked, writeFileB64 } from '../files/io.js';
+import { fileId } from '../output/index.js';
 import { recoveryBase, recoveryBytes } from '../recovery/index.js';
 import { loadRhwp } from '../render/rhwp.js';
 import { registerJob, runJob } from '../../infra/worker.js';
@@ -53,12 +54,13 @@ function knownDisk(doc: OpenedDoc | undefined, path: string): { known?: Disk; al
   if (!doc) return {};
   const direct = doc.files.get(pathKey(path));
   if (direct) return { known: direct };
-  let at: { dev: number; ino: number };
-  try { at = statSync(path); } catch { return {}; }
+  // 파일 번호를 모르는 드라이브(Windows 의 일부 공유 폴더·가상 드라이브는 0 을 준다)에서는 글자로 찾은 것만 믿는다 (output fileId)
+  let at: string | undefined;
+  try { at = fileId(path); } catch { return {}; }
+  if (!at) return {};
   for (const [key, disk] of doc.files) {
     try {
-      const st = statSync(key);
-      if (st.dev === at.dev && st.ino === at.ino) return { known: disk, alias: key };
+      if (fileId(key) === at) return { known: disk, alias: key };
     } catch { /* 그 경로는 이제 없다 */ }
   }
   return {};

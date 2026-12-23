@@ -218,12 +218,20 @@ export function fitFileName(name: string, reserve = 0): string {
  *  (원본 자리 덮어쓰기 막기가 빗나가 빈 양식·합칠 원본을 결과로 덮었다). 둘 다 있으면 파일 번호(dev·ino)로, 아니면 NFC·대소문자를 맞춰 견준다 */
 export function sameFile(a: string, b: string): boolean {
   try {
-    const sa = statSync(a), sb = statSync(b);
-    return sa.dev === sb.dev && sa.ino === sb.ino;
-  } catch {
-    const norm = (p: string) => resolve(p).normalize('NFC').toLowerCase();
-    return norm(a) === norm(b);
-  }
+    const ia = fileId(a), ib = fileId(b);
+    if (ia && ib) return ia === ib;
+  } catch { /* 없는 경로: 글자로 견준다 */ }
+  const norm = (p: string) => resolve(p).normalize('NFC').toLowerCase();
+  return norm(a) === norm(b);
+}
+
+/** 같은 파일을 가리는 파일 번호(dev·ino) 표지. 번호를 모르면 undefined, 없는 경로면 던진다.
+ *  Windows 는 파일 번호가 없는 파일 시스템(일부 공유 폴더·가상 드라이브)에서 ino 를 0 으로 준다: 0 끼리 견주면 그 드라이브의 모든 파일이
+ *  같은 파일이 됐다(다른 폴더를 "이미 지켜보는 폴더"로, 다른 이름으로 저장을 "다른 프로그램에서 고친 파일"로 거절).
+ *  번호는 bigint 로 읽는다: NTFS 번호는 위 16비트가 그 자리를 다시 쓴 횟수라 2^53 을 넘고, number 로는 아래 자리가 뭉개져 이웃 파일과 같아진다 */
+export function fileId(path: string): string | undefined {
+  const st = statSync(path, { bigint: true });
+  return st.ino === 0n ? undefined : `${st.dev}:${st.ino}`;
 }
 
 /** 아직 없는 이름 — claim 이면 빈 파일로 그 자리를 잡는다(wx, 있으면 다음 번호). 이름을 정한 뒤 오래 걸리는 일(합치기·가리기)을 하는 곳에서
