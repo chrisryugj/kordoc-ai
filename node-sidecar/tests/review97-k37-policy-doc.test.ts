@@ -17,7 +17,8 @@ import { DEFAULT_SETTINGS, getSettings, reload, updateSettings } from '../src/in
 import { assertAllowed, mcpBlocked, OfflineBlockedError } from '../src/infra/net-guard.js';
 
 const repo = join(__dirname, '..', '..');
-const doc = readFileSync(join(repo, 'docs', 'deploy-policy.md'), 'utf-8');
+// Windows 에서 내려받은 저장소는 줄 끝이 \r\n 이라 아래 정규식들이 문서의 절을 찾지 못했다
+const doc = readFileSync(join(repo, 'docs', 'deploy-policy.md'), 'utf-8').replace(/\r\n/g, '\n');
 const root = mkdtempSync(join(tmpdir(), 'kordoc-k37-policy-'));
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);

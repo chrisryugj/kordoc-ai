@@ -58,7 +58,8 @@ describe.skipIf(!hasDom)("눌러 고치기: 아주 큰 문서는 열기 전에 �
     await act(async () => button("미리보기에서 눌러 고치기").click());
     await settle();
     await act(async () => button("그래도 열기").click());
-    await settle();
+    // 창은 묻는 상자가 닫히고 그리기 한 번 뒤에 열린다(초점 되돌리기를 기다림): 고정 횟수로 기다리면 느린 기계에서 창이 아직 없다
+    for (let i = 0; i < 100 && !editor(); i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     expect(editor()).toBeTruthy();
   });
 
