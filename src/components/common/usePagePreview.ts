@@ -76,8 +76,11 @@ export function usePagePreview(make: () => PageEngine = () => new KordocPreview(
           blob = await engine.current.render(n - 1);
           if (mark) blob = new Blob([markText(await blob.text(), mark)], { type: "image/svg+xml" });
         } catch (e) {
+          // 그사이 다른 문서를 열었으면 이 실패는 앞 문서 몫이다(새 문서에는 없는 뒤쪽 쪽을 청한 것 등): 여기서 끝내면
+          // 새 문서를 열 때·그 뒤 보이는 쪽을 알릴 때 부른 펌프는 "도는 중"이라 그냥 돌아갔으므로, 새 문서의 쪽을 스크롤할 때까지 그리지 않는다
+          if (meta.current !== m) continue;
           // 새 문서를 열려고 앞 열기를 끊은 것은 실패가 아니다 (작성실이 "취소했습니다" 를 실패로 보고 그림 미리보기로 바꾼 뒤 돌아오지 않았다)
-          if (meta.current === m && !(e instanceof Error && e.name === "AbortError")) setError(e instanceof Error ? e.message : String(e));
+          if (!(e instanceof Error && e.name === "AbortError")) setError(e instanceof Error ? e.message : String(e));
           break;
         }
         if (meta.current === m) put(n, blob, m, mark);
