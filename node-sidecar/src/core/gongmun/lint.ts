@@ -132,6 +132,8 @@ function correctedOf(f: { rule: string; match: string; suggest?: string }, after
 
 /** TIME_AMPM 은 "오후 2시 30분"처럼 match 뒤까지 바꾼다 — 바꿀 길이 */
 function spanOf(f: { rule: string; match: string }, after: string): number {
+  // 줄표 날짜 뒤에 마침표가 이미 있으면("2029-08-15. 끝.") 그 마침표까지 바꾼다: 날짜만 바꾸면 "2029. 8. 15.. 끝." 이 됐다(실제 공문 2건)
+  if (f.rule === 'DATE_HYPHEN') return f.match.length + (/^\.(?!\d)/.test(after) ? 1 : 0);
   if (f.rule !== 'TIME_AMPM') return f.match.length;
   const t = /^(오전|오후)\s*\d{1,2}\s*시(?:\s*\d{1,2}\s*분)?/.exec(f.match + after);
   return t ? t[0].length : f.match.length;
