@@ -196,6 +196,27 @@ function trackPageCtrls(sec: Sec, p: XmlKid, live: Map<string, El>): El | null {
   return cols;
 }
 
+const declaresNs = (xml: string, k: XmlKid) => /\sxmlns[:=]/.test(xml.slice(k.start, k.openEnd));
+
+/** 제 여는 태그에서 이름공간을 선언한 요소의 속을 세우는 길: 구역 뿌리 안에 그 여는 태그로 한 겹 더 감싼다
+ *  (속만 뿌리에 감싸 세우면 선언이 없어 xmldom 이 NamespaceError 로 던진다). parse 는 그 요소를, inner 는 그 요소의 속 글을 준다 */
+function scoped(sec: Sec, k: XmlKid): Sec {
+  const openTag = sec.xml.slice(k.start, k.openEnd);
+  const empty = sec.inner(sec.parse(openOnly(sec.xml, k)));
+  const prefix = `${empty.slice(0, -2)}>`;
+  const close = `</${/^<([^\s/>]+)/.exec(empty)![1]}>`;
+  return {
+    ...sec,
+    parse: (frag) => kids(sec.parse(`${openTag}${frag}</${k.name}>`))[0],
+    inner: (w) => {
+      const t = sec.inner(w.parentNode as unknown as El);
+      if (t === empty) return '';
+      if (!t.startsWith(prefix) || !t.endsWith(close)) throw new Error('HWPX 구조가 아니어서 나눌 수 없습니다.');
+      return t.slice(prefix.length, t.length - close.length);
+    },
+  };
+}
+
 /** 요소 하나를 조각에 실을 글로: xmldom 으로 읽어 다시 쓴 것과 같은 글이되, 큰 요소는 여는 태그와 자식 묶음을 따로 세운다
  *  (요소의 글 = 여는 태그 + 자식들의 글 + 닫는 태그). 줄 배치 정보는 빼고, hp:t 의 글은 texts 에 차례로 모은다.
  *  edit: 여는 태그 고치기, lead: 속 맨 앞에 넣을 글, insert: 속의 그 자리(자식이 시작하는 자리나 속이 끝나는 자리)에 넣을 글 */
@@ -205,25 +226,27 @@ function emit(sec: Sec, k: XmlKid, texts: string[], opts: { edit?: (el: El) => v
   const w = sec.parse(openOnly(xml, k));
   opts.edit?.(kids(w)[0]);
   const open = sec.inner(w);
+  // 이 요소가 이름공간을 선언했으면 속은 그 선언 안에서 세운다
+  const within = !selfClosed(k) && declaresNs(xml, k) ? scoped(sec, k) : sec;
   const parts: string[] = opts.lead ? [opts.lead] : [];
   let from = -1;
   let to = -1;
   const flush = () => {
     if (from < 0) return;
-    const c = sec.parse(xml.slice(from, to));
+    const c = within.parse(xml.slice(from, to));
     for (const t of [...(c.getElementsByTagName('hp:t') as unknown as El[])]) texts.push(t.textContent ?? '');
     dropLineseg(c);
-    parts.push(sec.inner(c));
+    parts.push(within.inner(c));
     from = -1;
   };
   for (const c of xmlKids(xml, k.openEnd, k.closeStart)) {
     if (insert && insert.at === c.start) { flush(); parts.push(insert.text); }
     if (c.name === 'hp:linesegarray') { flush(); continue; }
     const holds = !!insert && !!c.name && !selfClosed(c) && insert.at >= c.openEnd && insert.at <= c.closeStart;
-    // 이름공간을 새로 선언하는 요소는 나누지 않는다(자식만 따로 세우면 그 선언을 못 본다). hp:t 는 글을 통째로 모아야 한다
-    if (holds || (c.name && c.name !== 'hp:t' && c.end - c.start > SPLIT_TUNING.big && !/\sxmlns[:=]/.test(xml.slice(c.start, c.openEnd)))) {
+    // hp:t 는 글을 통째로 모아야 한다
+    if (holds || (c.name && c.name !== 'hp:t' && c.end - c.start > SPLIT_TUNING.big)) {
       flush();
-      parts.push(emit(sec, c, texts, { insert }));
+      parts.push(emit(within, c, texts, { insert }));
       continue;
     }
     if (from < 0) from = c.start;
