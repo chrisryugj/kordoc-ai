@@ -8,6 +8,7 @@ import JSZip from 'jszip';
 import { DOMParser, type Element, type Node } from '@xmldom/xmldom';
 import { isMainThread } from 'node:worker_threads';
 import { DOM_WORKER_XML_BYTES, entryText, zipXmlBytes } from '../files/zip-read.js';
+import { localOf, xmlKids, xmlRoot, type XmlKid } from '../files/xml-kids.js';
 import { registerJob, runJob } from '../../infra/worker.js';
 
 export const HWPUNIT_PER_MM = 7200 / 25.4;
@@ -125,6 +126,66 @@ function readHeader(xml: string) {
   return { chars, paras, fills };
 }
 
+/** big: 이 글자 수를 넘는 요소는 통째로 DOM 으로 세우지 않고 자식 묶음 단위로 세운다 (시험이 작게 바꿔 그 길을 돌린다) */
+export const READ_TUNING = { big: 256 * 1024 };
+
+/** 구역 글 속의 큰 요소: 범위만 들고 있다가 속성은 여는 태그만, 자식은 묶음 단위로 DOM 으로 세운다.
+ *  구역을 통째로 세우면 힙이 XML 의 약 32배라 2만 행 표 문서(XML 66MB)의 서식을 읽는 작업자가 3.6GB 를 썼다 */
+interface Lazy {
+  k: XmlKid;
+  sec: { xml: string; parse(frag: string): Element };
+  open?: Element;
+}
+/** 구역을 걷는 노드: DOM 요소이거나 아직 세우지 않은 큰 요소 */
+type N = Element | Lazy;
+const isEl = (n: N): n is Element => (n as Element).nodeType === 1;
+const nameOf = (n: N) => (isEl(n) ? local(n) : localOf(n.k.name));
+const attr = (n: N | undefined, name: string): string | null => {
+  if (!n) return null;
+  if (isEl(n)) return n.getAttribute(name);
+  const { k, sec } = n;
+  n.open ??= childEls(sec.parse(k.openEnd === k.end ? sec.xml.slice(k.start, k.end) : `${sec.xml.slice(k.start, k.openEnd - 1)}/>`))[0];
+  return n.open.getAttribute(name);
+};
+/** 통째로 DOM 으로 (글·쪽 설정·컨트롤처럼 속을 한 번에 봐야 하는 요소) */
+const whole = (n: N): Element => (isEl(n) ? n : childEls(n.sec.parse(n.sec.xml.slice(n.k.start, n.k.end)))[0]);
+
+function* lazyEls(n: Lazy): Generator<N> {
+  const { xml, parse } = n.sec;
+  let held = '';
+  for (const c of xmlKids(xml, n.k.openEnd, n.k.closeStart)) {
+    if (!c.name) continue;
+    if (c.end - c.start > READ_TUNING.big) {
+      if (held) yield* childEls(parse(held));
+      held = '';
+      yield { k: c, sec: n.sec };
+      continue;
+    }
+    held += xml.slice(c.start, c.end);
+    if (held.length > READ_TUNING.big) {
+      yield* childEls(parse(held));
+      held = '';
+    }
+  }
+  if (held) yield* childEls(parse(held));
+}
+const nEls = (n: N): Iterable<N> => (isEl(n) ? childEls(n) : lazyEls(n));
+function* lazyKids(n: Lazy, name: string): Generator<N> {
+  for (const c of lazyEls(n)) if (nameOf(c) === name) yield c;
+}
+const nKids = (n: N, name: string): Iterable<N> => (isEl(n) ? kids(n, name) : lazyKids(n, name));
+const nKid = (n: N, name: string): N | undefined => {
+  for (const c of nKids(n, name)) return c;
+  return undefined;
+};
+function* nDescendants(n: N, name: string): Generator<N> {
+  if (isEl(n)) { yield* descendants(n, name); return; }
+  for (const c of lazyEls(n)) {
+    if (nameOf(c) === name) yield c;
+    yield* nDescendants(c, name);
+  }
+}
+
 /** 문단 글 — hp:t 안의 탭은 공백 하나로 */
 function runText(t: Element): string {
   let s = '';
@@ -163,22 +224,22 @@ async function readHere(bytes: Uint8Array | ArrayBuffer): Promise<HwpxDoc> {
   let bodyCount = 0;
   let page = 0;
 
-  const walkPara = (p: Element, tableDepth: number, table?: number, cell?: Para['cell']) => {
-    if (tableDepth === 0 && p.getAttribute('pageBreak') === '1' && out.paras.length) page++;
+  const walkPara = (p: N, tableDepth: number, table?: number, cell?: Para['cell']) => {
+    if (tableDepth === 0 && attr(p, 'pageBreak') === '1' && out.paras.length) page++;
     const runs: Para['runs'] = [];
-    for (const run of kids(p, 'run')) {
-      const shape = chars.get(run.getAttribute('charPrIDRef') ?? '') ?? fallbackChar;
-      for (const c of childEls(run)) {
-        const name = local(c);
-        if (name === 't') runs.push({ shape, text: runText(c) });
+    for (const run of nKids(p, 'run')) {
+      const shape = chars.get(attr(run, 'charPrIDRef') ?? '') ?? fallbackChar;
+      for (const c of nEls(run)) {
+        const name = nameOf(c);
+        if (name === 't') runs.push({ shape, text: runText(whole(c)) });
         else if (name === 'tbl') walkTable(c, tableDepth + 1);
         // 글상자(그리기 개체 안 글) — 제목 상자·목차가 여기 있을 때가 많다. 본문 밖(표 안과 같은 깊이)으로 읽는다
         else if (name !== 'secPr' && name !== 'ctrl') {
-          for (const dt of descendants(c, 'drawText')) for (const sub of kids(dt, 'subList')) for (const p2 of kids(sub, 'p')) walkPara(p2, tableDepth + 1);
+          for (const dt of nDescendants(c, 'drawText')) for (const sub of nKids(dt, 'subList')) for (const p2 of nKids(sub, 'p')) walkPara(p2, tableDepth + 1);
         }
-        else if (name === 'secPr' && !gotPage) readSecPr(c);
+        else if (name === 'secPr' && !gotPage) readSecPr(whole(c));
         else if (name === 'ctrl') {
-          for (const cc of childEls(c)) {
+          for (const cc of childEls(whole(c))) {
             const n = local(cc);
             if (n === 'pageNum') out.pageNumbers = true;
             if (n === 'header' || n === 'footer') {
@@ -190,24 +251,24 @@ async function readHere(bytes: Uint8Array | ArrayBuffer): Promise<HwpxDoc> {
       }
     }
     const text = runs.map((r) => r.text).join('');
-    const para: Para = { text, paraPr: paraShapes.get(p.getAttribute('paraPrIDRef') ?? '') ?? fallbackPara, runs, tableDepth, page, ...(table !== undefined ? { table } : {}), ...(cell ? { cell } : {}) };
+    const para: Para = { text, paraPr: paraShapes.get(attr(p, 'paraPrIDRef') ?? '') ?? fallbackPara, runs, tableDepth, page, ...(table !== undefined ? { table } : {}), ...(cell ? { cell } : {}) };
     out.paras.push(para);
     if (tableDepth === 0 && text.trim()) bodyCount++;
   };
 
-  const walkTable = (tbl: Element, tableDepth: number) => {
+  const walkTable = (tbl: N, tableDepth: number) => {
     const index = out.tables.length;
-    const info: TableInfo = { index, rows: num(tbl.getAttribute('rowCnt'), 1), cols: num(tbl.getAttribute('colCnt'), 1), tableDepth, bodyParasBefore: bodyCount, cells: [] };
+    const info: TableInfo = { index, rows: num(attr(tbl, 'rowCnt'), 1), cols: num(attr(tbl, 'colCnt'), 1), tableDepth, bodyParasBefore: bodyCount, cells: [] };
     out.tables.push(info);
-    for (const tr of kids(tbl, 'tr')) {
-      for (const tc of kids(tr, 'tc')) {
-        const addr = kid(tc, 'cellAddr');
-        const row = num(addr?.getAttribute('rowAddr'));
-        const col = num(addr?.getAttribute('colAddr'));
+    for (const tr of nKids(tbl, 'tr')) {
+      for (const tc of nKids(tr, 'tc')) {
+        const addr = nKid(tc, 'cellAddr');
+        const row = num(attr(addr, 'rowAddr'));
+        const col = num(attr(addr, 'colAddr'));
         const start = out.paras.length;
-        for (const sub of kids(tc, 'subList')) for (const p of kids(sub, 'p')) walkPara(p, tableDepth, index, { row, col });
+        for (const sub of nKids(tc, 'subList')) for (const p of nKids(sub, 'p')) walkPara(p, tableDepth, index, { row, col });
         const text = out.paras.slice(start).filter((x) => x.table === index).map((x) => x.text).join('\n').trim();
-        const bf = tc.getAttribute('borderFillIDRef') ?? undefined;
+        const bf = attr(tc, 'borderFillIDRef') ?? undefined;
         info.cells.push({ row, col, text, ...(bf ? { borderFill: bf } : {}), ...(bf && fills.get(bf) ? { fill: fills.get(bf) } : {}) });
       }
     }
@@ -227,8 +288,13 @@ async function readHere(bytes: Uint8Array | ArrayBuffer): Promise<HwpxDoc> {
 
   for (const [i, name] of sections.entries()) {
     if (i > 0) page++;
-    const doc = new DOMParser().parseFromString((await entryText(zip, name))!, 'text/xml');
-    for (const p of kids(doc.documentElement as unknown as Element, 'p')) walkPara(p, 0);
+    // 구역은 통째로 세우지 않는다: 뿌리 바로 아래 요소를 묶음 단위로, 큰 요소는 다시 그 자식 단위로 (이름공간 선언이 같게 구역 뿌리로 감싸 세운다)
+    const xml = (await entryText(zip, name))!;
+    const root = xmlRoot(xml);
+    const open = root.openEnd === root.end ? `${xml.slice(root.start, root.end - 2)}>` : xml.slice(root.start, root.openEnd);
+    const parser = new DOMParser();
+    const parse = (frag: string) => parser.parseFromString(`${open}${frag}</${root.name}>`, 'text/xml').documentElement as unknown as Element;
+    for (const p of lazyKids({ k: root, sec: { xml, parse } }, 'p')) walkPara(p, 0);
   }
   return out;
 }
