@@ -178,6 +178,8 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
   }
 
   // ── 쪽 붙이기 ──
+  // 쪽 나눔 살피기는 실패를 삼킨다: 그사이 멈췄으면 다음 단계(쪽 글)를 시작하지 않는다 (차례로 도는 큰 문서에서 멈춘 뒤에도 문서를 다시 읽었다)
+  signal?.throwIfAborted();
   const pages = await (pagesP ?? startPages());
   if (!pages && (hangul || fmt === 'pdf')) skipped.push('쪽 번호(쪽을 나누지 못해 지적에 쪽 번호를 달지 못했습니다)');
   // 같은 글의 지적이 여럿이면 문서 차례대로 그 글이 나오는 곳을 하나씩 짚는다
