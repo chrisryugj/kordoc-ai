@@ -16,4 +16,6 @@ export const BANNED_TERMS: Term[] = [
   { word: /lineseg|linesegarray/i, use: "줄 배치 정보", why: "내부 말" },
   { word: /폴백|fallback/i, use: "대신", why: "기술 말" },
   { word: /[—–]/, use: "쌍점(:)·가운뎃점(·)·마침표", why: "화면 글 줄표 금지" },
+  // 설정 화면의 칸 이름은 "저장 위치" 하나다 (PDF 작업·합치기 창만 "설정의 저장 폴더"라 불러 설정에서 그 이름을 찾게 했다)
+  { word: /설정의 저장 폴더/, use: "설정의 저장 위치", why: "설정 칸 이름과 다름" },
 ];

@@ -526,7 +526,7 @@ export function BatchScreen({ active }: { active: boolean }) {
           const t = usable.map((f) => (f.format === "hwp" ? "hwpx" : f.format));
           return t.every((x) => x === t[0]) && ["hwpx", "docx", "xlsx", "pdf"].includes(t[0]) ? t[0] : null;
         })()} outputDir={opts.outDir || settings?.convert.output_dir || ""}
-          outputSource={opts.outDir ? "이 화면에서 고른 폴더" : settings?.convert.output_dir ? "설정의 저장 폴더" : undefined} onConfirm={runMerge} onCancel={() => setDialog("")} />
+          outputSource={opts.outDir ? "이 화면에서 고른 폴더" : settings?.convert.output_dir ? "설정의 저장 위치" : undefined} onConfirm={runMerge} onCancel={() => setDialog("")} />
       )}
       {askDialog}
     </div>

@@ -155,7 +155,7 @@ export function SavePanel({ board, sel, opts, set, names, defaultDir, configured
         <h2>저장 위치</h2>
         <div className="kd-pdf-where" title={opts.outDir || defaultDir}>
           <FolderOpen size={14} className="flex-none" />
-          <span>{opts.outDir ? opts.outDir : !defaultDir ? "첫 파일이 있는 폴더" : configuredDir ? `${baseName(defaultDir)} 폴더 (설정의 저장 폴더)` : `${baseName(defaultDir)} 폴더 (첫 파일이 있는 곳)`}</span>
+          <span>{opts.outDir ? opts.outDir : !defaultDir ? "첫 파일이 있는 폴더" : configuredDir ? `${baseName(defaultDir)} 폴더 (설정의 저장 위치)` : `${baseName(defaultDir)} 폴더 (첫 파일이 있는 곳)`}</span>
         </div>
         <div className="flex gap-1.5">
           <Button size="sm" variant="secondary" data-tip="결과를 저장할 폴더를 고릅니다" onClick={() => void pickFolder().then((d) => d && set({ outDir: d }))}>폴더 바꾸기</Button>
