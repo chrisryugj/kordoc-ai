@@ -462,17 +462,18 @@ export async function pdfToImages(
   signal?: AbortSignal,
 ): Promise<{ output_dir: string; files: string[] }> {
   const original = p.source ?? p.path;
-  if (!original) throw new Error('그림으로 바꿀 문서를 고르세요.');
+  // 쪽만 오고 원본이 없을 수 있다(PDF 작업에서 넣은 파일을 모두 빼고 빈 쪽만 남은 책상): PDF 저장처럼 이름은 "PDF", 자리는 저장 위치 설정대로
+  if (!original && !p.items?.length) throw new Error('그림으로 바꿀 문서를 고르세요.');
   // 쪽은 작업자(pdf-work)의 PDFium 으로 그린다: 엔진 스레드에서 열면 150MB PDF 한 쪽에 엔진 RSS 212 → 693MB 가 GC 뒤에도 남았다.
   // 쪽 조립 결과는 바이트라 임시 파일로 넘긴다
   if (p.items?.length) return withPdfFile(await (await buildPdf(p.items, sources(signal, p.items))).save(), (path) => pagesToImages(path, original, p, signal));
-  if (p.path) return pagesToImages(formatOf(p.path) === 'pdf' ? p.path : await convertedPdf(p.path, signal), original, p, signal);
+  if (p.path) return pagesToImages(formatOf(p.path) === 'pdf' ? p.path : await convertedPdf(p.path, signal), p.source ?? p.path, p, signal);
   throw new Error('그림으로 바꿀 쪽이 없습니다.');
 }
 
 async function pagesToImages(
   pdf: string,
-  original: string,
+  original: string | undefined,
   p: { pages?: string; items?: PdfComposePage[]; format?: 'png' | 'jpg'; dpi?: number; output_dir?: string },
   signal?: AbortSignal,
 ): Promise<{ output_dir: string; files: string[] }> {
@@ -484,7 +485,7 @@ async function pagesToImages(
   if (!wanted.length) throw new Error(`고른 쪽이 문서에 없습니다. 이 문서는 ${count}쪽입니다.`);
   const dpi = Math.min(Math.max(p.dpi ?? 150, 72), 300);
   const jpg = p.format === 'jpg';
-  const stem = stemOf(original);
+  const stem = original ? stemOf(original) : 'PDF';
   // 폴더는 만들면서 잡는다: 빈 이름을 고른 뒤 따로 만들면(있어도 성공) 그 틈에 같은 이름을 만든 다른 엔진(앱과 MCP, 본창과 카드 창)과
   // 한 폴더에 같은 이름의 그림을 쓰고, 한쪽이 멈추면 폴더째 지워 다른 쪽 그림까지 사라진다
   const dir = claimDir(join(p.output_dir ? outputDir({ output_dir: p.output_dir }) : outputDir({ source: original }), safeFileName(`${stem}_그림`)));
