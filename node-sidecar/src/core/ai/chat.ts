@@ -91,7 +91,13 @@ export async function chatWithDocs(params: ChatParams, signal: AbortSignal): Pro
 
   const docs = await loadDocs(params.paths, signal);
   const budget = await contextCharBudget({ reserveTokens: ANSWER_TOKENS, signal });
-  const history = trimHistory(params.history ?? [], Math.floor(budget / 5));
+  // 질문은 줄여 읽지 않고 그대로 보낸다: 창에 들지 않으면 보내기 전에 알린다(초안의 지시와 같다). 보내면 서버가 맥락 초과로 거절하고
+  // 화면에는 "문서가 … 깁니다. 쪽 범위를 줄이고" 가 떴다(문서 탓이 아니다). 문서 조각 자리 1,000자와 틀 300자를 남긴다
+  // (창이 아주 짧은 모델에서 짧은 질문까지 막지 않게 500자 아래는 그대로 보낸다)
+  const fits = Math.max(500, budget - SYSTEM.length - 1300);
+  if (question.length > fits) throw new Error(`질문이 너무 깁니다(${question.length.toLocaleString('ko-KR')}자). 지금 AI에는 ${fits.toLocaleString('ko-KR')}자까지 넣을 수 있습니다. 질문을 줄이거나, 긴 글은 파일로 저장해 문서로 넣으세요.`);
+  // 앞 대화는 질문을 싣고 남는 자리까지만
+  const history = trimHistory(params.history ?? [], Math.min(Math.floor(budget / 5), fits - question.length));
   const historyChars = history.reduce((s, m) => s + m.content.length, 0);
   const room = Math.max(1000, budget - SYSTEM.length - historyChars - question.length - 300);
 

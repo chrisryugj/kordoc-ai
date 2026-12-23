@@ -82,6 +82,12 @@ export async function suggestFill(params: FillParams, signal: AbortSignal): Prom
 
   const docs = params.references?.length ? await loadDocs(params.references, signal) : [];
   const budget = await contextCharBudget({ reserveTokens: maxTokens, signal });
+  // 지시·메모는 줄여 읽지 않고 그대로 보낸다: 창에 들지 않으면 보내기 전에 알린다(초안과 같은 문장). 보내면 서버가 맥락 초과로 거절하고
+  // 화면에는 "문서가 … 깁니다. 쪽 범위를 줄이고" 가 떴다(문서 탓이 아니다). 참고 문서 자리 800자와 틀 500자를 남긴다
+  // (칸이 많거나 창이 아주 짧아 남는 자리가 없을 때 짧은 지시까지 막지 않게 500자 아래는 그대로 보낸다)
+  const fits = Math.max(500, budget - SYSTEM.length - fieldList.length - org.length - 1300);
+  const typed = instruction.length + note.length;
+  if (typed > fits) throw new Error(`지시·메모가 너무 깁니다(${typed.toLocaleString('ko-KR')}자). 지금 AI에는 ${fits.toLocaleString('ko-KR')}자까지 넣을 수 있습니다. 줄여 쓰거나, 긴 메모는 파일로 저장해 참고 문서로 넣으세요.`);
   const room = Math.max(800, budget - SYSTEM.length - fieldList.length - instruction.length - note.length - org.length - 500);
   const { selected, whole } = selectPassages(docs.flatMap((d) => d.passages), [instruction, note, fieldList].join('\n'), room);
   const refs = selected.map((p) => `(${p.name}${p.page ? ` ${p.page}쪽` : ''})\n${p.text}`).join('\n\n');
