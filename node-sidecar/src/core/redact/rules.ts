@@ -270,13 +270,14 @@ export function splitCellHits(markdown: string, opts: Opts = {}): RedactHit[] {
   return out;
 }
 
-/** 전각 숫자(０-９)와 그 옆의 전각 줄표(－)를 반각으로 바꾼 글 (글자 수·자리 그대로). 한 덩이로 적힌 전각 번호는 kordoc 이 가리지만,
- *  우리 쪽에서 이어 보는 규칙(칸에 나눠 적은 번호·줄바꿈으로 갈린 번호·차량번호·전화 열)은 반각 숫자만 보아 전각으로 쓴 같은 번호가
- *  그대로 나갔다 → 이 규칙들은 바꾼 글에서 찾고(narrow), 보낼 글에는 원래 글자를 둔다(widen). 줄표는 전각 숫자 옆의 것만:
- *  통계 표의 빈 값 "－" 까지 바꾸면 반각 문서에서 재어 둔 범위가 달라진다 */
-const WIDE_DIGIT = /[０-９]/;
-const narrow = (s: string): string => (WIDE_DIGIT.test(s)
-  ? s.replace(/[０-９]|(?<=[０-９])－|－(?=[０-９])/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+/** 전각 숫자(０-９), 숫자 옆의 전각 줄표(－), 숫자 사이의 전각 빈칸(U+3000)을 반각으로 바꾼 글 (글자 수·자리 그대로). 한 덩이로 적힌
+ *  전각 번호는 kordoc 이 가리지만, 우리 쪽에서 이어 보는 규칙(칸에 나눠 적은 번호·줄바꿈으로 갈린 번호·차량번호·전화 열)은 반각만 보아
+ *  전각으로 쓴 같은 번호가 그대로 나갔다 → 이 규칙들은 바꾼 글에서 찾고(narrow), 보낼 글에는 원래 글자를 둔다(widen). 줄표는 숫자
+ *  (반각·전각) 옆의 것만: 전각 숫자 옆만 보았더니 반각 숫자를 전각 줄표로 이은 "010－1234－" / "5678" 이 갈린 채 나갔고, 통계 표의
+ *  빈 값 "－" 까지 바꾸면 반각 문서에서 재어 둔 범위가 달라진다 */
+const WIDE = /[０-９－　]/;
+const narrow = (s: string): string => (WIDE.test(s)
+  ? s.replace(/[０-９]|(?<=[0-9０-９])－|－(?=[0-9０-９])|(?<=[0-9０-９])　(?=[0-9０-９])/g, (c) => (c === '　' ? ' ' : String.fromCharCode(c.charCodeAt(0) - 0xfee0)))
   : s);
 /** 반각으로 바꾼 글(probe)에서 찾은 걸림의 가린 꼴을 원래 글(source) 글자로: 가리지 않고 남긴 글자는 원래 글자(전각) 그대로 */
 function widen(source: string, probe: string, hits: RedactHit[]): RedactHit[] {
