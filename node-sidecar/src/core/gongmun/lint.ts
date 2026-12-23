@@ -390,7 +390,16 @@ export function dropSpreadingFixes(findings: LintFinding[], text: string): void 
   const spread = (fix: { from: string; to: string }) => {
     const k = key(fix);
     let n = found.get(k);
-    if (n === undefined) found.set(k, (n = countWords(text, fix.from)));
+    if (n === undefined) {
+      n = countWords(text, fix.from);
+      // 이 글을 품은 더 긴 고칠 값이 맡은 자리는 뺀다: "2029-08-15." 를 마침표까지 바꾸는 지적이 있으면 그 자리는 "2029-08-15" 의 다른 곳이 아니다.
+      // 안 빼면 같은 날짜가 마침표 있는 곳과 없는 곳에 함께 있을 때 없는 쪽의 고칠 값이 빠져 한 번에 고치기에서 남았다 (lintFix 는 긴 것부터 바꾼다)
+      for (const [other, count] of flagged) {
+        const from = other.slice(0, other.indexOf('\u0000'));
+        if (from.length > fix.from.length && from.includes(fix.from)) n -= count * countWords(from, fix.from);
+      }
+      found.set(k, n);
+    }
     return n > flagged.get(k)!;
   };
   for (const f of findings) if (f.fix && spread(f.fix)) delete f.fix;
@@ -413,7 +422,8 @@ export async function lintFix(p: { path: string; fixes: Array<{ from: string; to
   let md = r.markdown;
   let replaced = 0;
   const held: Array<{ reason: string; excerpt?: string }> = [];
-  for (const f of p.fixes) {
+  // 긴 글부터 바꾼다: "2029-08-15." → "2029. 8. 15." 를 먼저 바꿔야 "2029-08-15" 고치기가 그 자리를 다시 바꿔 마침표가 겹치지 않는다
+  for (const f of [...p.fixes].sort((x, y) => y.from.length - x.from.length)) {
     if (!f.from || f.from === f.to) continue;
     const next = replaceWords(md, f.from, f.to);
     // 점검이 지적한 곳보다 많이 바뀌면 맞게 쓴 다른 곳까지 고친다 ("2026. 11. 5.(목)" → "5..(목)"): 점검한 글과 지금 문서가 다르다
