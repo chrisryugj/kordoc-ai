@@ -7,7 +7,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { atomicWriteFile } from '../files/io.js';
 import { formatOf } from '../files/format.js';
-import { blocksToMarkdown, collectTableBlocks, extractTables, type IRTable } from 'kordoc';
+import { blocksToMarkdown, collectTableBlocks, extractTables, formatFillValue, type IRTable } from 'kordoc';
 import { decodeText, parseBytes } from '../converter/index.js';
 import { unmarkIr } from '../converter/marks.js';
 import type { TablesResult } from '../../types/rpc-contract.js';
@@ -74,6 +74,15 @@ export function headerNames(grid: string[][], merges: NonNullable<Sheet['merges'
 export function onlySerial(names: string[], row: string[]): boolean {
   const serial = (c: number) => /^(연번|번호|순번|no\.?)$/i.test((names[c] ?? '').replace(/\s/g, ''));
   return row.some((c) => c.trim()) && row.every((c, i) => !c.trim() || serial(i));
+}
+
+/** 전화 열의 숫자 칸: 엑셀은 숫자 칸의 앞 0 을 저장하지 않는다(010-1234-5678 로 보이게 표시 형식을 준 칸도 값은 1012345678).
+ *  명부 여러 장 만들기(template formatCell)·외부 AI 가리기(redact rules)와 같은 규칙으로 0 을 붙여 전화 모양으로: 열 이름이
+ *  전화·연락처·휴대폰·핸드폰·팩스이고 8자리는 서울(02)만. 전화를 세거나 값을 매긴 열(건수·요금)과 다른 꼴의 값은 그대로 */
+export function phoneNoZero(column: string, v: string): string {
+  const c = column.replace(/\s+/g, '');
+  if (!/(전화|연락처|휴대폰|핸드폰|팩스)/.test(c) || /(건수|횟수|요금|금액|비용|시간|수량|통화량|\(원\))/.test(c)) return v;
+  return /^(?:2\d{7,8}|[13-7]\d{8,9})$/.test(v.trim()) ? formatFillValue(`0${v.trim()}`, 'phone') : v;
 }
 
 export function tableMerges(t: IRTable): Sheet['merges'] {

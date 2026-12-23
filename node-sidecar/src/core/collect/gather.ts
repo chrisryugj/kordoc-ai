@@ -18,7 +18,7 @@ import { extractTable } from '../ai/extract.js';
 import { parseDoc, readTextFile } from '../converter/index.js';
 import { errorText } from '../errors.js';
 import { csvDelimiter, parseCsv } from '../excel/csv.js';
-import { headerNames, onlySerial, tableGrid, tableMerges } from '../excel/index.js';
+import { headerNames, onlySerial, phoneNoZero, tableGrid, tableMerges } from '../excel/index.js';
 import { buildXlsx } from '../excel/xlsx.js';
 import { readFormDoc } from '../extract/index.js';
 import { writeWithBackup } from '../files/backup.js';
@@ -428,7 +428,8 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
     const depts = new Map<string, boolean>();
     for (const r of x.rows) {
       const cells = new Map<string, string>();
-      keys.forEach((k, i) => { if ((r[i] ?? '').trim()) cells.set(k.key, r[i].trim()); });
+      // 엑셀·CSV 의 전화 열 숫자 칸은 앞 0 이 빠져 온다(1012345678): 그대로 옮기면 결과 엑셀의 연락처가 없는 번호가 된다
+      keys.forEach((k, i) => { if ((r[i] ?? '').trim()) cells.set(k.key, x.text === undefined ? phoneNoZero(x.header[i] ?? '', r[i].trim()) : r[i].trim()); });
       const own = deptCol >= 0 && r[deptCol]?.trim() ? matchDept(roster, { path: '', values: [r[deptCol]], text: '' }) : null;
       const m = own?.in_roster ? own : fileM.dept ? fileM : own ?? fileM;
       const row: GatherRow = { file, dept: m.dept, cells, ...(x.dropped?.length && !mine.length ? { note: droppedNote(x.dropped, x.droppedTables) } : {}) };
