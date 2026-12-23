@@ -10,6 +10,8 @@ export interface ChatItem {
   /** 숫자가 있는데 근거 번호를 달지 않은 문장 */
   unsupported?: string[];
   redacted?: number;
+  /** 문서가 길어 질문과 가까운 부분만 읽고 답했다 */
+  partial?: boolean;
   error?: string;
   pending?: boolean;
 }
@@ -58,7 +60,7 @@ export function useChat(paths: string[]) {
         signal: ac.signal,
         onToken: (t) => { if (mine()) patchLast((it) => ({ ...it, content: it.content + t })); },
       });
-      if (mine()) patchLast(() => ({ role: "assistant", content: res.answer, citations: res.citations, unsupported: res.unsupported, redacted: res.redacted }));
+      if (mine()) patchLast(() => ({ role: "assistant", content: res.answer, citations: res.citations, unsupported: res.unsupported, redacted: res.redacted, partial: res.partial }));
     } catch (e) {
       if (mine()) patchLast((it) => ({ ...it, pending: false, error: isAbort(e) ? "답을 멈췄습니다" : errorText(e) }));
     } finally {

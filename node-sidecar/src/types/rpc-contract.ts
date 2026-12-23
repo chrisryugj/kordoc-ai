@@ -218,8 +218,9 @@ export interface RpcMethods {
   llm_import: [{ path: string }, { path: string }];
   llm_delete: [{ path: string }, boolean];
   ai_summarize: [{ path?: string; text?: string; style?: 'standard' | 'briefing' | 'review' | 'action'; length?: 'short' | 'medium' | 'long' }, { summary: string; redacted: number }];
-  /** 문서와 대화 — 근거 조각 번호 [n] 인용 + 인용 검증. unsupported = 숫자가 있는데 [n] 을 달지 않은 문장 */
-  ai_chat: [{ paths: string[]; question: string; history?: ChatMessage[] }, { answer: string; citations: Citation[]; redacted: number; unsupported?: string[] }];
+  /** 문서와 대화 — 근거 조각 번호 [n] 인용 + 인용 검증. unsupported = 숫자가 있는데 [n] 을 달지 않은 문장.
+   *  partial = 문서가 길어 질문과 가까운 조각만 읽고 답했다 (화면이 답 아래에 알린다: "문서에서 찾지 못했습니다" 가 전체를 본 답이 아니다) */
+  ai_chat: [{ paths: string[]; question: string; history?: ChatMessage[] }, { answer: string; citations: Citation[]; redacted: number; unsupported?: string[]; partial?: boolean }];
   /** 공문서 초안 — 결과 markdown 은 generate_hwpx 로 바로 넣을 수 있는 모양.
    *  kind: 'reply'(받은 공문에 회신 — references[0] 이 받은 공문) · 'complaint'(민원 답변) · 'minutes'(메모 → 회의록) · 'onepage'(긴 문서 → 한 장 보고) · 'press'(보도자료). 없으면 preset 을 따른 일반 초안 */
   /** org: 우리 기관 서식 묶음에 그 갈래 문서가 있으면 구성·표현을 따름 (기본 켬, false 면 끔). 결과 org = 따른 갈래·대표 문서 */
