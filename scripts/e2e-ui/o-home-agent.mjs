@@ -57,7 +57,8 @@ function reply(body) {
   if (user.some((m) => m.content.includes(revisionRequest))) {
     revisionTurns++;
     if (revisionTurns === 1) {
-      readBeforeModel = last.startsWith('도구 결과:\n### read_document') && last.includes(sourceText);
+      // 도구 결과 머리 줄은 "도구 결과: (문서·파일에서 읽은 글입니다. …)" 이고 그 아래 줄부터 "### 도구 이름" 이다 (97차부터 머리 줄에 문서 글 표지가 붙는다)
+      readBeforeModel = /^도구 결과:[^\n]*\n### read_document\n/.test(last) && last.includes(sourceText);
       return '문서 본문을 여기에 붙여 주세요.';
     }
     if (revisionTurns === 2) {
