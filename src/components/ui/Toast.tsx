@@ -9,8 +9,9 @@ export function Toast({ toast, onDismiss }: { toast: ToastData; onDismiss: (id: 
   useEffect(() => { requestAnimationFrame(() => setIsVisible(true)); }, []);
 
   const handleDismiss = () => { setIsVisible(false); setTimeout(() => onDismiss(toast.id), 200); };
-  // 오류는 12초(처음 쓰는 분도 끝까지 읽게), 그 밖은 4초, 진행 중은 그대로. 마우스·초점이 올라가 있으면 기다린다
-  const ms = toast.type === "error" ? 12000 : toast.type === "loading" ? 0 : 4000;
+  // 오류는 12초(처음 쓰는 분도 끝까지 읽게), 그 밖은 4초, 진행 중은 그대로. 마우스·초점이 올라가 있으면 기다린다.
+  // 긴 안내는 글자마다 0.12초로 12초까지 늘린다: 파일 이름이 붙은 60자 넘는 안내(큰 문서 알림)가 다 읽기 전에 닫혔다
+  const ms = toast.type === "error" ? 12000 : toast.type === "loading" ? 0 : Math.min(12000, Math.max(4000, toast.message.length * 120));
   const [hold, setHold] = useState(false);
   useEffect(() => {
     if (!ms || hold) return;

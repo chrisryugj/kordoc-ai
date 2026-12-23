@@ -14,8 +14,8 @@ const HEAVY_STARTS = new Set([
 export const heavyDocText = (path: string) =>
   `${baseName(path)}: 이 문서는 표나 글이 아주 많아 처리에 메모리를 많이 씁니다. 다른 프로그램을 닫고 진행하세요.`;
 
-/** 알림 종류는 오래 보이는 것(12초)으로: 파일 이름까지 60자가 넘는 문장이라 4초짜리 알림은 다 읽기 전에 닫힌다 */
-export const HEAVY_DOC_TOAST = "error" as const;
+/** 알림 종류는 안내: 실패가 아니라 미리 알리는 말이다(오류 종류로 두면 빨간 표시라 일이 실패한 것으로 보인다). 긴 안내는 Toast 가 글 길이만큼 오래 보인다 */
+export const HEAVY_DOC_TOAST = "info" as const;
 type Tell = (message: string, type: typeof HEAVY_DOC_TOAST) => void;
 let tell: Tell | null = null;
 /** 이미 알렸거나 지금 묻는 중인 문서 */

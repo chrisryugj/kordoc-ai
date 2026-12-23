@@ -137,13 +137,13 @@ describe("큰 문서 알림", () => {
     expect(told.length).toBe(2);
   });
 
-  it("오래 보이는 알림 종류로 알린다 (4초짜리는 60자 넘는 문장을 다 읽기 전에 닫힌다)", async () => {
+  it("안내 종류로 알린다 (실패가 아니다. 60자 넘는 문장이라 Toast 가 글 길이만큼 오래 보인다)", async () => {
     const kinds: string[] = [];
     off();
     off = onHeavyDoc((_m, type) => kinds.push(type));
     await rpc("precheck", { path: BIG });
     await tick();
-    expect(kinds).toEqual(["error"]);
+    expect(kinds).toEqual(["info"]);
     expect(heavyDocText(BIG).length).toBeGreaterThan(60);
   });
 
