@@ -52,6 +52,10 @@ const keyOf = (name: string) => name.replace(/\([^)]*\)|\[[^\]]*\]/g, '').replac
 const plain = (x: unknown) => typeof x === 'string' || typeof x === 'number';
 /** AI 가 준 값 → 칸에 넣을 글 (빠진 값·null 은 빈 글). 글·숫자와 그 배열이 아니면(객체·참거짓) undefined: 글로 바꾸면 "[object Object]" 가 된다.
  *  칸 채우기·항목 뽑기·작업 도구 서식 채우기가 같이 쓴다 */
+/** 값이 아니라 모른다는 말: 모르는 칸은 "" 로 두라고 해도 모델은 "null"·"N/A"·"(알 수 없음)" 을 적고 네모 칸에는 "true" 를 적는다.
+ *  서식에 쓰는 값("없음"·"해당 없음"·"미정")은 아니다 */
+const NOT_A_VALUE = /^[\s("'“‘[<]*(?:null|undefined|none|n\/?a|nan|true|false|알\s?수\s?없(?:음|습니다)|모름|정보\s?없음|확인\s?불가|빈\s?문자열)?[\s)"'”’\]>.]*$/i;
+
 export function cellText(v: unknown, sep = '\n'): string | undefined {
   if (v == null) return '';
   if (plain(v)) return String(v);
@@ -146,7 +150,8 @@ export async function suggestFill(params: FillParams, signal: AbortSignal): Prom
     // 보내기 전에 가린 값(기관 전화·전자우편)은 답에서 원래 값으로 되돌린 뒤 본다
     const got = restoreWith(table, s);
     if (r.redacted && !keepMasks && r.unresolved?.(got)) unsure = true;
-    let value = groundNumbers(unescapeAnswer(got.replace(/\r\n/g, '\n')).trim(), known);
+    // 모른다는 말만 든 값은 빈칸: "null"·"(알 수 없음)" 이 서식 칸에 그대로 들어갔다
+    let value = NOT_A_VALUE.test(got) ? '' : groundNumbers(unescapeAnswer(got.replace(/\r\n/g, '\n')).trim(), known);
     if (!keepGreeting) value = dropGreeting(value);
     values[f] = fixRelated ? fixRelatedLine(value, received) : value;
   }
