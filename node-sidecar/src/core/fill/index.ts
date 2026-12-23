@@ -10,7 +10,6 @@
 
 import { createHash } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
-import { isMainThread } from 'node:worker_threads';
 import { basename } from 'node:path';
 import {
   extractFormSchema, fillHwpx, fillWithUniqueGuard, patchHwpxBlocks, compare, diffBlocks, isLabelCell,
@@ -21,8 +20,6 @@ import { outputFile, sameFile, stemOf } from '../output/index.js';
 import { kordocPages } from '../render/index.js';
 import { parseBytes } from '../converter/index.js';
 import { atomicWriteFile } from '../files/io.js';
-import { HEAVY_XML_BYTES, zipXmlBytes } from '../files/zip-read.js';
-import { registerJob, runJob } from '../../infra/worker.js';
 import { overwriteBacked, rememberMade } from '../files/backup.js';
 import { withVersionXml } from '../merge/hwpx-merge.js';
 import { sendProgress } from '../../infra/progress.js';
@@ -30,6 +27,7 @@ import { logger } from '../../infra/logger.js';
 import { errorText, toUserError } from '../errors.js';
 import { skipReason } from '../skip-reason.js';
 import { choiceCells, eachTable, hasBox, writeChoiceCells } from './cells.js';
+import { fillRaw } from './worker.js';
 import { asksOther, holdsPerson, isPrintedLabel, keepsLabel } from './labels.js';
 import JSZip from 'jszip';
 
@@ -90,20 +88,10 @@ const stampOf = (bytes: Buffer) => createHash('sha1').update(bytes).digest('hex'
 /** 화면(FillWizard FORM_CHANGED)이 앞머리로 알아본다 */
 export const FORM_CHANGED_OUTSIDE = '채우기 창을 연 뒤 다른 프로그램에서 고쳐 저장한 양식입니다. 칸을 다시 확인한 뒤 저장하세요.';
 
-registerJob('hwpx-fill', ({ buf, values, blocked }: { buf: ArrayBuffer; values: Parameters<typeof fillHwpx>[1]; blocked?: string[] }) =>
-  fillHwpx(buf, values, blocked ? new Set(blocked) : undefined));
-
-/** kordoc 채우기. 아주 큰 문서(풀린 XML 30MB~, 읽기를 작업자로 보내는 기준과 같다)는 작업자 스레드에서: fillHwpx 는 칸마다 그 표의 모든 칸을
- *  다시 훑어(칸 수의 제곱) 엔진 스레드에서 돌면 2만 행 표(XML 66MB)의 채우기 한 번에 엔진이 65~85초 동안 다른 요청·ping 에 답하지 못했다.
- *  그보다 작은 문서는 그대로 엔진 스레드에서(작업자를 띄우는 데 1.4초씩 든다: 5천 행 표·XML 17MB 를 작업자로 보내면 12.8초가 36초였다) */
-function fillOne(buf: ArrayBuffer, values: Parameters<typeof fillHwpx>[1], blocked?: Set<string>): ReturnType<typeof fillHwpx> {
-  if (!isMainThread || zipXmlBytes(new Uint8Array(buf)) < HEAVY_XML_BYTES) return fillHwpx(buf, values, blocked);
-  return runJob<Awaited<ReturnType<typeof fillHwpx>>>('hwpx-fill', { buf, values, ...(blocked ? { blocked: [...blocked] } : {}) }).result;
-}
-
-/** 같은 이름 칸 막이(fillWithUniqueGuard)를 더한 채우기. extra: 어떤 값으로도 채우지 않을 칸 이름(정규화) */
+/** 같은 이름 칸 막이(fillWithUniqueGuard)를 더한 채우기. extra: 어떤 값으로도 채우지 않을 칸 이름(정규화).
+ *  kordoc 채우기는 fillRaw 로: 큰 표가 든 서식은 작업자에서 채운다 */
 export const fillGuarded = (buf: ArrayBuffer, values: Parameters<typeof fillHwpx>[1], extra?: Set<string>) =>
-  fillWithUniqueGuard(values, (v, blocked) => fillOne(buf, v, extra?.size ? new Set([...(blocked ?? []), ...extra]) : blocked));
+  fillWithUniqueGuard(values, (v, blocked) => fillRaw(buf, v, extra?.size ? new Set([...(blocked ?? []), ...extra]) : blocked));
 
 /** kordoc 과 같은 칸 이름 정규화 (filled[].key · 막을 칸 이름의 열쇠) */
 export const normLabel = (l: string) => l.trim().replace(/<\/?su[bp]>/g, '').replace(/[:：\s()（）·]/g, '');
