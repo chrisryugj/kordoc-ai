@@ -185,7 +185,8 @@ function InboxDetail({ item, today, done, onUpdate, onRemove, onReply, replyLabe
 
       <section aria-label="기한과 메모" className="kd-inbox-edit">
         <label className="kd-label" htmlFor={`due-${item.id}`}>기한</label>
-        <input id={`due-${item.id}`} type="date" className="kd-input kd-num" value={due} onChange={(e) => changeDue(e.target.value, e.target.validity.badInput)} />
+        {/* 상한이 없으면 연도 칸이 여섯 자리까지 받아 "20261224"를 이어 칠 때 202612년이 된다: 네 자리에서 월 칸으로 넘어가게 */}
+        <input id={`due-${item.id}`} type="date" max="9999-12-31" className="kd-input kd-num" value={due} onChange={(e) => changeDue(e.target.value, e.target.validity.badInput)} />
         <span className="kd-small flex flex-wrap gap-x-3">
           {manual && <button type="button" className="kd-link" onClick={() => onUpdate({ due: null })}>{auto ? `뽑은 기한(${dueText(auto, today)})으로` : "기한 없음으로"}</button>}
           {item.due && <button type="button" className="kd-link" onClick={() => onUpdate({ due: "" })}>기한 지우기</button>}
