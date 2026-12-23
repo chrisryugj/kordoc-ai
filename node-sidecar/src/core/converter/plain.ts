@@ -21,8 +21,11 @@ const LINK = new RegExp(`\\[(?!\\s*\\d+(?:\\s*,\\s*\\d+)*\\s*\\])([^\\]]*)\\]\\(
 // 나머지 역슬래시는 원문 글자다 (겹친 것으로 풀어 공유 폴더 "\\서버\폴더" 의 역슬래시 하나가 빠졌다)
 const ESCAPED = /\\([\\`*_{}[\]()#+\-.!|~<>"'=:^&$])/g;
 const ESCAPED_HTML = /\\(\$)/g;
-/** 수식 "$…$"·"$$…$$": kordoc 이 LaTeX 그대로 낸다. 원문의 "$" 는 늘 "\$" 라, 이스케이프 다음 차례로 훑으면 맨 "$" 는 수식의 시작이다 */
-export const MATH = String.raw`\$\$(?:\\[\s\S]|[^\\$])+\$\$|\$(?:\\[^\n]|[^\\$\n])+\$`;
+/** 수식 "$…$"·"$$…$$": kordoc 이 LaTeX 그대로 낸다. 원문의 "$" 는 늘 "\$" 라, 이스케이프 다음 차례로 훑으면 맨 "$" 는 수식의 시작이다.
+ *  같은 규칙이 AI 답·글 파일(.md)에도 쓰여 거기서는 맨 "$" 가 금액이다: 여는 "$" 바로 뒤와 닫는 "$" 바로 앞이 빈칸이 아니고 닫는 "$" 뒤가
+ *  숫자가 아닐 때만 수식으로 본다(kordoc 수식은 "$" 안쪽에 빈칸을 두지 않는다: 코퍼스 2,280개 모두). 맨 "$" 둘 사이를 모두 수식으로 보아
+ *  "$100\~$200"·"$5 \(부가세 별도\), B안 $10" 의 역슬래시가 풀리지 않았다 */
+export const MATH = String.raw`\$\$(?:\\[\s\S]|[^\\$])+\$\$|\$(?!\s)(?:\\[^\n]|[^\\$\n])+(?<!\s)\$(?!\d)`;
 const ESCAPED_OR_MATH = new RegExp(`${ESCAPED.source}|${MATH}`, 'g');
 const ESCAPED_HTML_OR_MATH = new RegExp(`${ESCAPED_HTML.source}|${MATH}`, 'g');
 const HIDDEN_BACKSLASH = String.fromCharCode(0xe000 + 92);
