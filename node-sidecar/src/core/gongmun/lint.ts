@@ -97,6 +97,10 @@ function fitsAfter(rule: string, from: string, to: string, after: string): boole
   return !(from.endsWith('년') && !to.endsWith('년') && after.startsWith('도')); // 익년도·금년도는 '년도'가 한 낱말(명년도 → 내년도는 맞다)
 }
 
+/** 줄표 날짜 뒤에 물결로 이어 적은 월·일("2026-06-11~06-15", 파싱한 글의 물결은 "\~"): 1묶음 앞 날짜의 마침표, 2묶음 물결, 3·4묶음 월·일, 5묶음 뒤 마침표.
+ *  엔진은 연도가 있는 앞 날짜만 지적해, 앞만 고치면 "2026. 6. 11.~06-15" 가 됐다(실제 공문 1건의 제목) */
+const HYPHEN_TAIL = /^(\.)?(\s*\\?[~∼～]\s*)(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])(?![\d-])(\.(?!\d))?/;
+
 /** 걸린 조각(match)을 무엇으로 바꾸면 되는가 — 정해진 값이 있을 때만. after 는 줄에서 match 뒤에 오는 글 */
 function correctedOf(f: { rule: string; match: string; suggest?: string }, after: string): string | undefined {
   const m = f.match;
@@ -129,13 +133,16 @@ function correctedOf(f: { rule: string; match: string; suggest?: string }, after
   const a = /^(.+?)\s*→\s*(.+)$/.exec(f.suggest ?? '');
   if (!a || a[1].trim() !== m || /[,·/]|또는/.test(a[2].replace(/(\d),(\d)/g, '$1$2'))) return undefined;
   if (f.rule.startsWith('MONEY_')) return groupDigits(a[2].trim());
-  return fitsAfter(f.rule, m, a[2].trim(), after) ? a[2].trim() : undefined;
+  if (!fitsAfter(f.rule, m, a[2].trim(), after)) return undefined;
+  const tail = f.rule === 'DATE_HYPHEN' ? HYPHEN_TAIL.exec(after) : null;
+  return tail ? `${a[2].trim()}${tail[2]}${Number(tail[3])}. ${Number(tail[4])}.` : a[2].trim();
 }
 
 /** TIME_AMPM 은 "오후 2시 30분"처럼 match 뒤까지 바꾼다 — 바꿀 길이 */
 function spanOf(f: { rule: string; match: string }, after: string): number {
   // 줄표 날짜 뒤에 마침표가 이미 있으면("2029-08-15. 끝.") 그 마침표까지 바꾼다: 날짜만 바꾸면 "2029. 8. 15.. 끝." 이 됐다(실제 공문 2건)
-  if (f.rule === 'DATE_HYPHEN') return f.match.length + (/^\.(?!\d)/.test(after) ? 1 : 0);
+  // 물결로 이어 적은 월·일("~06-15")까지 함께 바꾼다
+  if (f.rule === 'DATE_HYPHEN') return f.match.length + (HYPHEN_TAIL.exec(after)?.[0].length ?? (/^\.(?!\d)/.test(after) ? 1 : 0));
   if (f.rule !== 'TIME_AMPM') return f.match.length;
   const t = /^(오전|오후)\s*\d{1,2}\s*시(?:\s*\d{1,2}\s*분)?/.exec(f.match + after);
   return t ? t[0].length : f.match.length;
