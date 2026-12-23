@@ -14,7 +14,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import type { Settings } from '../types/index.js';
 import { logger } from './logger.js';
 import { renameRetry } from './rename.js';
-import { checkValue, fileMark, FORBIDDEN_KEYS, isObj, ITEM_OK, loadPolicy, MAX_ITEM_TEXT, MAX_ITEMS, onMachinePolicyChange, policyCandidates, recheckMachinePolicies, type Policy } from './policy.js';
+import { checkValue, fileMark, FORBIDDEN_KEYS, isObj, ITEM_OK, loadPolicy, MAX_ITEM_TEXT, MAX_ITEMS, MAX_TEXT, onMachinePolicyChange, policyCandidates, recheckMachinePolicies, type Policy } from './policy.js';
 import { hasSecretKey, isSealed, seal, unseal } from './secret-box.js';
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -160,8 +160,7 @@ function sealedForFile(o: Obj): Obj {
 /** 저장 오류 문장에 쓰는 목록 칸 이름 */
 const LIST_NAME: Record<string, string> = { 'org.approval_line': '결재선', 'org.holidays': '더 쉬는 날', 'receipt.columns': '지출조서 칸 대응' };
 const KIND: Record<string, string> = { string: '글자', number: '숫자', boolean: 'true·false' };
-/** 설정 한 칸 글의 상한(경로·주소·이름 모두 이 안이다). 목록 칸(결재선·지출조서 칸 대응·더 쉬는 날)의 항목 꼴·수 상한은 policy.ts 와 같이 쓴다 */
-const MAX_TEXT = 4_096;
+/** 설정 한 칸 글의 상한(MAX_TEXT)과 목록 칸(결재선·지출조서 칸 대응·더 쉬는 날)의 항목 꼴·수 상한은 policy.ts 와 같이 쓴다 */
 
 /** 기본값과 꼴이 다른 값은 버린다 (그 자리는 기본값으로). 묶음({ }) 자리에 묶음이 아닌 값, 목록 자리에 목록이 아니거나 항목 꼴이 틀린 값,
  *  글자·숫자·참거짓 칸에 다른 타입. 손으로 고친 settings.json 의 "openai": null 하나로 get_settings 가 TypeError 를 내 설정 화면이 열리지 않았고,

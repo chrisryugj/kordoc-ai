@@ -303,6 +303,10 @@ function readPolicyFile(source: string): PolicyJson & { value: Obj } {
 
 const KIND: Record<string, string> = { string: '글자', number: '숫자', boolean: 'true·false' };
 
+/** 설정 한 칸 글의 상한(경로·주소·이름 모두 이 안이다). 기관 배포 설정(pick)과 설정 저장(config)이 같이 쓴다:
+ *  정책 읽기만 길이를 보지 않아, 정책의 4,097자 글이 그대로 실리면 화면이 그 구획을 통째로 저장할 때 상한에 걸려 사용자가 그 구획의
+ *  어느 칸도 저장하지 못했다(97차 k42: 글 칸 30개 모두. 목록 칸은 97차 k37 이 같은 까닭으로 맞췄다) */
+export const MAX_TEXT = 4_096;
 /** 목록 항목 글의 상한(직위·쉬는 날 한 줄·머리 칸 이름)과 목록 칸의 항목 수 상한 */
 export const MAX_ITEM_TEXT = 200;
 export const MAX_ITEMS = 100;
@@ -441,6 +445,8 @@ function pick(raw: Obj, shape: Obj, at: string, drop: (path: string, why: string
       else if (v.length > MAX_ITEMS) drop(path, `${MAX_ITEMS}개까지 넣을 수 있음(지금 ${v.length.toLocaleString('en-US')}개)`);
       else if (v.every(ok)) out[k] = structuredClone(v);
       else drop(path, ok === itemText && v.every((x) => typeof x === 'string') ? `항목 글은 ${MAX_ITEM_TEXT}자까지 넣을 수 있음` : `${what}이 아님`);
+    } else if (typeof v === 'string' && typeof shape[k] === 'string' && v.length > MAX_TEXT) {
+      bad(k, path, `글은 ${MAX_TEXT.toLocaleString('en-US')}자까지 넣을 수 있음(지금 ${v.length.toLocaleString('en-US')}자)`);
     } else if (typeof v === 'string' && /dir$/.test(k) && dirProblem(v)) {
       // 모든 저장을 막는 저장 위치(공유 폴더 UNC 등)는 그 값만 빼고 기본 위치(문서\KorDoc AI 결과)로
       drop(path, dirProblem(v)!);

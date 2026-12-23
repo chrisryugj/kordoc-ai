@@ -101,6 +101,7 @@ UTF-8 로 저장한 JSON 파일. 메모장이 붙이는 BOM 은 읽음.
 
 - `ai.provider`·`ai.embedded.gpu`·`convert.ocr`·`general.log_level` 은 표에 적은 값만 받고(대소문자·앞뒤 빈칸은 맞춰 받음), `ai.timeout_ms`(100~3600000)와 `impact.baselines`(0~1440분)는 범위도 봄. 벗어난 값은 버리고 설정 화면에 표시함.
 - 목록 칸(`org.approval_line`·`org.holidays`·`receipt.columns`)이 개수·글자 수 한도를 넘거나 항목 꼴이 다르면 그 목록만 버리고 설정 화면에 표시함.
+- 글자 칸은 칸마다 4,096자까지. 넘는 값은 그 값만 버리고 설정 화면에 표시함(고정한 `ai.provider` 는 가장 조이는 값으로 고정).
 - 경로 칸(`convert.output_dir`·`convert.backup_dir`·`org.seal_image`·`ai.embedded.model_path`·`receipt.template_path`·`cli_path`)은 이 PC 의 폴더나 드라이브 문자로 연결한 공유 폴더의 절대 경로로 적음(예: `Z:\서식\관인.png`). `%USERPROFILE%`·`~` 는 풀어 쓰지 않음: 그렇게 적은 `convert.output_dir`·`convert.backup_dir` 는 그 값만 버리고(설정 화면에 표시) 나머지 경로 칸은 값을 둔 채 설정 화면에 알림. 사용자마다 다른 저장 폴더가 필요하면 `convert.output_dir` 를 빼면 각자 문서 폴더의 `KorDoc AI 결과` 에 저장함. `\\서버\공유\…` 꼴의 네트워크 경로(UNC)도 적지 않음: `convert.output_dir` 는 그 값만 버리고(설정 화면에 표시) 사용자가 고른 폴더나 기본 폴더(문서 폴더의 `KorDoc AI 결과`)에 저장하고, `convert.backup_dir` 도 그 값만 버려 백업을 원본 옆에 두며, `org.seal_image` 는 날인할 때 오류가 남. Windows 의 시스템 폴더(`C:\Windows`·`Program Files`·`ProgramData`)를 적은 `convert.output_dir`·`convert.backup_dir` 도 그 값만 버림.
 - 설정 화면에서 잠금 표시가 붙는 칸: 내 기관 정보 전체, AI 연결(AI를 돌릴 곳·주소·키·모델·자동 가림), 보안의 폐쇄망 모드, 첫 실행 안내의 같은 칸. 내장 모델 설정은 한 줄 안내만 보임. 저장 폴더·백업 폴더·글자 읽기 기본값(저장과 연결), 법령 아이디(법령 확인), 효과 집계 기준 시간(효과 화면)에도 잠금 표시가 붙음. `general.log_level`·`ai.timeout_ms` 는 화면에 칸이 없어 엔진에서만 고정되고, `receipt` 는 고정해도 화면에 잠금 표시가 없음(저장하려 하면 엔진이 그 값을 무시함).
 
