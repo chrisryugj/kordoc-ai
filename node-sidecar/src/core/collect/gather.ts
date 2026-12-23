@@ -80,6 +80,8 @@ const GRID_LABEL = /^(부서명?|소속|담당자|작성자|성명|이름|직급
 const headKey = (h: string[]) => h.map((c) => norm(c)).join('\u0000');
 /** 공문 두문 표의 줄 이름 (온나라 결재 문서 본문의 첫 표: 표어 / 로고 그림 | 기관 이름 / 수신 / (경유) / 제목). norm 은 괄호를 뺀다 */
 const LETTER_HEAD = /^(?:수신자?|경유|참조|제목)$/;
+/** 명단 머리 줄의 끝 칸에만 오는 낱말: "이름표 | 값" 짝 꼴 서식의 첫 줄 끝 칸(값)에는 오지 않는다 */
+const LAST_HEAD = /^(?:비고|서명|확인|날인|특이사항)$/;
 
 /** 한글 제출물 속 명단형 표(머리 줄 + 자료 줄 둘 이상, 첫 칸이 연번·번호): 엑셀 제출물처럼 줄마다 한 행으로 읽는다.
  *  "이름: 값" 서식으로 읽으면 첫 줄만, 그것도 머리 칸끼리 짝을 지어("연번 → 성명") 엉뚱한 열·값이 나왔다.
@@ -129,8 +131,11 @@ function listTable(tables: Awaited<ReturnType<typeof readFormDoc>>['tables']): {
       const units = col.map((c) => /^\d[\d,]*\s*([가-힣%]{0,2})$/.exec(c)?.[1]);
       return col.length >= 1 && data.length >= 2 && units.every((u) => u !== undefined && u === units[0]);
     });
+    // 첫 줄의 끝 칸이 "비고"·"서명" 이면 그 줄은 열 이름 줄이다: 날짜 하나가 열 이름인 참석 명단("성명 | 2026. 12. 24. | 소속 | 비고",
+    // 이름·소속이 인쇄되고 날짜 열에 참석·불참을 적는 표)을 짝 꼴로 읽어 사람 이름이 열 이름이 됐다. 값 자리의 다른 이름표 낱말(주소·연락처·직급)은
+    // 보지 않는다: 짝 꼴 서식의 값일 수 있다("변경 항목 | 연락처 | 변경일 | 2026. 12. 24.")
     const pairs = first.length % 2 === 0 && first.some((c, i) => i % 2 === 1 && VALUE_CELL.test(c)) && !first.some((c, i) => i % 2 === 0 && VALUE_CELL.test(c))
-      && new Set(names).size === names.length && !counted;
+      && !LAST_HEAD.test(norm(first[first.length - 1])) && new Set(names).size === names.length && !counted;
     try { found.push({ ...sheetRows(grid, merges), at, ...(weak ? { labels: data.map((r) => odd(r).join('|')).join('\n'), pairs } : {}) }); } catch { /* 머리를 못 정한 표는 명단으로 보지 않는다 */ }
   });
   if (!found.length) return null;
