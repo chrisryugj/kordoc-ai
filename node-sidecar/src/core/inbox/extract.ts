@@ -215,7 +215,9 @@ function findRequests(lines: string[], ref: string, sent?: string): { found: Fou
       const time = hits.find((h) => h.due === dues[0] && h.time)?.time;
       const entry = (): Found => ({ text: requestText(s), due: dues[0], ...(time ? { time } : {}), line: p.line, item: p.item });
       if (asks && (WANT.test(s) || dues.length)) found.push(entry());
-      else if (!asks && !formal && dues.length && WANT.test(s) && !/다\.?$/.test(s)) { // 개조식 "~까지 … 제출"
+      // 쉼표로 끝난 줄은 다음 항목으로 이어지는 문장이다("2. …12월 31일까지 귀국해야 하며 … 알려온 바," / "3. … 협조하여 주시기 바랍니다."):
+      // 개조식으로 읽으면 배경 설명의 날짜가 받는 쪽 기한이 됐다
+      else if (!asks && !formal && dues.length && WANT.test(s) && !/다\.?$/.test(s) && !/[,，]$/.test(s)) { // 개조식 "~까지 … 제출"
         const label = dueLabel(s, ref);
         if (label) labeled.push({ label, due: dues[0], ...(time ? { time } : {}), line: p.line, item: p.item });
         else found.push(entry());
