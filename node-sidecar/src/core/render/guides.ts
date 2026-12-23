@@ -20,7 +20,9 @@ const escapeXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').
 /** 누름틀 시작과 끝 사이가 비었는가 — 빈 글 조각·run 경계만 */
 const EMPTY_BETWEEN = /^(?:<\/hp:run><hp:run charPrIDRef="\d+">|<hp:t\/>|<hp:t><\/hp:t>|\s)*<hp:ctrl><hp:fieldEnd /;
 
-export async function showFieldGuides(bytes: Uint8Array): Promise<Uint8Array> {
+/** filled: 안내문을 넣은 누름틀을 채운 칸(dirty)으로 표시한다. 표시가 없으면 kordoc(4.26.8)은 안내문과 같은 글을 한글 인쇄처럼 그리지 않는다.
+ *  rhwp 미리보기에는 켜지 않는다(안내문 글자 크기가 달라진다) */
+export async function showFieldGuides(bytes: Uint8Array, filled = false): Promise<Uint8Array> {
   let zip: JSZip;
   try { zip = await JSZip.loadAsync(bytes); } catch { return bytes; }
   const headerFile = zip.file('Contents/header.xml');
@@ -52,7 +54,7 @@ export async function showFieldGuides(bytes: Uint8Array): Promise<Uint8Array> {
   let changed = 0;
   for (const name of sections) {
     const xml = (await entryText(zip, name))!;
-    const edits: Array<{ at: number; text: string }> = [];
+    const edits: Array<{ at: number; to?: number; text: string }> = [];
     // 누름틀 앞의 마지막 run: 앞으로만 가며 센다 (누름틀마다 lastIndexOf 로 뒤로 훑으면 run 이 없는 문서에서 다시 제곱 시간)
     let runAt = -1;
     let nextRun = xml.indexOf(RUN);
@@ -68,12 +70,17 @@ export async function showFieldGuides(bytes: Uint8Array): Promise<Uint8Array> {
       const cp = runAt < 0 ? undefined : /^<hp:run charPrIDRef="(\d+)"/.exec(xml.slice(runAt))?.[1];
       const g = cp && guideStyle(cp);
       if (!cp || !g) continue;
+      if (filled) {
+        const dirty = /\sdirty="[^"]*"/.exec(m.head);
+        const at = dirty ? m.start + dirty.index : m.start + BEGIN.length - 1;
+        edits.push({ at, to: at + (dirty?.[0].length ?? 0), text: ' dirty="1"' });
+      }
       // 지금 run 을 닫고 안내문 run 을 넣은 뒤 같은 글자 모양으로 다시 연다 (뒤의 누름틀 끝·글은 그대로)
       edits.push({ at: end, text: `</hp:run><hp:run charPrIDRef="${g}"><hp:t>${guide}</hp:t></hp:run><hp:run charPrIDRef="${cp}">` });
     }
     if (!edits.length) continue;
     let out = xml;
-    for (const e of edits.reverse()) out = out.slice(0, e.at) + e.text + out.slice(e.at);
+    for (const e of edits.reverse()) out = out.slice(0, e.at) + e.text + out.slice(e.to ?? e.at);
     // 원본 항목 시각을 그대로: 같은 문서면 언제 만들어도 같은 바이트 (zip 은 고친 시각을 찍는다).
     // createFolders 를 끄지 않으면 JSZip 이 Contents/ 폴더 항목을 지금 시각으로 새로 만들어 2초 경계마다 바이트가 바뀐다
     zip.file(name, out, { date: zip.file(name)!.date, createFolders: false });

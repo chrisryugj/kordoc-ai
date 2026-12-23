@@ -28,7 +28,7 @@ async function load(path: string, signal?: AbortSignal): Promise<string[] | null
     if (big && big > MAX_PAGES) return null;
     const out: string[] = [];
     // kordoc 은 빈 누름틀 안내 글자를 그리지 않는다(인쇄와 같다) → 안내 글자를 글로 넣은 사본에서 뽑아 "빈칸 안내 글자" 지적도 쪽을 찾게
-    const shown = fmt === 'hwpx' ? await showFieldGuides(bytes) : bytes;
+    const shown = fmt === 'hwpx' ? await showFieldGuides(bytes, true) : bytes;
     for await (const p of kordocPages(shown, undefined, signal)) {
       out.push(squash(decode([...p.svg.matchAll(/<text\b[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join(''))));
       if (out.length >= MAX_PAGES) break;

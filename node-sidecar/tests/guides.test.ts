@@ -5,11 +5,11 @@ import JSZip from 'jszip';
 import { DOMParser } from '@xmldom/xmldom';
 import { showFieldGuides } from '../src/core/render/guides.js';
 
-async function hwpx(command: string): Promise<Uint8Array> {
+async function hwpx(command: string, attrs = ''): Promise<Uint8Array> {
   const zip = new JSZip();
   zip.file('mimetype', 'application/hwp+zip', { compression: 'STORE' });
   zip.file('Contents/header.xml', '<hh:head xmlns:hh="h"><hh:refList><hh:charProperties itemCnt="1"><hh:charPr id="0" height="1000" textColor="#000000"><hh:spacing hangul="0"/></hh:charPr></hh:charProperties></hh:refList></hh:head>');
-  zip.file('Contents/section0.xml', `<hs:sec xmlns:hs="s" xmlns:hp="p"><hp:p><hp:run charPrIDRef="0"><hp:t>담당 </hp:t><hp:ctrl><hp:fieldBegin id="1" type="CLICK_HERE" name="담당"><hp:parameters cnt="1"><hp:stringParam name="Command">${command}</hp:stringParam></hp:parameters></hp:fieldBegin></hp:ctrl><hp:ctrl><hp:fieldEnd beginIDRef="1"/></hp:ctrl><hp:t> 끝</hp:t></hp:run></hp:p></hs:sec>`);
+  zip.file('Contents/section0.xml', `<hs:sec xmlns:hs="s" xmlns:hp="p"><hp:p><hp:run charPrIDRef="0"><hp:t>담당 </hp:t><hp:ctrl><hp:fieldBegin id="1" type="CLICK_HERE" name="담당"${attrs}><hp:parameters cnt="1"><hp:stringParam name="Command">${command}</hp:stringParam></hp:parameters></hp:fieldBegin></hp:ctrl><hp:ctrl><hp:fieldEnd beginIDRef="1"/></hp:ctrl><hp:t> 끝</hp:t></hp:run></hp:p></hs:sec>`);
   return zip.generateAsync({ type: 'uint8array' });
 }
 
@@ -28,6 +28,18 @@ describe('showFieldGuides', () => {
       const errors: string[] = [];
       new DOMParser({ onError: (level, msg) => { if (level !== 'warning') errors.push(msg); } }).parseFromString(xml, 'text/xml');
       expect(errors).toEqual([]);
+    }
+  });
+
+  it('쪽 찾기용 사본은 안내문을 넣은 누름틀을 채운 칸으로 표시하고, 미리보기 사본은 표시를 그대로 둔다', async () => {
+    for (const attrs of ['', ' dirty="0"', ' dirty="0" editable="1"']) {
+      const src = await hwpx('Clickhere:set:4:Direction:wstring:2:성명 HelpState:wstring:0: ', attrs);
+      expect(await sectionOf(await showFieldGuides(src))).toContain(`name="담당"${attrs}>`);
+      const xml = await sectionOf(await showFieldGuides(src, true));
+      const head = /<hp:fieldBegin [^>]*>/.exec(xml)![0];
+      expect(head.match(/dirty="[^"]*"/g)).toEqual(['dirty="1"']);
+      expect(head).toContain('name="담당"');
+      expect(xml).toContain('<hp:t>성명</hp:t>');
     }
   });
 
