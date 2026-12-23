@@ -123,8 +123,9 @@ export interface RpcMethods {
   lint_fix: [{ path: string; fixes: Array<{ from: string; to: string; count?: number }>; output_path?: string }, { output_path: string; replaced: number; applied: number; skipped: Array<{ reason: string; excerpt?: string }> }];
   patch_document: [{ path: string; markdown: string; output_path?: string }, { output_path: string; applied: number; skipped: Array<{ reason: string; excerpt?: string }> }];
   validate_hwpx: [{ path: string }, { ok: boolean; issues: Array<{ severity: string; message: string; part?: string }> }];
-  /** 폴더 감시 — 새 문서가 들어오면 자동 변환. 알림 `watch_event` { id, path, ok, output_path?, error? }.
+  /** 폴더 감시 — 새 문서가 들어오면 자동 변환. 알림 `watch_event` { id, path, ok, output_path?, backup_path?, error? }.
    *  out_dir 없으면 설정 출력 폴더 → 감시 폴더 안 '변환 결과'. 하위 폴더 구조 그대로, 같은 원본은 덮어씀.
+   *  backup_path: 덮을 자리의 파일이 앱이 마지막으로 쓴 판이 아니어서(미리 있던 같은 이름 파일·사용자가 고친 결과) 덮기 전에 남긴 백업
    *  결과 이름은 원래 확장자를 넣어 <이름>_<확장자>.<형식> (공문_hwpx.md). out_dir 가 감시 폴더와 같거나 그 위면 거절 */
   /** since: 다시 걸 때 처음 건 시각(started_at). 그 뒤 들어온 문서 가운데 결과가 없거나 낡은 것을 바꾼다. 다시 건 지켜보기의 started_at 은 since 그대로.
    *  skipped: since 로 다시 걸 때, 바꾸는 동안 엔진이 두 번 멈춘 문서 (그 판은 바꾸지 않는다: 엔진 다시 켜기 고리를 끊는다) */

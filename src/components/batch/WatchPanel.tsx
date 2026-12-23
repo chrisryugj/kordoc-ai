@@ -5,7 +5,7 @@ import { Eye, FolderOpen, Square } from "lucide-react";
 import { useApp } from "../../state/app";
 import { rpc, errorText, onNotify } from "../../lib/rpc";
 import { pickFolder } from "../../lib/native";
-import { baseName, num } from "../../lib/format";
+import { backupNotice, baseName, num } from "../../lib/format";
 import { Button } from "../ui/Button";
 import { Field, Seg } from "../common/Field";
 import { ErrorLine, Note, StatusLine } from "../common/Status";
@@ -13,7 +13,7 @@ import { ErrorLine, Note, StatusLine } from "../common/Status";
 const FORMAT_LABEL: Record<string, string> = { md: "제목·표 살린 글", html: "웹 페이지", txt: "글자만" };
 
 type Watch = { id: string; dir: string; out_dir: string; format: string; processed: number; started_at: string };
-type Event = { id: string; path: string; ok: boolean; output_path?: string; error?: string; at: number };
+type Event = { id: string; path: string; ok: boolean; output_path?: string; backup_path?: string; error?: string; at: number };
 
 export function WatchPanel({ active, onCount }: { active: boolean; onCount: (n: number) => void }) {
   const { ready, settings, noteWatches } = useApp();
@@ -46,7 +46,7 @@ export function WatchPanel({ active, onCount }: { active: boolean; onCount: (n: 
   }, [refresh]);
   useEffect(() => onCount(list.length), [list.length, onCount]);
   useEffect(() => onNotify("watch_event", (p) => {
-    setEvents((prev) => [{ id: String(p.id), path: String(p.path), ok: !!p.ok, output_path: p.output_path as string | undefined, error: p.error as string | undefined, at: Date.now() }, ...prev].slice(0, 50));
+    setEvents((prev) => [{ id: String(p.id), path: String(p.path), ok: !!p.ok, output_path: p.output_path as string | undefined, backup_path: p.backup_path as string | undefined, error: p.error as string | undefined, at: Date.now() }, ...prev].slice(0, 50));
     void refresh();
   }), [refresh]);
 
@@ -118,6 +118,8 @@ export function WatchPanel({ active, onCount }: { active: boolean; onCount: (n: 
                 <span className="kd-row-main">
                   <span className="kd-row-title block">{baseName(ev.path)}</span>
                   {ev.error && <span className="kd-row-desc block">{ev.error}</span>}
+                  {/* 결과 자리에 있던 파일이 앱이 만든 판이 아니어서(미리 있던 파일·직접 고친 결과) 남긴 백업: 다른 저장 길과 같은 글로 */}
+                  {ev.backup_path && ev.output_path && <span className="kd-row-desc block">{backupNotice(ev.backup_path, ev.output_path)}</span>}
                 </span>
                 <span className="kd-small kd-muted kd-num">{new Date(ev.at).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })}</span>
               </li>

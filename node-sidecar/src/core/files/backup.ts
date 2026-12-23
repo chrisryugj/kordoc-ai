@@ -105,8 +105,8 @@ function backupBase(path: string): { dir: string; tag: string; chosen?: string }
   return { dir: resolve(chosen), tag: `.${createHash('sha256').update(pathKey(dirname(path))).digest('hex').slice(0, 6)}`, chosen };
 }
 
-/** 백업 하나 만들기. 같은 초에 이미 남긴 판이 있으면 번호를 붙인다. */
-async function makeBackup(path: string): Promise<string> {
+/** 백업 하나 만들기. 같은 초에 이미 남긴 판이 있으면 번호를 붙인다. (지켜보기 결과 덮기 core/watch/written.ts 도 같은 이름 규칙으로 쓴다) */
+export async function makeBackup(path: string): Promise<string> {
   const base = backupBase(path);
   if (base.chosen) {
     // 고른 폴더가 없거나(빠진 USB·끊긴 네트워크 드라이브) 쓸 수 없으면 원본 옆으로 몰래 두지 않고 저장을 멈춘다

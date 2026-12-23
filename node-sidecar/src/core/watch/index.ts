@@ -4,14 +4,15 @@
  * fs.watch 는 바쁠 때 이벤트를 놓치고 공유 폴더(SMB·NAS)에서는 아예 안 오기도 해서, 시작할 때 문서 목록을 기준으로 잡고
  * 주기적으로 다시 훑어 새로 생기거나 바뀐 문서를 보충한다 (훑는 데 오래 걸리면 간격을 늘림).
  * 결과는 out_dir 에 하위 폴더 구조 그대로, 같은 원본의 결과는 덮어쓴다 (감시 폴더의 거울 — 출력 규칙의 예외).
+ * 덮을 자리의 파일이 앱이 마지막으로 쓴 판이 아니면(미리 있던 같은 이름 파일·사용자가 고친 결과) 백업한 뒤 덮는다 (written.ts).
  * 거울이어도 원본을 지우거나 이름을 바꾼 결과는 지우지 않는다(사용자 폴더의 파일이라). 그 원본의 기록만 다시 훑기에서 버린다.
- * 알림 `watch_event` { id, path, ok, output_path?, error? }. 앱이 끝날 때 전부 닫는다.
+ * 알림 `watch_event` { id, path, ok, output_path?, backup_path?, error? }. 앱이 끝날 때 전부 닫는다.
  */
 
 import { mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { mkdir, open, readdir, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { DocFormat } from '../../types/rpc-contract.js';
 import { DEFAULT_SETTINGS, dataDir, getSettings } from '../../infra/config.js';
 import { validatePath } from '../../infra/pathGuard.js';
@@ -23,6 +24,7 @@ import { convert } from '../converter/index.js';
 import { formatOf, isJunkName } from '../files/format.js';
 import { atomicWriteFile } from '../files/io.js';
 import { sameFile, stemOf, writeProblem } from '../output/index.js';
+import { BACKUP_BLOCKED, flushWritten, writeResult } from './written.js';
 
 type WatchFormat = 'md' | 'html' | 'txt';
 
@@ -148,6 +150,7 @@ let exitHooked = false;
 export function stopAllWatchers(): void {
   for (const w of watchers.values()) close(w);
   watchers.clear();
+  flushWritten();
 }
 
 function close(w: Watcher): void {
@@ -199,18 +202,20 @@ async function pump(w: Watcher): Promise<void> {
         if (!watchers.has(w.id)) break;
         w.unsaved.set(path, { ver: verOf(st), text });
         await mkdir(dirname(out), { recursive: true });
-        // 결과 파일은 같은 원본이 바뀔 때마다 덮는다: 쓰다 끊기면 앞 결과까지 잃지 않게 옆에 쓴 뒤 바꿔 넣는다
-        await atomicWriteFile(out, text);
+        // 결과 파일은 같은 원본이 바뀔 때마다 덮는다: 쓰다 끊기면 앞 결과까지 잃지 않게 옆에 쓴 뒤 바꿔 넣는다.
+        // 그 자리의 파일이 앱이 쓴 판이 아니면 먼저 백업한다(미리 있던 사용자의 같은 이름 파일·검토 의견을 덧붙인 결과가 말없이 사라졌다)
+        const backup = await writeResult(out, text, atomicWriteFile);
         w.unsaved.delete(path);
         // 쓰는 사이(바꿔 넣은 뒤 폴더 sync) 그만 보기를 눌렀으면 알리지 않는다: 멈춘 지켜보기의 성공 알림이 늦게 왔다
         if (!watchers.has(w.id)) break;
         w.done.set(path, verOf(st));
         w.locked.delete(path);
         w.processed++;
-        sendNotification('watch_event', { id: w.id, path, ok: true, output_path: out });
+        sendNotification('watch_event', { id: w.id, path, ok: true, output_path: out, ...(backup ? { backup_path: backup } : {}) });
       } catch (err) {
         // 한글이 쥐고 있어 못 읽은 것(Windows EBUSY 등)과 결과 파일을 다른 프로그램이 쥔 것은 처리한 것으로 적지 않는다
-        if (LOCKED.test((err as NodeJS.ErrnoException).code ?? '')) { retryLater(w, path, err); continue; }
+        // 백업을 못 해 덮지 않은 것도: 읽은 글을 들고 있다가 그 파일을 옮기거나 공간이 나면 다음 훑기에서 쓴다
+        if (LOCKED.test((err as NodeJS.ErrnoException).code ?? '') || (err as Error)?.message === BACKUP_BLOCKED(basename(out))) { retryLater(w, path, err); continue; }
         w.unsaved.delete(path);
         if (!w.ctrl.signal.aborted && await stillWriting(path, st)) {
           // 공유 폴더 복사·스캐너가 아직 쓰는 문서를 읽어 "손상"으로 알렸다: 알리지 않고 다음 훑기(또는 바뀜 신호)에서 다시 본다
@@ -487,6 +492,8 @@ export function watchStop(id: string): boolean {
   if (!w) return false;
   close(w);
   watchers.delete(id);
+  // 그만 봐도 쓴 결과의 기록은 남긴다 (다시 걸었을 때 손대지 않은 결과에 백업이 쌓이지 않게)
+  flushWritten();
   return true;
 }
 
