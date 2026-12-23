@@ -199,7 +199,8 @@ export function FirstRunWizard() {
     : route === "openai" ? !!(baseUrl.trim() && model.trim())
     : route === "local" ? !!(localUrl.trim() && localModel.trim())
     : route === "subscription" ? settings!.ai.allow_subscription
-    : route === "cloud" ? !!(key || settings!.ai[cloud].api_key) : false;
+    // 빈칸뿐인 키는 넣지 않은 것이다 (저장도 그렇게 한다: 준비됐다고 하면 키 넣을 설정 화면으로 데려가지 않는다)
+    : route === "cloud" ? !!(key.trim() || settings!.ai[cloud].api_key) : false;
   const aiWhere = route === "embedded" ? "이 PC에서 · 내장 AI" : route === "openai" ? `기관 AI 서버 ${baseUrl} · 모델 ${model}`
     : route === "local" ? `이 PC에서 · 켜 둔 AI 프로그램 (${localModel})`
     : route === "subscription" ? (saved === "codex" ? "외부 AI · OpenAI 구독 계정 (Codex)" : saved === "gemini-cli" ? "외부 AI · Google 구독 계정 (Antigravity CLI)" : "외부 AI · Anthropic 구독 계정 (Claude Code)")
