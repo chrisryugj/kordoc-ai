@@ -96,8 +96,12 @@ function DueSoon({ active }: { active: boolean }) {
   const [items, setItems] = useState<InboxItem[]>([]);
   const [broken, setBroken] = useState<InboxBroken | null>(null);
   const [off, setOff] = useState<OffDays>(() => new Map());
+  // 읽지 못하면 까닭과 다시 읽기를 보인다(접수함과 같게). 말없이 비우면 기한 공문이 없을 때와 같아 보여, 홈만 보는 사람은 오늘 기한 공문이 없는 것으로 봤다.
+  // 앞서 읽은 공문은 지우지 않는다
+  const [loadError, setLoadError] = useState("");
   const load = useCallback(() => {
-    rpc("inbox_list", {}).then((r) => { setItems(sortItems(r.items)); setBroken(r.broken ?? null); setOff(offDaysOf(r.holidays)); }).catch(() => setItems([]));
+    rpc("inbox_list", {}).then((r) => { setItems(sortItems(r.items)); setBroken(r.broken ?? null); setOff(offDaysOf(r.holidays)); setLoadError(""); })
+      .catch((e) => setLoadError(`받은 공문 목록을 읽지 못해 기한이 다가온 공문을 보이지 못했습니다: ${errorText(e)}`));
   }, []);
   useEffect(() => {
     if (ready && active) load();
@@ -122,7 +126,19 @@ function DueSoon({ active }: { active: boolean }) {
   const upcoming = todo.filter((it) => daysLeft(it.due!, today) >= 0 && isSoon(it, today, off));
   const overdue = todo.filter((it) => daysLeft(it.due!, today) < 0).length;
   const soon = upcoming.slice(0, 3);
-  const note = broken && <InboxBrokenNote broken={broken} onDismiss={() => void dismissBroken()} />;
+  const note = (broken || loadError) && (
+    <>
+      {broken && <InboxBrokenNote broken={broken} onDismiss={() => void dismissBroken()} />}
+      {loadError && (
+        <Note tone="err">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{loadError}</span>
+            <Button size="sm" variant="secondary" onClick={load}>다시 읽기</Button>
+          </div>
+        </Note>
+      )}
+    </>
+  );
   if (!soon.length && !overdue) return note || null;
   return (
     <>
