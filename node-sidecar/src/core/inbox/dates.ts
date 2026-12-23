@@ -30,8 +30,13 @@ const WDAY_C = String.raw`(?:\s*[(（]\s*(${WD})(?:요일)?\s*[)）]|\s*([월화
 /** 18:00 · 오후 6시 · 18시 30분. 날짜와 시각 사이 쉼표("12. 18.(금), 18:00까지")도 받는다: 실제 문서 490건 가운데 11건이 이렇게 쓰는데
  *  못 받으면 "…까지" 가 통째로 기한에서 빠졌다(65차) */
 const COMMA = String.raw`\s*(?:[,，]\s*)?`;
-/** 시각 하나: 18:00 · 18:00시 · 오후 6시 · 18시 30분 · 자정 · 정오 */
-const ONE_TIME = String.raw`(?:(?:오전|오후)\s*)?\d{1,2}\s*(?::\s*\d{2}(?:\s*시(?!간))?|시(?!간)(?:\s*\d{1,2}\s*분)?)|자정|정오`;
+/** 시각 앞의 때 말: 오전·오후와 "낮 12시"·"밤 12시"·"저녁 6시"·"아침 9시" */
+const AMPM = '오전|오후|낮|밤|저녁|아침';
+/** 시각에 괄호로 덧붙인 풀이: "12:00(정오)" · "정오(12:00)" */
+const NOON_NOTE = String.raw`(?:\s*[(（]\s*(?:자정|정오)\s*[)）])?`;
+const CLOCK_NOTE = String.raw`(?:\s*[(（]\s*\d{1,2}\s*:\s*\d{2}\s*[)）])?`;
+/** 시각 하나: 18:00 · 18:00시 · 오후 6시 · 낮 12시 · 18시 30분 · 12:00(정오) · 자정 · 정오 */
+const ONE_TIME = String.raw`(?:(?:${AMPM})\s*)?\d{1,2}\s*(?::\s*\d{2}(?:\s*시(?!간))?|시(?!간)(?:\s*\d{1,2}\s*분)?)${NOON_NOTE}|(?:자정|정오)${CLOCK_NOTE}`;
 /** 기한 날짜 뒤 시각. 여는 시각부터의 범위("09:00~18:00까지"·"오전 9시부터 오후 6시까지")와 "18:00 이전까지" 도 받는다:
  *  시각 하나만 받아 날짜와 "까지" 사이에 범위가 끼면 기한이 통째로 빠졌다(줄로 쓴 "제출기한: … 09:00~18:00" 은 잡혔다) */
 const TIME = String.raw`(?:${COMMA}(?:(?:${ONE_TIME})\s*(?:부터|[~∼～-])\s*)?(?:${ONE_TIME})(?:\s*이전)?)?`;
@@ -56,7 +61,10 @@ const HAN_OBJ = String.raw`\S{1,20}[을를]\s`;
 const HAN_WAY = String.raw`(?:\S{1,20}\s)?\S{0,20}(?:공문|메일|우편|팩스|시스템|온라인|서면|방문)\S{0,20}\s`;
 const HAN = String.raw`(?<=[)）.시분일]|:\s?\d{2})한(?![가-힣·ㆍ・/-])|\s(?<=(?:[)）]|요일|시|분|:\s?\d{2})\s)한(?=\s*(?:[).,）(（]|(?![^\n]))|\s(?!${HAN_ONE})(?![^\n]{0,80}까\s?지)(?:${HAN_OBJ}|${HAN_WAY}){0,2}(?:${REQUEST})(?![을를의은는이가에와과도서내]))`;
 const END = String.raw`(?:\s*까\s?지(?!의(?![가-힣]))|\s*限|${HAN})`;
-export const UNTIL_SRC = `${RANGE_HEAD}${NOT_DECIMAL}${DATE}${WDAY_C}${TIME}${END}`;
+/** 날짜·시각과 "까지" 사이의 때 말: "오전까지"·"오전 중까지"(낮 12시로 읽는다), "업무시간 종료 전까지"·"근무시간 내까지"·"퇴근 전까지"(시각은 적지 않는다).
+ *  이런 말이 끼면 "…까지" 가 통째로 기한에서 빠져 기한 없는 요청으로 들어갔다. 바로 뒤가 "까지" 일 때만("오전 회의 결과까지 반영" 은 아니다) */
+const SOFT = String.raw`(?:(?:\s*(?:오전|오후)(?:\s*중)?|\s*(?:업무|근무|일과)\s*(?:시간)?\s*(?:종료|마감)?\s*(?:전|시|내|중)|\s*퇴근\s*(?:전|시간?))(?=\s*까\s?지))?`;
+export const UNTIL_SRC = `${RANGE_HEAD}${NOT_DECIMAL}${DATE}${WDAY_C}${TIME}${SOFT}${END}`;
 /** 물결 기한 "~10.16." · "~ 2026. 10. 16." — 앞에 날짜·요일 괄호가 없는 물결만 (있으면 "10. 1.(목) ~ 10. 5." 같은 기간).
  *  괄호 속 물결("확정통보(~10월 28일)" · "과제공고(~5월4주)")은 보내는 쪽 일정이 많아 기한으로 보지 않는다 */
 // "11월 2일 ~ 11월 6일 교육에 참석"처럼 "일" 로 끝난 날짜 뒤 물결도 기간이다(교육 기간 끝을 기한으로 잡았다)
@@ -151,11 +159,13 @@ export function dateAtStart(text: string, ref: string, needYear = false): string
   return isoOf(m[1], m[2], m[3], m[4], ref, m[5] ?? m[6]);
 }
 
-const CLOCK = String.raw`(오전|오후)?\s*(\d{1,2})\s*(?::\s*(\d{2})(?:\s*시(?!간))?|시(?!간)(?:\s*(\d{1,2})\s*분)?)`;
+const CLOCK = String.raw`(${AMPM})?\s*(\d{1,2})\s*(?::\s*(\d{2})(?:\s*시(?!간))?|시(?!간)(?:\s*(\d{1,2})\s*분)?)`;
 /** 기한 글 끝(까지 앞)의 시각 ("18:00 이전까지" 의 이전도) */
-const CLOCK_END = new RegExp(`${CLOCK}\\s*(?:이전\\s*)?(?:까\\s?지|한|限)?$`);
+const CLOCK_END = new RegExp(`${CLOCK}${NOON_NOTE}\\s*(?:이전\\s*)?(?:까\\s?지|한|限)?$`);
 /** 자정·정오로 적은 기한 시각 */
-const NOON_END = /(자정|정오)\s*(?:이전\s*)?(?:까\s?지|한|限)?$/;
+const NOON_END = new RegExp(`(자정|정오)${CLOCK_NOTE}\\s*(?:이전\\s*)?(?:까\\s?지|한|限)?$`);
+/** "오전까지"·"오전 중까지" 는 낮 12시 */
+const AM_END = /오전(?:\s*중)?\s*까\s?지$/;
 /** 기한 날짜 바로 뒤의 시각 ("제출기한: 2026. 10. 23.(금) 18:00"). "접수기간: … ~ 12. 18.(금), 09:00~18:00"은 끝 시각이 기한이다:
  *  쉼표 뒤 시각을 받으면서 여는 시각이 기한 시각("09:00까지")이 됐다. "24시간 접수"의 24시는 시각이 아니다(65차 재검토) */
 const CLOCK_HEAD = new RegExp(`^${COMMA}(?:(?:(?:오전|오후)\\s*)?\\d{1,2}\\s*(?::\\s*\\d{2}|시(?:\\s*\\d{1,2}\\s*분)?)\\s*(?:부터|[~∼～-])\\s*)?${CLOCK}`);
@@ -166,10 +176,12 @@ function clockIn(re: RegExp, s: string): string | undefined {
   if (!m) return undefined;
   const min = m[3] ?? m[4];
   let hour = Number(m[2]);
-  if (m[1] === '오후' && hour < 12) hour += 12;
+  // "저녁 6시"·"밤 10시" 는 오후, "밤 12시" 는 자정(24:00), "낮 1시" 는 13:00
+  if ((m[1] === '오후' || m[1] === '저녁' || (m[1] === '밤' && hour >= 6)) && hour < 12) hour += 12;
+  else if (m[1] === '밤' && hour === 12) hour = 24;
   else if (m[1] === '오전' && hour === 12) hour = 0;
   // "5시 30분까지" 도 오후로 (쌍점 꼴 "05:30" 만 적힌 그대로: 분이 있으면 오전으로 읽어 05:30 이었다)
-  else if (!m[1] && m[3] === undefined && hour >= 1 && hour <= 6) hour += 12;
+  else if ((!m[1] || m[1] === '낮') && m[3] === undefined && hour >= 1 && hour <= 6) hour += 12;
   if (hour > 24 || Number(min ?? 0) > 59 || (hour === 24 && Number(min ?? 0) > 0)) return undefined;
   return `${pad(hour)}:${pad(Number(min ?? 0))}`;
 }
@@ -186,7 +198,7 @@ export function untilHits(text: string, ref: string): DueHit[] {
   const push = (iso: string | undefined, whole: string) => {
     if (!iso) return;
     const noon = NOON_END.exec(whole)?.[1];
-    const time = noon ? (noon === '자정' ? '24:00' : '12:00') : clockIn(CLOCK_END, whole);
+    const time = noon ? (noon === '자정' ? '24:00' : '12:00') : AM_END.test(whole) ? '12:00' : clockIn(CLOCK_END, whole);
     out.push(time ? { due: iso, time } : { due: iso });
   };
   for (const src of [UNTIL_SRC, TILDE_SRC]) {

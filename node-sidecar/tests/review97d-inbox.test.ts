@@ -1,11 +1,13 @@
 /** 97차 4회: 받은 공문 기한 (3회차 고침을 다시 본 것, 실제 공문 390건으로 전후 비교)
  *  H1 쉼표로 끝난 줄을 모두 배경 문장으로 보아, 항목 끝에 쉼표를 찍은 개조식 요청("가. 12. 18.(금)까지 명단 제출,")의 기한이 빠졌다
- *  H2 표 칸 줄을 읽게 되면서 실적 표의 지난 날짜("11. 20.까지 12건 접수, 10건 통보")가 도착하자마자 지난 기한으로 들어갔다 */
+ *  H2 표 칸 줄을 읽게 되면서 실적 표의 지난 날짜("11. 20.까지 12건 접수, 10건 통보")가 도착하자마자 지난 기한으로 들어갔다
+ *  H3 날짜와 "까지" 사이에 시각을 이르는 말이 끼면("낮 12시까지"·"오전까지"·"12:00(정오)까지"·"업무시간 종료 전까지") 기한을 통째로 못 읽었다 */
 import { describe, expect, it } from 'vitest';
 import { tempDir } from './tmp-dirs.js';
 
 process.env.KORDOC_AI_DATA_DIR = tempDir('kordoc-r97d-inbox-');
 const { extractInbox } = await import('../src/core/inbox/extract.js');
+const { untilHits, stripUntil, labeledDue } = await import('../src/core/inbox/dates.js');
 
 const letter = (body: string, sent = '2026. 12. 1.') => `가온시\n\n수신 수신자 참조\n\n(경유)\n\n제목 자료 제출 요청\n\n${body}\n\n가온시장\n\n시행 총무과-123 (${sent}) 접수\n`;
 const dues = (body: string) => extractInbox(letter(body), '2026-12-01').requests.map((q) => [q.due, q.text]);
@@ -31,5 +33,41 @@ describe('H2 표 칸의 지난 날짜', () => {
 
   it('시행일 뒤의 칸 줄은 그대로 읽는다', () => {
     expect(dues('1. 아래 일정에 따라 제출하여 주시기 바랍니다.\n\n| ○ 수요조사서 제출: 12. 4.(금)까지<br>○ 결과보고서 제출: 12. 18.(금)까지 |\n| --- |\n\n끝.').filter((d) => d[0]).map((d) => d[0])).toEqual(['2026-12-04', '2026-12-18']);
+  });
+});
+
+describe('H3 날짜와 "까지" 사이의 시각 말', () => {
+  const hit = (s: string) => untilHits(s, '2026-12-01').map((h) => [h.due, h.time]);
+
+  it('시각을 이르는 말이 끼어도 기한과 시각을 읽는다', () => {
+    expect(hit('12. 31.(목) 낮 12시까지 제출')).toEqual([['2026-12-31', '12:00']]);
+    expect(hit('12. 31.(목) 저녁 6시까지 제출')).toEqual([['2026-12-31', '18:00']]);
+    expect(hit('12. 31.(목) 밤 12시까지 입력')).toEqual([['2026-12-31', '24:00']]);
+    expect(hit('12. 31.(목) 아침 9시까지 회신')).toEqual([['2026-12-31', '09:00']]);
+    expect(hit('12. 31.(목) 12:00(정오)까지 제출')).toEqual([['2026-12-31', '12:00']]);
+    expect(hit('12. 31.(목) 정오(12:00)까지 제출')).toEqual([['2026-12-31', '12:00']]);
+    expect(hit('12. 31.(목) 오전까지 제출')).toEqual([['2026-12-31', '12:00']]);
+    expect(hit('12. 31.(목) 오전 중까지 제출')).toEqual([['2026-12-31', '12:00']]);
+    expect(hit('12. 31.(목) 업무시간 종료 전까지 제출')).toEqual([['2026-12-31', undefined]]);
+    expect(hit('12. 31.(목) 근무시간 내까지 회신')).toEqual([['2026-12-31', undefined]]);
+    expect(hit('12. 31.(목) 퇴근 전까지 회신')).toEqual([['2026-12-31', undefined]]);
+  });
+
+  it('요청 글에서 기한 표현을 통째로 지운다', () => {
+    expect(stripUntil('명단을 12. 31.(목) 낮 12시까지 제출')).toBe('명단을 제출');
+    expect(stripUntil('명단을 12. 31.(목) 업무시간 종료 전까지 제출')).toBe('명단을 제출');
+    expect(dues('1. 참석자 명단을 12. 31.(목) 낮 12시까지 제출하여 주시기 바랍니다.  끝.')).toEqual([['2026-12-31', '참석자 명단을 제출']]);
+    expect(extractInbox(letter('1. 참석자 명단을 12. 31.(목) 낮 12시까지 제출하여 주시기 바랍니다.  끝.'), '2026-12-01').requests[0].due_time).toBe('12:00');
+  });
+
+  it('기한 이름표 줄의 시각도 읽는다', () => {
+    expect(labeledDue('제출기한: 12. 31.(목) 낮 12시', '2026-12-01')).toEqual({ label: '제출', due: '2026-12-31', time: '12:00' });
+  });
+
+  it('기한이 아닌 글은 그대로다', () => {
+    expect(hit('2026년 10월 12일부터 별도 명령시까지 지원근무')).toEqual([]);
+    expect(hit('12. 31.(목) 밤늦게까지 행사 운영')).toEqual([]);
+    expect(hit('1999. 8. 17. 큰물새장에 반입되어 현재까지 사육')).toEqual([]);
+    expect(hit('12. 31.(목) 오전 회의 결과까지 반영하여 제출')).toEqual([]);
   });
 });
