@@ -271,17 +271,21 @@ export function BatchScreen({ active }: { active: boolean }) {
       return;
     }
     void (async () => {
-      if (paths.length && !(await dropEdits())) return;
+      // 파일 없이 다른 할 일로 넘어온 요청(홈의 할 일 카드)도 왼쪽 목록에서 바꿀 때처럼 앞 결과를 지운다:
+      // 두면 하지도 않은 새 할 일 화면에 앞 일의 결과 카드와 줄 결과가 남고 "한 번 더 하기"가 다른 일을 돌렸다
+      const switched = !!t && t !== task && !paths.length;
+      if ((paths.length || switched) && !(await dropEdits())) return;
       if (t) {
         setTask(t);
         // 고른 할 일이 왼쪽 목록 아래쪽이어도 보이게
         requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector(`.kd-tasklist [data-task="${t}"]`)?.scrollIntoView({ block: "nearest" })));
       }
+      if (switched) { run.reset(); clearRows(); }
       const list = paths.length ? await add(paths, true) : files;
       const d = TASKS.find((x) => x.id === (t ?? task))!;
       const ok = list.filter((f) => accepts(d, f));
-      // 파일이 넘어왔으면 위에서 이미 물었다 (지운 표는 아직 화면에서 안 내려가 표시가 남아 있다)
-      if (autoRun && t && ok.length >= Math.max(1, d.min)) void start(ok, t, undefined, paths.length > 0);
+      // 파일이 넘어왔거나 할 일을 바꿨으면 위에서 이미 물었다 (지운 표는 아직 화면에서 안 내려가 표시가 남아 있다)
+      if (autoRun && t && ok.length >= Math.max(1, d.min)) void start(ok, t, undefined, paths.length > 0 || switched);
     })();
     // 넘어온 요청마다 한 번
     // eslint-disable-next-line react-hooks/exhaustive-deps
