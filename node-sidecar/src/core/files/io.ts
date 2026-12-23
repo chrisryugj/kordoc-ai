@@ -107,8 +107,11 @@ export async function atomicWriteFile(path: string, data: Uint8Array | string, o
     // 바꿔치기를 못 하면(파일이 한글에서 열려 있음 등) 임시 파일을 폴더에 남기지 않는다
     await rm(tmp, { force: true }).catch(() => undefined);
     // 오류 안내에는 임시 이름 대신 사용자가 아는 파일 이름이 보이게
-    const e = err as NodeJS.ErrnoException;
+    const e = err as NodeJS.ErrnoException & { readOnlyFile?: boolean };
     if (e?.path === tmp) e.path = path;
+    // 덮던 파일이 읽기 전용이라 막힌 것(그 권한을 받은 임시 파일을 다시 열지 못한다): 오류 코드는 그대로 두고(지켜보기가 잠김으로 보아
+    // 다시 해 본다) 표시만 남겨, 안내가 폴더 권한이 아니라 읽기 전용 파일 문장으로 나가게 한다(errors.ts toUserError)
+    if (mode !== undefined && !(mode & 0o222) && (e?.code === 'EACCES' || e?.code === 'EPERM')) e.readOnlyFile = true;
     throw err;
   }
   // 바꿔 넣은 폴더 항목도 디스크에. 못 해도 문서는 이미 제자리라 저장은 성공 (Windows 는 폴더를 열어 sync 할 수 없어 건너뛴다)

@@ -8,6 +8,7 @@
 import { closeSync, openSync, statSync } from 'node:fs';
 import { basename, win32 } from 'node:path';
 import { BROWSER_BLOCKED, NO_BROWSER } from './export/chromium.js';
+import { READ_ONLY } from './files/io.js';
 
 const FS_HINTS: Record<string, string> = {
   ENOENT: '파일이나 폴더를 찾을 수 없습니다. 경로가 맞는지 확인하세요.',
@@ -80,7 +81,9 @@ const CHROMIUM_LAUNCH = /Failed to launch the browser/i;
 
 export function toUserError(err: unknown): unknown {
   if (err instanceof DOMException && err.name === 'AbortError') return err;
-  const e = err as NodeJS.ErrnoException & { dest?: string };
+  const e = err as NodeJS.ErrnoException & { dest?: string; readOnlyFile?: boolean };
+  // 읽기 전용 파일을 덮다 막힌 것(atomicWriteFile 이 표시): "다른 폴더를 고르세요" 가 아니라 그 파일의 읽기 전용을 풀 일이다
+  if (e?.readOnlyFile) return new Error(e.path ? `${READ_ONLY} (${basename(e.path)})` : READ_ONLY);
   // EINVAL 은 경로가 붙은 파일 작업일 때만 파일 이름 안내 (프로그램 띄우기 같은 다른 EINVAL 에 이름 탓을 하지 않게)
   const known = e && typeof e.code === 'string' && Object.hasOwn(FS_HINTS, e.code) && !(e.code === 'EINVAL' && !e.path) && !(SOCKET_TOO.has(e.code) && !e.path);
   if (known || (e && isFsError(e) && !(e.code === 'EINVAL' && !e.path))) {
