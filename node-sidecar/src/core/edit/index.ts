@@ -18,6 +18,7 @@ import { logger } from '../../infra/logger.js';
 import { uniquePath } from '../output/index.js';
 import { atomicWriteFile } from '../files/io.js';
 import { writeWithBackup } from '../files/backup.js';
+import { cleanMessage } from '../errors.js';
 
 /** 동시 보유 세션 상한 — 초과 시 가장 오래 안 쓴 세션 강제 종료 */
 const MAX_SESSIONS = 4;
@@ -164,6 +165,15 @@ export interface EditPatchResult extends EditStateResult {
   skipped: Array<{ reason: string; detail?: string }>;
 }
 
+/** kordoc 이 알려 준 넣지 못한 까닭 → 화면 문장 (편집 화면 알림 "넣지 못했습니다: …" 에 그대로 실린다).
+ *  편집 화면에서 닿는 것(문단 비우기·각주 번호 지우기·표에 글 넣기)은 할 일까지, 나머지는 줄표만 쌍점으로 */
+const SKIP_HINTS: Array<[RegExp, string]> = [
+  [/블록 (?:비우기\/)?삭제는 미지원/, '문단을 통째로 지우는 것은 여기서 하지 못합니다. 한글 편집기에서 지우세요.'],
+  [/각주 (?:참조 부호|표기) 삭제는 미지원/, '각주 번호는 여기서 지우지 못해 그대로 두었습니다. 각주는 한글 편집기에서 지우세요.'],
+  [/표 블록에는 cells 편집만/, '표는 칸을 골라 칸 글을 고치세요.'],
+];
+const skipReason = (reason: string) => SKIP_HINTS.find(([re]) => re.test(reason))?.[1] ?? cleanMessage(reason);
+
 export async function editPatch(params: EditPatchParams, signal?: AbortSignal): Promise<EditPatchResult> {
   const { session_id, edits, include_doc = true } = params;
   if (!Array.isArray(edits) || edits.length === 0) throw new Error('편집 목록이 비어 있습니다 ("edits")');
@@ -172,7 +182,7 @@ export async function editPatch(params: EditPatchParams, signal?: AbortSignal): 
 
   const before = entry.session.bytes;
   const result = await entry.session.patchBlocks(edits);
-  const skipped = result.skipped.map((s) => ({ reason: s.reason, detail: s.before ?? s.after }));
+  const skipped = result.skipped.map((s) => ({ reason: skipReason(s.reason), detail: s.before ?? s.after }));
   if (!result.success) {
     return {
       ...stateResult(session_id, entry, false),
