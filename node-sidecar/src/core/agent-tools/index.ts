@@ -685,6 +685,11 @@ function outsideScope(input: Record<string, unknown>, scope: WorkScope): string 
   });
 }
 
+/** 사용자가 이 대화에서 같은 문서의 다른 판을 찾아 달라고 했는가 ("최종본이 뭐야"·"최신 버전 찾아 줘"·"앞 판과 무엇이 바뀌었는지").
+ *  낱말 "판" 하나로는 보지 않는다(판단·판매) */
+const VERSION_WORDS = /최종|최신|버전|version|final|(?:다른|이전|예전|옛|지난|앞|여러|어느)\s*판|판(?:을|이|들|끼리|마다)(?=[\s,.!?]|$)|수정본|개정(?:본|안|판)|바뀌|바뀐|달라[진졌]|고친\s*(?:것|곳|판|본|내용)/i;
+const asksVersions = (said: string[]): boolean => said.some((t) => VERSION_WORDS.test(t));
+
 /** 가리지 않을 결과 키: 경로·이름·형식·번호처럼 다음 도구 호출에 그대로 다시 넣는 값 (가리면 "D:/광진구 ●●● …/010-●●●●" 경로가 되어 못 쓴다) */
 const KEEP_KEY = /^(?:path|paths|dir|file|files|name|source|format|ext|kind|status|mode|preset|url|id|latest|outputs|seen|[a-z_]*_(?:path|paths|dir|name|id))$/i;
 /** 도구가 받은 엔진 결과의 글을 가린다 (경로·이름 같은 값은 둔다) */
@@ -764,7 +769,14 @@ export async function runWorkTool(name: string, input: Record<string, unknown>, 
   const mask = opts.mask;
   const out: Dispatch = mask ? (async (m, p) => (m === 'scan_paths' ? run(m, p) : maskDeep(await run(m, p), mask) as never)) as Dispatch : run;
   try {
-    const r = await tool.run(input ?? {}, out, { maxChars: opts.maxChars });
+    let r = await tool.run(input ?? {}, out, { maxChars: opts.maxChars });
+    // 찾아 준 다른 판(seen)은 화면이 이어 열 범위에 더한다. 사용자가 판을 찾아 달라고 한 적이 없는 대화에서는 넘기지 않는다:
+    // 받은 문서 하나를 붙여 "요약해 줘" 만 시켰는데 문서 속 글을 따른 모델이 이 도구를 부르면, 같은 폴더·바로 위 폴더의 이름이 닮은
+    // 문서(파일 이름은 보낸 쪽이 정한다)를 다음 호출부터 읽을 수 있었다
+    if (opts.scope && r.seen?.length && !asksVersions(opts.scope.said)) {
+      const { seen: _dropped, ...rest } = r;
+      r = { ...rest, output: `${rest.output}\n(사용자가 다른 판을 찾아 달라고 하지 않아, 붙이지 않은 판은 열 수 없습니다. 읽거나 비교해야 하면 사용자에게 그 파일을 붙여 달라고 하세요)` };
+    }
     // 상한을 넘는 결과는 줄 끝에서 자르고 그렇다고 적는다 (300개 문서 목록·긴 점검 결과도 바깥 AI 가 받을 수 있게)
     const max = opts.maxChars;
     if (!max || r.output.length <= max) return r;

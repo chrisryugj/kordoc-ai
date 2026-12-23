@@ -246,7 +246,8 @@ describe('보안·취소 (검증에서 나온 것)', () => {
     const LETTER = sample('1-받은공문_도민체육대회 참가 협조 요청.hwpx');
     const blocked = await call('agent_tool_run', { name: 'read_document', input: { path: LETTER }, scope: { files: [REPORT], said: [] } });
     expect(blocked.isError).toBe(true);
-    const vers = await call('agent_tool_run', { name: 'find_versions', input: { path: REPORT }, scope: { files: [REPORT], said: [] } });
+    // 찾아 준 판은 판을 찾아 달라고 한 대화에서만 넘긴다 (review97-k32-versions-scope)
+    const vers = await call('agent_tool_run', { name: 'find_versions', input: { path: REPORT }, scope: { files: [REPORT], said: ['최종본 찾아 줘'] } });
     expect(vers.isError).toBeFalsy();
     expect(vers.seen).toContain(REPORT);
   }, 60_000);
