@@ -123,7 +123,7 @@ export function SecuritySection({ active }: { active: boolean }) {
       <div className="flex flex-wrap items-center gap-3 mt-5">
         <div className="min-w-0 flex-1">
           <h3 className="kd-label">이 PC의 작업 흔적</h3>
-          <p className="kd-small kd-muted">AI 대화, 최근 문서, 복구·작업 사본, 임시 파일, 편집기 자동 저장을 지웁니다. 공용 PC를 쓰거나 PC를 반납하기 전에 씁니다.</p>
+          <p className="kd-small kd-muted">AI 대화, 최근 문서, 만든 파일의 경로 기록, 복구·작업 사본, 임시 파일, 편집기 자동 저장을 지웁니다. 공용 PC를 쓰거나 PC를 반납하기 전에 씁니다.</p>
         </div>
         <Button variant="secondary" size="sm" onClick={() => setWipeAsk(true)}><Eraser size={13} /> 모두 지우기</Button>
       </div>
@@ -131,7 +131,7 @@ export function SecuritySection({ active }: { active: boolean }) {
         footer={<div className="flex justify-end gap-2"><Button variant="secondary" disabled={wiping} onClick={() => setWipeAsk(false)}>취소</Button><Button variant="danger" disabled={wiping} onClick={() => void wipe()}>{wiping ? "지우는 중" : "지우기"}</Button></div>}>
         <div className="kd-text flex flex-col gap-2">
           <ErrorLine message={wipeError} />
-          <p>이 PC에 남은 AI 대화, 최근 문서 목록, 저장하지 않은 문서의 복구 사본, 새로 쓰기 작업 사본, 임시 파일을 지웁니다. 지우면 되돌리지 못합니다.</p>
+          <p>이 PC에 남은 AI 대화, 최근 문서 목록, 앱이 저장하거나 만든 파일의 경로 기록, 저장하지 않은 문서의 복구 사본, 새로 쓰기 작업 사본, 임시 파일, 편집기 자동 저장을 지웁니다. 지우면 되돌리지 못합니다.</p>
           <p>열려 있는 문서와 대화는 닫힙니다. 저장하지 않은 문서는 먼저 저장하세요.</p>
           <p className="kd-small kd-muted">설정(기관 정보·AI 키), 서식·문체, 내 지시문, 받은 공문 목록, 저장한 결과 파일은 남깁니다.</p>
         </div>
