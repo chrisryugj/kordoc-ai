@@ -8,7 +8,10 @@ export function baseName(path: string): string {
 
 export function dirName(path: string): string {
   const i = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  return i > 0 ? path.slice(0, i) : "";
+  if (i <= 0) return "";
+  // 드라이브 맨 위의 파일("D:\\보고.hwpx")은 구분자까지 "D:\\" 로: "D:" 는 Windows 에서 그 드라이브의 현재 폴더를 뜻하는 상대 경로라
+  // 엔진이 받지 않는다(저장 폴더·폴더 열기로 넘기면 "상대 경로(D:)는 … 쓸 수 없습니다")
+  return /^[A-Za-z]:$/.test(path.slice(0, i)) ? path.slice(0, i + 1) : path.slice(0, i);
 }
 
 /** 덮어쓰기 전 앞 판을 어디에 남겼는지 알리는 글 (편집기 저장과 같은 글). 설정한 백업 폴더에 남겼으면 그 폴더도 (원본 옆에서 찾다가 없다고 여겼다) */

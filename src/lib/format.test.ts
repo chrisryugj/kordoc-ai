@@ -11,6 +11,18 @@ describe("format", () => {
     expect(extOf("A.HWPX")).toBe("hwpx");
     expect(extOf("폴더.이름/파일")).toBe("");
   });
+  it("드라이브 맨 위의 파일은 폴더가 드라이브 뿌리(D:\\)다", () => {
+    // 97차 k31: "D:" 를 돌려줬다. Windows 에서 "D:" 는 그 드라이브의 현재 폴더를 뜻하는 상대 경로라 엔진이
+    // "상대 경로(D:)는 … 쓸 수 없습니다" 로 거절해, D:\ 바로 아래 파일의 나누기(원본 옆 저장)·저장한 폴더 열기가 실패했다
+    expect(dirName("D:\\보고.hwpx")).toBe("D:\\");
+    expect(dirName("d:/보고.hwpx")).toBe("d:/");
+    expect(joinPath(dirName("D:\\보고.hwpx"), "보고_합본.pdf")).toBe("D:\\보고_합본.pdf");
+    expect(baseName(dirName("D:\\보고.hwpx"))).toBe("D:");
+    // 그 밖은 그대로
+    expect(dirName("D:\\업무\\보고.hwpx")).toBe("D:\\업무");
+    expect(dirName("/Users/kim/보고.hwpx")).toBe("/Users/kim");
+    expect(dirName("보고.hwpx")).toBe("");
+  });
   it("폴더 구분자를 따라 붙인다", () => {
     expect(joinPath("C:\\업무", "a.pdf")).toBe("C:\\업무\\a.pdf");
     expect(joinPath("/tmp/", "a.pdf")).toBe("/tmp/a.pdf");
