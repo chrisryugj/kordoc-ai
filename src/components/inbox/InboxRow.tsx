@@ -131,14 +131,41 @@ function InboxDetail({ item, today, done, onUpdate, onRemove, onReply, replyLabe
   const timer = useRef<number | undefined>(undefined);
 
   useEffect(() => setDue(item.due ?? ""), [item.due]);
-  useEffect(() => setNote(item.note ?? ""), [item.note]);
+  // 메모 칸에 초점이 있는 동안에는 저장한 답으로 칸을 덮지 않는다: 엔진은 앞뒤 빈칸을 떼어 적어, 낱말 사이에서 멈춘 사이 끝의 빈칸이 사라졌다
+  const noteBox = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (document.activeElement === noteBox.current) return;
+    setNote(item.note ?? "");
+    noteSent.current = (item.note ?? "").trim();
+  }, [item.note]);
   // 저장을 기다리는 날짜. 줄을 접거나 끝냄을 눌러 이 칸이 사라져도 버리지 않고 그때 저장한다 (고른 날짜가 조용히 사라지지 않게)
   const pendingDue = useRef<string | null>(null);
   const save = useRef(onUpdate);
   save.current = onUpdate;
+  // 메모는 치다가 멈추면(0.8초) 저장하고, 칸을 벗어나거나 칸이 사라질 때 남은 글을 저장한다.
+  // 칸을 벗어날 때만 저장하던 때는 초점을 둔 채 앱을 끄거나 단축키로 다른 화면에 갔다가 끄면 친 글이 사라졌다
+  const noteTimer = useRef<number | undefined>(undefined);
+  const noteNow = useRef(note);
+  noteNow.current = note;
+  /** 마지막으로 보낸 메모 (같은 글을 또 보내지 않게: 뺀 공문에 또 보내면 "바꾸지 못했습니다"가 뜬다) */
+  const noteSent = useRef((item.note ?? "").trim());
+  const saveNote = () => {
+    window.clearTimeout(noteTimer.current);
+    const v = noteNow.current;
+    if (v.trim() === noteSent.current) return;
+    noteSent.current = v.trim();
+    save.current({ note: v });
+  };
+  const changeNote = (v: string) => {
+    setNote(v);
+    window.clearTimeout(noteTimer.current);
+    noteTimer.current = window.setTimeout(saveNote, 800);
+  };
   useEffect(() => () => {
     window.clearTimeout(timer.current);
     if (pendingDue.current !== null) save.current({ due: pendingDue.current });
+    saveNote();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // 기다리던 날짜를 버린다: 날짜를 고르고 0.6초 안에 "기한 지우기"·"뽑은 기한으로"를 누르면 그 일이 먼저 저장되고,
@@ -198,9 +225,9 @@ function InboxDetail({ item, today, done, onUpdate, onRemove, onReply, replyLabe
           {!manual && !item.due && <span className="kd-muted">기한이 있으면 날짜를 고르세요</span>}
         </span>
         <label className="kd-label mt-2" htmlFor={`note-${item.id}`}>메모</label>
-        <textarea id={`note-${item.id}`} className="kd-textarea" rows={2} value={note} placeholder="담당자, 진행 상황 등" maxLength={2000}
-          onChange={(e) => setNote(e.target.value)} onBlur={() => { if (note.trim() !== (item.note ?? "")) onUpdate({ note }); }} />
-        <span className="kd-field-hint">칸을 벗어나면 저장합니다. 2,000자까지 적습니다.</span>
+        <textarea ref={noteBox} id={`note-${item.id}`} className="kd-textarea" rows={2} value={note} placeholder="담당자, 진행 상황 등" maxLength={2000}
+          onChange={(e) => changeNote(e.target.value)} onBlur={saveNote} />
+        <span className="kd-field-hint">치다가 멈추면 저장합니다. 2,000자까지 적습니다.</span>
       </section>
 
       <div className="kd-inbox-acts">
