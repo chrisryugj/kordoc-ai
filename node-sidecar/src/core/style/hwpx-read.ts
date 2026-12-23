@@ -155,7 +155,8 @@ function* lazyEls(n: Lazy): Generator<N> {
   let held = '';
   for (const c of xmlKids(xml, n.k.openEnd, n.k.closeStart)) {
     if (!c.name) continue;
-    if (c.end - c.start > READ_TUNING.big) {
+    // 이름공간을 새로 선언하는 요소는 크더라도 통째로 세운다(자식만 따로 세우면 그 선언을 못 봐 xmldom 이 NamespaceError 로 던진다. 나누기와 같다)
+    if (c.end - c.start > READ_TUNING.big && !/\sxmlns[:=]/.test(xml.slice(c.start, c.openEnd))) {
       if (held) yield* childEls(parse(held));
       held = '';
       yield { k: c, sec: n.sec };
