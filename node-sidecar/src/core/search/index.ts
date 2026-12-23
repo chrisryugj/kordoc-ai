@@ -7,7 +7,7 @@ import { stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { sendProgress } from '../../infra/progress.js';
 import { parseDoc } from '../converter/index.js';
-import { outerTables } from '../converter/plain.js';
+import { unmarkDoc } from '../converter/marks.js';
 import { scanPaths } from '../files/index.js';
 import { excerptRange } from '../redact/cut.js';
 
@@ -55,15 +55,6 @@ function excerpt(text: string, start: number, end: number): string {
   return `${a > 0 ? '…' : ''}${part}${b < text.length ? '…' : ''}`;
 }
 
-const ENTITY: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' };
-/** 마크다운 이스케이프(\~ \* \_ …)와 HTML 엔티티를 글자로. 한 번에 훑는다: kordoc 4.26.5~ 가 원문 글자 "&lt;" 를 "\&lt;" 로 내는데
- *  이스케이프를 푼 뒤 엔티티를 풀면 "\<" 가 되어 문서에 있는 "&lt;태그" 를 찾지 못했다. 원문의 "$" 는 "\$" 로 온다("US$5" 로 찾으면 0건이었다) */
-const MD_MARKS = /\\([\\`*_{}[\]()#+\-.!|~<>&$])|&(amp|lt|gt|quot|#39|nbsp);/g;
-/** 병합 칸 표(HTML)의 칸 글: 엔티티와 "\$" 만 표기다. 그 밖의 역슬래시는 원문 글자라 문단처럼 풀면 "\\서버\폴더"·"AT\&T" 의 역슬래시가 빠진다 */
-const HTML_MARKS = /\\(\$)|&(amp|lt|gt|quot|#39|nbsp);/g;
-const unmark = (re: RegExp) => (s: string) => s.replace(re, (_m, c: string | undefined, k: string) => c ?? ENTITY[k]);
-const plainMarks = (s: string) => outerTables(s, unmark(HTML_MARKS), unmark(MD_MARKS));
-
 /** 찾을 글 → 글자 사이의 빈칸(줄바꿈 포함)을 건너뛰고 영문 대소문자만 가리지 않는 정규식. 빈칸뿐이면 null */
 function queryPattern(query: string): RegExp | null {
   const chars = [...query].filter((ch) => !isSpace(ch));
@@ -79,8 +70,8 @@ export function findHits(chunks: Entry['chunks'], query: string, max: number): A
   if (!re) return hits;
   for (const c of chunks) {
     // 찾는 글은 마크다운이다: "10:00\~17:00" · "&lt;KTX 이용 안내&gt;" · "R&amp;D" 처럼 적혀 있어, 그대로 찾으면
-    // 물결·꺾쇠·& 가 든 낱말은 문서에 있어도 0건이 된다 → 표기를 풀고 찾는다
-    const text = plainMarks(c.text);
+    // 물결·꺾쇠·& 가 든 낱말은 문서에 있어도 0건이 된다 → 표기를 풀고 찾는다 (문단과 병합 칸 표는 표기가 달라 갈라 푼다: converter/marks)
+    const text = unmarkDoc(c.text);
     re.lastIndex = 0;
     for (let m = re.exec(text); m && hits.length < max; m = re.exec(text)) {
       hits.push({ ...(c.page ? { page: c.page } : {}), excerpt: excerpt(text, m.index, m.index + m[0].length) });

@@ -43,13 +43,15 @@ function strip(s: string, br: string, html: boolean): string {
     .replace(html ? /&(amp|lt|gt|quot|#39|nbsp);/g : /(?<!\\)&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m);
 }
 
+/** 낱말 밖의 __굵게__: "report__final__v2" 가 "reportfinalv2" 가 됐다.
+ *  감싼 글이 밑줄로 시작·끝나면 빈칸 줄이다(kordoc 은 빈칸 사이의 밑줄을 이스케이프하지 않는다): "성명: ______ (인)" 이 "성명: __ (인)" 이 됐다 */
+export const UNDERSCORE_BOLD = /(?<![\p{L}\p{N}])__(?=[^\s_])([\s\S]*?[^\s_])__(?![\p{L}\p{N}])/gu;
+
 /** 굵게·취소선·코드 표시 */
 function marks(s: string): string {
   return s
     .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '$1')
-    // __굵게__ 는 낱말 밖에서만: "report__final__v2" 가 "reportfinalv2" 가 됐다.
-    // 감싼 글이 밑줄로 시작·끝나면 빈칸 줄이다(kordoc 은 빈칸 사이의 밑줄을 이스케이프하지 않는다): "성명: ______ (인)" 이 "성명: __ (인)" 이 됐다
-    .replace(/(?<![\p{L}\p{N}])__(?=[^\s_])([\s\S]*?[^\s_])__(?![\p{L}\p{N}])/gu, '$1')
+    .replace(UNDERSCORE_BOLD, '$1')
     .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '$1')
     .replace(/`([^`]+)`/g, '$1');
 }

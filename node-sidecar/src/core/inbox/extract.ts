@@ -10,6 +10,8 @@
  */
 
 import { receivedDocRef } from '../ai/prompts.js';
+import { realTag, unmarkHtml, unmarkMd } from '../converter/marks.js';
+import { outerTables, UNDERSCORE_BOLD } from '../converter/plain.js';
 import { aroundDay, dateAtStart, labeledDue, todayIso, UNTIL_SRC, untilDates, untilHits } from './dates.js';
 import { boxLines, isChore, itemIndex, looseDeadlines, MARKER, mergeDeadlines, requestText, type Deadline, type Found } from './requests.js';
 
@@ -42,21 +44,23 @@ function tablesToRows(md: string): string {
   return md.replace(/<\/tr\s*>/gi, '\n').replace(/<\/?(?:table|thead|tbody|tfoot|tr|td|th|caption|colgroup|col)\b[^>]*>/gi, ' ');
 }
 
-const ENTITY: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' };
-
 /** 마크다운 → 읽기 좋은 줄: 이스케이프·강조·그림·제목 표지를 걷고 HTML 표는 "| 칸 | 칸 |" 줄로 */
 export function cleanLines(md: string): string[] {
-  const rows = tablesToRows(md);
-  return rows
-    .replace(/\r\n?/g, '\n')
-    .replace(/<br\s*\/?>/gi, ' ')
-    .replace(/<\/?(?:u|b|i|em|strong|sup|sub|span|font|mark)\b[^>]*>/gi, '')
-    .replace(/\*\*|__/g, '')
-    // 이스케이프와 엔티티를 한 번에 훑어 푼다: "US\$5"·"\&lt;붙임\&gt;" 가 요청 글에 그대로 실리고, 병합 칸 표의 "R&D" 는 "R&amp;D" 였다
-    .replace(/\\([\\`*_{}[\]()#+\-.!~|<>^&$])|&(amp|lt|gt|quot|#39|nbsp);/g, (_m, c: string | undefined, k: string) => c ?? ENTITY[k])
-    .split('\n')
-    .map((l) => l.replace(/^\s*#{1,6}\s+/, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/[ \t ]+/g, ' ').trim())
-    .filter((l) => l !== '');
+  // 병합 칸 표(HTML)와 그 밖의 글은 kordoc 표기가 다르다(converter/marks): 표는 칸 글 그대로 줄로 펴고, 나머지는 꾸밈 표시를 걷은 뒤 푼다.
+  // 한 목록으로 훑어 병합 칸의 "\\서버\폴더" 에서 역슬래시가, "**표시는 …" 에서 별표가 빠졌고, 본문의 원문 글자 "\<b>"·"\<table>" 은
+  // 태그로 지워져 "\" 만 남았다. 빈칸 줄 "______" 은 굵게 표시가 아니다
+  const text = outerTables(md.replace(/\r\n?/g, '\n'),
+    (table) => `\n${unmarkHtml(tablesToRows(table))}\n`,
+    (rest) => unmarkMd(rest
+      // 닫히지 않은 표(잘린 글)의 태그는 지운다: 줄 끝은 줄바꿈, 칸 경계는 빈칸으로
+      .replace(/<\/tr\s*>/gi, '\n').replace(realTag('table|thead|tbody|tfoot|tr|td|th|caption|colgroup|col'), ' ')
+      .replace(/<br\s*\/?>/gi, ' ')
+      .replace(realTag('u|b|i|em|strong|sup|sub|span|font|mark'), '')
+      .replace(/^[ \t]*#{1,6}\s+/gm, '')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/\*\*/g, '')
+      .replace(UNDERSCORE_BOLD, '$1')));
+  return text.split('\n').map((l) => l.replace(/[ \t ]+/g, ' ').trim()).filter((l) => l !== '');
 }
 
 /** 머리·끝 서식 줄 — 요청을 찾지 않고, 앞 줄에 이어 붙이지도 않는다 */

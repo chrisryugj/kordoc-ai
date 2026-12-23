@@ -6,6 +6,7 @@
 
 import type { OcrPageLines } from 'kordoc';
 import type { ReceiptFields, ReceiptItem, ReceiptValue } from '../../types/rpc-contract.js';
+import { unmarkHtml, unmarkMd } from '../converter/marks.js';
 
 export interface ReceiptLine {
   text: string;
@@ -52,23 +53,22 @@ export function linesFromOcr(page: Pick<OcrPageLines, 'lines'>): ReceiptLine[] {
 /** 마크다운(글자층 PDF·AI 글자 읽기) → 줄. 표는 행마다 한 줄, 칸은 칸으로 */
 export function linesFromMarkdown(md: string): ReceiptLine[] {
   const out: ReceiptLine[] = [];
-  // 태그는 이스케이프 안 된 것만 걷고("\<A안>" 은 글자다: 태그로 지워 "\" 만 남았다), 이스케이프와 엔티티는 한 번에 훑어 푼다("US\$5", 병합 칸 표의 "C&amp;D")
-  const ENTITY: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' };
-  const unesc = (s: string) => s.replace(/(?<!\\)<[^>]+>/g, ' ')
-    .replace(/\\([\\`*_{}[\]()#+\-.!~|<>&$])|&(amp|lt|gt|quot|#39|nbsp);/g, (_m, c: string | undefined, k: string) => c ?? ENTITY[k]).trim();
+  // 태그는 이스케이프 안 된 것만 걷고("\<A안>" 은 글자다: 태그로 지워 "\" 만 남았다), 표기는 자리에 맞는 규칙으로 푼다("US\$5", 병합 칸 표의 "C&amp;D").
+  // 병합 칸 표(html)의 역슬래시는 원문 글자다: 문단처럼 풀어 "\\서버\폴더" 의 역슬래시 하나가 빠졌다
+  const unesc = (s: string, html = false) => (html ? unmarkHtml(s.replace(/<[^>]+>/g, ' ')) : unmarkMd(s.replace(/(?<!\\)<[^>]+>/g, ' '))).trim();
   for (const raw of md.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || /^\|?\s*:?-{3,}/.test(line)) continue;
     // 그림 자리 글 (스캔 쪽을 OCR 없이 읽으면 이것만 나온다)
     if (/^!\[[^\]]*\]\([^)]*\)$/.test(line)) continue;
     if (/^<tr>/i.test(line)) {
-      const cells = [...line.matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/gi)].map((m) => unesc(m[1])).filter(Boolean);
+      const cells = [...line.matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/gi)].map((m) => unesc(m[1], true)).filter(Boolean);
       if (cells.length) out.push({ text: cells.join(' '), cells, confidence: 1 });
       continue;
     }
     if (/^<\/?table/i.test(line)) continue;
     if (line.startsWith('|')) {
-      const cells = line.replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(unesc).filter(Boolean);
+      const cells = line.replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => unesc(c)).filter(Boolean);
       if (cells.length) out.push({ text: cells.join(' '), cells, confidence: 1 });
       continue;
     }

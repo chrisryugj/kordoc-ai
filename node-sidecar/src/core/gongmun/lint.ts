@@ -9,6 +9,8 @@ import type { LintFinding } from '../../types/rpc-contract.js';
 import { cleanMessage, parseFailure } from '../errors.js';
 import { patchDocument } from '../hwpx-tools/index.js';
 import { parseDoc } from '../converter/index.js';
+import { isHtmlRow, realTag, unmarkHtml, unmarkMd } from '../converter/marks.js';
+import { UNDERSCORE_BOLD } from '../converter/plain.js';
 import { formatOf, TEXT_FORMATS } from '../files/format.js';
 import { parseCliJson, runKordocCli } from '../kordoc-cli.js';
 import { outOfNumber } from '../redact/cut.js';
@@ -169,15 +171,18 @@ export function inQuote(text: string, at: number): boolean {
 /** 어느 쪽이 맞는지 앱이 모르는 지적: 숫자 금액과 한글 금액, 날짜와 요일. 한쪽으로 고치면 맞는 값을 틀리게 바꿀 수 있다 */
 const FACT_RULES = /^(MONEY_HANGUL_MISMATCH|WEEKDAY_MISMATCH)$/;
 
-const ENTITY: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' };
+const TAGS = 'table|thead|tbody|tfoot|tr|td|th|colgroup|col|caption|p|span|div|b|i|u|strong|em|sup|sub';
 
-/** 화면용 발췌 — 마크다운 표지(\~ ** | #)를 걷어 낸다 */
-export function plainText(s: string): string {
-  // 병합 칸 표는 HTML 표로 온다: 태그를 걷는다(<br> 은 빈칸). 발췌에 "<tr><td>" 가 보이고 그 글로 쪽을 못 찾았다
-  return s.replace(/<br\s*\/?>/gi, ' ').replace(/<\/?(?:table|thead|tbody|tfoot|tr|td|th|colgroup|col|caption|p|span|div|b|i|u|strong|em|sup|sub)\b[^>]*>/gi, '')
-    // 이스케이프와 엔티티를 한 번에 훑어 푼다: 원문 글자 "&amp;" 는 문단·표 칸에서 "\&amp;", 병합 칸 표에서 "&amp;amp;" 로 온다.
-    // 안 풀면 앞뒤 글이 "R\&amp;D"·"&lt;회신&gt;" 으로 보이고 그 글로는 쪽을 찾지 못했다
-    .replace(/\\([\\`*_{}[\]()#+\-.!~$<>|&])|&(amp|lt|gt|quot|#39|nbsp);/g, (_m, c: string | undefined, k: string) => c ?? ENTITY[k]).replace(/\*\*|__/g, '').replace(/^\s*(#{1,6}|[-*]|\|)\s+/, '').replace(/\s*\|\s*/g, ' · ').replace(/\s+/g, ' ').trim();
+/** 화면용 발췌 — 마크다운 표지(\~ ** | #)를 걷어 낸다. html: 병합 칸 표(HTML)의 줄에서 뗀 글 */
+export function plainText(s: string, html = false): string {
+  // 병합 칸 표는 HTML 표로 온다: 태그를 걷는다(<br> 은 빈칸). 발췌에 "<tr><td>" 가 보이고 그 글로 쪽을 못 찾았다.
+  // 문단의 "\<b>" 는 원문 글자라 걷지 않는다 (태그로 지워 "\" 만 남고 그 글로는 쪽을 찾지 못했다)
+  const bare = s.replace(/<br\s*\/?>/gi, ' ').replace(html ? new RegExp(`<\\/?(?:${TAGS})\\b[^>]*>`, 'gi') : realTag(TAGS), '');
+  // 표기는 자리에 맞는 규칙으로 푼다(converter/marks): 원문 글자 "&amp;" 는 문단·표 칸에서 "\&amp;", 병합 칸 표에서 "&amp;amp;" 로 온다.
+  // 안 풀면 앞뒤 글이 "R\&amp;D"·"&lt;회신&gt;" 으로 보이고 그 글로는 쪽을 찾지 못했다. 병합 칸의 역슬래시·별표·밑줄·세로줄은 원문 글자다
+  if (html) return unmarkHtml(bare).replace(/\s+/g, ' ').trim();
+  // 굵게 표시는 풀기 전에 걷는다: 푼 뒤에 걷으면 원문 글자 "\*\*" 까지 빠진다. 빈칸 줄 "______" 은 굵게가 아니다
+  return unmarkMd(bare.replace(/\*\*/g, '').replace(UNDERSCORE_BOLD, '$1')).replace(/^\s*(#{1,6}|[-*]|\|)\s+/, '').replace(/\s*\|\s*/g, ' · ').replace(/\s+/g, ' ').trim();
 }
 
 /** 걸린 조각을 감싼 낱말들 (앞뒤로 한 낱말씩 더, 40자 안에서) */
@@ -196,7 +201,7 @@ export function contextOf(text: string, start: number, end: number): string {
   if (e - ps <= 40) s = ps;
   const ne = grow(1);
   if (ne - s <= 40) e = ne;
-  return plainText(text.slice(s, e));
+  return plainText(text.slice(s, e), isHtmlRow(text));
 }
 
 /** kordoc 지적 하나를 화면용으로 — text 가 있으면 낱말 단위 발췌·낱말 경계까지 넓힌 고칠 거리 */
