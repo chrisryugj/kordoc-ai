@@ -893,26 +893,28 @@ const PAREN_NEXT = /^(?:[ \t]|<br\s*\/?>)*\((?:[가-힣0-9,·\s]|<br\s*\/?>){1,2
 const MASKED_BR = /(?<=[가-힣](?:시|군|구|도)[ \t]+)([^\s가-힣A-Za-z0-9<>|()][^가-힣A-Za-z0-9<>|()]*)(?=,?[ \t]*<br\s*\/?>)/gi;
 
 /** kordoc 주소 규칙이 못 잡는 주소만 (같은 글에서 kordoc 이 잡은 곳과 겹치면 뺀다).
- *  tail: 이미 센 주소(엔진이 가렸거나 여기서 찾은 것)의 괄호 뒤에 이어진 상세주소. 마저 가리되 건수에는 더하지 않는다 */
-export function missedAddressHits(text: string, maskChar = '●'): Array<RedactHit & { tail?: true }> {
+ *  tail: 이미 센 주소(엔진이 가렸거나 여기서 찾은 것)의 괄호 뒤에 이어진 상세주소. 마저 가리되 건수에는 더하지 않는다.
+ *  owner: 그 앞 주소가 이 글에 가려지지 않은 채 있을 때 그 걸림 (남길 글 판정을 한 주소로 하려고) */
+export function missedAddressHits(text: string, maskChar = '●'): Array<RedactHit & { tail?: true; owner?: RedactHit }> {
   const base = kordocMarkdown(text, { rules: ['address'], maskChar }).hits;
   const probe = narrow(text);
   // 칸 안 줄바꿈(<br>)을 넘는 주소도: 엔진은 칸 안 줄(문단)마다 보아 둘째 줄의 동·호가 가린 사본에 남았다
   const extra = notOverlapping(widen(text, probe, extraAddressHits(probe, maskChar, true)), base);
   // 괄호 참고항목 뒤의 상세주소: 찾은 주소가 닫는 괄호로 끝난 자리와, 엔진이 이미 가린 괄호("●)") 뒤 (가린 사본에서는 앞 주소가 걸리지 않는다)
-  const ends = new Set<number>();
-  for (const h of [...base, ...extra]) if (text[h.index + h.length - 1] === ')' || BR_NEXT.test(text.slice(h.index + h.length, h.index + h.length + 12))) ends.add(h.index + h.length);
+  // 끝 자리 → 그 자리에서 끝난 주소 걸림(owner). 엔진이 이미 가린 자리는 걸림이 없다
+  const ends = new Map<number, RedactHit | undefined>();
+  for (const h of [...base, ...extra]) if (text[h.index + h.length - 1] === ')' || BR_NEXT.test(text.slice(h.index + h.length, h.index + h.length + 12))) ends.set(h.index + h.length, h);
   const shut = `${maskChar})`;
-  for (let i = text.indexOf(shut); i >= 0; i = text.indexOf(shut, i + 1)) if (maskedAddressParen(text, i + shut.length, maskChar)) ends.add(i + shut.length);
+  for (let i = text.indexOf(shut); i >= 0; i = text.indexOf(shut, i + 1)) if (maskedAddressParen(text, i + shut.length, maskChar) && !ends.has(i + shut.length)) ends.set(i + shut.length, undefined);
   // 엔진이 가린 주소("광진구 ●●● ●●●") 바로 뒤에서 칸 안 줄이 바뀐 자리
-  for (const m of text.matchAll(MASKED_BR)) if (m[1].includes(maskChar)) ends.add(m.index + m[0].length);
-  const tails = [...ends].flatMap((end) => {
+  for (const m of text.matchAll(MASKED_BR)) if (m[1].includes(maskChar) && !ends.has(m.index + m[0].length)) ends.set(m.index + m[0].length, undefined);
+  const tails = [...ends].flatMap(([end, owner]) => {
     const t = tailAt(probe, end, maskChar, true);
     if (!t) return [];
     // 줄바꿈 뒤 상세주소에 이어 적은 괄호 참고항목("117,<br>101동 201호<br>(서초동, 서초아파트)")까지. 괄호 뒤 상세주소 뒤의 괄호는 다른 글이다
     const more = text[end - 1] === ')' ? null : PAREN_NEXT.exec(text.slice(t.hit.index + t.hit.length, t.hit.index + t.hit.length + 60));
     const hit = more ? { ...t.hit, length: t.hit.length + more[0].length, masked: t.hit.masked + maskOf(more[0], maskChar) } : t.hit;
-    return [{ ...hit, tail: true as const }];
+    return [{ ...hit, tail: true as const, ...(owner ? { owner } : {}) }];
   });
   if (!tails.length) return extra;
   return [...extra, ...notOverlapping(tails, [...base, ...extra])].sort((a, b) => a.index - b.index);

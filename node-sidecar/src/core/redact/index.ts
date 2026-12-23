@@ -411,7 +411,18 @@ async function finishHangul(d: FinishIn, stage: (message: string) => void, next:
     const guess = same !== null ? overlayMarks(same, d.cli.marks, maskChar) : null;
     const none = guess !== null && missedAddressHits(guess, maskChar).every((h) => keep(guess.slice(h.index, h.index + h.length), guess, h.index));
     const md = none ? '' : isMd ? await readFile(target, 'utf-8') : outText ?? (report.output ? await readKeep(target) : (await original(true).catch(() => null)) ?? '');
-    const extra = none ? [] : missedAddressHits(md, maskChar).filter((h) => !keep(md.slice(h.index, h.index + h.length), md, h.index));
+    const kept = (h: { index: number; length: number }, from = h.index) => keep(md.slice(from, h.index + h.length), md, from);
+    const extra: ReturnType<typeof missedAddressHits> = [];
+    for (const h of none ? [] : missedAddressHits(md, maskChar)) {
+      if (kept(h) || (h.owner && kept(h, h.owner.index))) continue;
+      // 남길 글이 앞 주소까지만이면(엔진이 그 앞부분을 남겼다) 동·호가 이어진 이 주소는 남길 글과 다른 주소다: 한 주소 = 한 곳이라 앞부분도 가린다.
+      // 동·호만 가리면 "… 자양로 117 (자양동, 광진아파트) ●●●● ●●●●●" 처럼 누구 집인지 거의 다 남고, 글 파일 사본(통째로 가림)과도 달랐다
+      // (앞부분과 동·호를 한 걸림으로 묶는다: 따로 두면 첫 쪽 글·문서 정보 손질이 남길 글 그대로인 다른 자리의 같은 주소까지 가린다)
+      if (h.owner && kept(h.owner)) {
+        extra.push({ rule: h.rule, index: h.owner.index, length: h.index + h.length - h.owner.index, masked: h.owner.masked + md.slice(h.owner.index + h.owner.length, h.index) + h.masked });
+        keptCount = Math.max(0, keptCount - 1);
+      } else extra.push(h);
+    }
     if (extra.length) {
       // 괄호 뒤에 이어진 상세주소(tail)는 앞 주소와 한 곳이다: 따로 세면 주소 하나가 "주소 2곳" 으로 나왔다
       listed = [...listed, ...extra.filter((h) => !h.tail).map((h) => ({ rule: h.rule, masked: h.masked }))];
@@ -431,7 +442,7 @@ async function finishHangul(d: FinishIn, stage: (message: string) => void, next:
           const pairs = extra.flatMap((h) => {
             const orig = md.slice(h.index, h.index + h.length).split(BR);
             const masked = h.masked.split(BR);
-            return orig.length === 1 ? [[orig[0], h.masked] as const] : orig.map((o, k) => [o.trim(), (masked[k] ?? '').trim()] as const).filter(([o]) => /[가-힣]/.test(o));
+            return orig.length === 1 ? [[orig[0], h.masked] as const] : orig.map((o, k) => [o.trim(), (masked[k] ?? '').trim()] as const).filter(([o]) => /[가-힣]/.test(o) && !keep(o));
           });
           const { imageLeft } = await sealPreview(report.output, format, pairs, fresh);
           if (imageLeft) { leftover++; more.push('첫 쪽 미리보기 그림에 주소가 남아 있을 수 있습니다. 한글에서 다시 저장하면 새로 만들어집니다.'); }
