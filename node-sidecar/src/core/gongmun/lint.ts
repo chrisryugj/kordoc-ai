@@ -263,8 +263,16 @@ function isNotMoneyGeum(f: { rule: string; match: string; line?: number; column?
   return (/[가-힣]$/.test(before) && !/(?:^|[^가-힣])일$/.test(before)) || !/^금\s+(?:\d{1,3}(?:,\d{3})+|\d[\d,.\s십백천만억조]*원)/.test(lines[pos.row].slice(pos.at));
 }
 
+/** 한글 금액이 덧말 뒤 괄호에 이미 있는 금액("금300,000원정도(금삼십만원정도)"): 엔진은 금액 바로 뒤 괄호만 보아 한글 금액이 없다고 하고,
+ *  고치면 "금300,000원(금삼십만원)정도(금삼십만원정도)" 로 두 번 들어갔다(실제 공문 1건) */
+function hasHangulMoney(f: { rule: string; match: string; line?: number; column?: number }, lines: string[]): boolean {
+  if (f.rule !== 'MONEY_NO_HANGUL') return false;
+  const pos = locate(lines, f.line, f.match, f.column);
+  return !!pos && /^[가-힣]{1,4}\s?[(（]\s?금?\s?[일이삼사오육칠팔구십백천만억조\s]+원/.test(lines[pos.row].slice(pos.at + f.match.length));
+}
+
 /** 엔진 지적 가운데 거짓인 것: 점검·AI 검토가 같이 뺀다 */
-export const isFalseFinding = (f: { rule: string; match: string; line?: number; column?: number }, lines: string[]): boolean => isDuration(f, lines) || isNotMoneyGeum(f, lines);
+export const isFalseFinding = (f: { rule: string; match: string; line?: number; column?: number }, lines: string[]): boolean => isDuration(f, lines) || isNotMoneyGeum(f, lines) || hasHangulMoney(f, lines);
 
 const ORDER = { error: 0, warning: 1, info: 2 } as const;
 /** 심각한 것부터, 같은 심각도는 문서 순서 */
