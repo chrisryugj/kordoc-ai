@@ -712,8 +712,25 @@ function outsideScope(input: Record<string, unknown>, scope: WorkScope): string 
 
 /** 사용자가 이 대화에서 같은 문서의 다른 판을 찾아 달라고 했는가 ("최종본이 뭐야"·"최신 버전 찾아 줘"·"앞 판과 무엇이 바뀌었는지").
  *  낱말 "판" 하나로는 보지 않는다(판단·판매) */
-const VERSION_WORDS = /최종|최신|버전|version|final|(?:다른|이전|예전|옛|지난|앞|여러|어느)\s*판|판(?:을|이|들|끼리|마다)(?=[\s,.!?]|$)|수정본|개정(?:본|안|판)|바뀌|바뀐|달라[진졌]|고친\s*(?:것|곳|판|본|내용)/i;
-const asksVersions = (said: string[]): boolean => said.some((t) => VERSION_WORDS.test(t));
+const VERSION_WORDS = /최종|최신|버전|version|final|(?:다른|이전|예전|옛|지난|앞|여러|어느)\s*판|판(?:을|이|들|끼리|마다)(?=[\s,.!?]|$)|수정본|개정\s*(?:본|안|판|전|후)|(?<![가-힣])구판|신구|바뀌|바뀐|달라[진졌]|고친\s*(?:것|곳|판|본|내용)/i;
+/** 그것만으로는 판을 찾는 말이 아닌 낱말("원본은 그대로 두고"·"회신 초안 써 줘"): 같은 요청에 찾거나 견주는 말이 있을 때만 판을 찾는 말이다
+ *  ("지난번 것과 뭐가 달라?"·"이전 문서 찾아서 비교해 줘"·"원본 찾아 줘"·"초안이랑 뭐가 다른지") */
+const VERSION_NOUNS = /(?:지난\s*번|저번|먼젓?번|이전|예전|옛날?|앞선?|전에\s*(?:받은|만든|쓴|보낸))\s*(?:것|거|걸|문서|파일|자료|공문|본)|원본|초안|(?:비슷한|닮은)\s*(?:문서|파일|이름)/;
+const COMPARE_WORDS = /찾|비교|견[주줘]|대조|차이|달라|다른\s*(?:점|곳|데|게|부분)|다른지|다르|변경/;
+/** 요청 글에서 파일 이름·경로를 뺀다: "…_최종.hwpx"·"보고_v2_final.pdf" 의 낱말은 사용자가 판을 찾는 말이 아니다. 받은 문서의 이름은
+ *  보낸 쪽이 정하고, 앱이 만든 이어 시키기 단추의 글("방금 만든 문서(계획_최종_가림.hwpx)를 PDF로 만들어 줘")에도 그 이름이 실린다 */
+function withoutFileNames(text: string, files: string[]): string {
+  let t = text.normalize('NFC');
+  for (const f of files) {
+    const name = f.normalize('NFC').split(/[\\/]/).pop() ?? '';
+    if (/\.[a-z0-9]{2,5}$/i.test(name)) t = t.split(name).join(' ');
+  }
+  return t.replace(/\([^()\n]*\.[a-z0-9]{2,5}\)/gi, ' ').replace(/[^\s"'“”‘’()<>]+\.[a-z0-9]{2,5}(?![a-z0-9])/gi, ' ');
+}
+const asksVersions = (scope: WorkScope): boolean => scope.said.some((raw) => {
+  const t = withoutFileNames(raw, [...scope.files, ...(scope.made ?? [])]);
+  return VERSION_WORDS.test(t) || (VERSION_NOUNS.test(t) && COMPARE_WORDS.test(t));
+});
 
 /** 가리지 않을 결과 키: 경로·이름·형식·번호처럼 다음 도구 호출에 그대로 다시 넣는 값 (가리면 "D:/광진구 ●●● …/010-●●●●" 경로가 되어 못 쓴다) */
 const KEEP_KEY = /^(?:path|paths|dir|file|files|name|source|format|ext|kind|status|mode|preset|url|id|latest|outputs|seen|[a-z_]*_(?:path|paths|dir|name|id))$/i;
@@ -798,7 +815,7 @@ export async function runWorkTool(name: string, input: Record<string, unknown>, 
     // 찾아 준 다른 판(seen)은 화면이 이어 열 범위에 더한다. 사용자가 판을 찾아 달라고 한 적이 없는 대화에서는 넘기지 않는다:
     // 받은 문서 하나를 붙여 "요약해 줘" 만 시켰는데 문서 속 글을 따른 모델이 이 도구를 부르면, 같은 폴더·바로 위 폴더의 이름이 닮은
     // 문서(파일 이름은 보낸 쪽이 정한다)를 다음 호출부터 읽을 수 있었다
-    if (opts.scope && r.seen?.length && !asksVersions(opts.scope.said)) {
+    if (opts.scope && r.seen?.length && !asksVersions(opts.scope)) {
       const { seen: _dropped, ...rest } = r;
       r = { ...rest, output: `${rest.output}\n(사용자가 다른 판을 찾아 달라고 하지 않아, 붙이지 않은 판은 열 수 없습니다. 읽거나 비교해야 하면 사용자에게 그 파일을 붙여 달라고 하세요)` };
     }
