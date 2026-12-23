@@ -9,13 +9,13 @@
  * 제약: HWPX 전용 (HwpxSession과 동일). 세션 수/undo 깊이 상한으로 메모리 가드.
  */
 
-import { access, readFile, mkdir } from 'node:fs/promises';
+import { access, readFile, mkdir, rm } from 'node:fs/promises';
 import { constants, statSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { HwpxSession, type BlockEdit, type BlockCapabilityInfo, type IRBlock } from 'kordoc';
 import { logger } from '../../infra/logger.js';
-import { uniquePath } from '../output/index.js';
+import { outputFile } from '../output/index.js';
 import { atomicWriteFile, READ_ONLY } from '../files/io.js';
 import { writeWithBackup } from '../files/backup.js';
 import { skipReason } from '../skip-reason.js';
@@ -256,7 +256,16 @@ export interface EditSaveParams {
 export async function editSave(params: EditSaveParams): Promise<{ success: boolean; output_path: string; backup_path?: string }> {
   const { session_id } = params;
   const entry = getSession(session_id);
-  const output_path = params.fresh ? uniquePath(params.output_path) : params.output_path;
+  if (!params.fresh) return saveTo(entry, params, params.output_path);
+  // 처음 저장은 이름을 빈 파일로 먼저 잡는다(같은 이름이 있으면 다음 번호): 고르기만 하면 같은 이름을 고른 두 편집(다른 폴더의 같은 이름 문서를
+  // 본창과 문서 카드 창에서)의 첫 저장이 겹칠 때 뒤 저장이 앞 저장을 덮고 둘 다 같은 경로를 돌려줬다. 못 쓰면 잡아 둔 빈 파일을 지운다
+  const claimed = outputFile({ output_path: params.output_path, name: basename(params.output_path), claim: true });
+  return saveTo(entry, params, claimed, true).catch(async (err) => { await rm(claimed, { force: true }).catch(() => undefined); throw err; });
+}
+
+/** output_path 에 쓴다. claimed: 방금 잡아 둔 빈 파일 자리(백업할 앞 판이 없다) */
+async function saveTo(entry: ReturnType<typeof getSession>, params: EditSaveParams, output_path: string, claimed = false): Promise<{ success: boolean; output_path: string; backup_path?: string }> {
+  const { session_id } = params;
   // 이 세션이 쓴 뒤 바깥에서 고쳐 저장했으면 묻지 않고 덮지 않는다: 30초 자동 저장이 한/글에서 고친 판을 백업으로만 남기고 덮었다
   const mine = entry.written?.get(output_path);
   const outside = !!mine && (await changedSince(output_path, mine));
@@ -270,7 +279,7 @@ export async function editSave(params: EditSaveParams): Promise<{ success: boole
   // 옆에 백업을 남긴다: 30초 자동 저장이 한글에서 고친 내용을 말없이 덮었다.
   // 바깥에서 고친 판을 덮어쓰기로 덮을 때는 늘 남긴다(editor_write 와 같다): 앱의 한글 편집기가 저장한 판은 "앱이 쓴 판"으로 적혀 백업 없이 사라졌다
   const bytes = entry.session.bytes;
-  const backup = await writeWithBackup(output_path, bytes, () => atomicWriteFile(output_path, bytes), true, outside);
+  const backup = await writeWithBackup(output_path, bytes, () => atomicWriteFile(output_path, bytes), !claimed, outside);
   const after = statOf(output_path);
   if (after) (entry.written ??= new Map()).set(output_path, { ...after, sha256: sha(bytes) });
   // 로그에는 파일 이름만 (MCP 엔진의 stderr 는 AI 프로그램 로그에 남는다)

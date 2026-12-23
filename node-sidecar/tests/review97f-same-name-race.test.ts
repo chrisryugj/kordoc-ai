@@ -122,6 +122,13 @@ describe('이름을 잡지 않던 자리', () => {
     expect(new Set(r.map((x) => x.output_dir)).size).toBe(2);
     r.forEach((x, i) => expect(readdirSync(x.output_dir)).toHaveLength(i + 1));
   }, 60_000);
+  it('문서 편집 첫 저장(fresh)', async () => {
+    const s = await Promise.all(forms.map((f) => call<{ session_id: string }>('edit_open', { input_path: f })));
+    const out = join(env.out, '신청서_편집.hwpx');
+    const r = await Promise.all(s.map((x) => call<{ output_path: string; backup_path?: string }>('edit_save', { session_id: x.session_id, output_path: out, fresh: true })));
+    distinct(r.map((x) => x.output_path));
+    expect(r.map((x) => x.backup_path)).toEqual([undefined, undefined]);
+  }, 60_000);
   it('빈 파일이 남지 않는다', async () => {
     expect(empties(env.out)).toEqual([]);
   });
