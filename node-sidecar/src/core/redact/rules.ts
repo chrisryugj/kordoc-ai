@@ -840,6 +840,16 @@ export function redactForCloud(text: string, opts: Opts = {}): ReturnType<typeof
   return { ...base, text: applyHits(base.text, added), hits: [...base.hits, ...added].sort((a, b) => a.index - b.index), source };
 }
 
+/** end 가 엔진이 가린 주소의 괄호 참고항목 끝("●●● ●●● (●●●, ●●●●●)")인가: 괄호 안이 가림 글자·빈칸·쉼표뿐이고 여는 괄호 앞도 가림 글자.
+ *  "●)" 만 보았더니 이름·주민등록번호가 가려진 괄호("동대표(홍●●) 101동"·"(주민등록번호 900101-●●●●●●●) 2호 서식") 뒤의 동·호를
+ *  주소로 가렸다 */
+function maskedAddressParen(text: string, end: number, maskChar: string): boolean {
+  const open = text.lastIndexOf('(', end - 1);
+  if (open < 0 || end - open > 40) return false;
+  const inner = text.slice(open + 1, end - 1).split(maskChar).join('');
+  return /^[\s,]*$/.test(inner) && text.slice(Math.max(0, open - 4), open).trimEnd().endsWith(maskChar);
+}
+
 /** kordoc 주소 규칙이 못 잡는 주소만 (같은 글에서 kordoc 이 잡은 곳과 겹치면 뺀다) */
 export function missedAddressHits(text: string, maskChar = '●'): RedactHit[] {
   const base = kordocMarkdown(text, { rules: ['address'], maskChar }).hits;
@@ -848,7 +858,7 @@ export function missedAddressHits(text: string, maskChar = '●'): RedactHit[] {
   const ends = new Set<number>();
   for (const h of [...base, ...extra]) if (text[h.index + h.length - 1] === ')') ends.add(h.index + h.length);
   const shut = `${maskChar})`;
-  for (let i = text.indexOf(shut); i >= 0; i = text.indexOf(shut, i + 1)) ends.add(i + shut.length);
+  for (let i = text.indexOf(shut); i >= 0; i = text.indexOf(shut, i + 1)) if (maskedAddressParen(text, i + shut.length, maskChar)) ends.add(i + shut.length);
   const tails = [...ends].flatMap((end) => { const t = tailAt(text, end, maskChar); return t ? [t.hit] : []; });
   if (!tails.length) return extra;
   return [...extra, ...notOverlapping(tails, [...base, ...extra])].sort((a, b) => a.index - b.index);
