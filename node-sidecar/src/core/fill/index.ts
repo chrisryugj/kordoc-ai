@@ -89,9 +89,9 @@ const stampOf = (bytes: Buffer) => createHash('sha1').update(bytes).digest('hex'
 export const FORM_CHANGED_OUTSIDE = '채우기 창을 연 뒤 다른 프로그램에서 고쳐 저장한 양식입니다. 칸을 다시 확인한 뒤 저장하세요.';
 
 /** 같은 이름 칸 막이(fillWithUniqueGuard)를 더한 채우기. extra: 어떤 값으로도 채우지 않을 칸 이름(정규화).
- *  kordoc 채우기는 fillRaw 로: 큰 표가 든 서식은 작업자에서 채운다 */
-export const fillGuarded = (buf: ArrayBuffer, values: Parameters<typeof fillHwpx>[1], extra?: Set<string>) =>
-  fillWithUniqueGuard(values, (v, blocked) => fillRaw(buf, v, extra?.size ? new Set([...(blocked ?? []), ...extra]) : blocked));
+ *  kordoc 채우기는 fillRaw 로: 큰 표가 든 서식은 작업자에서 채우고, signal 이 멈추면 그 작업자를 끝낸다 */
+export const fillGuarded = (buf: ArrayBuffer, values: Parameters<typeof fillHwpx>[1], extra?: Set<string>, signal?: AbortSignal) =>
+  fillWithUniqueGuard(values, (v, blocked) => fillRaw(buf, v, extra?.size ? new Set([...(blocked ?? []), ...extra]) : blocked, signal));
 
 /** kordoc 과 같은 칸 이름 정규화 (filled[].key · 막을 칸 이름의 열쇠) */
 export const normLabel = (l: string) => l.trim().replace(/<\/?su[bp]>/g, '').replace(/[:：\s()（）·]/g, '');
@@ -160,7 +160,7 @@ function erased(f: Filled, before: string[][][], after: string[][][]): boolean {
  *  blocked: 막은 칸 이름(정규화). 명부로 여러 장 만들기는 미리보기에서 한 번 정해 줄마다 fillGuarded 에 넘긴다(줄마다 다시 읽지 않게) */
 export async function fillChecked(src: ArrayBuffer, values: Record<string, string>, signal?: AbortSignal) {
   const blocked = new Set<string>();
-  let fill = await fillGuarded(src, values, blocked);
+  let fill = await fillGuarded(src, values, blocked, signal);
   const named = () => fill.filled.filter((f) => f.key && f.source !== 'clickhere' && normLabel(f.label) !== f.key
     && !(f.label.startsWith('□') && normLabel(f.label.slice(1)) === f.key));
   if (!named().length) return { fill, elsewhere: [], blocked };
@@ -178,7 +178,7 @@ export async function fillChecked(src: ArrayBuffer, values: Record<string, strin
     if (!fresh.size) break;
     for (const l of fresh) blocked.add(l);
     signal?.throwIfAborted();
-    fill = await fillGuarded(src, values, blocked);
+    fill = await fillGuarded(src, values, blocked, signal);
   }
   const name = (k: string) => Object.keys(values).find((l) => normLabel(l) === k) ?? k;
   return { fill, elsewhere: stray().map((f) => ({ key: name(f.key!), label: f.label })), blocked };

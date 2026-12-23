@@ -239,7 +239,7 @@ async function planMerge(p: MergeParams, t: LoadedTemplate, header: string[], ro
     const v = sample(c) ?? name;
     // 꼭 맞는 칸이 하나면 그 칸만(주소 열이 주소지 칸까지 짝으로 보이지 않게). 같은 이름 칸이 여러 곳이라 막이가 뺐으면 그 칸들을 다 보여
     // rejected 로 알린다
-    const g = await fillGuarded(t.buf, { [name]: v }, blocked);
+    const g = await fillGuarded(t.buf, { [name]: v }, blocked, signal);
     const res = g.rejected.length ? await fillHwpx(t.buf, { [name]: v }, blocked) : g;
     columns.push({ name, fields: [...new Set(res.filled.map((f) => f.label.replace(/\s*\n\s*/g, ' ').trim()))], ...(sample(c) ? { sample: sample(c) } : {}) });
   }
@@ -400,7 +400,7 @@ export async function mailMerge(
         // 명부에서 비어 있는 칸은 빈칸으로 채운다(공백 한 칸). 값이 적힌 문서를 양식으로 쓰면, 건너뛴 칸에 양식에 있던 앞 사람 값이
         // 그대로 남아 다른 사람의 연락처·비고가 든 문서가 나간다
         const fromRoster = Object.fromEntries(Object.entries(cells).map(([h, v]) => [h, v.trim() === '' ? ' ' : v]));
-        const res = await fillGuarded(t.buf, { ...clear, ...org, ...fromRoster }, blocked); // clear·leftover: 양식에 남은 앞 사람의 개인정보 칸은 빈칸으로
+        const res = await fillGuarded(t.buf, { ...clear, ...org, ...fromRoster }, blocked, signal); // clear·leftover: 양식에 남은 앞 사람의 개인정보 칸은 빈칸으로
         res.rejected.filter((x) => used.includes(x)).forEach((x) => rejected.add(x));
         if (!res.filled.length) {
           throw new Error('이 줄의 값이 양식 칸에 하나도 들어가지 않았습니다. 명부 첫 줄의 열 이름을 양식 칸 이름에 맞추세요.');
