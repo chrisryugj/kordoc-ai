@@ -36,7 +36,13 @@
   Pop $0
 !macroend
 
+; The template closes a running app only after this hook, and a running app starts its engine again within 3 seconds after the
+; engine is stopped (the app stays in the tray when its window is closed, so it is usually running when a new setup is started).
+; Stopping the engines first therefore left a fresh node.exe behind: the template then closed the app and went straight on to copy
+; the files onto a node.exe that was still running. Close the app first here too (the template's macro, as in PREUNINSTALL below).
+; This order matters when the old version is not uninstalled first: same version reinstall, "do not uninstall", silent install.
 !macro NSIS_HOOK_PREINSTALL
+  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
   !insertmacro KORDOC_STOP_ENGINES
 !macroend
 
