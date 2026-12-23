@@ -21,6 +21,8 @@ export function Modal({ isOpen, onClose, title, children, footer, size = "md", c
   const titleId = useId();
   const modalRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<Element | null>(null);
+  /** 누르기를 배경 판에서 시작했나 */
+  const downOutside = useRef(false);
 
   // Esc: 닫을 수 있으면 닫기, 닫기 단추가 없는 확인 상자도 onClose 를 주면 Esc 로 취소
   useDialogKeys(modalRef, isOpen, closable || onClose ? handleClose : undefined);
@@ -53,7 +55,9 @@ export function Modal({ isOpen, onClose, title, children, footer, size = "md", c
       className="fixed inset-0 flex items-start justify-center pt-[10vh]"
       // 온 화면을 덮는 작업 창(양식 채우기·눌러 고치기: z-modal, body 에 그림)보다 위에 뜬다. 같은 높이면 뒤에 그린 그 창이 확인 상자를 가린다
       style={{ backgroundColor: "var(--color-backdrop)", zIndex: "calc(var(--z-modal) + 5)" }}
-      onClick={(e) => e.target === e.currentTarget && closable && handleClose()}
+      // 누르기와 떼기가 모두 바깥일 때만 닫는다: 상자 안의 글을 끌어 고르다 바깥에서 떼면 click 이 배경 판에 나서 창이 닫혔다
+      onMouseDown={(e) => { downOutside.current = e.target === e.currentTarget; }}
+      onClick={(e) => { if (downOutside.current && e.target === e.currentTarget && closable) handleClose(); downOutside.current = false; }}
     >
       {/* 대화상자 역할은 상자 자체에 (배경 판이 아니라) */}
       <div ref={modalRef} role="dialog" aria-modal="true" aria-labelledby={titleId} className={`w-full ${sizeClasses[size]} mx-4 animate-modal-enter rounded-2xl overflow-hidden max-h-[80vh] flex flex-col`}
