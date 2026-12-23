@@ -16,7 +16,7 @@ import {
   KIND_GUIDE, KIND_PRESET, LENGTH_GUIDE, LENGTH_TOKENS, MARKDOWN_RULES, PRESET_GUIDE, PRESET_LABEL, type DraftKind,
 } from './draft-guides.js';
 import {
-  cleanOutput, DOC_NO, dropGreeting, escapeLineDates, FIDELITY_RULES, fixRecipientLine, fixRelatedLine, orgContext, receivedDocRef, todayText,
+  cleanOutput, DOC_NO, dropGreeting, escapeLineDates, FIDELITY_RULES, fixRecipientLine, fixRelatedLine, orgContext, receivedDocRef, todayText, unwrapDraft,
 } from './prompts.js';
 
 export interface DraftParams {
@@ -40,6 +40,9 @@ function ensureTitle(md: string, instruction: string): string {
   const t = md.trim().replace(/^(\s*)[•●◦▪∙]\s+/gm, '$1- ');
   if (/^#\s+\S/.test(t)) return t;
   const [first, ...rest] = t.split('\n');
+  // 굵게만 쓴 첫 줄("**제목**")은 제목이다: 별표 때문에 항목 줄로 보아 지시문을 제목으로 달았다
+  const bold = /^\*\*([^*\n]{1,60})\*\*$/.exec(first.trim());
+  if (bold) return `# ${bold[1].trim()}\n${rest.join('\n')}`;
   if (first && first.length <= 60 && !/^\s*([-*>|□ㅇ○※]|\d+[.)]|[가-하][.)])/.test(first)) return `# ${first.replace(/^#+\s*/, '').trim()}\n${rest.join('\n')}`;
   return `# ${instruction.split('\n')[0].slice(0, 40).trim() || '제목'}\n\n${t}`;
 }
@@ -165,7 +168,7 @@ export async function draftDocument(params: DraftParams, signal: AbortSignal): P
   // 지시에 없는 안부 인사는 소형 모델이 규칙을 어기고 넣어서 걷는다
   const received = kind === 'reply' && docs[0] ? receivedDocRef(docs[0].text) : undefined;
   const finish = (text: string) => {
-    let md = ensureTitle(cleanOutput(text), instruction);
+    let md = ensureTitle(unwrapDraft(cleanOutput(text)), instruction);
     if (!/인사|기원/.test(instruction)) md = dropGreeting(md);
     if (received && !DOC_NO.test(instruction)) md = fixRelatedLine(md, received);
     if (received && !/수신/.test(instruction)) md = fixRecipientLine(md, received);

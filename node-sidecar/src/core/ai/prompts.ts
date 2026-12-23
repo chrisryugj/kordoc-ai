@@ -39,6 +39,51 @@ export function cleanOutput(text: string, source = ''): string {
   return t.trim();
 }
 
+/** 문서 글이 아닌 줄 = 모델이 사용자에게 건넨 말. 말 끝("…니다."·"…세요."·"…:")이거나 한글 없는 영어 줄이고,
+ *  항목·제목·표 줄이 아니며, 공문 본문에서 일을 알리는 말(cleanOutput 의 body 와 같은 낱말)이 없는 100자 안의 줄 */
+const DOC_LINE = /^\s*(?:[#>|□■ㅇ○◦※*+-]|\d+[.)]|[가-하][.)])/;
+const DOC_SAY = /붙임|(?:제출|송부|회신|통보|보고|안내|협조|참석|납부|신청|참여)\s?(?:드립니다|합니다|하오니|바랍니다)/;
+const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
+/** 영어 문장 줄 (낱말 셋 이상, 글자와 문장부호만: 누리집 주소·전자우편·전화 줄은 아니다) */
+const ENGLISH = /^\s*[A-Za-z][A-Za-z',.!?;:-]*(?: +[A-Za-z',.!?;:-]+){2,}\s*$/;
+const isTalk = (line: string) => line.trim().length <= 100 && !DOC_LINE.test(line) && !DOC_SAY.test(line)
+  && (/[가-힣]/.test(line) ? /(?:니다|세요|어요|아요|게요|까요|이죠)[.!~\s]*[:：]?\s*$|[:：]\s*$/.test(line) : ENGLISH.test(line));
+/** 빈 줄·가로줄을 빼면 max 줄 안의 말뿐인가 (빈 묶음도 참) */
+const allTalk = (lines: string[], max: number) => {
+  const said = lines.filter((l) => l.trim() && !RULE.test(l));
+  return said.length <= max && said.every(isTalk);
+};
+/** 맺음 인사: "도움이 되셨길 바랍니다"·"필요한 부분이 있으면 말씀해 주세요"·영어 줄. 민원 답변의 "궁금하신 점은 총무과로 말씀해 주세요" 는 문서 글이다 */
+const CLOSING = /도움이\s?(?:되|됐)[^\n]{0,12}(?:바랍니다|좋겠습니다)|(?:수정|추가|보완|변경|필요한)[^\n]{0,30}(?:말씀해|알려)\s?주(?:세요|십시오)|^[^가-힣]*$/;
+/** 첫 줄의 대답 말: "네, 작성해 드리겠습니다."·"알겠습니다. …"·"Sure! Here is …" (제목 줄이 없는 답에서도 걷는다) */
+const ANSWERING = /^\s*(?:(?:네|예|물론(?:입니다|이죠)?|알겠습니다|좋습니다)[,.!]|[^가-힣]*$)/;
+
+/** 초안 답을 감싼 글 걷기 — 모델이 "문서 본문만" 규칙을 어기고 붙인 머리 인사·코드 울타리·맺음 인사.
+ *  cleanOutput 은 답 전체가 울타리 하나일 때와 "요청하신 …입니다" 꼴만 걷어, "네, 작성해 드리겠습니다." 가 문서 제목이 되고
+ *  울타리 줄·"도움이 되셨길 바랍니다." 가 본문에 남았다. 첫 줄이 "# 제목"인 문서(초안 지침)에만 쓴다 */
+export function unwrapDraft(text: string): string {
+  let lines = text.replace(/\r\n/g, '\n').trim().split('\n');
+  // 울타리: 여는 줄 앞이 말뿐일 때만 (본문 가운데의 울타리는 문서 글). 닫는 줄이 없으면(길이 한도에서 끊긴 답) 여는 줄만 뺀다
+  const open = lines.findIndex((l) => /^\s*```[\w-]*\s*$/.test(l));
+  if (open >= 0 && allTalk(lines.slice(0, open), 2)) {
+    const close = lines.map((l, i) => (i > open && /^\s*```\s*$/.test(l) ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
+    if (close < 0) lines = lines.slice(open + 1);
+    else if (allTalk(lines.slice(close + 1), 3)) lines = lines.slice(open + 1, close);
+  }
+  // "# 제목" 위의 말, 제목 줄이 없으면 첫 줄의 대답 말
+  const title = lines.findIndex((l) => /^#\s+\S/.test(l));
+  if (title > 0 && allTalk(lines.slice(0, title), 2)) lines = lines.slice(title);
+  else if (title < 0 && lines.length > 1 && isTalk(lines[0]) && ANSWERING.test(lines[0])) lines = lines.slice(1);
+  // 맺음 인사: 끝의 가로줄과 빈 줄 뒤 말 한 줄
+  for (let n = 0; n < 2; n++) {
+    while (lines.length && (!lines.at(-1)!.trim() || RULE.test(lines.at(-1)!))) lines.pop();
+    const last = lines.at(-1) ?? '';
+    if (lines.length < 3 || lines.at(-2)!.trim() || !isTalk(last) || !CLOSING.test(last)) break;
+    lines.pop();
+  }
+  return lines.join('\n').trim();
+}
+
 /** 줄 첫머리 날짜("2026. 10. 5.", "2026.")는 CommonMark 순서 목록으로 읽혀 kordoc 이 "1. 5." 같은 번호 문단을 만든다.
  *  첫 마침표를 이스케이프(2026\. 10. 5.)한다 — 앞 공백·인용 ">"·목록 기호("- ", "1. ") 뒤 포함.
  *  단 첫 "# 제목" 바로 뒤 인용문(보고서·계획서·개조식·방침서 요약 상자)은 목록으로 읽지 않고 이스케이프가 글자로 남아 그대로 둔다. */
