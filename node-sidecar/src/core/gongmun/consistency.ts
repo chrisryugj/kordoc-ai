@@ -108,7 +108,9 @@ const UNIT_SCALE: Record<string, { kind: string; scale: number }> = {
 
 /** 칸 글 → 숫자 (원·명·건 등 단위, 천 단위 쉼표, △·▲ 음수). 숫자가 아니면 undefined, 비었거나 "-" 면 0 */
 export function cellNumber(raw: string): Num | undefined {
-  const s = plainText(raw).replace(/\s+/g, '');
+  // 숫자 앞에 띄어 쓴 "- " 는 음수 부호다: 발췌용 풀기(plainText)가 줄 머리의 "- " 를 목록 기호로 걷어 "- 300" 을 300 으로 읽고,
+  // 맞는 합계(1,000 - 300 = 700)를 "더하면 1300" 이라고 지적했다
+  const s = plainText(raw.replace(/^(\s*)-\s+(?=\d)/, '$1-')).replace(/\s+/g, '');
   if (!s || /^[-–―]$/.test(s)) return { value: 0, decimals: 0 };
   const m = /^([-△▲]?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(원|명|건|개|개소|곳|회|대|권|부|천원|백만원|만원|억원|km|㎞|m|㎡|kg|t|톤)?$/.exec(s);
   if (!m) return undefined;
