@@ -439,7 +439,8 @@ export function CreateProvider({ children }: { children: ReactNode }) {
       if ((editorState === "unavailable" || editorState === "error") && !session.withFields) {
         const src = extOf(session.path);
         if (src !== fmt) throw new Error(`한글 편집기가 열리지 않아 ${fmt.toUpperCase()}로 바꿔 저장할 수 없습니다. ${src.toUpperCase()}로 저장하세요.`);
-        const r = path === session.path ? { path } : await rpc("write_file", { path, data_b64: (await rpc("read_file_b64", { path: session.path })).data_b64, overwrite });
+        const r: { path: string; backup_path?: string } = path === session.path ? { path } : await rpc("write_file", { path, data_b64: (await rpc("read_file_b64", { path: session.path })).data_b64, overwrite });
+        if (r.backup_path) toast(`덮어쓰기 전 파일을 ${dirName(r.backup_path) !== dirName(path) ? `백업 폴더(${dirName(r.backup_path)})에 ` : ""}${baseName(r.backup_path)} 이름으로 남겼습니다`, "info");
         setSession((s) => (s ? { ...s, path: r.path, name: baseName(r.path), dirty: false, ...(s.working && r.path === s.path ? {} : { working: false, parked: false, savedAt: Date.now() }) } : s));
         return r.path;
       }

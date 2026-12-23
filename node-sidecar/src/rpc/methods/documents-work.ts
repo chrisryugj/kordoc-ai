@@ -19,7 +19,8 @@ import { imageResizeBatch, imagesToHwpx } from '../../core/images/index.js';
 import { collectGather, collectRoster } from '../../core/collect/gather.js';
 import { searchFiles } from '../../core/search/index.js';
 import { findVersions } from '../../core/versions/index.js';
-import { previewBytes, readFileB64, writeFileB64 } from '../../core/files/io.js';
+import { previewBytes, readFileB64 } from '../../core/files/io.js';
+import { writeFileBacked } from '../../core/files/backup.js';
 import { bool, num, oneOf, optPath, registrar, reqPath, reqPaths, str, strList } from './params.js';
 
 export function registerDocumentWork(router: RpcRouter): void {
@@ -107,7 +108,7 @@ export function registerDocumentWork(router: RpcRouter): void {
     output_dir: optPath(p.output_dir),
     overwrite: bool(p.overwrite),
   }, signal), { heavy: true });
-  reg('write_file', (p) => writeFileB64({ path: reqPath(p.path), data_b64: String(p.data_b64 ?? ''), overwrite: bool(p.overwrite) }));
+  reg('write_file', (p) => writeFileBacked({ path: reqPath(p.path), data_b64: String(p.data_b64 ?? ''), overwrite: bool(p.overwrite) }));
   reg('read_file_b64', (p) => readFileB64(reqPath(p.path), bool(p.preview)));
   reg('preview_bytes', (p) => previewBytes({ data_b64: String(p.data_b64 ?? '') }));
 

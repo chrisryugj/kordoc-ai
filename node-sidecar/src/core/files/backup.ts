@@ -1,4 +1,4 @@
-/** 덮어쓰기 전 백업 — 편집기 저장(editor_write)·문서 수합 "같은 파일 바꾸기"(collect_gather overwrite)
+/** 덮어쓰기 전 백업 — 편집기 저장(editor_write)·문서 수합 "같은 파일 바꾸기"(collect_gather overwrite)·write_file 덮어쓰기
  *
  * 디스크 파일이 앱이 마지막으로 쓴 판이면 그냥 덮는다(그 앞 판은 그때 이미 남겼다). 아니면(처음 덮는 파일, 그 뒤 한글·엑셀에서 고친 판)
  * 옆에 남긴다: `이름.bak` 이 없으면 그것으로(처음 원본, 다시 만들지 않는다), 있으면 날짜 붙은 `이름.YYYYMMDD-HHMMSS.bak`.
@@ -14,7 +14,7 @@ import { dataDir, getSettings } from '../../infra/config.js';
 import { serial } from '../../infra/list-file.js';
 import { logger } from '../../infra/logger.js';
 import { fitFileName } from '../output/index.js';
-import { atomicWriteFile, tempPathIn } from './io.js';
+import { atomicWriteFile, tempPathIn, writeFileB64 } from './io.js';
 
 const writtenFile = () => join(dataDir(), 'editor-written.json');
 /** 경로 표의 열쇠: 한글 이름의 조합 방식(NFC·NFD)과 Windows 대소문자 차이는 같은 파일 (복구 사본 idOf 와 같은 규칙).
@@ -150,4 +150,12 @@ export async function writeWithBackup(path: string, bytes: Uint8Array, write: ()
   }
   await rememberWritten(path, bytes).catch(() => undefined);
   return made;
+}
+
+/** write_file(RPC): 있는 파일을 덮을 때는 편집기 저장과 같은 백업 규칙을 거친다. 한글 편집기가 열리지 않은 문서의 "다른 이름으로 저장"이
+ *  이 길로 쓰는데(화면 session.tsx saveTo), 저장 창에서 고른 있는 파일의 앞 판이 .bak 없이 사라졌다. 덮어쓰기가 아니면 있는 파일은 거절 그대로 */
+export async function writeFileBacked(p: { path: string; data_b64: string; overwrite?: boolean }): Promise<{ path: string; backup_path?: string }> {
+  if (!p.overwrite || typeof p.data_b64 !== 'string') return writeFileB64(p);
+  const backup = await writeWithBackup(p.path, Buffer.from(p.data_b64, 'base64'), () => writeFileB64(p));
+  return { path: p.path, ...(backup ? { backup_path: backup } : {}) };
 }

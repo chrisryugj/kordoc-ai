@@ -302,8 +302,9 @@ export interface RpcMethods {
    *  + 미제출 부서·독촉 글. 같은 서식은 칸(누름틀·라벨 표)으로, 엑셀은 열 이름을 맞춰 행으로 잇고, 다른 서식은 use_ai 면 AI 로 뽑고 아니면 separate 로.
    *  overwrite: 늦게 온 파일을 더 넣어 같은 파일을 다시 만들 때(사용자가 바꾸기를 확인함) */
   collect_gather: [CollectGatherParams, CollectGatherResult];
-  /** 사용자가 고른 경로에 바이트 저장 (편집기 내보내기 등). 허용 확장자: hwp·hwpx·hml·pdf·md·txt·html·csv·xlsx·png */
-  write_file: [{ path: string; data_b64: string; overwrite?: boolean }, { path: string }];
+  /** 사용자가 고른 경로에 바이트 저장 (편집기 내보내기 등). 허용 확장자: hwp·hwpx·hml·pdf·md·txt·html·csv·xlsx·png.
+   *  overwrite 로 있는 파일을 덮을 때 앱이 마지막으로 쓴 판이 아니면 앞 판을 백업(.bak)으로 남기고 backup_path 로 알린다 */
+  write_file: [{ path: string; data_b64: string; overwrite?: boolean }, { path: string; backup_path?: string }];
   /** preview: HWPX 의 빈 누름틀 안내문을 글로 넣은 미리보기 사본 (rhwp 가 안내문 폭을 0으로 잡아 뒤 글자가 겹치는 것 우회) */
   read_file_b64: [{ path: string; preview?: boolean }, { data_b64: string; name: string; size: number }];
   /** 내장 편집기로 열 바이트. token 은 editor_write 에 넘겨 HWP 저장 때 rhwp 가 빠뜨린 것을 원본에서 메운다(core/hwp-save).
