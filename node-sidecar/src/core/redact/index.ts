@@ -411,12 +411,16 @@ async function finishHangul(d: FinishIn, stage: (message: string) => void, next:
     // 사본 글은 그 글에서 더 가렸을 뿐이라 거기서 못 찾으면 사본에서도 못 찾는다. 찾거나 남길 글을 되살렸으면 사본을 읽어 예전대로 한다
     const same = !isMd && outText === undefined && !restoredCopy && report.output ? await verified() : null;
     const guess = same !== null ? overlayMarks(same, d.cli.marks, maskChar) : null;
-    const none = guess !== null && missedAddressHits(guess, maskChar).every((h) => keep(guess.slice(h.index, h.index + h.length), guess, h.index, h.tail));
+    const guessed = guess !== null ? missedAddressHits(guess, maskChar) : [];
+    const none = guess !== null && guessed.every((h) => keep(guess.slice(h.index, h.index + h.length), guess, h.index, h.tail));
+    // 엔진이 못 잡고 이 규칙만 잡는 주소를 남길 글로 남긴 곳도 남긴 곳으로 센다 (글 파일 사본과 같게. 안 세면 남긴 곳이 놓친 곳처럼 보였다).
+    // 이어진 상세주소(tail)는 앞 주소와 한 곳이라 따로 세지 않는다
+    if (none) keptCount += guessed.filter((h) => !h.tail).length;
     const md = none ? '' : isMd ? await readFile(target, 'utf-8') : outText ?? (report.output ? await readKeep(target) : (await original(true).catch(() => null)) ?? '');
     const kept = (h: { index: number; length: number; tail?: true }, from = h.index) => keep(md.slice(from, h.index + h.length), md, from, from === h.index && h.tail);
     const extra: ReturnType<typeof missedAddressHits> = [];
     for (const h of none ? [] : missedAddressHits(md, maskChar)) {
-      if (kept(h) || (h.owner && kept(h, h.owner.index))) continue;
+      if (kept(h) || (h.owner && kept(h, h.owner.index))) { if (!h.tail) keptCount++; continue; }
       // 남길 글이 앞 주소까지만이면(엔진이 그 앞부분을 남겼다) 동·호가 이어진 이 주소는 남길 글과 다른 주소다: 한 주소 = 한 곳이라 앞부분도 가린다.
       // 동·호만 가리면 "… 자양로 117 (자양동, 광진아파트) ●●●● ●●●●●" 처럼 누구 집인지 거의 다 남고, 글 파일 사본(통째로 가림)과도 달랐다
       // (앞부분과 동·호를 한 걸림으로 묶는다: 따로 두면 첫 쪽 글·문서 정보 손질이 남길 글 그대로인 다른 자리의 같은 주소까지 가린다)
