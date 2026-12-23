@@ -55,20 +55,20 @@ function tailRe(s: string): RegExp {
 }
 const TAIL = tailRe('[ \\t]');
 const TAIL_BR = tailRe('(?:[ \\t]|<br\\s*/?>|\\\\n)');
-/** end(주소가 닫는 괄호로 끝난 바로 뒤) 에서 시작하는 상세주소. gap 은 그 앞의 빈칸·쉼표 */
-function tailAt(text: string, end: number, maskChar: string, breaks = false): { gap: string; hit: RedactHit } | undefined {
-  const m = (breaks ? TAIL_BR : TAIL).exec(text.slice(end, end + 80));
+/** end(주소가 닫는 괄호로 끝난 바로 뒤) 에서 시작하는 상세주소. gap 은 그 앞의 빈칸·쉼표. probe 는 전각 숫자를 반각으로 바꾼 같은 자리의 글 */
+function tailAt(probe: string, end: number, maskChar: string, breaks = false): { gap: string; hit: RedactHit } | undefined {
+  const m = (breaks ? TAIL_BR : TAIL).exec(probe.slice(end, end + 80));
   return m ? { gap: m[1], hit: { rule: 'address', index: end + m[1].length, length: m[2].length, masked: maskOf(m[2], maskChar) } } : undefined;
 }
 
 /** 닫는 괄호로 끝난 주소 걸림을 뒤따르는 상세주소 끝까지 늘린다 (한 주소 = 한 걸림: 되돌리기 대응표가 한 모양으로 찾는다).
  *  tails 는 더 가릴 자리(상세주소만) */
-function extendTails(text: string, hits: RedactHit[], opts: Opts): { hits: RedactHit[]; tails: RedactHit[] } {
+function extendTails(text: string, probe: string, hits: RedactHit[], opts: Opts): { hits: RedactHit[]; tails: RedactHit[] } {
   const tails: RedactHit[] = [];
   const out = hits.map((h) => {
     const end = h.index + h.length;
     if (h.rule !== 'address' || text[end - 1] !== ')' || h.masked.length !== h.length) return h;
-    const t = tailAt(text, end, opts.maskChar || '●', opts.breaks);
+    const t = tailAt(probe, end, opts.maskChar || '●', opts.breaks);
     if (!t || !notOverlapping([t.hit], hits).length) return h;
     tails.push(t.hit);
     return { ...h, length: t.hit.index + t.hit.length - h.index, masked: h.masked + t.gap + t.hit.masked };
@@ -143,10 +143,13 @@ function mergeAddress(text: string, more: RedactHit[], base: RedactHit[]): { add
 
 function withAddress(text: string, base: { text: string; hits: RedactHit[] }, opts: Opts) {
   if (!(opts.rules ?? []).includes('address')) return base;
-  const { add, drop } = mergeAddress(text, extraAddressHits(text, opts.maskChar || '●', opts.breaks), base.hits);
+  // 전각 숫자로 쓴 주소("한빛로 １２３, １０１동 １００４호")도: 반각으로 바꾼 글(probe, 자리 그대로)에서 찾고 가린 꼴에 남기는 빈칸은 원래 글자로.
+  // kordoc 은 전각 건물번호까지는 가리지만 위 규칙은 반각 숫자만 보아 동·호·지번·괄호 참고항목이 그대로 나갔다
+  const probe = narrow(text);
+  const { add, drop } = mergeAddress(text, widen(text, probe, extraAddressHits(probe, opts.maskChar || '●', opts.breaks)), base.hits);
   const found = add.length ? { ...base, text: applyHits(base.text, add), hits: [...base.hits.filter((b) => !drop.has(b)), ...add].sort((a, b) => a.index - b.index) } : base;
   // 괄호 참고항목 뒤의 상세주소까지
-  const ext = extendTails(text, found.hits, opts);
+  const ext = extendTails(text, probe, found.hits, opts);
   return ext.tails.length ? { ...found, text: applyHits(found.text, ext.tails), hits: ext.hits } : found;
 }
 
@@ -868,13 +871,14 @@ function maskedAddressParen(text: string, end: number, maskChar: string): boolea
  *  tail: 이미 센 주소(엔진이 가렸거나 여기서 찾은 것)의 괄호 뒤에 이어진 상세주소. 마저 가리되 건수에는 더하지 않는다 */
 export function missedAddressHits(text: string, maskChar = '●'): Array<RedactHit & { tail?: true }> {
   const base = kordocMarkdown(text, { rules: ['address'], maskChar }).hits;
-  const extra = notOverlapping(extraAddressHits(text, maskChar), base);
+  const probe = narrow(text);
+  const extra = notOverlapping(widen(text, probe, extraAddressHits(probe, maskChar)), base);
   // 괄호 참고항목 뒤의 상세주소: 찾은 주소가 닫는 괄호로 끝난 자리와, 엔진이 이미 가린 괄호("●)") 뒤 (가린 사본에서는 앞 주소가 걸리지 않는다)
   const ends = new Set<number>();
   for (const h of [...base, ...extra]) if (text[h.index + h.length - 1] === ')') ends.add(h.index + h.length);
   const shut = `${maskChar})`;
   for (let i = text.indexOf(shut); i >= 0; i = text.indexOf(shut, i + 1)) if (maskedAddressParen(text, i + shut.length, maskChar)) ends.add(i + shut.length);
-  const tails = [...ends].flatMap((end) => { const t = tailAt(text, end, maskChar); return t ? [{ ...t.hit, tail: true as const }] : []; });
+  const tails = [...ends].flatMap((end) => { const t = tailAt(probe, end, maskChar); return t ? [{ ...t.hit, tail: true as const }] : []; });
   if (!tails.length) return extra;
   return [...extra, ...notOverlapping(tails, [...base, ...extra])].sort((a, b) => a.index - b.index);
 }
