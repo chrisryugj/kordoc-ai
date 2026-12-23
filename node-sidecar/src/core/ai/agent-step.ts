@@ -91,6 +91,18 @@ export function fitMessages(events: AgentEvent[], budget: number): ChatMessage[]
     const ctx = nl > 0 ? `${e.context.slice(0, nl)}${CUT_NOTE}` : CUT_NOTE.trim();
     msgs[i] = { role: 'user', content: `${ctx}\n\n---\n요청: ${e.text}` };
   }
+  // 그래도 넘치면 오래된 차례부터 뺀다(지금 요청과 그 뒤의 일은 둔다): 대화가 길어지면 지난 요청·답 글만으로 창을 넘어,
+  // 8K 모델에서 그 대화의 모든 요청이 맥락 초과로 실패했다(요청 12번에 3만 자). 요청 앞에서 끊어 차례가 사용자 글로 시작하게 한다
+  if (size() > budget) {
+    const asks = events.flatMap((e, i) => (e.role === 'user' && !e.auto ? [i] : []));
+    const note = (n: number) => `(앞선 대화 ${n}차례는 길어서 뺐습니다. 문서의 지금 내용은 도구로 다시 확인하세요)`;
+    let from = 0;
+    for (const [n, i] of asks.entries()) {
+      from = i;
+      if (msgs.slice(i).reduce((sum, m) => sum + m.content.length, 0) + note(n).length + 2 <= budget) break;
+    }
+    if (from > 0) return [{ role: 'user', content: `${note(asks.indexOf(from))}\n\n${msgs[from].content}` }, ...msgs.slice(from + 1)];
+  }
   return msgs;
 }
 
@@ -304,6 +316,13 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
   const cost = budgetCost(system);
   if (room < cost) throw new Error('지금 AI 모델은 한 번에 읽는 길이가 짧아 문서 일을 맡길 수 없습니다. 설정 › AI 연결에서 한 번에 읽는 길이를 8192 이상으로 올리거나 더 큰 모델을 고르세요.');
   const messages = fitMessages(p.events, Math.max(2_000, room - cost));
+  // 줄일 것을 다 줄여도 창(답 몫까지)을 넘으면 지금 요청 글이 긴 것이다: 그대로 보내면 서버가 맥락 초과로 거절하고
+  // 화면에는 "문서가 … 깁니다. 쪽 범위를 줄이고" 가 떴다(문서 탓이 아니다)
+  const whole = await contextCharBudget({ reserveTokens: 0, signal }).catch(() => Infinity);
+  if (messages.reduce((n, m) => n + budgetCost(m.content), 0) > whole - cost) {
+    const now = requests(p.events).at(-1) ?? '';
+    throw new Error(`요청 글이 너무 깁니다(${now.length.toLocaleString('ko-KR')}자). 지금 AI 모델이 한 번에 읽는 길이를 넘습니다. 줄여 쓰거나 긴 글은 파일로 저장해 붙이고, 아니면 설정 › AI 연결에서 더 긴 글을 읽는 모델을 고르세요.`);
+  }
   // 도구 인자에 칸 수천 개가 실릴 수 있다(칸 채우기 2천 칸): 받는 글자 상한을 넉넉히
   let r = await ask({ system, messages, schema: REPLY, signal, stream: false, answerChars: AGENT_ANSWER_CHARS });
   // 빈 답은 "할 말 없이 끝"이 아니다: 그대로 내면 작업 AI 화면이 "끝났습니다"로 그렸다
