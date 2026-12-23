@@ -29,7 +29,7 @@ import { hasLiveOwner, isRedactWorkFile } from '../privacy/wipe.js';
 import { imageToPdf, redactPdf } from './pdf.js';
 import { pictureNotes, scanPictures, type PictureScan } from './pictures.js';
 import { clearAuthors, clearHwpAuthors, leftInHwpx, sealPreview } from './preview.js';
-import { joinBroken, missedAddressHits, redactMarkdown, redactMarkdownCells, redactText } from './rules.js';
+import { joinBroken, missedHits, redactMarkdown, redactMarkdownCells, redactText } from './rules.js';
 
 export const ALL_RULES: readonly RedactRule[] = ['rrn', 'phone', 'email', 'card', 'account', 'passport', 'driver', 'brn', 'crn', 'ip', 'name', 'address'];
 export const RULE_LABELS: Record<RedactRule, string> = {
@@ -403,23 +403,26 @@ async function finishHangul(d: FinishIn, stage: (message: string) => void, next:
     }
   }
   // kordoc 주소 규칙이 놓친 도로명·지번 주소(rules.ts): 가린 사본에서 마저 가리고(미리 찾아보기면 원본에서 세기만) 목록에 더한다
-  if (rules.includes('address')) {
-    stage('놓친 주소 찾는 중');
+  // 엔진 전화 규칙이 못 잡는 지역번호 없는 전화("홍가온☎2133-7240")도 같은 길로 (rules.ts missedHits: 보낼 글·글 파일 사본·PDF 와 같은 판정)
+  if (rules.includes('address') || rules.includes('phone')) {
+    const missedIn = (text: string) => missedHits(text, rules, maskChar);
+    const what = [...(rules.includes('address') ? ['주소'] : []), ...(rules.includes('phone') ? ['전화번호'] : [])].join('·');
+    stage(`놓친 ${what} 찾는 중`);
     const target = report.output ?? d.path;
     const isMd = target.toLowerCase().endsWith('.md');
     // 사본을 다시 읽기(1만 5천 줄 명부에서 1초 남짓) 전에, 기본 출력과 같다고 확인된 원본 글에서 엔진이 가린 글자를 가림 글자로 바꾼 글에서 먼저 찾는다.
     // 사본 글은 그 글에서 더 가렸을 뿐이라 거기서 못 찾으면 사본에서도 못 찾는다. 찾거나 남길 글을 되살렸으면 사본을 읽어 예전대로 한다
     const same = !isMd && outText === undefined && !restoredCopy && report.output ? await verified() : null;
     const guess = same !== null ? overlayMarks(same, d.cli.marks, maskChar) : null;
-    const guessed = guess !== null ? missedAddressHits(guess, maskChar) : [];
+    const guessed = guess !== null ? missedIn(guess) : [];
     const none = guess !== null && guessed.every((h) => keep(guess.slice(h.index, h.index + h.length), guess, h.index, h.tail));
     // 엔진이 못 잡고 이 규칙만 잡는 주소를 남길 글로 남긴 곳도 남긴 곳으로 센다 (글 파일 사본과 같게. 안 세면 남긴 곳이 놓친 곳처럼 보였다).
     // 이어진 상세주소(tail)는 앞 주소와 한 곳이라 따로 세지 않는다
     if (none) keptCount += guessed.filter((h) => !h.tail).length;
     const md = none ? '' : isMd ? await readFile(target, 'utf-8') : outText ?? (report.output ? await readKeep(target) : (await original(true).catch(() => null)) ?? '');
     const kept = (h: { index: number; length: number; tail?: true }, from = h.index) => keep(md.slice(from, h.index + h.length), md, from, from === h.index && h.tail);
-    const extra: ReturnType<typeof missedAddressHits> = [];
-    for (const h of none ? [] : missedAddressHits(md, maskChar)) {
+    const extra: ReturnType<typeof missedHits> = [];
+    for (const h of none ? [] : missedIn(md)) {
       if (kept(h) || (h.owner && kept(h, h.owner.index))) { if (!h.tail) keptCount++; continue; }
       // 남길 글이 앞 주소까지만이면(엔진이 그 앞부분을 남겼다) 동·호가 이어진 이 주소는 남길 글과 다른 주소다: 한 주소 = 한 곳이라 앞부분도 가린다.
       // 동·호만 가리면 "… 자양로 117 (자양동, 광진아파트) ●●●● ●●●●●" 처럼 누구 집인지 거의 다 남고, 글 파일 사본(통째로 가림)과도 달랐다
@@ -440,7 +443,7 @@ async function finishHangul(d: FinishIn, stage: (message: string) => void, next:
         for (const h of extra) out = out.slice(0, h.index) + h.masked + out.slice(h.index + h.length);
         if (isMd) await writeFile(report.output, out, 'utf-8');
         else {
-          stage('놓친 주소 가리는 중');
+          stage(`놓친 ${what} 가리는 중`);
           await patchInPlace(ask, report.output, out, format);
           // 본문 패치는 첫 쪽 미리보기 글·그림을 건드리지 않는다 → 거기 남은 주소를 마저 가린다
           // 칸 안 줄바꿈을 넘는 주소는 줄마다 나눠 찾는다(첫 쪽 글·문서 정보에는 줄바꿈 표지가 없다). 나눈 조각은 한글이 든 것만:
@@ -460,11 +463,13 @@ async function finishHangul(d: FinishIn, stage: (message: string) => void, next:
             return orig.length === 1 ? [[orig[0], lead + h.masked] as const] : orig.map((o, k) => [o.trim(), (masked[k] ?? '').trim()] as const).filter(([o]) => /[가-힣]/.test(o) && !keep(o));
           });
           const { imageLeft } = await sealPreview(report.output, format, pairs, fresh);
-          if (imageLeft) { leftover++; more.push('첫 쪽 미리보기 그림에 주소가 남아 있을 수 있습니다. 한글에서 다시 저장하면 새로 만들어집니다.'); }
+          if (imageLeft) { leftover++; more.push(`첫 쪽 미리보기 그림에 ${[...new Set(extra.map((h) => (h.rule === 'phone' ? '전화번호' : '주소')))].join('·')}가 남아 있을 수 있습니다. 한글에서 다시 저장하면 새로 만들어집니다.`); }
           // 본문·표가 아닌 곳(머리말·글상자 등)에 있어 패치가 닿지 않은 주소
           const back = await readKeep(report.output);
-          const still = missedAddressHits(back, maskChar).filter((h) => !keep(back.slice(h.index, h.index + h.length), back, h.index, h.tail)).length;
-          if (still) { leftover += still; more.push(`주소 ${still}곳은 가리지 못했습니다. 눈으로 확인하세요.`); }
+          const left = missedIn(back).filter((h) => !keep(back.slice(h.index, h.index + h.length), back, h.index, h.tail));
+          const still = left.length;
+          const phones = left.filter((h) => h.rule === 'phone').length;
+          if (still) { leftover += still; more.push(`${[...(still > phones ? [`주소 ${still - phones}곳`] : []), ...(phones ? [`전화번호 ${phones}곳`] : [])].join('·')}은 가리지 못했습니다. 눈으로 확인하세요.`); }
         }
       }
     }
@@ -559,7 +564,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
   } });
   finish.result.catch(() => undefined); // 아래 읽기가 멈춤으로 끝나도 처리 안 된 거절로 남지 않게 (기다리는 곳은 아래)
   // 남길 것·주소 규칙·사본 이름 가리기는 원본 글을 쓴다 → 작업자가 뜨는 동안 CLI 로 읽어 넘긴다. 못 읽거나 확인되지 않으면 손질이 예전처럼 읽고 그 오류를 알린다
-  const read = marks.length && ((p.keep?.length && engineKept === undefined) || rules.includes('address') || (!p.output_path && !p.dry_run))
+  const read = marks.length && ((p.keep?.length && engineKept === undefined) || rules.includes('address') || rules.includes('phone') || (!p.output_path && !p.dry_run))
     ? await readKeepByCli(p.path, marks, maskChar, signal).catch((err: unknown) => { if (signal?.aborted) throw err; return undefined; })
     : undefined;
   finish.next({ ...(typeof read === 'string' ? { keepText: read } : {}), tried: read === null } satisfies FinishPre);

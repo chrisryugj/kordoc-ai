@@ -245,12 +245,143 @@ function withAddress(text: string, found0: { text: string; hits: RedactHit[] }, 
   return ext.tails.length ? { ...found, text: applyHits(found.text, ext.tails), hits: ext.hits } : found;
 }
 
+// 지역번호 없이 적은 전화("주거복지과장 :홍가온☎2133-7240"·"전화 500-7712 /전송 500-7995"·"이가온 과장(2110-1450)"). kordoc 전화 규칙은
+// 지역번호·휴대전화 앞자리나 대표번호(15xx)로 시작하는 번호만 보아 담당자 직통 번호가 네 길 모두에 그대로 남았다(97차 8회차 k35 가 가린 뒤의
+// 보낼 글을 가림 규칙과 무관한 정규식으로 훑어 찾았다. 그때 센 것은 82곳·문서 66개, 35곳은 사람 이름 바로 뒤).
+// "3~4자리-4자리" 는 연도 범위·문서 번호·규격 번호("KS M 5000-2011")·쪽 범위·수 범위와 꼴이 같아서 전화라고 알 수 있는 자리에서만 가린다:
+//  - 같은 줄·같은 칸 앞 24자 안의 전화 이름표(☎·전화·연락처·문의·TEL·FAX·팩스), 사이의 글자는 여섯 자까지("문의처: 통계문의 동향분석실 782-0141").
+//    전송·교환·내선·직통·담당은 번호가 바로 뒤에 올 때만("/전송 500-7995"): "자료 전송 속도 2000-3000" 은 아니다
+//  - 바로 앞 칸이 이름표로 끝나는 짧은 칸("| 연락처 | 2133-7240 |")이거나 그 열의 머리가 전화 열(heads.ts)
+//  - 지역번호를 괄호로 적은 바로 뒤("(02)2253-7521-3": 범위 꼬리 "-3" 때문에 엔진이 번호를 통째로 놓친다)
+//  - 직위·부서 바로 뒤 괄호 안("이가온 과장(2110-1450)"·"대변인실(2156-9543∼48)"), 직위와 이름 바로 뒤("홍보담당관 김가온 450-7070")
+//  - 앞 전화에 쉼표·빗금으로 이어 적은 번호("02-353-4701, 352-9129"), 뒤가 "…으로 문의"
+// 국번은 2~9 로 시작한다("0900-1800"·"1856-1939"·"1200-1500" 은 시각·연도·수의 범위다). ☎ 표지 바로 뒤가 아니면 연도 둘("2025-2026")·
+// 연도와 날짜("2026-1224")·백 단위로 끝나는 두 수("2000-3000")는 전화가 아니고, 연도로 시작하는 번호("2026-1234")는 낱말 이름표에 바로 붙었을 때만이다.
+// 이름만 있는 괄호("정원(2200-2500)" 과 가를 수 없다)·이름 칸 옆 칸·부서 바로 뒤("당직실 788-2600")는 가리지 않는다.
+// 받는 꼴을 바꾸면 `review97-k40-local-phone` 의 두 목록(전화·전화 아님)에 더하고 실문서로 다시 잰다
+const LOCAL_PHONE = /(?<![\d-])(?<!\d\.)(?<!(?<![\d-])\d{1,3},)(?<![A-Za-z])([2-9]\d{2,3})([-‐‑–−])(\d{4})(?!\d|-\d\d)/g;
+const PHONE_MARK = /[☎☏℡✆]|\u{1F57F}|\u{1F4DE}/gu;
+/** "전문의"·"자문의견서"·"설문의" 의 문의는 이름표가 아니다 */
+const PHONE_WORD = /전\s?화(?:\s?번\s?호)?|연\s?락\s?처|(?<![전자설질논공학주])문\s?의\s?처?(?!견)|팩\s?스|핸\s?드\s?폰|휴\s?대\s?(?:폰|전\s?화)|콜\s?센\s?터|電\s?話(?:\s?番\s?號)?|(?<![A-Za-z])(?:TEL|FAX|H\.P)(?![A-Za-z])/gi;
+/** 한 글자 이름표 "T. 2133-7240 F. 2133-7241" (대문자만: "그림 3 f) …" 는 아니다) */
+const PHONE_LETTER = /(?<![A-Za-z.])[TF](?=\s?[.:)])/g;
+/** 이름표로 끝나는 칸 글 (빈칸을 뺀 글) */
+const PHONE_LABEL_END = /(?:전화(?:번호)?|연락처|휴대폰(?:번호)?|핸드폰(?:번호)?|팩스(?:번호)?|電話(?:番號)?|TEL|FAX|H\.?P)(?:\([^()]{0,6}\))?[:：]?$/i;
+/** 전화 열의 머리 (heads.ts 가 준 그 열의 머리 글, 빈칸을 뺀 글) */
+const PHONE_COLUMN = /전화|연락처|휴대폰|핸드폰|팩스|내선|직통|TEL|FAX|[☎☏]/i;
+/** 번호가 바로 뒤에 올 때만 이름표인 말 */
+const PHONE_TIGHT = /(?:전\s?송|교\s?환|내\s?선|직\s?통|담\s?당\s?자?)[\s:：).]{0,4}$/;
+/** 이름표와 번호 사이, 앞 전화와 번호 사이, 번호 바로 앞, 열 머리에 있으면 다른 번호·수다 ("전화 접수번호 2026-1234"·"010-1234-5678, 사번 2019-0123") */
+const PHONE_GAP_STOP = /접\s?수|등\s?록|허\s?가|사\s?건|문\s?서|관\s?리|일\s?련|고\s?유|주\s?문|송\s?장|계\s?좌|카\s?드|코\s?드|규\s?격|모\s?델|형\s?식|공\s?고|고\s?시|기\s?간|연\s?도|년\s?도|건\s?수|횟\s?수|인\s?원|금\s?액|요\s?금|비\s?용|예\s?산|실\s?적|현\s?황|통\s?계|시\s?간|수\s?량|통\s?화\s?량|번\s?지|우\s?편|사\s?번|학\s?번|생\s?년|수\s?험|회\s?원|민\s?원\s?번\s?호|확\s?보|응\s?대|ISBN|ISSN/i;
+/** 줄·칸의 경계: 줄바꿈(JSON \\n 포함), 표 칸 사이, 태그. 칸 안 <br> 은 phoneContext 가 줄바꿈으로 바꿔 본다 */
+const PHONE_BOUND = /\r?\n|\\n|\||<[^<>]{0,80}>/g;
+const PHONE_BROKEN = /\r?\n|\\n|\||<br|<[^<>]{0,80}>/i;
+const PHONE_CELL_GAP = /(?:\|[ \t]*|<\/t[dh]\s*>\s*<t[dh]\b[^<>]*>[ \t]*)$/i;
+/** 번호 뒤의 세는 말·번호 표지("2200-2500건"·"제2026-0041호"·"2025-2026년"·"2000-3000여 건") */
+const NOT_PHONE_AFTER = /^\s?(?:여\s?)?(?:호|번지|번길|년도?|개월|세대|가구|페이지|퍼센트|%|㎡|㎥|℃|°C|km|kg|mm|cm|rpm|원|만\s?원|천\s?원|억\s?원|명|건|개|회|쪽|톤|매|점|위|통|장|부|곳|자|콜|대|권|종|평)(?![가-힣A-Za-z])/;
+const NOT_PHONE_BEFORE = /(?:제|№|No\.?|#|\(우\)|우\s?[:：)]|〒)\s?$/i;
+const YEARISH = /^(?:19|20)\d\d$/;
+const MONTH_DAY = /^(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/;
+const SURNAME = '[김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구나민진지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용]';
+const POSITION = '(?:과장|팀장|국장|실장|부장|차장|계장|소장|원장|관장|단장|센터장|본부장|처장|청장|위원장|담당관|주무관|사무관|서기관|연구관|연구사|연구원|연구위원|주사보?|주임|담당자?|간사|교수|박사)';
+/** 부서·기관 이름의 끝말. "결과"·"효과" 같은 낱말은 과가 아니다 */
+const OFFICE = '(?:[가-힣]{2,10}(?:(?<![결효성초경통부전사인여투교다])과|팀|(?<!데이터)센터|담당관|사무소|지소)|[가-힣]{0,10}(?:보건소|당직실|대변인실|사무실|상황실|민원실|비서실|도서관|복지관|공단|재단|협회|위원회|본부))';
+/** 번호 바로 앞 여는 괄호의 앞이 직위·부서인가: "이가온 과장("·"대변인실("·"담당자 김가온(". 이름만 있는 괄호는 받지 않는다("정원(2200-2500)"·"구간(2000-3000)") */
+const WHO_PAREN = new RegExp(`(?:${POSITION}(?:(?:\\s*[:：]\\s*|\\s+)${SURNAME}[가-힣]{2})?|${OFFICE})\\s?\\(\\s?$`);
+/** 번호 바로 앞이 직위와 세 글자 이름인가: "홍보담당관 김가온 "·"담당자: 김가온 "·"김가온 주무관 " */
+const WHO_PLAIN = new RegExp(`(?:${POSITION}(?:\\s*[:：]\\s*|\\s+)${SURNAME}[가-힣]{2}|(?<![가-힣])${SURNAME}[가-힣]{2}\\s?${POSITION})\\s?[:：]?\\s?$`);
+/** 괄호로 적은 지역번호·휴대전화 앞자리 ("(02)"·"[042]"·"031)"). 번호 매긴 목록 "(01)"·"03)" 은 아니다 */
+const AREA_BEFORE = /(?:\(\s?AREA\s?\)|\[\s?AREA\s?\]|(?<!\d)AREA\))\s?$/.source.replace(/AREA/g, '0(?:2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|10|1[16-9]|70|80|50\\d?)');
+const AREA_BEFORE_RE = new RegExp(AREA_BEFORE);
+const ASK_AFTER = /^(?:번)?["”’』」)]?\s?(?:으로|로)\s?(?:문의|연락|전화)/;
+const lettersIn = (s: string) => s.replace(/[^가-힣A-Za-z一-龥]/g, '').length;
+
+/** 번호가 놓인 칸·줄에서 번호 앞의 글(own)과, 바로 앞 칸의 글(prev: 표 칸 사이를 한 번 건넌 것) */
+function phoneContext(probe: string, at: number): { own: string; prev: string } {
+  const pre = probe.slice(Math.max(0, at - 200), at).replace(/<br\s*\/?>/gi, '\n');
+  const lastBound = (s: string) => { let end = 0; for (const m of s.matchAll(PHONE_BOUND)) end = m.index + m[0].length; return end; };
+  const start = lastBound(pre);
+  const head = pre.slice(0, start);
+  const gap = PHONE_CELL_GAP.exec(head);
+  if (!gap) return { own: pre.slice(start), prev: '' };
+  const before = head.slice(0, gap.index);
+  return { own: pre.slice(start), prev: before.slice(lastBound(before)).trim() };
+}
+
+/** 지역번호 없는 전화 걸림. anchors: 같은 글에서 이미 찾은 전화가 끝난 자리(엔진 걸림). 가린 꼴은 엔진 전화 가림처럼 앞 국번만 가리고 끝 4자리는 둔다
+ *  ("02-●●●●-7240" 과 같은 "●●●●-7240") */
+export function localPhoneHits(probe: string, maskChar = '●', anchors: readonly number[] = []): RedactHit[] {
+  const out: RedactHit[] = [];
+  if (probe.search(LOCAL_PHONE) < 0) return out;
+  // 이미 가려진 전화("02-●●●●-7240"·"02 ●●● 4701"·"●●●●-7240"·"1588-●●●●")도 앞 전화다 (한글 사본 손질은 엔진이 가린 글에서 찾는다)
+  const m0 = maskChar.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const ends = [...anchors];
+  if (probe.includes(maskChar)) for (const m of probe.matchAll(new RegExp(`(?:${m0}){3,4}[-.]\\d{4}|0\\d{1,2}[-.) ]\\s?(?:${m0}){3,4}[-. ]\\d{4}|1\\d{3}-(?:${m0}){4}`, 'g'))) ends.push(m.index + m[0].length);
+  ends.sort((a, b) => a - b);
+  let cells: ReturnType<typeof tableCells> | undefined;
+  const headAt = (at: number) => {
+    cells ??= tableCells(probe);
+    let lo = 0;
+    let hi = cells.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (cells[mid].index <= at) lo = mid + 1; else hi = mid; }
+    return lo > 0 && at < cells[lo - 1].index + cells[lo - 1].text.length ? cells[lo - 1].head.replace(/\s+/g, '') : '';
+  };
+  let k = 0;
+  let last = -1;
+  for (const m of probe.matchAll(LOCAL_PHONE)) {
+    const at = m.index;
+    const end = at + m[0].length;
+    while (k < ends.length && ends[k] <= at) last = Math.max(last, ends[k++]);
+    const after = probe.slice(end, end + 12);
+    const { own, prev } = phoneContext(probe, at);
+    if (NOT_PHONE_AFTER.test(after) || NOT_PHONE_BEFORE.test(own)) continue;
+    // 이름표: 번호와 가장 가까운 것. 사이는 24자·글자 여섯 자까지이고 다른 번호의 이름표가 없어야 한다
+    const near = (re: RegExp) => { let e = -1; for (const x of own.matchAll(re)) e = x.index + x[0].length; return e < 0 ? undefined : own.slice(e); };
+    const okGap = (gap: string | undefined, letters = 6): gap is string => gap !== undefined && gap.length <= 24 && lettersIn(gap) <= letters && !PHONE_GAP_STOP.test(gap);
+    const marked = okGap(near(PHONE_MARK));
+    // ☎ 뒤가 아니면: 연도 둘·연도와 날짜·백 단위로 끝나는 두 수는 범위·날짜다. 연도로 시작하는 번호는 낱말 이름표에 바로 붙었을 때만 전화다
+    const year = YEARISH.test(m[1]);
+    const range = (year && (YEARISH.test(m[3]) || MONTH_DAY.test(m[3]))) || (m[1].endsWith('00') && m[3].endsWith('00'));
+    const worded = () => { const gap = near(PHONE_WORD) ?? near(PHONE_LETTER); return okGap(gap, year ? 0 : 6); };
+    // 번호 바로 앞 낱말이 다른 번호의 이름("접수번호 2026-1234로 문의")이면 뒤의 "…으로 문의" 로는 전화가 아니다
+    const asked = () => ASK_AFTER.test(after) && !PHONE_GAP_STOP.test(own.slice(-12));
+    const chain = () => {
+      const gap = last >= 0 && at - last <= 20 ? probe.slice(last, at) : undefined;
+      return gap !== undefined && /[,/·、]/.test(gap) && !PHONE_BROKEN.test(gap) && !PHONE_GAP_STOP.test(gap) && lettersIn(gap) <= 6 && gap.replace(/\D/g, '').length <= 5 && /^[\s,·、/()[\]:~∼～\\\d가-힣-]*$/.test(gap);
+    };
+    // 엔진이 이름을 가린 사본("김●● 주무관 2133-7240")에서도 같은 자리를 찾게, 가림 글자는 이름 글자로 본다
+    const who = own.includes(maskChar) ? own.split(maskChar).join('김') : own;
+    // 앞 칸은 이름표로 끝나는 짧은 칸일 때만("사무실 전화"·"담당자 연락처"·"☏"): "전화 문의가 많은 민원" 칸 옆의 수는 전화가 아니다.
+    // 그 열의 머리가 세는 말이면("접수 경로 | 처리 건수" 아래 "전화 | 3210-4000") 아니다
+    const badHead = () => { const head = headAt(at); return PHONE_HEAD_NOT.test(head) || PHONE_GAP_STOP.test(head); };
+    const labelCell = () => prev.length <= 14 && lettersIn(own) <= 2 && own.length <= 6 && !PHONE_HEAD_NOT.test(prev) && !PHONE_GAP_STOP.test(prev)
+      && (PHONE_LABEL_END.test(prev.replace(/\s+/g, '')) || /^[☎☏℡✆\u{1F57F}\u{1F4DE}]$/u.test(prev)) && !badHead();
+    const headed = () => PHONE_COLUMN.test(headAt(at)) && !badHead();
+    const phone = marked || (!range && (worded() || PHONE_TIGHT.test(own) || AREA_BEFORE_RE.test(own) || WHO_PAREN.test(who) || WHO_PLAIN.test(who) || asked() || chain() || labelCell() || headed()));
+    if (!phone) continue;
+    out.push({ rule: 'phone', index: at, length: m[0].length, masked: `${maskChar.repeat(m[1].length)}${m[2]}${m[3]}` });
+    last = end;
+  }
+  return out;
+}
+
+/** 엔진 걸림에 지역번호 없는 전화를 더한다 (전화 규칙을 고른 때만). 네 길이 같은 판정을 쓴다: 보낼 글·글 파일 사본·PDF 쪽 글은
+ *  redactText·redactMarkdown 이 이 함수를 거치고, 한글 사본 손질은 missedHits 가 같은 localPhoneHits 로 찾는다 */
+function withLocalPhones<T extends { text: string; hits: RedactHit[] }>(text: string, found: T, opts: Opts): T {
+  if (!(opts.rules ?? DEFAULT_REDACT_RULES).includes('phone')) return found;
+  const probe = narrow(text);
+  const anchors = found.hits.filter((h) => h.rule === 'phone').map((h) => h.index + h.length);
+  const more = notOverlapping(widen(text, probe, localPhoneHits(probe, opts.maskChar || '●', anchors)), found.hits);
+  if (!more.length) return found;
+  return { ...found, text: applyHits(found.text, more), hits: [...found.hits, ...more].sort((a, b) => a.index - b.index) };
+}
+
 export function redactText(text: string, opts: Opts = {}): ReturnType<typeof kordocText> {
-  return withAddress(text, kordocText(text, opts), opts) as ReturnType<typeof kordocText>;
+  return withLocalPhones(text, withAddress(text, kordocText(text, opts), opts), opts) as ReturnType<typeof kordocText>;
 }
 
 export function redactMarkdown(markdown: string, opts: Opts = {}): ReturnType<typeof kordocMarkdown> {
-  return withAddress(markdown, kordocMarkdown(markdown, opts), opts) as ReturnType<typeof kordocMarkdown>;
+  return withLocalPhones(markdown, withAddress(markdown, kordocMarkdown(markdown, opts), opts), opts) as ReturnType<typeof kordocMarkdown>;
 }
 
 /** 숫자·줄표: 전각(０-９·－)도. 반각만 보았더니 PDF 글자층이 전각으로 읽히는 번호("０１０-１２３４-" / "５６７８")는 끊긴 곳을 붙이지
@@ -343,7 +474,8 @@ export function splitCellHits(markdown: string, opts: Opts = {}): RedactHit[] {
     const chunk = rows.slice(s, s + ROWS_PER_CHECK);
     const joined = chunk.map((r) => r.tight.text).join(ROW_SEP);
     // 주민번호·전화번호만: 통계 표의 "-"(빈 값) 칸을 이어 보면 숫자 칸이 계좌번호 꼴(110-3456-7890)이 되어 가려졌다
-    for (const g of redactText(joined, { ...opts, rules: rowRules(opts), maskChar }).hits) {
+    // 엔진 규칙만 건다: 지역번호 없는 전화 규칙(withLocalPhones)까지 걸면 통계 표의 빈 값 칸을 사이에 둔 두 수("| 전화 | 3210 | - | 2984 |")가 전화로 가려진다
+    for (const g of kordocText(joined, { ...opts, rules: rowRules(opts), maskChar }).hits) {
       if (g.rule === 'rrn' || g.rule === 'phone') hits.push({ ...g, index: g.index + chunk[0].off });
     }
   }
@@ -994,4 +1126,17 @@ export function missedAddressHits(text: string, maskChar = '●'): Array<RedactH
   });
   if (!tails.length) return extra;
   return [...extra, ...notOverlapping(tails, [...base, ...extra])].sort((a, b) => a.index - b.index);
+}
+
+/** 한글 사본 손질이 마저 가릴 곳: 엔진 주소 규칙이 못 잡는 주소(missedAddressHits)와 엔진 전화 규칙이 못 잡는 지역번호 없는 전화.
+ *  전화는 보낼 글·글 파일 사본·PDF 쪽 글과 같은 판정(localPhoneHits)이다. 엔진이 같은 글에서 잡은 곳·주소 걸림과 겹치면 뺀다 */
+export function missedHits(text: string, rules: readonly RedactRule[], maskChar = '●'): ReturnType<typeof missedAddressHits> {
+  const address = rules.includes('address') ? missedAddressHits(text, maskChar) : [];
+  if (!rules.includes('phone')) return address;
+  const probe = narrow(text);
+  if (probe.search(LOCAL_PHONE) < 0) return address;
+  const base = kordocMarkdown(text, { rules, maskChar }).hits;
+  const anchors = base.filter((h) => h.rule === 'phone').map((h) => h.index + h.length);
+  const phones = notOverlapping(widen(text, probe, localPhoneHits(probe, maskChar, anchors)), [...base, ...address]);
+  return phones.length ? [...address, ...phones].sort((a, b) => a.index - b.index) : address;
 }
