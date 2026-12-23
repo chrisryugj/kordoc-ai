@@ -135,7 +135,10 @@ function resolveAnaphora(ctx: Context, kind: string, sub: string | undefined): s
 
 /** 인용 찾기 — 원문 순서, 같은 인용은 한 번만, 조문을 인용한 법령의 "법령만 인용"은 뺀다 */
 export function findCitations(raw: string, max = 200): FoundCitation[] {
-  const text = normalizeText(raw);
+  // 반각 낫표(｢｣)로 감싼 이름도 「」 처럼 읽는다: "｢지방계약법｣ 제17조" 는 인용으로 세지 않고, "｢…법률｣ 시행령 제25조" 는 낫표가 이름에 섞였다
+  // (실제 공문 270건 가운데 3건). 글자 수가 같아 자리는 그대로, 화면에 보일 인용 글(texts)은 원문(orig)에서 딴다
+  const orig = normalizeText(raw);
+  const text = orig.replace(/｢/g, '「').replace(/｣/g, '」');
   const out: FoundCitation[] = [];
   const ctx: Context = { byKind: {} };
   /** 바로 앞 「」 법령 (조문이 붙으면 이 인용을 조문 인용으로 바꾼다) */
@@ -153,7 +156,7 @@ export function findCitations(raw: string, max = 200): FoundCitation[] {
       const sub = /^ ?(시행령|시행규칙)(?![가-힣])/.exec(text.slice(end));
       if (sub && !/(?:시행령|시행규칙)$/.test(name)) { name = `${name} ${sub[1]}`; end += sub[0].length; }
       if (!isLawName(name)) { prevEnd = end; continue; }
-      out.push({ names: [name], texts: [oneLine(text.slice(start, end))], start, end });
+      out.push({ names: [name], texts: [oneLine(orig.slice(start, end))], start, end });
       quoted = { index: out.length - 1, end };
       remember(ctx, [name]);
       prevEnd = end;
@@ -172,7 +175,7 @@ export function findCitations(raw: string, max = 200): FoundCitation[] {
     // 1) 「법령명」 바로 뒤(사이에 괄호 하나는 허용: (이하 "법"이라 한다)) — 법령만 인용으로 넣어 둔 것을 조문 인용으로
     if (quoted && text.slice(quoted.end, start).replace(PAREN, '').trim() === '') {
       const q = out[quoted.index];
-      out[quoted.index] = { ...q, ...cite, start: q.start, texts: [oneLine(`${q.texts[0]} ${text.slice(quoted.end, end)}`)] };
+      out[quoted.index] = { ...q, ...cite, start: q.start, texts: [oneLine(`${q.texts[0]} ${orig.slice(quoted.end, end)}`)] };
       quoted = null;
       prevEnd = end;
       continue;
@@ -187,7 +190,7 @@ export function findCitations(raw: string, max = 200): FoundCitation[] {
       const names = resolveAnaphora(ctx, ana[2], ana[3]);
       if (names) {
         const at = from + ana.index + ana[0].indexOf(ana[1]);
-        const t = oneLine(text.slice(at, end));
+        const t = oneLine(orig.slice(at, end));
         out.push({ names, texts: names.map(() => t), ...cite, start: at });
         remember(ctx, names);
       }
@@ -197,7 +200,7 @@ export function findCitations(raw: string, max = 200): FoundCitation[] {
     // 3) 따옴표 없는 ○○법 제N조
     const un = unquotedNames(text, from, start);
     if (un) {
-      out.push({ names: un.names, texts: un.starts.map((s) => oneLine(text.slice(s, end))), ...cite, start: un.starts[un.starts.length - 1] });
+      out.push({ names: un.names, texts: un.starts.map((s) => oneLine(orig.slice(s, end))), ...cite, start: un.starts[un.starts.length - 1] });
       remember(ctx, un.names);
       prevEnd = end;
       continue;
@@ -205,7 +208,7 @@ export function findCitations(raw: string, max = 200): FoundCitation[] {
     // 4) 제17조 및 제18조 · 제17조(제목), 제18조 — 앞 인용의 법령
     const prev = out[out.length - 1];
     if (prev?.article && prev.end === prevEnd && CONNECTOR_GAP.test(text.slice(prevEnd, start).replace(PAREN, ''))) {
-      const t = oneLine(text.slice(start, end));
+      const t = oneLine(orig.slice(start, end));
       out.push({ names: prev.names, texts: prev.names.map(() => t), ...cite });
     }
     prevEnd = end;
