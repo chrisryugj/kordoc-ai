@@ -241,6 +241,33 @@ const texts = (v: unknown): string[] => (typeof v === 'string' ? [v] : v && type
 // 글 어디든 {"say" / {"calls" 로 여는 덩이가 있으면 JSON 을 쓰려던 답이다 (앞에 "[확인] …" 같은 글이 붙어도)
 const looksLikeJson = (text: string) => /\{\s*"(say|calls)"/.test(text);
 
+/** 호출 하나로 읽을 수 있는 객체({"tool", "args"}) → {tool, args} */
+function asCall(c: unknown): { tool: string; args: unknown } | undefined {
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return undefined;
+  const o = c as Record<string, unknown>;
+  return typeof o.tool === 'string' ? { tool: o.tool, args: o.args } : undefined;
+}
+
+type Reply = { say?: unknown; calls?: unknown };
+/** 답 글 → 답 덩이. 'said' = JSON 이 아닌 한 말, 'broken' = JSON 을 쓰려다 깨진 글,
+ *  'quoted' = 글 사이에 호출 꼴이 낀 답(문서의 JSON 예시나 앞서 한 호출을 옮겨 적은 것일 수 있어 호출로 읽지 않는다) */
+function readReply(text: string): { reply: Reply } | 'said' | 'broken' | 'quoted' {
+  const t = text.trim();
+  let v: unknown;
+  try { v = parseJsonLoose(text); } catch { return looksLikeJson(text) ? 'broken' : 'said'; }
+  // 답 전체가 JSON 한 덩이인가 (울타리는 벗기고): 틀 없는 호출은 이때만 호출이다
+  const whole = /^[[{][\s\S]*[\]}]$/.test((/^```[\w-]*\s*([\s\S]*?)\s*```$/.exec(t)?.[1] ?? t).trim());
+  // 틀({say, calls}) 없이 호출만 낸 답도 호출로 읽는다: 호출 하나({"tool", "args"})는 calls 가 없다고 버려져 한 일 없이
+  // "끝났습니다." 가 떴고, 호출 배열([{"tool", …}])은 JSON 글이 그대로 대화창에 떴다
+  const framed = !!v && typeof v === 'object' && !Array.isArray(v) && ('say' in v || 'calls' in v);
+  const list = Array.isArray(v) ? v : [v];
+  if (!framed && list.length && list.every((c) => asCall(c))) return whole ? { reply: { calls: list } } : 'quoted';
+  // 답 덩이가 객체가 아니면(배열·숫자) 한 말이다: "[0.3] 문단의 … 바꿀까요?" 를 배열 [0.3] 으로 읽어 말이 사라지고 "끝났습니다" 만 떴다
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return 'said';
+  const reply = v as Reply;
+  return { reply };
+}
+
 /** 편집기 AI 한 차례 답 글자 상한 */
 const AGENT_ANSWER_CHARS = 240_000;
 const EMPTY_ANSWER = 'AI가 빈 답을 보내 일을 하지 못했습니다. 다시 시도하거나 설정 › AI 연결에서 다른 모델을 고르세요.';
@@ -268,12 +295,10 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
   const now = asked.at(-1) ?? '';
   const typed = keepMasks && !asksToMaskText(now) ? maskTable(now) : [];
   const said = (text: string) => (keepMasks ? restoreWith(typed, text) : r.restore(text));
-  let reply: { say?: unknown; calls?: unknown };
-  try {
-    reply = parseJsonLoose(r.text);
-  } catch {
-    // JSON 을 쓰려다 깨진 답(잘림·따옴표 빠짐)은 한 번만 다시 받는다: 그대로 "한 말"로 내면 깨진 JSON 이 화면에 뜨고 편집은 안 된 채 끝난다
-    if (!looksLikeJson(r.text)) return { text: said(r.text.trim()), calls: [], redacted: r.redacted };
+  let read = readReply(r.text);
+  if (read === 'broken' || read === 'quoted') {
+    // JSON 을 쓰려다 깨진 답(잘림·따옴표 빠짐)은 한 번만 다시 받는다: 그대로 "한 말"로 내면 깨진 JSON 이 화면에 뜨고 편집은 안 된 채 끝난다.
+    // 글 사이에 호출 꼴이 낀 답도 다시 받는다: 호출로 읽으면 옮겨 적은 호출이 실행되고, 한 말로 내면 하려던 호출이 버려진다
     const first = r.redacted;
     r = await ask({
       system,
@@ -282,21 +307,12 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
     });
     r = { ...r, redacted: r.redacted + first };
     if (!r.text.trim()) throw new Error(EMPTY_ANSWER);
-    try {
-      reply = parseJsonLoose(r.text);
-    } catch {
-      if (looksLikeJson(r.text)) throw new Error(BROKEN_ANSWER);
-      // JSON 이 아니면 한 말로 본다 (도구 없이 끝)
-      return { text: said(r.text.trim()), calls: [], redacted: r.redacted };
-    }
+    read = readReply(r.text);
+    if (read === 'broken') throw new Error(BROKEN_ANSWER);
   }
-  // 틀({say, calls}) 없이 호출만 낸 답도 호출로 읽는다: 호출 하나({"tool", "args"})는 calls 가 없다고 버려져 한 일 없이
-  // "끝났습니다." 가 떴고, 호출 배열([{"tool", …}])은 JSON 글이 그대로 대화창에 떴다
-  const isCall = (c: unknown) => !!c && typeof c === 'object' && !Array.isArray(c) && typeof (c as { tool?: unknown }).tool === 'string';
-  if (Array.isArray(reply) && reply.length && reply.every(isCall)) reply = { calls: reply };
-  else if (isCall(reply) && !('say' in reply) && !('calls' in reply)) reply = { calls: [reply] };
-  // 답 덩이가 객체가 아니면(배열·숫자) 한 말이다: "[0.3] 문단의 … 바꿀까요?" 를 배열 [0.3] 으로 읽어 말이 사라지고 "끝났습니다" 만 떴다
-  if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return { text: said(r.text.trim()), calls: [], redacted: r.redacted };
+  // JSON 이 아니면 한 말로 본다 (도구 없이 끝). 다시 받은 답에도 글 사이에 호출 꼴이 끼었으면 실행하지 않고 그 글을 보인다
+  if (read === 'said' || read === 'quoted') return { text: said(r.text.trim()), calls: [], redacted: r.redacted };
+  const reply = read.reply;
   // say·calls 가 둘 다 없는 덩이는 할 말 없이 끝난 답이 아니다: 다른 열쇠에 든 글 하나({"answer": "…"})면 그 글이 할 말이고,
   // 아니면 형식 오류로 알린다 (빈 말로 내면 화면이 "끝났습니다." 를 그렸다)
   if (!('say' in reply) && !('calls' in reply)) {
@@ -314,7 +330,7 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
   const rawCalls = allCalls.slice(0, AGENT_MAX_CALLS);
   const dropped = allCalls.length - rawCalls.length;
   const calls: AgentCall[] = rawCalls.map((c, i) => {
-    const call = (c ?? {}) as { tool?: unknown; args?: unknown };
+    const call = asCall(c) ?? (c ?? {}) as { tool?: unknown; args?: unknown };
     const name = String(call.tool ?? '');
     const id = `c${Date.now().toString(36)}${i}`;
     const tool = byName.get(name);
