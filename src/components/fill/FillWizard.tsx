@@ -357,6 +357,26 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
   const previewKeys = usePreviewLabelKeys(previewRef, [svg, shownFields], jumpToField, setFocusedLabel);
   /** 아직 빈 칸(필수·그 밖)과 서명·날인 칸: 저장 전에 무엇이 남았는지 (묶어 넣지 않는 칸은 따로 알린다) */
   const left = useMemo(() => remainingOf(shownFields, values, (l) => clash.has(l)), [shownFields, values, clash]);
+  /** 남은 칸 줄. 채움 결과 상자 안에만 두면 값을 하나도 넣지 않았을 때(와 모두 지웠을 때) 꼭 채울 칸이 보이지 않았다 */
+  const leftNotes = (left.required.length > 0 || left.empty.length > 0 || left.sign.length > 0) && (
+    <>
+      {(left.required.length > 0 || left.empty.length > 0) && (
+        <p className="kd-small" data-kd-left style={{ color: left.required.length ? "var(--color-error)" : "var(--color-warning)" }}>
+          {left.required.length > 0 ? `꼭 채울 칸 ${left.required.length}곳` : ""}
+          {left.required.length > 0 && left.empty.length > 0 ? " · " : ""}
+          {left.empty.length > 0 ? `빈칸 ${left.empty.length}곳` : ""}이 남았습니다:{" "}
+          {[...left.required, ...left.empty].map((l, i) => (
+            <span key={l}>{i > 0 && ", "}<button type="button" className="kd-link" onClick={() => jumpToField(l)}>{l}</button></span>
+          ))}
+        </p>
+      )}
+      {left.sign.length > 0 && (
+        <p className="kd-small kd-muted">
+          직접 서명하거나 도장을 찍을 칸: {left.sign.join(", ")}. 인쇄한 뒤 손으로 채우세요.
+        </p>
+      )}
+    </>
+  );
 
   /** 값을 고친 횟수 — 저장이 끝났을 때 저장을 시작한 뒤 또 고쳤는지 본다 */
   const edits = useRef(0);
@@ -753,6 +773,10 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                 );
               })}
 
+              {/* 채움 결과가 아직 없을 때의 남은 칸 줄 (결과가 있으면 그 상자 안에). 꼭 채울 칸이 있는 양식만: 없으면 모든 칸이 빈칸이라 알릴 것이 없다 */}
+              {!fillResult && left.required.length > 0 && (
+                <div className="rounded-md px-3 py-2.5 space-y-1.5" style={{ backgroundColor: "var(--color-bg-secondary)", border: "1px solid var(--color-border)" }}>{leftNotes}</div>
+              )}
               {/* 채움 결과 리포트 */}
               {fillResult && (
                 <div className="rounded-md px-3 py-2.5 space-y-1.5" style={{ backgroundColor: "var(--color-bg-secondary)", border: "1px solid var(--color-border)" }}>
@@ -801,21 +825,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                       같은 이름 칸이 여러 곳에 있어 고른 칸에만 넣었습니다: {fillResult.same_elsewhere!.join(", ")}. 다른 칸(다른 사람 줄 등)도 고르려면 편집기에서 직접 고르세요.
                     </p>
                   )}
-                  {(left.required.length > 0 || left.empty.length > 0) && (
-                    <p className="kd-small" data-kd-left style={{ color: left.required.length ? "var(--color-error)" : "var(--color-warning)" }}>
-                      {left.required.length > 0 ? `꼭 채울 칸 ${left.required.length}곳` : ""}
-                      {left.required.length > 0 && left.empty.length > 0 ? " · " : ""}
-                      {left.empty.length > 0 ? `빈칸 ${left.empty.length}곳` : ""}이 남았습니다:{" "}
-                      {[...left.required, ...left.empty].map((l, i) => (
-                        <span key={l}>{i > 0 && ", "}<button type="button" className="kd-link" onClick={() => jumpToField(l)}>{l}</button></span>
-                      ))}
-                    </p>
-                  )}
-                  {left.sign.length > 0 && (
-                    <p className="kd-small kd-muted">
-                      직접 서명하거나 도장을 찍을 칸: {left.sign.join(", ")}. 인쇄한 뒤 손으로 채우세요.
-                    </p>
-                  )}
+                  {leftNotes}
                   {fillResult.output_path && (
                     <button type="button" className="kd-link kd-small" onClick={() => onOpenFolder(fillResult.output_path)}>
                       <FolderOpen size={12} /> 폴더에서 보기
