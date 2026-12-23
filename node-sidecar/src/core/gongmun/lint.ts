@@ -295,7 +295,8 @@ function isNotMoneyGeum(f: { rule: string; match: string; line?: number; column?
 function hasHangulMoney(f: { rule: string; match: string; line?: number; column?: number }, lines: string[]): boolean {
   if (f.rule !== 'MONEY_NO_HANGUL') return false;
   const pos = locate(lines, f.line, f.match, f.column);
-  return !!pos && /^[가-힣]{1,4}\s?[(（]\s?금?\s?[일이삼사오육칠팔구십백천만억조\s]+원/.test(lines[pos.row].slice(pos.at + f.match.length));
+  // 덧말을 띄어 쓴 것("금300,000원 이내(금삼십만원 이내)")과 괄호 안의 "일금" 도: 고치면 같은 꼴로 두 번 들어갔다
+  return !!pos && /^\s?[가-힣]{1,4}\s?[(（]\s?(?:일금|금)?\s?[일이삼사오육칠팔구십백천만억조\s]+원/.test(lines[pos.row].slice(pos.at + f.match.length));
 }
 
 /** 엔진 지적 가운데 거짓인 것: 점검·AI 검토가 같이 뺀다 */
