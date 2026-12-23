@@ -132,7 +132,7 @@ export async function fixLines(md: string, errors: Array<{ line: number; text: s
 }
 
 /** 참고 문서를 예산 안의 글로 — 전체를 봐야 하는 종류(한 장 보고·회의록·회신의 받은 공문)는 줄이고, 나머지는 지시와 가까운 부분만 */
-export async function referenceText(docs: LoadedDoc[], kind: DraftKind | undefined, instruction: string, room: number, signal: AbortSignal): Promise<{ text: string; redacted: number; partial?: { read: number; total: number }; picked?: boolean; unresolved?: string[] }> {
+export async function referenceText(docs: LoadedDoc[], kind: DraftKind | undefined, instruction: string, room: number, signal: AbortSignal): Promise<{ text: string; redacted: number; partial?: { read: number; total: number }; picked?: boolean; late?: boolean; unresolved?: string[] }> {
   if (!docs.length) return { text: '', redacted: 0 };
   const whole = (d: LoadedDoc, label: string) => `=== ${label}: ${d.name} ===\n${d.text.trim()}`;
   if (kind === 'onepage' || kind === 'minutes' || kind === 'memo') {
@@ -142,6 +142,7 @@ export async function referenceText(docs: LoadedDoc[], kind: DraftKind | undefin
   let redacted = 0;
   let head = '';
   let partial: { read: number; total: number } | undefined;
+  let late: boolean | undefined;
   let unresolved: string[] | undefined;
   let rest = docs;
   if (kind === 'reply') {
@@ -149,11 +150,12 @@ export async function referenceText(docs: LoadedDoc[], kind: DraftKind | undefin
     const c = await condense(whole(docs[0], '받은 공문'), share, signal, '보낸 기관·문서번호·시행일·제목·요청 사항·제출 기한·제출 양식');
     head = c.text;
     partial = c.partial;
+    late = c.late;
     unresolved = c.unresolved;
     redacted += c.redacted;
     rest = docs.slice(1);
   }
-  if (!rest.length) return { text: head, redacted, ...(partial ? { partial } : {}), ...(unresolved ? { unresolved } : {}) };
+  if (!rest.length) return { text: head, redacted, ...(partial ? { partial } : {}), ...(late ? { late } : {}), ...(unresolved ? { unresolved } : {}) };
   const { selected, whole: all } = selectPassages(rest.flatMap((d) => d.passages), instruction, Math.max(800, room - head.length));
   let body = '';
   let lastName = '';
@@ -162,7 +164,7 @@ export async function referenceText(docs: LoadedDoc[], kind: DraftKind | undefin
     body += `\n${p.text}`;
   }
   // picked = 길어서 지시와 가까운 조각만 골라 실었다 (부른 쪽이 알린다)
-  return { text: `${head}${body}`.trim(), redacted, ...(partial ? { partial } : {}), ...(all ? {} : { picked: true }), ...(unresolved ? { unresolved } : {}) };
+  return { text: `${head}${body}`.trim(), redacted, ...(partial ? { partial } : {}), ...(late ? { late } : {}), ...(all ? {} : { picked: true }), ...(unresolved ? { unresolved } : {}) };
 }
 
 export async function draftDocument(params: DraftParams, signal: AbortSignal): Promise<{ markdown: string; redacted: number; org?: { kind: string; label: string; title: string; count: number } }> {
@@ -249,7 +251,8 @@ export async function draftDocument(params: DraftParams, signal: AbortSignal): P
     // 참고 문서가 길어 일부만 읽었으면 알린다 (전체를 읽고 쓴 초안처럼 보이면 빠진 내용을 모른 채 쓴다)
     // 줄여 읽은 요점에 남은 가림 꼴은 이번 질문에선 사용자 글로 보여 first.unresolved 가 못 본다 → 줄여 읽기가 돌려준 덩이로도 본다
     !keepMasks && (first.unresolved?.(markdown) || hasLeftMasks(markdown, refs.unresolved)) ? UNRESOLVED_NOTE : '',
-    refs.partial ? `참고 문서가 길어 ${refs.partial.total}부분으로 나눈 뒤 처음부터 끝까지 고르게 ${refs.partial.read}부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.` : '',
+    refs.partial && refs.late ? `AI 답이 느려 ${refs.partial.total}부분으로 나눈 참고 문서를 앞에서부터 ${refs.partial.read}부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.`
+      : refs.partial ? `참고 문서가 길어 ${refs.partial.total}부분으로 나눈 뒤 처음부터 끝까지 고르게 ${refs.partial.read}부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.` : '',
     // 골라 읽은 초안도 알린다 (칸 채우기와 같다): 알림이 없어 문서 전체를 읽고 쓴 초안처럼 보였다
     refs.picked ? '참고 문서가 길어 지시와 가까운 부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.' : '',
   ].filter(Boolean);

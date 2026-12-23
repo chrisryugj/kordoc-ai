@@ -145,7 +145,8 @@ export async function summarize(params: SummarizeParams, signal: AbortSignal): P
   const summary = cleanOutput(r.restore(r.text));
   if (!summary) throw new Error('요약 결과가 비어 있습니다. 다시 시도하세요.');
   sendProgress({ current: 3, total: 3, message: '요약 완료' });
-  const note = (c.partial ? `\n\n※ 문서가 길어 ${c.partial.total}부분으로 나눈 뒤 처음부터 끝까지 고르게 ${c.partial.read}부분만 읽고 요약했습니다.` : '')
+  const note = (c.partial && c.late ? `\n\n※ AI 답이 느려 ${c.partial.total}부분으로 나눈 문서를 앞에서부터 ${c.partial.read}부분만 읽고 요약했습니다. 쪽 범위를 나눠 요약하거나 설정 › AI 연결에서 더 빠른 AI를 고르세요.`
+    : c.partial ? `\n\n※ 문서가 길어 ${c.partial.total}부분으로 나눈 뒤 처음부터 끝까지 고르게 ${c.partial.read}부분만 읽고 요약했습니다.` : '')
     + (c.cut ? '\n\n※ 줄인 요점도 이 AI 모델이 한 번에 읽는 길이를 넘어 끝부분을 잘라 요약했습니다. 쪽 범위를 나눠 요약하거나 더 긴 글을 읽는 모델을 고르세요.' : '')
     + (r.truncated ? '\n\n※ AI 답이 길이 한도에서 끊겨 요약의 끝부분이 빠졌습니다. 길이를 줄이거나 다시 요약해 보세요.' : '')
     // 되돌리지 못한 가림 꼴: 이번 답의 것과, 줄여 읽은 요점에 남아 이번 질문에선 사용자 글로 보인 것
