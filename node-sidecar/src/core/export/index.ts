@@ -10,7 +10,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { atomicWriteFile } from '../files/io.js';
 import { overwriteBacked, rememberMade } from '../files/backup.js';
 import { basename, join } from 'node:path';
-import { blocksToMarkdown, extractClickHereFields, fillHwpx, renderHtml } from 'kordoc';
+import { blocksToMarkdown, extractClickHereFields, renderHtml } from 'kordoc';
 import { PDFDocument } from 'pdf-lib';
 import type { BatchItemResult } from '../../types/rpc-contract.js';
 import { progressScope, sendProgress } from '../../infra/progress.js';
@@ -21,6 +21,7 @@ import { plainTextMarkdown } from '../converter/text-blocks.js';
 import { formatOf, TEXT_FORMATS, tiffPages } from '../files/format.js';
 import { outputFile, sameFile, stemOf } from '../output/index.js';
 import { pdfPageCount, renderPdfPage, withPdfFile } from '../pdf-pages/work.js';
+import { fillRaw } from '../fill/worker.js';
 import { rhwpPages, tooBigForRhwp } from '../render/rhwp.js';
 import { kordocPages } from '../render/kordoc-preview.js';
 import { BrowserError, htmlToPdf, pagesToPdf, withAssetDir, withBrowserSession } from './chromium.js';
@@ -94,7 +95,7 @@ export const securedNote = (names: string[]) => `보안 설정이 걸렸거나 �
 
 /** 비워 둔 누름틀의 안내 글자("붙임을 입력하세요")를 공백으로 채운 사본. 한/글은 인쇄에 안내 글자를 찍지 않는데 rhwp 는 찍어서
  *  명부로 만든 공문 100장이 빨간 안내 글자째 인쇄됐다. 못 읽으면 받은 그대로 */
-export async function blankGuides(bytes: Uint8Array): Promise<Uint8Array> {
+export async function blankGuides(bytes: Uint8Array, signal?: AbortSignal): Promise<Uint8Array> {
   try {
     const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     const all = await extractClickHereFields(ab);
@@ -102,7 +103,8 @@ export async function blankGuides(bytes: Uint8Array): Promise<Uint8Array> {
     if (!names.size) return bytes;
     // 같은 이름 누름틀이 여럿이면 차례대로 값을 준다: 이름 하나에 글 하나를 주면 채워 둔 같은 이름 칸까지 빈칸으로 바뀌었다
     const values = Object.fromEntries([...names].map((n) => [n, all.filter((f) => f.name === n).map((f) => (f.value.trim() ? f.value : ' '))]));
-    return new Uint8Array((await fillHwpx(ab, values)).buffer);
+    // 큰 표가 든 문서는 작업자에서 채운다(fillRaw)
+    return new Uint8Array((await fillRaw(ab, values, undefined, signal)).buffer);
   } catch (err) {
     logger.warn(`[pdf] 빈 누름틀 비우기 실패, 그대로 그림: ${err instanceof Error ? err.message : err}`);
     return bytes;
@@ -132,7 +134,7 @@ export async function docToPdf(path: string, signal?: AbortSignal, note?: (warni
     }
     signal?.throwIfAborted();
     // rhwp 는 빈 누름틀 안내 글자를 찍는다 → 공백으로 채운 사본으로
-    const bytes = fmt === 'hwpx' ? await blankGuides(raw) : raw;
+    const bytes = fmt === 'hwpx' ? await blankGuides(raw, signal) : raw;
     const big = await tooBigForRhwp(bytes);
     if (big) throw new Error(`문서가 너무 커서(약 ${big.toLocaleString('ko-KR')}쪽) PDF로 한 번에 만들 수 없습니다. 한글에서 쪽을 나눠 저장한 뒤 다시 시도하세요.`);
     note?.(FALLBACK_NOTE);

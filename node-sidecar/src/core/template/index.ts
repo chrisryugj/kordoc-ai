@@ -20,6 +20,7 @@ import { formatOf } from '../files/format.js';
 import { claimDir, dropPartial, outputDir, outputFile, safeFileName, stemOf } from '../output/index.js';
 import { clearCells, hasBox, type CellAt } from '../fill/cells.js';
 import { fillGuarded, fillPlaced, isHeaderField, normLabel, readBack, VALUE_SLOT } from '../fill/index.js';
+import { fillRaw } from '../fill/worker.js';
 import { holdsPerson, isPrintedLabel } from '../fill/labels.js';
 import { orgAutofill } from './org.js';
 import { hiddenSheetNames, readSheetView } from './xlsx-view.js';
@@ -240,7 +241,8 @@ async function planMerge(p: MergeParams, t: LoadedTemplate, header: string[], ro
     // 꼭 맞는 칸이 하나면 그 칸만(주소 열이 주소지 칸까지 짝으로 보이지 않게). 같은 이름 칸이 여러 곳이라 막이가 뺐으면 그 칸들을 다 보여
     // rejected 로 알린다
     const g = await fillGuarded(t.buf, { [name]: v }, blocked, signal);
-    const res = g.rejected.length ? await fillHwpx(t.buf, { [name]: v }, blocked) : g;
+    // 큰 표 서식은 작업자에서(fillRaw): 여기서 kordoc 채우기를 바로 불러, 거절된 열마다 엔진이 표 크기만큼 멈췄다(5천 행 표 2초, 2만 행 표 40초)
+    const res = g.rejected.length ? await fillRaw(t.buf, { [name]: v }, blocked, signal) : g;
     columns.push({ name, fields: [...new Set(res.filled.map((f) => f.label.replace(/\s*\n\s*/g, ' ').trim()))], ...(sample(c) ? { sample: sample(c) } : {}) });
   }
   const fieldOf = (f: string) => columns.find((c) => !dropped(c.name) && c.fields.some((x) => squash(x) === squash(f)))?.name;
