@@ -42,6 +42,8 @@ function tablesToRows(md: string): string {
   return md.replace(/<\/tr\s*>/gi, '\n').replace(/<\/?(?:table|thead|tbody|tfoot|tr|td|th|caption|colgroup|col)\b[^>]*>/gi, ' ');
 }
 
+const ENTITY: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' };
+
 /** 마크다운 → 읽기 좋은 줄: 이스케이프·강조·그림·제목 표지를 걷고 HTML 표는 "| 칸 | 칸 |" 줄로 */
 export function cleanLines(md: string): string[] {
   const rows = tablesToRows(md);
@@ -50,7 +52,8 @@ export function cleanLines(md: string): string[] {
     .replace(/<br\s*\/?>/gi, ' ')
     .replace(/<\/?(?:u|b|i|em|strong|sup|sub|span|font|mark)\b[^>]*>/gi, '')
     .replace(/\*\*|__/g, '')
-    .replace(/\\([\\`*_{}[\]()#+\-.!~|<>^])/g, '$1')
+    // 이스케이프와 엔티티를 한 번에 훑어 푼다: "US\$5"·"\&lt;붙임\&gt;" 가 요청 글에 그대로 실리고, 병합 칸 표의 "R&D" 는 "R&amp;D" 였다
+    .replace(/\\([\\`*_{}[\]()#+\-.!~|<>^&$])|&(amp|lt|gt|quot|#39|nbsp);/g, (_m, c: string | undefined, k: string) => c ?? ENTITY[k])
     .split('\n')
     .map((l) => l.replace(/^\s*#{1,6}\s+/, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/[ \t ]+/g, ' ').trim())
     .filter((l) => l !== '');

@@ -108,9 +108,10 @@ function splitLong(text: string): string[] {
   return out;
 }
 
-/** 마크다운 이스케이프 풀기 — 표 칸 경계(\|)는 남긴다 */
+/** 마크다운 이스케이프 풀기 — 표 칸 경계(\|)는 남긴다. "\<"·"\&" 도 푼다: 본문의 "<A안>"·"&lt;붙임&gt;" 이 AI 에 주는 글과
+ *  근거 발췌에 "\<A안>"·"\&lt;붙임\&gt;" 로 실렸다 */
 export function unescapeMd(t: string): string {
-  return t.replace(/\\([\\`*_{}\[\]()#+\-.!~$>])/g, '$1');
+  return t.replace(/\\([\\`*_{}\[\]()#+\-.!~$<>&])/g, '$1');
 }
 
 const headingOnly = (t: string) => t.split('\n').every((l) => !l.trim() || /^#{1,6}\s/.test(l));

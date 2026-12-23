@@ -52,7 +52,10 @@ export function linesFromOcr(page: Pick<OcrPageLines, 'lines'>): ReceiptLine[] {
 /** 마크다운(글자층 PDF·AI 글자 읽기) → 줄. 표는 행마다 한 줄, 칸은 칸으로 */
 export function linesFromMarkdown(md: string): ReceiptLine[] {
   const out: ReceiptLine[] = [];
-  const unesc = (s: string) => s.replace(/\\([*_|\\`#])/g, '$1').replace(/<[^>]+>/g, ' ').trim();
+  // 태그는 이스케이프 안 된 것만 걷고("\<A안>" 은 글자다: 태그로 지워 "\" 만 남았다), 이스케이프와 엔티티는 한 번에 훑어 푼다("US\$5", 병합 칸 표의 "C&amp;D")
+  const ENTITY: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' };
+  const unesc = (s: string) => s.replace(/(?<!\\)<[^>]+>/g, ' ')
+    .replace(/\\([\\`*_{}[\]()#+\-.!~|<>&$])|&(amp|lt|gt|quot|#39|nbsp);/g, (_m, c: string | undefined, k: string) => c ?? ENTITY[k]).trim();
   for (const raw of md.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || /^\|?\s*:?-{3,}/.test(line)) continue;
