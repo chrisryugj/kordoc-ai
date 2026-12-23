@@ -73,7 +73,7 @@ export function fileKeys(labels: string[], splitSame: boolean): Array<{ key: str
 
 interface DocSub { kind: 'doc'; path: string; fields: Array<{ label: string; value: string }>; text: string; title: string }
 /** dropped: 자료가 있는데 넣지 않은 시트 이름(머리 줄이 다르거나 총괄·집계 시트), 한글 제출물이면 머리가 다른 명단 표("2번째 표") */
-interface ExcelSub { kind: 'excel'; path: string; header: string[]; rows: string[][]; text?: string; dropped?: string[]; droppedTables?: boolean; grid?: { labels: string; head: string; doc: DocSub } }
+interface ExcelSub { kind: 'excel'; path: string; header: string[]; rows: string[][]; text?: string; dropped?: string[]; droppedTables?: boolean; grid?: { labels: string; head: string; pairs: boolean; doc: DocSub } }
 
 /** 명단의 자료 칸에는 나오지 않는 이름표 낱말: 자료 줄의 홀수째 칸에 있으면 "이름표 | 값 | 이름표 | 값" 서식이다 */
 const GRID_LABEL = /^(부서명?|소속|담당자|작성자|성명|이름|직급|직위|연락처|전화번호|주소|생년월일|비고)$/;
@@ -87,8 +87,14 @@ const headKey = (h: string[]) => h.map((c) => norm(c)).join('\u0000');
 /** labels: 연번·번호 없이 "칸이 찬 자료 줄 둘 이상"만으로 명단이라 본 표의 자료 줄 홀수째 칸 글. 머리 줄 없는 "이름표 | 값 | 이름표 | 값"
  *  서식(부서명 | 총무과 | 담당자 | 김가온)도 그 꼴이라, 수합이 제출물끼리 견주어 가린다: 첫 줄이 열 이름이 되어 결과 엑셀에
  *  "총무과"·"김가온" 열이 생기고 참석 인원 합계가 빠졌다 */
-function listTable(tables: Awaited<ReturnType<typeof readFormDoc>>['tables']): { header: string[]; rows: string[][]; dropped?: string[]; labels?: string } | null {
-  const found: Array<{ header: string[]; rows: string[][]; at: number; labels?: string }> = [];
+/** pairs: 그 표가 "이름표 | 값" 짝 꼴이다: 첫 줄(열 이름으로 읽은 줄)의 값 자리(둘째·넷째 칸)에 값 꼴(날짜·전화·금액)이 있고 이름표 자리에는 없으며,
+ *  표의 이름표 자리 글(첫 줄 포함)이 모두 서로 다르다. 첫 줄이 서식에 인쇄된 값("행사명 | 가온 한마당 | 일시 | 2026. 12. 24.")이면 부서마다 같아서
+ *  첫 줄이 다른지로는 가리지 못했다. 날짜가 열 이름인 표("과정 | 2026. 12. 24. | 2026. 12. 25. | 비고")는 이름표 자리에도 값 꼴이 있고,
+ *  줄 이름이 인쇄된 명단("과정 | 2026. 12. 24. | 장소 | 비고")은 장소가 줄마다 같으면 이름표 자리 글이 되풀이되고, 값 자리 열이 줄마다 수뿐이라 아니다.
+ *  "20명"·"1회" 는 열 이름일 수 있어 값 꼴로 보지 않는다 */
+const VALUE_CELL = /^(?:(?:19|20)\d{2}\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2}\b.*|0\d{1,2}[-)]\s?\d{3,4}-\d{4}|\d{1,3}(?:,\d{3})+\s*원)$/;
+function listTable(tables: Awaited<ReturnType<typeof readFormDoc>>['tables']): { header: string[]; rows: string[][]; dropped?: string[]; labels?: string; pairs?: boolean } | null {
+  const found: Array<{ header: string[]; rows: string[][]; at: number; labels?: string; pairs?: boolean }> = [];
   tables.forEach((t, at) => {
     const grid = tableGrid(t);
     const merges = tableMerges(t) ?? [];
@@ -106,14 +112,26 @@ function listTable(tables: Awaited<ReturnType<typeof readFormDoc>>['tables']): {
     const odd = (r: string[]) => r.filter((_, i) => i % 2 === 0).map((c) => norm(c));
     // 자료 줄의 이름표 자리에 "연락처"·"비고" 같은 이름표 낱말이 있으면 명단이 아니다 (한 부서만 낸 서식도 가린다)
     if (weak && data.some((r) => odd(r).some((c) => GRID_LABEL.test(c)))) return;
-    try { found.push({ ...sheetRows(grid, merges), at, ...(weak ? { labels: data.map((r) => odd(r).join('|')).join('\n') } : {}) }); } catch { /* 머리를 못 정한 표는 명단으로 보지 않는다 */ }
+    const first = head.names.map((c) => c.trim());
+    const names = [first, ...data].flatMap((r) => r.filter((_, i) => i % 2 === 0).map((c) => norm(c))).filter(Boolean);
+    // 값 자리 열의 자료가 줄마다 같은 단위의 수면(날짜 열 아래의 인원 "3"·"2", "3명"·"2명". 빈칸·"-" 는 안 적은 칸) 그 열은 명단의 열이다.
+    // 짝 꼴 서식의 값 자리는 줄마다 다른 것이 온다("3명"·"1,200,000원")
+    const counted = first.some((_, i) => {
+      if (i % 2 === 0) return false;
+      const col = data.map((r) => (r[i] ?? '').trim()).filter((c) => c && c !== '-');
+      const units = col.map((c) => /^\d[\d,]*\s*([가-힣%]{0,2})$/.exec(c)?.[1]);
+      return col.length >= 1 && data.length >= 2 && units.every((u) => u !== undefined && u === units[0]);
+    });
+    const pairs = first.length % 2 === 0 && first.some((c, i) => i % 2 === 1 && VALUE_CELL.test(c)) && !first.some((c, i) => i % 2 === 0 && VALUE_CELL.test(c))
+      && new Set(names).size === names.length && !counted;
+    try { found.push({ ...sheetRows(grid, merges), at, ...(weak ? { labels: data.map((r) => odd(r).join('|')).join('\n'), pairs } : {}) }); } catch { /* 머리를 못 정한 표는 명단으로 보지 않는다 */ }
   });
   if (!found.length) return null;
   const key = (h: string[]) => h.map((c) => norm(c)).join('\u0000');
   const main = found.reduce((b, x) => (x.rows.length > b.rows.length ? x : b));
   const same = found.filter((x) => key(x.header) === key(main.header));
   const dropped = found.filter((x) => key(x.header) !== key(main.header) && x.rows.length).map((x) => `${x.at + 1}번째 표`);
-  return { header: main.header, rows: same.flatMap((x) => x.rows), ...(dropped.length ? { dropped } : {}), ...(main.labels ? { labels: main.labels } : {}) };
+  return { header: main.header, rows: same.flatMap((x) => x.rows), ...(dropped.length ? { dropped } : {}), ...(main.labels ? { labels: main.labels, pairs: !!main.pairs } : {}) };
 }
 
 /** 서식 문서의 칸. 표 머리 줄을 칸으로 읽은 것(항목 | 내용)과, 4열 서식에서 값 칸과 그 옆 이름표 칸을 짝으로 읽은 것("총무과 → 담당자":
@@ -313,7 +331,7 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
           // 위 정보 표의 부서·담당자·연락처 칸은 명단 줄마다 붙인다 (명단 표만 읽어 그 칸이 빠졌다)
           // 부서 칸은 붙이지 않는다(수합이 맞춘 부서 열과 겹친다)
           const extra = d.fields.filter((f) => ['담당자', '연락처'].includes(colKey(f.label)) && f.value.trim() && !list.header.some((h) => colKey(h) === colKey(f.label)));
-          subs.push({ kind: 'excel', path, header: [...list.header, ...extra.map((f) => f.label)], rows: list.rows.map((r) => [...r, ...extra.map((f) => f.value)]), text: d.markdown, ...(list.dropped ? { dropped: list.dropped, droppedTables: true } : {}), ...(list.labels ? { grid: { labels: list.labels, head: headKey(list.header), doc } } : {}) });
+          subs.push({ kind: 'excel', path, header: [...list.header, ...extra.map((f) => f.label)], rows: list.rows.map((r) => [...r, ...extra.map((f) => f.value)]), text: d.markdown, ...(list.dropped ? { dropped: list.dropped, droppedTables: true } : {}), ...(list.labels ? { grid: { labels: list.labels, head: headKey(list.header), pairs: !!list.pairs, doc } } : {}) });
         } else subs.push(doc);
       }
       // 파일마다 알린다: 화면은 끝날 때까지 모든 파일을 "하는 중"으로 두었다
@@ -329,9 +347,10 @@ export async function collectGather(p: CollectGatherParams, signal: AbortSignal)
     throw new Error(`넣은 파일을 하나도 읽지 못했습니다. ${failed[0]?.error ?? ''} 한글·엑셀에서 열리는지 확인하고, 열리면 다른 이름으로 저장해 다시 넣으세요.`.replace(/\s+/g, ' ').trim());
   }
   // "이름표 | 값 | 이름표 | 값" 서식은 자료 줄의 이름표 칸이 제출물마다 같고 첫 줄(열 이름으로 읽은 줄)만 다르다. 진짜 명단은 머리 줄이 같고
-  // 자료가 다르다 → 그런 짝이 있는 제출물은 명단이 아니라 한 문서 = 한 줄로 읽는다
+  // 자료가 다르다 → 그런 짝이 있는 제출물은 명단이 아니라 한 문서 = 한 줄로 읽는다.
+  // 첫 줄이 서식에 인쇄된 값이라 부서마다 같아도, 그 표가 "이름표 | 값" 짝 꼴(pairs: 값 자리에 날짜·전화·금액, 이름표 자리 글이 모두 다름)이면 같다
   const grids = subs.filter((s): s is ExcelSub & { grid: NonNullable<ExcelSub['grid']> } => s.kind === 'excel' && !!s.grid);
-  const asDoc = new Set(grids.filter((s) => grids.some((o) => o !== s && o.grid.labels === s.grid.labels && o.grid.head !== s.grid.head)));
+  const asDoc = new Set(grids.filter((s) => grids.some((o) => o !== s && o.grid.labels === s.grid.labels && (o.grid.head !== s.grid.head || s.grid.pairs))));
   for (const [i, s] of subs.entries()) if (asDoc.has(s as typeof grids[number])) subs[i] = (s as typeof grids[number]).grid.doc;
   const docs = subs.filter((s): s is DocSub => s.kind === 'doc');
   const excels = subs.filter((s): s is ExcelSub => s.kind === 'excel');
