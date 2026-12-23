@@ -16,9 +16,11 @@ const LINK = new RegExp(`\\[(?!\\s*\\d+(?:\\s*,\\s*\\d+)*\\s*\\])([^\\]]*)\\]\\(
 /** 줄 안 표시: 그림·링크·굵게·취소선·코드·태그·이스케이프 */
 // 이스케이프한 글자(\< \* \_)는 먼저 사용자 영역 글자로 바꿔 둔다: 표시를 걷은 뒤에 풀면 "\<Enter>" 가 태그로 지워져 "\" 만 남았다
 // kordoc 4.26.5~ 는 원문 글자 "&lt;"·"&amp;"·"&copy;" 의 & 를 "\&" 로 낸다(문단·GFM 표). 안 풀면 "\<태그\>"·"\&copy;" 가 됐다.
-// HTML 표 칸은 엔티티로만 적으므로(원문 "&lt;" 는 "&amp;lt;") 거기서는 "\&" 가 원문의 역슬래시다
-const ESCAPED = /\\([\\`*_{}[\]()#+\-.!|~<>"'=:^&])/g;
-const ESCAPED_HTML = /\\([\\`*_{}[\]()#+\-.!|~<>"'=:^])/g;
+// 원문의 "$" 는 어디서나 "\$" 로 온다(수식 "$…$" 과 가르려고): 안 풀면 "US\$5" 가 저장됐다.
+// HTML 표 칸은 엔티티로만 적고(원문 "&lt;" 는 "&amp;lt;") 역슬래시를 겹쳐 적지 않는다: 거기서 이스케이프는 "\$" 하나뿐이고
+// 나머지 역슬래시는 원문 글자다 (겹친 것으로 풀어 공유 폴더 "\\서버\폴더" 의 역슬래시 하나가 빠졌다)
+const ESCAPED = /\\([\\`*_{}[\]()#+\-.!|~<>"'=:^&$])/g;
+const ESCAPED_HTML = /\\(\$)/g;
 const hide = (s: string, html: boolean) => s.replace(html ? ESCAPED_HTML : ESCAPED, (_m, c: string) => String.fromCharCode(0xe000 + c.charCodeAt(0)));
 const unhide = (s: string) => s.replace(/[-]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xe000));
 
@@ -61,8 +63,8 @@ function htmlTable(html: string): string {
     .join('\n');
 }
 
-/** 맨 바깥 표마다 fn (칸 안 표는 깊이로 건너뛴다: 짧게 맞추는 정규식은 안쪽 표의 닫는 태그에서 멈춰 바깥 칸 글이 붙었다) */
-function outerTables(md: string, fn: (table: string) => string): string {
+/** 맨 바깥 표마다 fn, 표 밖 글에는 rest (칸 안 표는 깊이로 건너뛴다: 짧게 맞추는 정규식은 안쪽 표의 닫는 태그에서 멈춰 바깥 칸 글이 붙었다) */
+export function outerTables(md: string, fn: (table: string) => string, rest: (text: string) => string = (text) => text): string {
   const re = /<(\/?)table\b[^>]*>/gi;
   let out = '';
   let from = 0;
@@ -72,23 +74,27 @@ function outerTables(md: string, fn: (table: string) => string): string {
     if (!m[1]) { if (depth++ === 0) start = m.index; continue; }
     if (depth === 0) continue;
     if (--depth === 0) {
-      out += md.slice(from, start) + fn(md.slice(start, m.index + m[0].length));
+      out += rest(md.slice(from, start)) + fn(md.slice(start, m.index + m[0].length));
       from = m.index + m[0].length;
     }
   }
-  return out + md.slice(from);
+  return out + rest(md.slice(from));
 }
 
-/** 이미 푼 글을 다음 단계(표 태그 찾기·줄마다 표시 걷기)에 다시 넘길 때: 칸 글의 "<table>"·"<b>" 같은 글자가 태그로 읽혀
- *  끝없이 돌거나 지워졌다. 역슬래시도 겹쳐 적는다: 다음 단계가 칸 글의 "\\&"·"\\*" 를 이스케이프로 읽어 역슬래시를 지운다 */
-const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+/** 이미 푼 글을 다음 단계에 다시 넘길 때: 칸 글의 "<table>"·"<b>" 같은 글자가 태그로 읽혀 끝없이 돌거나 지워졌다 */
+const entities = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+/** 줄마다 표시를 걷는 단계로 넘길 때: 그 단계가 표시로 읽는 글자를 모두 이스케이프로 적는다
+ *  (칸 글 "# 연번"·"> 비고" 의 샵·꺾쇠가 제목·인용 표시로 지워지고, "\&"·"\*" 의 역슬래시가 빠졌다) */
+const esc = (s: string) => entities(s.replace(/[\\`*_{}[\]()#+\-.!|~"'=:^$]/g, '\\$&'));
+/** 바깥 표의 칸(HTML)으로 넘길 때: 거기서 이스케이프는 "\$" 뿐이다 */
+const escCell = (s: string) => entities(s.replace(/\$/g, '\\$'));
 
 /** 칸 안의 표는 한 줄 글로 (바깥 표의 칸 하나에 들어간다) */
 function flattenInner(table: string): string {
   const innermost = /<table\b(?:(?!<table\b)[\s\S])*?<\/table>/i;
   let t = table;
   while ((t.match(/<table\b/gi) ?? []).length > 1) {
-    const next = t.replace(innermost, (x) => esc(htmlTable(x).replace(/[\t\n]+/g, ' ')));
+    const next = t.replace(innermost, (x) => escCell(htmlTable(x).replace(/[\t\n]+/g, ' ')));
     if (next === t) break;
     t = next;
   }
