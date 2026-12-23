@@ -31,19 +31,27 @@ function inline(s: string, br: string, html = false): string {
 }
 
 function strip(s: string, br: string, html: boolean): string {
-  return s
+  const text = s
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(LINK, '$1')
     .replace(/<br\s*\/?>/gi, br)
-    .replace(/<\/?[a-z][^>]*>/gi, '')
+    .replace(/<\/?[a-z][^>]*>/gi, '');
+  // 병합 칸 표(HTML)의 칸 글은 원문 글자 그대로다: "**"·"__"·"~~"·"`" 를 꾸밈 표시로 걷으면 통계표 주석 "**표시는 추정치, ***표시는 잠정치" 의
+  // 별표, "__init__.py" 의 밑줄, "09:00~~12:00, 13:00~~18:00" 의 물결이 빠졌다
+  return (html ? text : marks(text))
+    // 문단·GFM 표의 "\&lt;" 는 엔티티가 아니라 원문 글자다 (위 ESCAPED 가 푼다)
+    .replace(html ? /&(amp|lt|gt|quot|#39|nbsp);/g : /(?<!\\)&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m);
+}
+
+/** 굵게·취소선·코드 표시 */
+function marks(s: string): string {
+  return s
     .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '$1')
     // __굵게__ 는 낱말 밖에서만: "report__final__v2" 가 "reportfinalv2" 가 됐다.
     // 감싼 글이 밑줄로 시작·끝나면 빈칸 줄이다(kordoc 은 빈칸 사이의 밑줄을 이스케이프하지 않는다): "성명: ______ (인)" 이 "성명: __ (인)" 이 됐다
     .replace(/(?<![\p{L}\p{N}])__(?=[^\s_])([\s\S]*?[^\s_])__(?![\p{L}\p{N}])/gu, '$1')
     .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '$1')
-    .replace(/`([^`]+)`/g, '$1')
-    // 문단·GFM 표의 "\&lt;" 는 엔티티가 아니라 원문 글자다 (위 ESCAPED 가 푼다)
-    .replace(html ? /&(amp|lt|gt|quot|#39|nbsp);/g : /(?<!\\)&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m);
+    .replace(/`([^`]+)`/g, '$1');
 }
 
 /** GFM 표 한 줄 → 칸 (escaped `\|` 는 칸 경계가 아니다) */
