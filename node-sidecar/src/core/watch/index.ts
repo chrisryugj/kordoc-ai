@@ -206,8 +206,12 @@ async function pump(w: Watcher): Promise<void> {
         // 그 자리의 파일이 앱이 쓴 판이 아니면 먼저 백업한다(미리 있던 사용자의 같은 이름 파일·검토 의견을 덧붙인 결과가 말없이 사라졌다)
         const backup = await writeResult(out, text, atomicWriteFile);
         w.unsaved.delete(path);
-        // 쓰는 사이(바꿔 넣은 뒤 폴더 sync) 그만 보기를 눌렀으면 알리지 않는다: 멈춘 지켜보기의 성공 알림이 늦게 왔다
-        if (!watchers.has(w.id)) break;
+        // 쓰는 사이(바꿔 넣은 뒤 폴더 sync) 그만 보기를 눌렀으면 알리지 않는다: 멈춘 지켜보기의 성공 알림이 늦게 왔다.
+        // 백업을 남겼으면 그래도 알린다: 사용자의 파일을 .bak 으로 옮기고 덮었는데 어디에도 보이지 않았다
+        if (!watchers.has(w.id)) {
+          if (backup) sendNotification('watch_event', { id: w.id, path, ok: true, output_path: out, backup_path: backup });
+          break;
+        }
         w.done.set(path, verOf(st));
         w.locked.delete(path);
         w.processed++;
