@@ -25,6 +25,12 @@ describe("format", () => {
     expect(timeAgo(at(10, 23), at(11, 1))).toBe("2시간 전");
     expect(timeAgo(at(10, 9), at(11, 10))).toBe("어제");
     // 그저께 밤 → 오늘 새벽: 26시간 전이지만 어제가 아니다
-    expect(timeAgo(at(9, 23), at(11, 1))).toBe("11월 9일");
+    expect(timeAgo(at(9, 23), at(11, 1))).toBe("11. 9.");
+  });
+  it("얼마 전: 날짜는 기한·판 목록과 같은 공문 표기로, 해가 다르면 해까지", () => {
+    // "12월 20일"만 보여 작년 12월에 연 문서가 이번 달 것으로 읽혔다 (기한은 "12. 20.(일)", 판 목록은 "2025. 12. 20. 14:00")
+    const now = new Date(2026, 11, 24, 9, 0, 0).getTime();
+    expect(timeAgo(new Date(2026, 11, 20, 9, 0, 0).getTime(), now)).toBe("12. 20.");
+    expect(timeAgo(new Date(2025, 11, 20, 9, 0, 0).getTime(), now)).toBe("2025. 12. 20.");
   });
 });

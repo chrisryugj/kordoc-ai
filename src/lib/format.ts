@@ -109,8 +109,10 @@ export function timeAgo(ms: number, now = Date.now()): string {
   // "어제"는 지난 시간이 아니라 달력 날짜로 (수요일 새벽 1시에 본 월요일 밤 11시는 26시간 전이지만 그저께다)
   const day = (t: number) => { const x = new Date(t); x.setHours(0, 0, 0, 0); return x.getTime(); };
   if (Math.round((day(now) - day(ms)) / 86_400_000) === 1) return "어제";
+  // 날짜는 기한(dueText)·판 목록과 같은 공문 표기로, 해가 다르면 해까지 ("12월 20일"만 보여 작년 것이 이번 달 것으로 읽혔다)
   const d = new Date(ms);
-  return `${d.getMonth() + 1}월 ${d.getDate()}일`;
+  const md = `${d.getMonth() + 1}. ${d.getDate()}.`;
+  return d.getFullYear() === new Date(now).getFullYear() ? md : `${d.getFullYear()}. ${md}`;
 }
 
 /** 공문서 날짜 표기 2026. 10. 10. */
