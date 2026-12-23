@@ -17,7 +17,7 @@ import { parseDoc, readTextFile } from '../converter/index.js';
 import { csvDelimiter, parseCsv } from '../excel/csv.js';
 import { headerNames, cellPlain, isPhoneColumn, onlySerial, tableGrid, tableMerges } from '../excel/index.js';
 import { formatOf } from '../files/format.js';
-import { dropPartial, outputDir, outputFile, safeFileName, stemOf, uniquePath } from '../output/index.js';
+import { claimDir, dropPartial, outputDir, outputFile, safeFileName, stemOf } from '../output/index.js';
 import { clearCells, hasBox, type CellAt } from '../fill/cells.js';
 import { fillGuarded, fillPlaced, isHeaderField, normLabel, readBack, VALUE_SLOT } from '../fill/index.js';
 import { holdsPerson, isPrintedLabel } from '../fill/labels.js';
@@ -380,12 +380,14 @@ export async function mailMerge(
   // 폴더는 첫 장을 만들 때 만든다 (하나도 못 만들면 빈 폴더를 남기지 않는다).
   // 저장 위치를 골랐어도 그 아래 하위 폴더에: 명부 수백 장이 고른 폴더에 바로 쏟아져 다른 파일과 섞였다(64차)
   const parent = p.output_dir ?? outputDir({ source: p.data_path });
-  const dir = uniquePath(join(parent, safeFileName(`${t.name}_${stemOf(p.data_path)}`)));
+  // 폴더 이름은 첫 장을 만들 때 만들면서 잡는다(claimDir): 미리 고르기만 하면, 같은 이름을 고른 다른 작업(다른 폴더의 같은 이름 명부)과
+  // 한 폴더에 두 명부의 문서가 섞였다(같은 이름 문서는 " (2)" 가 붙어 누구 것인지 알 수 없었다)
+  const wanted = join(parent, safeFileName(`${t.name}_${stemOf(p.data_path)}`));
+  let dir = '';
   const outputs: string[] = [];
   const failed: Array<{ row: number; seq: number; error: string }> = [];
   // 빈칸으로 지우는 칸(clear)의 거절은 열이 아니라 여기 넣지 않는다: 명부에 없는 "휴대전화"가 넣지 않은 열로 나왔다
   const rejected = new Set<string>(plan.rejected);
-  const dirExisted = existsSync(dir);
   const parentExisted = existsSync(parent);
   try {
     for (const [i, r] of rows.entries()) {
@@ -405,6 +407,7 @@ export async function mailMerge(
         // 이름 열 값도 칸에 넣는 모양으로(날짜·시각 "2026-10-01T09:30:00" → "2026. 10. 1. 09:30").
         // 이름 열이 빈 줄은 명부 줄 번호로(명부 3행 사람이 "청구서_2"로 나왔다). 이름 열을 안 고르면 화면 안내대로 순번(1, 2, 3)
         const base = nameCol >= 0 ? safeFileName(formatCell(header[nameCol], r.cells[nameCol] ?? ''), '') : '';
+        dir ||= claimDir(wanted);
         const outPath = outputFile({ output_dir: dir, name: `${base || `${t.name}_${nameCol >= 0 ? r.row : i + 1}`}.hwpx`, claim: true });
         await atomicWriteFile(outPath, Buffer.from(await clearCells(res.buffer, leftover))).catch(async (err) => { await rm(outPath, { force: true }).catch(() => undefined); throw err; });
         outputs.push(outPath);
@@ -418,9 +421,9 @@ export async function mailMerge(
     signal.throwIfAborted();
   } catch (err) {
     // 멈추면 이번에 만든 문서와 (비었으면) 폴더를 지운다: 응답이 오지 않아 화면은 0개로 알고, 다시 하면 이름에 (2) 가 붙은 문서가 섞였다
-    // 원래 있던 폴더는 비어도 남긴다. 이번에 만든 폴더만 비었을 때 지운다
+    // 이번에 만든 폴더만 비었을 때 지운다
     if (signal.aborted) {
-      await dropPartial(outputs, dirExisted ? '' : dir);
+      await dropPartial(outputs, dir);
       // 고른 저장 위치도 이번에 만들었고 비었으면 지운다
       if (!parentExisted) await dropPartial([], parent);
     }
@@ -428,7 +431,7 @@ export async function mailMerge(
   }
   // 한 장도 못 만들었으면 이번에 만든 빈 하위 폴더(와 저장 위치)를 남기지 않는다
   if (!outputs.length) {
-    await dropPartial([], dirExisted ? '' : dir);
+    await dropPartial([], dir);
     if (!parentExisted) await dropPartial([], parent);
   }
   return { outputs, failed, output_dir: outputs.length ? dir : '', rejected: [...rejected], ...(atLabel.length ? { label_cells: atLabel } : {}) };

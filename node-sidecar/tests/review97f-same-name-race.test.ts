@@ -122,6 +122,12 @@ describe('이름을 잡지 않던 자리', () => {
     expect(new Set(r.map((x) => x.output_dir)).size).toBe(2);
     r.forEach((x, i) => expect(readdirSync(x.output_dir)).toHaveLength(i + 1));
   }, 60_000);
+  it('명부 여러 장: 폴더가 갈린다', async () => {
+    // 같은 양식으로 다른 폴더의 같은 이름 명부 둘
+    const r = await both<{ output_dir: string; outputs: string[] }>('mail_merge', (i) => ({ template_path: forms[0], data_path: rosters[i] }));
+    expect(new Set(r.map((x) => x.output_dir)).size).toBe(2);
+    for (const x of r) expect(readdirSync(x.output_dir).sort()).toEqual(x.outputs.map((o) => basename(o)).sort());
+  }, 60_000);
   it('문서 편집 첫 저장(fresh)', async () => {
     const s = await Promise.all(forms.map((f) => call<{ session_id: string }>('edit_open', { input_path: f })));
     const out = join(env.out, '신청서_편집.hwpx');

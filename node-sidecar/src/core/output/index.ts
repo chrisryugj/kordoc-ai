@@ -61,6 +61,21 @@ export function uniquePath(p: string): string {
   }
 }
 
+/** 아직 없는 폴더 이름을 만들면서 잡는다(있으면 `이름 (2)` …). uniquePath 로 고르기만 하고 나중에 만들면, 그사이 같은 이름을 고른
+ *  다른 작업과 한 폴더를 같이 쓴다 */
+export function claimDir(p: string): string {
+  mkdirSync(dirname(p), { recursive: true });
+  for (;;) {
+    const cand = uniquePath(p);
+    try {
+      mkdirSync(cand);
+      return cand;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+  }
+}
+
 /** 결과 여러 개를 담을 폴더 — 이미 있고 비어 있지 않으면 `이름 (2)` … 새 폴더 (전에 만든 결과를 덮어쓰지 않게). 만들어서 돌려준다 */
 export function resultDir(dir: string) {
   mkdirSync(dirname(dir), { recursive: true });
