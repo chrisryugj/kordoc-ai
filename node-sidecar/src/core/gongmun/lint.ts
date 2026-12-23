@@ -226,8 +226,10 @@ export function contextOf(text: string, start: number, end: number): string {
   return plainText(text.slice(s, e), html);
 }
 
-/** kordoc 지적 하나를 화면용으로 — text 가 있으면 낱말 단위 발췌·낱말 경계까지 넓힌 고칠 거리 */
-function toFinding(f: GongmunLintFinding | (Omit<GongmunLintFinding, 'severity'> & { severity: LintFinding['severity'] }), lines?: string[]): LintFinding {
+/** kordoc 지적 하나를 화면용으로 — text 가 있으면 낱말 단위 발췌·낱말 경계까지 넓힌 고칠 거리.
+ *  parsed: 문서를 파싱한 글이다. 고칠 값(fix)은 문서에 바꿔 넣을 글이라 원문 글자 표기("\~")를 그대로 두고, 화면에 보일 글(shown·suggestion)만
+ *  표기를 푼다(converter/marks): 안 풀면 "2026. 6. 11.\~6. 15." 처럼 역슬래시가 화면에 보이고 편집기 AI 가 그 글을 문서에서 찾지 못했다 */
+function toFinding(f: GongmunLintFinding | (Omit<GongmunLintFinding, 'severity'> & { severity: LintFinding['severity'] }), lines?: string[], parsed = false): LintFinding {
   const pos = lines ? locate(lines, f.line, f.match, 'column' in f ? f.column : undefined) : undefined;
   let fix: LintFinding['fix'];
   let context: string | undefined;
@@ -255,8 +257,13 @@ function toFinding(f: GongmunLintFinding | (Omit<GongmunLintFinding, 'severity'>
   // 인용한 글(「」 안)과 사실 판단 지적은 한 번에 고치기에서 뺀다: 인용한 계획 이름·진술의 날짜·시각까지 바꿨고,
   // "금1,000,000원(금일십만원)" 은 한글 쪽이 맞아도 숫자 쪽으로 맞췄다. 고칠 값은 예시로만 보인다
   const quoted = pos ? inQuote(lines![pos.row], pos.at) : false;
-  const held = fix && (quoted || FACT_RULES.test(f.rule)) ? fix.to : undefined;
+  const show = parsed && pos ? (isHtmlRow(lines![pos.row]) ? unmarkHtml : unmarkMd) : (s: string) => s;
+  const held = fix && (quoted || FACT_RULES.test(f.rule)) ? show(fix.to) : undefined;
   if (held) fix = undefined;
+  if (fix) {
+    const shown = { from: show(fix.from), to: show(fix.to) };
+    if (shown.from !== fix.from || shown.to !== fix.to) fix = { ...fix, shown };
+  }
   // 정해진 값이 없을 때만 예시를 보인다 ("예) …" → "예: …")
   const suggestion = held ? (quoted ? `인용한 글이면 그대로 두세요. 고친다면: ${held}` : `${held} (어느 쪽이 맞는지 확인한 뒤 고치세요)`) : fix ? undefined : f.rule === 'RANGE_DASH' ? `${f.match.replace(/\s*[-–―~～]\s*/, '∼')}` : f.suggest ? cleanMessage(f.suggest).replace(/^예\)\s*/, '예: ') : undefined;
   return {
@@ -442,7 +449,7 @@ export async function lintFix(p: { path: string; fixes: Array<{ from: string; to
 /** 글 검사 — document: 완성 원고 규칙("끝."·붙임) 포함, parsed: 문서를 파싱한 글(원고 전용 규칙 제외) */
 export function lintText(text: string, opts: { document?: boolean; parsed?: boolean } = {}): LintFinding[] {
   const lines = text.split('\n');
-  const findings = siftFindings(lintGongmunText(text, { document: opts.document ?? true, parsed: opts.parsed }), lines).map((f) => toFinding(f, lines));
+  const findings = siftFindings(lintGongmunText(text, { document: opts.document ?? true, parsed: opts.parsed }), lines).map((f) => toFinding(f, lines, opts.parsed));
   dropSpreadingFixes(findings, text);
   return findings;
 }
@@ -488,8 +495,9 @@ export async function lintWithText(
     const [res, md] = await Promise.all([runKordocCli(args, { input: p.path ? undefined : p.text, signal }), readDoc()]);
     const j = parseCliJson<CliLint>(res, '표기법 검사를 하지 못했습니다.');
     const lines = md.split('\n');
+    const parsed = !!p.path && !TEXT_FORMATS.has(formatOf(p.path));
     findings = [
-      ...siftFindings(j.findings, lines).map((f) => toFinding(f, lines)),
+      ...siftFindings(j.findings, lines).map((f) => toFinding(f, lines, parsed)),
       ...(j.numbers?.review ?? []).map((r): LintFinding => ({
         rule: 'NUMBER_CHECK',
         severity: 'info',

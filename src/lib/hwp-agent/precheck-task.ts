@@ -19,8 +19,11 @@ export interface PrecheckPoint {
   excerpt?: string;
   context?: string;
   suggestion?: string;
-  fix?: { from: string; to: string };
+  fix?: { from: string; to: string; shown?: { from: string; to: string } };
 }
+
+/** 고칠 값의 보일 글: 문서 글(from·to)에는 파싱한 글의 원문 글자 표기("\~")가 그대로 있어, 화면과 편집기 AI 에는 엔진이 푼 글(shown)을 쓴다 */
+export const shownFix = (fix: { from: string; to: string; shown?: { from: string; to: string } }): { from: string; to: string } => fix.shown ?? fix;
 
 /** 한 번에 넘기는 지적 수 (로컬 모델의 짧은 맥락을 넘지 않게) */
 export const MAX_POINTS = 30;
@@ -80,7 +83,8 @@ export function precheckTask(items: PrecheckPoint[]): string {
     if (quote) lines.push(`   원문: "${flat(quote)}"`);
     // 원문이 낱말뿐이면 자리를 가를 앞뒤 글도 싣는다
     if (p.excerpt && p.context && flat(p.context) !== flat(p.excerpt)) lines.push(`   앞뒤: "${flat(p.context)}"`);
-    if (p.fix) lines.push(`   바르게: "${p.fix.from}" → "${p.fix.to}"`);
+    // 편집기에서 찾을 글은 표기를 푼 글(shown): 문서 글의 "\~" 로는 찾지 못한다
+    if (p.fix) lines.push(`   바르게: "${shownFix(p.fix).from}" → "${shownFix(p.fix).to}"`);
     else if (p.suggestion) lines.push(`   제안: ${p.suggestion}`);
   });
   const rest = actionablePoints(items).length - points.length;

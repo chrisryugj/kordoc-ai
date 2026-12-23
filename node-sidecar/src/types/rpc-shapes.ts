@@ -34,8 +34,10 @@ export interface LintFinding {
   line?: number;
   excerpt?: string;
   suggestion?: string;
-  /** 바꿀 말이 정해진 지적(쉬운 말·순화어·날짜 띄어쓰기) — lint_fix 로 서식 그대로 고칠 수 있다 */
-  fix?: { from: string; to: string };
+  /** 바꿀 말이 정해진 지적(쉬운 말·순화어·날짜 띄어쓰기) — lint_fix 로 서식 그대로 고칠 수 있다.
+   *  from·to 는 문서 글(파싱한 마크다운, 물결이 "\~" 로 적힌다) 그대로라 lint_fix 에 그대로 넘긴다.
+   *  shown: 화면·편집기 AI 에 보일 글(원문 글자 표기를 푼 것). 문서 글과 같으면 없다 */
+  fix?: { from: string; to: string; shown?: { from: string; to: string } };
   /** 화면에 보일 갈래 이름 (규칙 코드 대신, 예: 날짜 표기·금액 표기) */
   category?: string;
   /** 걸린 곳을 감싼 낱말들 (마크다운 표지를 걷어 낸 화면용 발췌) */

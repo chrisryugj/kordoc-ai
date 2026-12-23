@@ -15,7 +15,7 @@ import { AiWhere } from "../../common/AiGate";
 import { Check } from "../../common/Field";
 import { baseName, isHangul } from "../../../lib/format";
 import { LawResults, lawReason, type LawCitation } from "./LawResults";
-import { precheckTask, sentPoints } from "../../../lib/hwp-agent/precheck-task";
+import { precheckTask, sentPoints, shownFix } from "../../../lib/hwp-agent/precheck-task";
 
 const SEV: Record<string, { label: string; tone: string }> = {
   error: { label: "고칠 것", tone: "err" },
@@ -28,7 +28,9 @@ const ORDER = { error: 0, warning: 1, info: 2 } as const;
 type Shown = Pick<LintFinding, "severity" | "message"> & Partial<Pick<LintFinding, "rule" | "category" | "page" | "context" | "excerpt" | "fix" | "suggestion">>;
 
 export function FindingBody({ f }: { f: Shown }) {
-  const context = f.context ?? (f.excerpt && f.excerpt !== f.fix?.from ? f.excerpt : undefined);
+  // 고칠 값은 표기를 푼 글로 보인다(문서 글 그대로면 "2026. 6. 11.\~6. 15." 처럼 역슬래시가 보였다). 문서에 넣는 값은 fix.from·to 그대로
+  const fix = f.fix && shownFix(f.fix);
+  const context = f.context ?? (f.excerpt && f.excerpt !== fix?.from ? f.excerpt : undefined);
   return (
     <>
       <span className="flex flex-wrap items-center gap-1.5">
@@ -38,8 +40,8 @@ export function FindingBody({ f }: { f: Shown }) {
       </span>
       <span className="kd-text block mt-1">{f.message}</span>
       {context && <span className="kd-small kd-muted block mt-1 text-balance">{context}</span>}
-      {f.fix ? (
-        <span className="kd-small block mt-1 text-balance"><span className="kd-strike">{f.fix.from}</span> → 바르게: <b>{f.fix.to}</b></span>
+      {fix ? (
+        <span className="kd-small block mt-1 text-balance"><span className="kd-strike">{fix.from}</span> → 바르게: <b>{fix.to}</b></span>
       ) : f.suggestion && (
         <span className="kd-small block mt-1 text-balance">{/^예:/.test(f.suggestion) ? f.suggestion : <>바르게: <b>{f.suggestion}</b></>}</span>
       )}
@@ -60,7 +62,7 @@ export function LintList({ findings, onPick, picked, onToggle }: {
         return (
           <li key={i} className={picked && f.fix ? "flex items-start gap-2" : undefined}>
             {picked && f.fix && (
-              <input type="checkbox" className="mt-3 flex-none" checked={picked.has(i)} onChange={() => onToggle?.(i)} aria-label={`${f.fix.from}을(를) ${f.fix.to}(으)로 고치기`} />
+              <input type="checkbox" className="mt-3 flex-none" checked={picked.has(i)} onChange={() => onToggle?.(i)} aria-label={`${shownFix(f.fix).from}을(를) ${shownFix(f.fix).to}(으)로 고치기`} />
             )}
             {onPick ? <button type="button" className="kd-finding flex-1" onClick={() => onPick(f)}>{body}</button> : <div className="kd-finding flex-1">{body}</div>}
           </li>
@@ -137,7 +139,7 @@ export function lawUncheckedCount(r: RpcResult<"law_check"> | null | undefined):
 }
 
 /** 미리보기에서 밝게 칠할 글: 고칠 글 → 쪽을 찾은 글 → 걸린 곳 발췌 */
-const markOf = (x: Item) => x.fix?.from ?? x.find ?? x.context ?? x.excerpt;
+const markOf = (x: Item) => (x.fix ? shownFix(x.fix).from : undefined) ?? x.find ?? x.context ?? x.excerpt;
 
 /** 설정의 기관 대표번호·팩스·내 이름 — 개인정보로 짚지 않고 가리지도 않는다 */
 /** 설정의 기관 정보 가운데 개인정보 지적·가리기에서 남길 것: 대표번호·팩스·내 이름, 기관 전자우편·주소(기안문 결문마다 개인정보로 나왔다) */
@@ -221,7 +223,7 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
   // 같은 고치기는 한 번만 보내고 지적한 곳 수를 같이 보낸다: 엔진이 문서에서 찾은 수가 더 많으면 맞게 쓴 다른 곳까지 바뀌므로 건너뛴다
   const fixes = [...items.filter((x) => x.fix && x.key.startsWith("e-")).reduce((m, x) => {
     const k = `${x.fix!.from}\u0000${x.fix!.to}`;
-    m.set(k, { ...x.fix!, count: (m.get(k)?.count ?? 0) + 1 });
+    m.set(k, { from: x.fix!.from, to: x.fix!.to, count: (m.get(k)?.count ?? 0) + 1 });
     return m;
   }, new Map<string, { from: string; to: string; count: number }>()).values()];
   const canFix = hangul && fixes.length > 0;
