@@ -60,17 +60,18 @@ pub enum SidecarStatus {
 /// 응답 대기 상한(초). 묶음 변환·검색·수합처럼 파일 수만큼 늘어나는 작업이 거짓으로 끊기지 않게 기본을 넉넉히 둔다.
 /// AI·셀프테스트는 내장 모델이 CPU 에서 수 분이라 더 길게, 엔진 켜짐 확인(ping)만 짧게.
 fn timeout_for(method: &str) -> u64 {
-    if method.starts_with("ai_") || method == "engine_selftest" {
-        return 3600;
-    }
     if method == "ping" {
         return 120;
     }
     // 파일 수만큼 늘어나는 묶음 작업: 한글 문서 수백 개를 PDF 로 바꾸면 30분을 넘는다. 30분에 끊으면 하던 일이 날아가고
     // 처음부터 다시 해야 한다. 멈추는 것은 화면의 멈추기 단추로 (AI 도구 실행도 안에서 묶음 작업을 부른다)
     // 내장 AI 모델 받기(2.5~5GB)도 여기: 느린 회선에서는 1시간을 넘는다. 폐쇄망의 모델 가져오기(USB·공유 드라이브)도 같은 크기라 느린 매체면 30분을 넘는다
+    // 묶음인지를 "ai_" 보다 먼저 본다: 문서마다 모델을 부르는 항목 뽑기(ai_extract)가 답 하나짜리 AI 호출의 1시간에 끊겼다
     if method.ends_with("_batch") || matches!(method, "llm_download" | "llm_import" | "models_import") || BATCH_METHODS.contains(&method) {
         return 6 * 3600;
+    }
+    if method.starts_with("ai_") || method == "engine_selftest" {
+        return 3600;
     }
     // 한 파일이라도 쪽 수만큼 늘어나는 글자 읽기(OCR): 긴 스캔·AI OCR(쪽마다 모델 한 번)은 30분을 넘는다.
     // 멈춘 엔진은 ping 감시(HUNG_AFTER)가 따로 잡으므로 상한은 넉넉히
@@ -117,9 +118,10 @@ async fn awake_timeout<F: std::future::Future>(limit: Duration, fut: F) -> Resul
 }
 
 /// 넣은 파일 수만큼 오래 걸리는 메서드 (이름이 _batch 로 끝나는 것 말고)
-const BATCH_METHODS: [&str; 16] = [
+const BATCH_METHODS: [&str; 17] = [
     "collect_gather", "collect_run", "search_files", "inbox_add", "style_apply", "mail_merge", "merge_files", "bundle_pdf",
     "pdf_compose", "pdf_to_images", "print_files", "receipt_read", "org_corpus_add", "template_add", "agent_tool_run", "images_to_hwpx",
+    "ai_extract",
 ];
 
 /// 엔진을 다시 켰을 때 화면에 보내는 이벤트 (화면 src/state/app.tsx 가 듣고 폴더 지켜보기를 다시 건다)
@@ -884,6 +886,24 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         let lines = String::from_utf8(sent.0.lock().unwrap().clone()).unwrap();
         assert_eq!(lines.matches("\"cancel\"").count(), 1, "{lines}");
+    }
+
+    /// 97차 k15: 항목 뽑기(ai_extract)는 문서마다 모델을 한 번 부르고 엑셀은 다 끝난 뒤에 쓰는 묶음 일인데, 이름이 "ai_" 로 시작해
+    /// 답 하나짜리 AI 호출의 1시간 상한을 받았다: 내장 모델(CPU, 문서마다 몇 분)로 수십 문서를 뽑으면 1시간에 끊겨 뽑은 줄이 모두 사라졌다
+    #[cfg(not(windows))]
+    #[tokio::test(start_paused = true)]
+    async fn extracting_from_many_documents_is_not_cut_at_one_hour() {
+        let mgr = SidecarManager::new();
+        *mgr.stdin.lock().unwrap() = Some((1, spawn_writer(std::io::sink()).unwrap()));
+        let m = Arc::clone(&mgr);
+        let call = tokio::spawn(async move { m.call("ai_extract", Some(serde_json::json!({ "paths": ["/가온/신청서 1.hwpx", "/가온/신청서 2.hwpx"], "columns": ["성명"] }))).await });
+        tokio::time::sleep(Duration::from_secs(2 * 3600)).await;
+        assert!(!call.is_finished(), "문서 40개를 3분씩 뽑는 중에 끊겼다");
+        let (id, tx) = mgr.pending.lock().unwrap().drain().next().expect("기다리는 호출");
+        let _ = tx.send(JsonRpcResponse::synthetic(id, serde_json::json!({ "rows": [] })));
+        assert!(call.await.unwrap().is_ok());
+        // 답 하나짜리 AI 호출의 상한은 그대로
+        assert_eq!((timeout_for("ai_summarize"), timeout_for("ai_chat"), timeout_for("ai_extract")), (3600, 3600, 6 * 3600));
     }
 
     #[cfg(unix)]
