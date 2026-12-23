@@ -13,6 +13,7 @@ import { ask, contextCharBudget } from '../../infra/llm/index.js';
 import { sendProgress } from '../../infra/progress.js';
 import { rhwpConvert } from '../render/rhwp.js';
 import { outputFile, stemOf } from '../output/index.js';
+import { skipReason } from '../skip-reason.js';
 import { loadDocs } from './docs.js';
 import { fixLines, referenceText } from './draft.js';
 import { asksToMaskText } from './agent-step.js';
@@ -133,7 +134,8 @@ export async function writeFromTemplate(p: TemplateWriteParams, signal: AbortSig
   return {
     output_path: out,
     applied: patched.applied,
-    skipped: patched.skipped.map((s) => `${s.reason}${s.after ?? s.before ? `: ${s.after ?? s.before}` : ''}`),
+    // 까닭은 화면 글로 (kordoc 사유 그대로면 줄표·"(v1)" 이 목록에 보였다). 까닭이 문장일 수 있어 넣지 못한 글은 괄호로 붙인다
+    skipped: patched.skipped.map((s) => `${skipReason(s.reason)}${s.after ?? s.before ? ` (${s.after ?? s.before})` : ''}`),
     findings: gate.blocking.map((f) => ({ axis: f.axis, rule: f.rule, line: f.line, match: f.match, message: f.message, severity: f.severity, ...(f.suggest ? { suggest: f.suggest } : {}) })),
     redacted,
     converted,

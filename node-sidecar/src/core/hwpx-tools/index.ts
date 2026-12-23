@@ -7,6 +7,7 @@ import JSZip from 'jszip';
 import { patchHwp, patchHwpx, placeSealHwpx, scanSectionXml, validateHwpx, type ScanTable } from 'kordoc';
 import { formatOf } from '../files/format.js';
 import { outputFile, stemOf } from '../output/index.js';
+import { skipReason } from '../skip-reason.js';
 import { withVersionXml } from '../merge/hwpx-merge.js';
 import { entryText } from '../files/zip-read.js';
 
@@ -163,7 +164,7 @@ export async function patchDocument(p: { path: string; markdown: string; output_
   return {
     output_path: outPath,
     applied: r.applied,
-    skipped: r.skipped.map((s) => ({ reason: s.reason, ...(s.before ?? s.after ? { excerpt: s.before ?? s.after } : {}) })),
+    skipped: r.skipped.map((s) => ({ reason: skipReason(s.reason), ...(s.before ?? s.after ? { excerpt: s.before ?? s.after } : {}) })),
   };
 }
 

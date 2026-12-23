@@ -23,6 +23,7 @@ import { withVersionXml } from '../merge/hwpx-merge.js';
 import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import { errorText, toUserError } from '../errors.js';
+import { skipReason } from '../skip-reason.js';
 import { choiceCells, eachTable, hasBox, writeChoiceCells } from './cells.js';
 import { asksOther, holdsPerson, isPrintedLabel, keepsLabel } from './labels.js';
 import JSZip from 'jszip';
@@ -539,7 +540,7 @@ export async function patchBlocks(params: PatchBlocksParams, signal?: AbortSigna
   if (!result.success || !result.data) {
     return {
       success: false, applied: result.applied, changed_blocks: 0, output_path: '',
-      skipped: result.skipped.map((s) => ({ reason: s.reason, detail: s.before ?? s.after })),
+      skipped: result.skipped.map((s) => ({ reason: skipReason(s.reason), detail: s.before ?? s.after })),
       error: result.error ?? '적용 실패',
     };
   }
@@ -555,7 +556,7 @@ export async function patchBlocks(params: PatchBlocksParams, signal?: AbortSigna
   return {
     success: true,
     applied: result.applied,
-    skipped: result.skipped.map((s) => ({ reason: s.reason, detail: s.before ?? s.after })),
+    skipped: result.skipped.map((s) => ({ reason: skipReason(s.reason), detail: s.before ?? s.after })),
     changed_blocks: result.changes?.stats.modified ?? -1,
     output_path: outPath,
     ...(include_doc && patched.length <= MAX_INLINE_DOC_BYTES ? { doc_b64: patched.toString('base64') } : {}),
