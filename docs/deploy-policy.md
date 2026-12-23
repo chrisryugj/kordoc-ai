@@ -11,7 +11,7 @@
 
 | 순서 | 위치 | 비고 |
 | --- | --- | --- |
-| 1 | Windows: `%ProgramData%\KorDoc AI\policy.json` (보통 `C:\ProgramData\KorDoc AI\policy.json`) | **권장.** 관리자만 고칠 수 있게 둠 |
+| 1 | Windows: `C:\ProgramData\KorDoc AI\policy.json`. 환경변수 `ProgramData` 가 다른 폴더를 가리키면 그 폴더의 `KorDoc AI\policy.json` 도 이어서 봄 | **권장.** 관리자만 고칠 수 있게 둠 |
 | 1 | macOS: `/Library/Application Support/KorDoc AI/policy.json` | **권장.** 관리자 권한이 있어야 쓸 수 있는 곳 |
 | 2 | 설치 폴더의 `policy.json`: `node` 폴더가 들어 있는 폴더 (Windows 는 `kordoc-ai.exe` 가 있는 폴더, macOS 는 `KorDoc AI.app/Contents/Resources/`) | 설치 파일과 함께 묶어 배포할 때 |
 | 3 | 환경변수 `KORDOC_AI_POLICY` 에 적은 경로 | 시험·특수 배치용. 1·2번 파일이 없거나 믿을 수 없을 때만 읽음 |
@@ -41,10 +41,12 @@ UTF-8 로 저장한 JSON 파일. 메모장이 붙이는 BOM 은 읽음.
 {
   "version": 1,
   "notice": "설정 화면 맨 위에 보일 한 줄 (선택)",
-  "defaults": { "설정 일부": "…" },
-  "locked": { "설정 일부": "…" }
+  "defaults": { "org": { "name": "가온시" } },
+  "locked": { "privacy": { "offline": true } }
 }
 ```
+
+`defaults`·`locked` 안에는 아래 "정할 수 있는 항목"의 경로를 구획 묶음으로 적음(`privacy.offline` 은 `"privacy": { "offline": true }`).
 
 | 키 | 필수 | 내용 |
 | --- | --- | --- |
@@ -65,39 +67,42 @@ UTF-8 로 저장한 JSON 파일. 메모장이 붙이는 BOM 은 읽음.
 
 ## 정할 수 있는 항목
 
-구획은 아래 7개만. 같은 자리에 같은 형식(글자·숫자·true/false·글자 목록)이어야 함.
+구획은 아래 8개만(`ai`·`privacy`·`org`·`convert`·`general`·`impact`·`law`·`receipt`). 같은 자리에 같은 형식(글자·숫자·true/false·글자 목록)이어야 함.
 
 | 경로 | 형식 | 내용 |
 | --- | --- | --- |
 | `ai.provider` | 글자 | AI를 돌릴 곳: `none`(쓰지 않음)·`embedded`(이 PC 안)·`local`(이 PC에서 · 켜 둔 AI 프로그램)·`openai`(기관 서버)·`gemini`·`anthropic`·`claude-code`(구독 계정, Claude Code)·`codex`(구독 계정, Codex)·`gemini-cli`(구독 계정, Antigravity CLI. 예전 Gemini CLI 자리) |
-| `ai.local.base_url` · `ai.local.model` · `ai.local.api_key` | 글자 | 이 PC에 켜 둔 AI 프로그램 주소(OpenAI 호환, 예: `http://127.0.0.1:11434/v1`)·모델·키(대개 비움) |
-| `ai.allow_subscription` | true/false | 구독 계정(Claude Code·Codex)으로 문서 보내기 허용 (기본 `false`). **`locked` 에 `false` 로 두면 구독 연결을 막음**(설정 화면 칸이 "기관에서 막음"으로 잠기고 프로그램을 띄우지 않음) |
-| `ai.claude_code.model` · `ai.claude_code.cli_path` · `ai.codex.model` · `ai.codex.cli_path` | 글자 | 구독 프로그램이 쓸 모델(빈 글자면 프로그램 기본)·실행 파일 위치(빈 글자면 PATH 와 흔한 설치 폴더에서 찾음). **`cli_path` 는 이 배포 설정으로만 정함**: 설정 화면과 사용자 settings.json 의 값은 버림(화면이 뚫려도 아무 실행 파일이나 띄우지 않게) |
+| `ai.local.base_url` · `ai.local.model` · `ai.local.api_key` | 글자 | 이 PC에 켜 둔 AI 프로그램 주소(OpenAI 호환, 예: `http://127.0.0.1:11434/v1`)·모델·키(대개 비움). 키와 주소의 고정 규칙은 `ai.openai` 와 같음 |
+| `ai.allow_subscription` | true/false | 구독 계정(Claude Code·Codex·Antigravity CLI)으로 문서 보내기 허용 (기본 `false`). **`locked` 에 `false` 로 두면 구독 연결을 막음**(설정 화면 칸이 "기관에서 막음"으로 잠기고 프로그램을 띄우지 않음). 이때 앱에서 연결한 다른 AI 프로그램(MCP)의 KorDoc AI 도구 호출과 새 연결 등록도 함께 막음. 고정하지 않은 기본값 `false` 는 MCP 를 막지 않음 |
+| `ai.claude_code.model` · `ai.claude_code.cli_path` · `ai.codex.model` · `ai.codex.cli_path` · `ai.gemini_cli.model` · `ai.gemini_cli.cli_path` | 글자 | 구독 프로그램이 쓸 모델(빈 글자면 프로그램 기본)·실행 파일 위치(빈 글자면 PATH 와 흔한 설치 폴더에서 찾음). **`cli_path` 는 이 배포 설정으로만 정함**: 설정 화면과 사용자 settings.json 의 값은 버림(화면이 뚫려도 아무 실행 파일이나 띄우지 않게) |
 | `ai.openai.base_url` | 글자 | 기관 AI 서버 주소 (OpenAI 호환, 예: `http://10.10.1.20:8000/v1`) |
-| `ai.openai.api_key` | 글자 | 기관 서버 키 (아래 주의 참고) |
+| `ai.openai.api_key` | 글자 | 기관 서버 키 (아래 주의 참고). **키를 `locked` 로 고정하면 주소(`base_url`)도 함께 고정됨**: `locked` 의 주소, 없으면 `defaults` 의 주소, 그것도 없으면 앱 기본 주소(`http://127.0.0.1:11434/v1`). 기관 키가 사용자가 바꾼 주소로 나가지 않게 하는 것이므로 키를 고정할 때는 주소도 같이 적음. 주소만 고정하면 사용자가 다른 주소에 넣어 둔 키는 고정한 주소로 보내지 않음(`defaults` 에 키가 있으면 그 키를 씀) |
 | `ai.openai.model` · `ai.openai.vision_model` | 글자 | 쓸 모델·그림 읽기 모델 이름 |
 | `ai.gemini.api_key` · `ai.gemini.model` | 글자 | Gemini 키·모델 |
 | `ai.anthropic.api_key` · `ai.anthropic.model` | 글자 | Claude 키·모델 |
 | `ai.embedded.model_path` · `ai.embedded.context_size` · `ai.embedded.gpu` | 글자·숫자·글자 | 내장 모델 파일 경로, 한 번에 읽는 길이(토큰), GPU `auto`·`off` |
 | `ai.redact_before_cloud` | true/false | 외부 AI로 보내기 전 개인정보 자동 가림 |
 | `ai.timeout_ms` | 숫자 | AI 응답 대기 한도(밀리초) |
-| `privacy.offline` | true/false | 폐쇄망 모드 (인터넷 주소로 나가는 요청 차단) |
+| `privacy.offline` | true/false | 폐쇄망 모드 (인터넷 주소로 나가는 요청 차단. 사설·루프백 주소의 기관 서버와 이 PC 는 허용). 켜면 구독 계정 연결과 다른 AI 프로그램(MCP)의 KorDoc AI 도구 호출도 막음 |
 | `org.name` · `dept` · `position` · `person` · `phone` · `fax` · `email` · `address` · `homepage` | 글자 | 내 기관 정보 |
-| `org.approval_line` | 글자 목록 | 결재선 직위, 예: `["담당", "팀장", "과장"]` |
+| `org.approval_line` | 글자 목록 | 결재선 직위, 예: `["담당", "팀장", "과장"]`. 100개까지, 항목마다 200자까지 |
 | `org.agency` | 글자 | 기관 서식 이름 (빈 글자면 공통 서식) |
 | `org.seal_image` | 글자 | 관인·서명 PNG 경로 (각 PC에 같은 경로로 파일을 둬야 함) |
 | `org.doc_number_prefix` | 글자 | 문서번호 앞부분, 예: `총무과-` |
-| `org.holidays` | 글자 목록 | 받은 공문 기한의 근무일 셈에서 더 뺄 날(선거일·임시공휴일·기관 휴무일. 공휴일·대체공휴일은 앱이 계산함), 예: `["2026-06-03 지방선거"]`. 100개까지 |
+| `org.holidays` | 글자 목록 | 받은 공문 기한의 근무일 셈에서 더 뺄 날(선거일·임시공휴일·기관 휴무일. 공휴일·대체공휴일은 앱이 계산함), 예: `["2026-06-03 지방선거"]`. 100개까지, 항목마다 200자까지 |
 | `convert.output_dir` | 글자 | 결과 저장 폴더 (빈 글자면 원본 옆) |
 | `convert.ocr` | 글자 | 스캔 쪽 글자 읽기: `auto`·`force`·`off` |
 | `convert.backup_dir` | 글자 | 덮어쓰기 전 백업(.bak) 폴더 (빈 글자면 원본 옆. 이 폴더에 쓸 수 없으면 저장하지 않음) |
 | `general.log_level` | 글자 | `debug`·`info`·`warn`·`error` |
 | `impact.baselines.<일 종류>` | 숫자 | 효과 집계 기준 시간(분) |
-| `law.oc` | 글자 | 법제처 Open API 아이디 |
+| `law.oc` | 글자 | 법제처 Open API 아이디. `locked` 로 고정하면 설정 화면에는 가려서(`****`) 보임 |
+| `receipt.template_path` · `receipt.template_name` | 글자 | 지출조서 기관 서식 HWPX 의 경로(각 PC 에 같은 경로로 파일을 둠)·화면에 보일 서식 이름. 보통은 사용자가 설정 > 내 기관 정보에서 서식을 넣으면 앱이 채우는 칸이라 비워 둠 |
+| `receipt.columns` | 묶음 목록 | 서식 표의 머리 칸마다 넣을 값, 예: `[{ "header": "지출일자", "field": "date" }, { "header": "금액", "field": "amount" }]`. `field` 는 `seq`·`date`·`vendor`·`brn`·`purpose`·`amount`·`supply`·`vat`·`payment`·`approval`·`owner`·`address`·`note` 가운데 하나(빈 글자면 그 칸은 비움). 100개까지 |
 
 - `ai.provider`·`ai.embedded.gpu`·`convert.ocr`·`general.log_level` 은 표에 적은 값만 받고(대소문자·앞뒤 빈칸은 맞춰 받음), `ai.timeout_ms`(100~3600000)와 `impact.baselines`(0~1440분)는 범위도 봄. 벗어난 값은 버리고 설정 화면에 표시함.
-- 경로 칸(`convert.output_dir`·`org.seal_image`·`ai.embedded.model_path`·`cli_path`)은 이 PC 의 폴더나 드라이브 문자로 연결한 공유 폴더의 절대 경로로 적음(예: `Z:\서식\관인.png`). `%USERPROFILE%`·`~` 는 풀어 쓰지 않음: 그렇게 적은 `convert.output_dir` 는 그 값만 버리고(설정 화면에 표시) 나머지 경로 칸은 값을 둔 채 설정 화면에 알림. 사용자마다 다른 저장 폴더가 필요하면 `convert.output_dir` 를 빼면 각자 문서 폴더의 `KorDoc AI 결과` 에 저장함. `\\서버\공유\…` 꼴의 네트워크 경로(UNC)도 적지 않음: `convert.output_dir` 는 그 값만 버리고(설정 화면에 표시) 사용자가 고른 폴더나 기본 폴더(문서 폴더의 `KorDoc AI 결과`)에 저장하고, `org.seal_image` 는 날인할 때 오류가 남.
-- 설정 화면에서 잠금 표시가 붙는 칸: 내 기관 정보 전체, AI 연결(AI를 돌릴 곳·주소·키·모델·자동 가림), 보안의 폐쇄망 모드, 첫 실행 안내의 같은 칸. 내장 모델 설정은 한 줄 안내만 보임. 저장 폴더·글자 읽기 기본값·효과 집계 기준 시간·법령 아이디는 엔진에서 고정되지만 화면에 표시가 아직 없음.
+- 목록 칸(`org.approval_line`·`org.holidays`·`receipt.columns`)이 개수·글자 수 한도를 넘거나 항목 꼴이 다르면 그 목록만 버리고 설정 화면에 표시함.
+- 경로 칸(`convert.output_dir`·`convert.backup_dir`·`org.seal_image`·`ai.embedded.model_path`·`receipt.template_path`·`cli_path`)은 이 PC 의 폴더나 드라이브 문자로 연결한 공유 폴더의 절대 경로로 적음(예: `Z:\서식\관인.png`). `%USERPROFILE%`·`~` 는 풀어 쓰지 않음: 그렇게 적은 `convert.output_dir`·`convert.backup_dir` 는 그 값만 버리고(설정 화면에 표시) 나머지 경로 칸은 값을 둔 채 설정 화면에 알림. 사용자마다 다른 저장 폴더가 필요하면 `convert.output_dir` 를 빼면 각자 문서 폴더의 `KorDoc AI 결과` 에 저장함. `\\서버\공유\…` 꼴의 네트워크 경로(UNC)도 적지 않음: `convert.output_dir` 는 그 값만 버리고(설정 화면에 표시) 사용자가 고른 폴더나 기본 폴더(문서 폴더의 `KorDoc AI 결과`)에 저장하고, `convert.backup_dir` 도 그 값만 버려 백업을 원본 옆에 두며, `org.seal_image` 는 날인할 때 오류가 남. Windows 의 시스템 폴더(`C:\Windows`·`Program Files`·`ProgramData`)를 적은 `convert.output_dir`·`convert.backup_dir` 도 그 값만 버림.
+- 설정 화면에서 잠금 표시가 붙는 칸: 내 기관 정보 전체, AI 연결(AI를 돌릴 곳·주소·키·모델·자동 가림), 보안의 폐쇄망 모드, 첫 실행 안내의 같은 칸. 내장 모델 설정은 한 줄 안내만 보임. 저장 폴더·백업 폴더·글자 읽기 기본값(저장과 연결), 법령 아이디(법령 확인), 효과 집계 기준 시간(효과 화면)에도 잠금 표시가 붙음. `general.log_level`·`ai.timeout_ms` 는 화면에 칸이 없어 엔진에서만 고정되고, `receipt` 는 고정해도 화면에 잠금 표시가 없음(저장하려 하면 엔진이 그 값을 무시함).
 
 ## 잘못됐을 때
 

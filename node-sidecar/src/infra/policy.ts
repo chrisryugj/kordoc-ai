@@ -1,7 +1,7 @@
 /** 기관 배포 설정 — 정보통신 담당자가 파일 하나로 여러 PC에 같은 설정을 미리 넣고 일부는 고정한다
  *
- * 찾는 곳(처음 찾은 하나만): 기계 전체(Windows %ProgramData%\KorDoc AI\policy.json,
- * macOS /Library/Application Support/KorDoc AI/policy.json) → 환경변수 KORDOC_AI_POLICY → 설치 폴더(동봉 Node <resources>/node/node 의 위 폴더 policy.json).
+ * 찾는 곳(처음으로 쓸 수 있는 하나만): 기계 전체(Windows %ProgramData%\KorDoc AI\policy.json,
+ * macOS /Library/Application Support/KorDoc AI/policy.json) → 설치 폴더(동봉 Node <resources>/node/node 의 위 폴더 policy.json) → 환경변수 KORDOC_AI_POLICY (policyCandidates).
  * 형식 v1: { "version": 1, "notice": "…", "defaults": { 설정 일부 }, "locked": { 설정 일부 } }
  * 값은 기본 설정과 같은 자리·같은 타입만 받고 나머지는 그 값만 버린다(로그).
  * 파일 자체가 깨졌으면(못 읽음·UTF-8 아님·JSON 아님·version 다름) 통째로 무시하고 error 로 화면에 알린다.
