@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import type { ChatMessage, Citation } from "../lib/contract";
 import { errorText, isAbort, rpc } from "../lib/rpc";
+import { markWork } from "../lib/quit";
 
 export interface ChatItem {
   role: "user" | "assistant";
@@ -48,6 +49,8 @@ export function useChat(paths: string[]) {
     const ac = new AbortController();
     ctrl.current = ac;
     setBusy(true);
+    // 답을 받는 중에 완전 종료를 누르면 묻지 않고 꺼졌다: 요약·다듬기(useTask)처럼 도는 동안 이름을 적어 둔다
+    const unmark = markWork("문서에 묻기");
     // 대화 지우기(reset) 뒤에 옛 요청의 늦은 글자·끝 처리가 새로 시작한 답에 섞이거나 busy 를 끄지 않게: 아직 이 요청일 때만 고친다
     const mine = () => ctrl.current === ac;
     try {
@@ -59,6 +62,7 @@ export function useChat(paths: string[]) {
     } catch (e) {
       if (mine()) patchLast((it) => ({ ...it, pending: false, error: isAbort(e) ? "답을 멈췄습니다" : errorText(e) }));
     } finally {
+      unmark();
       if (mine()) { ctrl.current = null; setBusy(false); }
     }
     return true;
