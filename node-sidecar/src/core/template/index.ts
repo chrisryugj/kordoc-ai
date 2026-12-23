@@ -15,7 +15,7 @@ import { sendProgress } from '../../infra/progress.js';
 import { errorText } from '../errors.js';
 import { parseDoc, readTextFile } from '../converter/index.js';
 import { csvDelimiter, parseCsv } from '../excel/csv.js';
-import { headerNames, cellPlain, onlySerial, tableGrid, tableMerges } from '../excel/index.js';
+import { headerNames, cellPlain, isPhoneColumn, onlySerial, tableGrid, tableMerges } from '../excel/index.js';
 import { formatOf } from '../files/format.js';
 import { dropPartial, outputDir, outputFile, safeFileName, stemOf, uniquePath } from '../output/index.js';
 import { clearCells, hasBox, type CellAt } from '../fill/cells.js';
@@ -203,7 +203,8 @@ function formatCell(column: string, v: string): string {
   // 시각 없는 날짜 칸은 2026-10-01 로 온다: 열 이름이 "교육 일시"처럼 "일"로 끝나지 않아도 날짜로
   if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return formatFillValue(t, 'date:yyyy. m. d.');
   if (/(일자|날짜|일)$/.test(c) && /^(\d{4}[-./년\s]+\d{1,2}[-./월\s]+\d{1,2}[.일\s]*|\d{8})$/.test(t)) return formatFillValue(t, 'date:yyyy. m. d.');
-  if (/(전화|연락처|휴대폰|핸드폰|팩스)/.test(c)) {
+  // 전화를 세거나 값을 매긴 열은 아니다: "전화 요금" 21,234,567 이 02-123-4567 로 통지서에 들어갔다
+  if (isPhoneColumn(c)) {
     // 일반 서식 숫자 칸은 앞의 0 이 빠진 채 온다 (1012345678 → 010-1234-5678, 21234567 → 02-123-4567).
     // 8자리는 서울(02)만: 1588·1644 같은 대표번호는 0 을 붙이면 없는 번호가 된다
     const num = /^(?:2\d{7,8}|[13-7]\d{8,9})$/.test(t) ? `0${t}` : t;
