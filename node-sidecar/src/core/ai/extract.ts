@@ -10,7 +10,7 @@ import { ask, contextCharBudget, parseJsonLoose, type JsonSchema } from '../../i
 import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import { aiErrorText } from '../errors.js';
-import { loadDoc, selectPassages, unescapeMd } from './docs.js';
+import { loadDoc, selectPassages, unescapeAnswer } from './docs.js';
 import { cellText } from './fill.js';
 import { stemOf } from '../output/index.js';
 import { resolveOutputPath } from './output.js';
@@ -90,7 +90,7 @@ export async function extractTable(
       const odd = columns.filter((c) => cellText(raw[c]) === undefined);
       if (odd.length) blanked.push({ path, columns: odd });
       for (const c of columns) {
-        row[c] = r.restore(unescapeMd(cellText(raw[c], ', ') ?? '')).trim();
+        row[c] = r.restore(unescapeAnswer(cellText(raw[c], ', ') ?? '')).trim();
         if (r.unresolved?.(row[c]) && !masked.includes(path)) masked.push(path);
       }
       rows.push(row);

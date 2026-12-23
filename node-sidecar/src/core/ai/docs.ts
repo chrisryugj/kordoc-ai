@@ -118,6 +118,19 @@ export function unescapeMd(t: string): string {
   return t.replace(MD_ESCAPED, (m, c: string | undefined) => c ?? m);
 }
 
+const ESC_CHAR = '[\\\\`*_{}\\[\\]()#+\\-.!~$<>&]';
+/** 낱말이 경로·정규식 꼴인가: 이스케이프로 읽을 수 없는 역슬래시(뒤가 글자·숫자·낱말 끝)가 있거나, 드라이브("C:\")·공유 폴더("\\서버")로 시작하는 자리가 있다 */
+const RAW_BACKSLASH = new RegExp(String.raw`^(?:\\${ESC_CHAR}|[^\\])*\\(?!${ESC_CHAR})|(?<![A-Za-z])[A-Za-z]:\\|(?<!\\)\\\\[\p{L}\p{N}]`, 'u');
+
+/** AI 답의 칸 값: 모델이 덧붙인 이스케이프("1\."·"\~"·"\*")만 걷는다. 문서 글(kordoc 은 원문의 역슬래시를 늘 겹쳐 적는다)과 달리 답의
+ *  역슬래시는 원문 글자일 수 있다. 마크다운으로 이스케이프한 글이라면 역슬래시 뒤에 글자·숫자가 올 수 없으므로, 빈칸으로 가른 낱말이
+ *  경로·정규식 꼴이면 그 낱말은 그대로 둔다(수식에 걸친 낱말도). 답을 문서 글처럼 풀어 "\\서버\총무과" 가 "\서버\총무과",
+ *  "C:\_work\(최종).hwp" 가 "C:_work(최종).hwp" 로 칸과 엑셀에 들어갔다 */
+export function unescapeAnswer(t: string): string {
+  const math = [...t.matchAll(MD_ESCAPED)].filter((m) => m[1] === undefined).map((m) => [m.index, m.index + m[0].length]);
+  return t.replace(/\S+/g, (word, at: number) => (RAW_BACKSLASH.test(word) || math.some(([s, e]) => at < e && at + word.length > s) ? word : unescapeMd(word)));
+}
+
 const headingOnly = (t: string) => t.split('\n').every((l) => !l.trim() || /^#{1,6}\s/.test(l));
 
 /** 같은 제목·쪽 아래 이어지는 작은 조각을 PASSAGE_CHARS 까지 합침. 제목만 있는 조각은 다음 조각에 붙인다 */
