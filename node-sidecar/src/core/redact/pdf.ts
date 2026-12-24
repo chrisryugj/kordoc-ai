@@ -203,6 +203,10 @@ function spaceBlind(s: string): RegExp {
 
 const squeeze = (s: string) => s.replace(/\s+/g, '');
 
+/** 글자 읽기가 전화 표지 ☎ 를 숫자로 읽어 앞에 붙인 번호("☎667-3784" → "3667-3784")면 앞의 한 숫자를 뺀 번호, 아니면 빈 글.
+ *  글자층에서 이미 정확한 자리로 가린 번호라, 다른 번호로 보면 어림 상자로 한 번 더 칠해 옆 글까지 검은 띠로 덮고 건수도 두 번 셌다 */
+const markRead = (s: string) => /^\d(\d{3}-\d{4})$/.exec(s)?.[1] ?? '';
+
 /** 글자 폭 어림 (한글·한자 1, 영문·숫자·문장부호 0.55, 띄어쓰기 0.3) */
 const charW = (c: string) => (/\s/.test(c) ? 0.3 : /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff\u3000-\u303f]/.test(c) ? 1 : 0.55);
 
@@ -340,6 +344,8 @@ export async function redactPdf(
     const scanned: number[] = [];
     /** 글자층도 있고 큰 그림·주석도 있는 쪽, 글자층을 믿을 수 없는 쪽(flagged) → 글자층 글(띄어쓰기 뺌). 쪽 그림의 글자는 따로 읽는다 */
     const mixed = new Map<number, string>();
+    /** 그런 쪽의 글자층에서 자리를 찾아 가린 글(띄어쓰기 뺌) */
+    const covered = new Map<number, Set<string>>();
     /** 글이 찍히는 주석(양식 칸·글상자·도장)이 있는 쪽 — 그 글은 쪽 그림을 만든 뒤 다시 읽을 때에야 보인다 */
     const annotated: number[] = [];
     for (let i = 0; i < count; i++) {
@@ -356,6 +362,7 @@ export async function redactPdf(
         if (outside || flagged.has(i + 1)) mixed.set(i + 1, squeeze(text));
         if (outside === 'annot') annotated.push(i + 1);
         const found = pageHits(text, rules, known, keep, located);
+        if (mixed.has(i + 1)) covered.set(i + 1, new Set(found.map((h) => squeeze(text.slice(h.index, h.index + h.length)))));
         const boxes: Box[] = [];
         for (const h of found) {
           const b = charBoxes(page, tp, text, charAt, h.index, h.index + h.length);
@@ -389,7 +396,8 @@ export async function redactPdf(
         if (!blocks?.length) continue;
         // 글자층에서 이미 정확한 자리로 가린 글은 건너뛴다 (어림 상자로 넓게 덧칠하지 않게). 그림에만 있는 글이 여기서 걸린다.
         // 같은 글이 글자층과 그림 양쪽에 있으면 여기서 빠지지만, 칠한 쪽을 다시 읽는 마지막 검사에서 걸려 칠해진다
-        const skip = layer === undefined ? keep : (s: string) => keep(s) || layer.includes(squeeze(s));
+        const again = (s: string) => { const n = markRead(squeeze(s)); return n !== '' && (covered.get(pn)!.has(n) || keep(n)); };
+        const skip = layer === undefined ? keep : (s: string) => keep(s) || layer.includes(squeeze(s)) || again(s);
         // 펼쳐 넘기지 않는다: 글 덩이가 아주 많은 쪽에서 인자 한도로 영어 스택 넘침(64차)
         const lineH = blocks.reduce((m, b) => (!b.table && b.bbox ? Math.min(m, b.bbox.height) : m), 14);
         const boxes = pageBoxes[pn - 1];
