@@ -96,7 +96,7 @@ function runEngine(dataDir) {
       clearTimeout(timer);
       // 사이드카가 실제로 끝난 뒤에 나간다: SIGKILL 직후 process.exit 하면 Windows 에서 닫히는 중인 파이프 핸들 때문에
       // libuv 가 "Assertion failed: !(handle->flags & UV_HANDLE_CLOSING) async.c" 로 이 스크립트를 죽인다(실측: 셀프테스트는 통과인데 끝 코드 127)
-      const end = () => done({ ok, reason, died, err });
+      const end = () => done({ ok, reason, died, err, selftestOk });
       if (child.exitCode !== null || child.signalCode !== null) return end();
       child.once('exit', end);
       child.kill('SIGKILL');
@@ -146,11 +146,12 @@ function runEngine(dataDir) {
 }
 
 /** 실패 까닭과 엔진 stderr 의 마지막 40줄. 엔진이 죽었으면 마지막으로 시작한 셀프테스트 단계("[selftest] <단계>" 줄)도 따로 적는다
- *  (죽으며 찍은 글이 40줄을 넘으면 그 줄이 꼬리에서 밀려난다) */
+ *  (죽으며 찍은 글이 40줄을 넘으면 그 줄이 꼬리에서 밀려난다). 셀프테스트를 다 지난 뒤면 그 줄은 이미 끝난 단계라 적지 않는다 */
 function tell(r) {
   console.error(`[smoke] ❌ ${r.reason}`);
-  const step = r.died ? [...r.err.matchAll(/\[selftest\] (\S+)/g)].at(-1)?.[1] : undefined;
+  const step = r.died && !r.selftestOk ? [...r.err.matchAll(/\[selftest\] (\S+)/g)].at(-1)?.[1] : undefined;
   if (step) console.error(`[smoke] 죽을 때 돌던 셀프테스트 단계: ${step}`);
+  if (r.died && r.selftestOk) console.error('[smoke] 셀프테스트는 모두 통과한 뒤 편집기 서버를 확인하다 죽음');
   if (r.err) console.error(`[smoke] stderr:\n${r.err.split('\n').slice(-40).join('\n')}`);
 }
 
