@@ -33,8 +33,13 @@ const marks = serial();
  *  기록이 밀려나 다음 저장이 앱이 쓴 판을 날짜 백업으로 또 남겼다 */
 const madeFile = () => join(dataDir(), 'results-written.json');
 
-async function readWritten(file = writtenFile): Promise<Record<string, WrittenMark>> {
-  try { return JSON.parse(await readFile(file(), 'utf-8')) as Record<string, WrittenMark>; } catch { return {}; }
+/** 표를 읽는다. 표에 함께 적은 표지(wiped, 열쇠는 모두 절대 경로라 겹치지 않는다)가 지금 표지와 다르면 작업 흔적을 지우기 전의 표를
+ *  다른 엔진이 되쓴 것이라 없는 것으로 본다. 기록은 부가 기능이라 못 읽거나 꼴이 틀려도 빈 표다(저장을 막지 않는다) */
+async function readWritten(file = writtenFile, stamp = wipedStamp()): Promise<Record<string, WrittenMark>> {
+  try {
+    const { wiped, ...all } = JSON.parse(await readFile(file(), 'utf-8')) as { wiped?: string };
+    return (wiped ?? '') === stamp ? all as Record<string, WrittenMark> : {};
+  } catch { return {}; }
 }
 export async function sameAsLastWritten(path: string): Promise<boolean> {
   const key = pathKey(path);
@@ -53,9 +58,10 @@ export async function sameAsLastWritten(path: string): Promise<boolean> {
     return false; // 내용을 확인할 수 없으면 기존 백업 절차가 덮어쓰기 가능 여부를 정한다
   }
 }
-/** 작업 흔적 지우기가 남기는 표지(앱 데이터 `traces-wiped`: 지운 시각과 난수뿐, 문서 이름·내용 없음). 지우기는 지우기 앞뒤로 이 값을 바꾼다.
- *  기록 쓰기는 표를 읽기 전과 쓴 뒤의 값이 다르면 그사이 지워진 것으로 본다: 같은 앱 데이터를 쓰는 다른 엔진(앱과 MCP)의 지우기는
- *  이 엔진의 쓰기 줄(marks)을 기다리지 않아, 읽어 둔 옛 표를 지운 뒤에 다시 써서 지운 경로가 통째로 되살아났다 (97차 k42) */
+/** 작업 흔적 지우기가 남기는 표지(앱 데이터 `traces-wiped`: 지운 시각과 난수뿐, 문서 이름·내용 없음). 지우기는 표를 지우기 바로 앞에 이 값을 바꾼다.
+ *  기록 쓰기는 표에 이 값을 함께 적고, 표를 읽기 전과 쓴 뒤의 값이 다르면 그사이 지워진 것으로 본다: 같은 앱 데이터를 쓰는 다른 엔진(앱과 MCP)의
+ *  지우기는 이 엔진의 쓰기 줄(marks)을 기다리지 않아, 읽어 둔 옛 표를 지운 뒤에 다시 써서 지운 경로가 통째로 되살아났다 (97차 k42).
+ *  앞뒤의 값만 견주었더니, 되쓴 옛 표를 지운 뒤에 읽기 시작한 셋째 엔진은 알아채지 못하고 다시 썼다 → 표에 적힌 값이 다르면 읽지 않는다 (97차 k44) */
 const wipedFile = (data: string) => join(data, 'traces-wiped');
 export function markWiped(data = dataDir()): void {
   try {
@@ -69,17 +75,21 @@ const wipedStamp = (): string => { try { return readFileSync(wipedFile(dataDir()
 export function rememberWritten(path: string, bytes: Uint8Array, file = writtenFile): Promise<void> {
   return marks(async () => {
     const st = await stat(path);
-    const wiped = wipedStamp();
-    const all = await readWritten(file);
     const mark: WrittenMark = { size: bytes.byteLength, mtimeMs: st.mtimeMs, sha256: createHash('sha256').update(bytes).digest('hex') };
-    delete all[pathKey(path)];
-    all[pathKey(path)] = mark;
-    // 최근 500개만
-    const keep = Object.fromEntries(Object.entries(all).slice(-500));
     await mkdir(dataDir(), { recursive: true });
-    await atomicWriteFile(file(), JSON.stringify(keep));
-    // 읽은 뒤 다른 엔진이 작업 흔적을 지웠으면 읽어 둔 옛 표는 버리고 이번 줄만 남긴다
-    if (wipedStamp() !== wiped) await atomicWriteFile(file(), JSON.stringify({ [pathKey(path)]: mark }));
+    let wiped = wipedStamp();
+    for (let i = 0; i < 5; i++) {
+      const all = await readWritten(file, wiped);
+      delete all[pathKey(path)];
+      all[pathKey(path)] = mark;
+      // 최근 500개만
+      const keep = Object.fromEntries(Object.entries(all).slice(-500));
+      await atomicWriteFile(file(), JSON.stringify({ ...(wiped ? { wiped } : {}), ...keep }));
+      const now = wipedStamp();
+      if (now === wiped) return;
+      // 읽은 뒤 다른 엔진이 작업 흔적을 지웠다: 방금 쓴 옛 표는 버리고, 지운 뒤의 표(없으면 빈 표)에 이번 줄만 얹어 다시 쓴다
+      wiped = now;
+    }
   });
 }
 /** 기록 쓰기가 끝난 틈에 한다 (작업 흔적 지우기: 도는 기록 쓰기가 읽어 둔 옛 표를, 지운 뒤에 다시 써서 지운 경로가 되살아났다) */

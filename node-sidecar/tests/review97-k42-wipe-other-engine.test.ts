@@ -20,7 +20,8 @@ for (const d of [data, temp, docs]) mkdirSync(d, { recursive: true });
 process.env.KORDOC_AI_DATA_DIR = data;
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const table = (name: string): string[] => (existsSync(join(data, name)) ? Object.keys(JSON.parse(readFileSync(join(data, name), 'utf-8')) as object) : []);
+// wiped: 표에 함께 적은 지우기 표지(97차 k44), 경로가 아니다
+const table = (name: string): string[] => (existsSync(join(data, name)) ? Object.keys(JSON.parse(readFileSync(join(data, name), 'utf-8')) as object).filter((k) => k !== 'wiped') : []);
 const doc = (name: string, text = 'x') => { const p = join(docs, name); writeFileSync(p, text); return p; };
 
 /** 다른 엔진: 기록 파일을 바꿔 넣기 직전에 멈춰 세울 수 있다 */
