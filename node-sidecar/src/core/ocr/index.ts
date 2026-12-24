@@ -95,6 +95,7 @@ export async function ocr(params: OcrParams, signal: AbortSignal): Promise<OcrRe
     markdown: result.markdown,
     page_count: result.pageCount,
     engine,
-    warnings: result.warnings?.map((w) => w.message),
+    // 보이지 않는 글 경고는 뺀다: 장식까지 곳마다 내는 개발자용 문장이다 (문서 읽기는 장식을 거른 한 줄로 알린다, converter/unseen)
+    warnings: result.warnings?.filter((w) => w.code !== 'INVISIBLE_TEXT').map((w) => w.message),
   };
 }

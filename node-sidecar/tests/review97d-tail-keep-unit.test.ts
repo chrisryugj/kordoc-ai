@@ -38,12 +38,15 @@ describe('남길 글 안의 동·호와 다른 주소의 상세주소', () => {
     }
   }, 90_000);
 
-  it('동·호만 남길 글로 적으면 그 동·호는 남긴다', async () => {
-    const src = join(env.work, '남길 동호.hwpx');
-    writeFileSync(src, Buffer.from(await markdownToHwpx(DOC)));
-    const r = await call('redact', { path: src, rules: ['address'], keep: ['202동 303호'] });
-    const out = await read(r.output_path);
-    expect(out).toContain('(●●●, ●●●●●) 202동 303호');
-    expect(out).not.toContain('시청로');
+  it('동·호만 남길 글로 적어도 주소는 통째로 가린다 (한글·글 파일이 같다)', async () => {
+    // 엔진(kordoc 4.26.11)은 괄호 뒤 동·호까지 한 주소로 보아 남길 글과 견준다: 동·호만 같은 다른 집의 주소를 반만 가리지 않는다
+    for (const ext of ['hwpx', 'md'] as const) {
+      const src = join(env.work, `남길 동호.${ext}`);
+      writeFileSync(src, ext === 'md' ? DOC : Buffer.from(await markdownToHwpx(DOC)));
+      const r = await call('redact', { path: src, rules: ['address'], keep: ['202동 303호'] });
+      const out = ext === 'md' ? readFileSync(r.output_path, 'utf8') : await read(r.output_path);
+      for (const s of ['시청로', '한빛로', '303호']) expect(out, `${ext} ${s}`).not.toContain(s);
+      expect(r.residual, ext).toBe(0);
+    }
   }, 60_000);
 });

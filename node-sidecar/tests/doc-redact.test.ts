@@ -480,7 +480,7 @@ describe('redact', () => {
     const { redactText } = await import('../src/core/redact/rules.js');
     const mask = (s: string) => redactText(s, { rules: ['address'] }).text;
     expect(mask('주소: 가온시 한빛로 123, 101동 1004호')).toBe('주소: 가온시 ●●● ●●●, ●●●● ●●●●●');
-    expect(mask('경기도 가온시 중앙동 123-4번지')).toBe('경기도 가온시 ●●● ●●●●●●●');
+    expect(mask('경기도 가온시 중앙동 123-4번지')).toBe('경기도 가온시 ●●● ●●●-●●●');
     expect(mask('가온시 한빛로12번길 34')).not.toContain('34');
     for (const s of ['2026년 가온시 생활체육 시설 사용료', '가온시 체육진흥과-1234(2026.10.5.)', '가온시 시민 300명 참가']) expect(mask(s)).toBe(s);
     // 주소를 고르지 않으면 건드리지 않는다

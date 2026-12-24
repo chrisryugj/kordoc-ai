@@ -42,8 +42,33 @@ const ADDRESS = addressRe('\\s');
  *  줄바꿈은 글자 두 개(\\n)로 온다: 그것도 줄바꿈으로 본다(실제 줄바꿈일 때만 보아 "광진구\\n자양로 117" 이 그대로 나갔다) */
 const ADDRESS_BR = addressRe('(?:\\s|<br\\s*/?>|\\\\n)');
 
-/** 띄어쓰기·쉼표·괄호·칸 안 줄바꿈(<br>, JSON 의 \\n)은 두고 나머지를 가림 글자로 (kordoc 주소 가림과 같은 모양) */
-const maskOf = (s: string, maskChar: string) => s.replace(/<br\s*\/?>|\\n|[^\s,()]/g, (c) => (c.length > 1 ? c : maskChar));
+/** 글자와 숫자만 가림 글자로 바꾸고 띄어쓰기·쉼표·괄호·줄표("12-3"·"103-1204")·칸 안 줄바꿈(<br>, JSON 의 \\n)·꾸밈 태그(<u>)는 둔다 (kordoc 주소 가림과 같은 모양) */
+const maskOf = (s: string, maskChar: string) => s.replace(/<br\s*\/?>|<\/?[a-z]{1,6}>|\\n|[\p{L}\p{N}]/gu, (c) => (/^[<\\]/.test(c) ? c : maskChar.repeat(c.length)));
+
+/** 받침 없는 글자. 조사가 앞 낱말에 맞는지 본다 ("이하를"·"이상을" 은 조사, "이하을" 은 이름) */
+const OPEN_END = `[${Array.from({ length: 399 }, (_, i) => String.fromCharCode(0xac00 + i * 28)).join('')}]`;
+/** 탈이 있는지 적는 "이상" ("301호 이상 없음"). 수를 세는 "300호 이상 공급" 과 다르다 */
+const FAULT = '이상[ \\t]{1,2}(?:없|유무|여부|발견|징후|소견|증상|현상)';
+/** 띄어 쓴 부서·방 이름의 뒤 낱말 ("문서 보관실"·"사건 접수과"·"건물 관리사무소"). "심의결과"·"추진경과" 는 아니다 */
+const ROOM = '[ \\t]{1,2}(?:[가-힣]{2,7}(?:실|팀|(?<![결경효성통초부])과)|[가-힣]{0,7}(?:센터|창고|사무소|관리소|보관소|상담소|접수처|본부|사업부))(?:에서?|으?로|의|[은는이가을를와과]|까지|부터)?(?![가-힣])';
+/** 호·층 뒤에 오면 상세주소가 아닌 낱말(문서 이름·세는 말)이 온전한가: 낱말에 맞는 조사나 "하다·되다" 꼴이 붙은 것까지. 뒤에 글자가 더 이어지면 다른 낱말이다.
+ *  첫머리만 보았더니 "301호 이상봄"·"301호 이하솔"·"301호 건설교통과" 의 호수가 남았다. 성씨로 시작하는 낱말은 "은·이·인" 같은 조사가 이름 끝 글자와
+ *  같아("이상은"·"공고은") 그런 꼴은 이름으로 보고 가린다. 띄어 쓴 부서 이름("12호 문서 보관실")의 앞 낱말도 아니다 */
+const wholeWord = (words: string) => `(?!${FAULT})(?:${words})(?:(?:의|(?<!${OPEN_END})을|(?<=${OPEN_END})[를는가와]|에서?|으로|이며|이고|이나|이다|이라|입니다|부터|까지)`
+  + '|(?<!안건|공고|고시|조례|문서|이상|이하|정도)(?:은|이|인|도|만|로|[하되한된할될함됨했됐해돼][가-힣]*)'
+  + `|(?<=규모|높이|이상|이하|미만|초과|내외|정도|가량)|(?!${ROOM}))(?![가-힣])`;
+/** 엔진(4.26.11)이 호·층 바로 뒤에서 첫머리만 보고 문서 이름·세는 말로 잘못 아는 낱말 ("301호 이상봄"·"3층 문서보관실"·선 없는 명부 옆 칸의 "세대주").
+ *  엔진이 그 호·층을 상세주소에서 빼므로 앱이 마저 가린다. 문서 이름은 호 뒤에서만이다("3층 문서 보관실" 의 3층은 문서 번호가 아니다).
+ *  "세대" 는 그 집을 가리키는 말로도 써서("3층 세대에서 누수") 세대수·세대별 같은 꼴만 세는 말이다 */
+const DOC_WORDS = '안건|서식|의안|법안|별지|별표|양식|공고|사건|처분|문서|증거';
+const COUNT_WORDS = '규모|건물|높이|이상|이하|미만|초과|내외|정도|가량';
+const misread = (kept: string) => `(?:(?!${wholeWord(kept)})(?:${DOC_WORDS}|${COUNT_WORDS})|세대(?![수별당간내]))`;
+const MISREAD = { ho: misread(`${DOC_WORDS}|${COUNT_WORDS}`), floor: misread(COUNT_WORDS) };
+
+/** 동·층 바로 뒤의 호("제101동 제10층 제1004호"·"3층 2호"·"2층 제A203호"). 다음 줄로 넘어간 호는 뒤가 문서·차례를 세는 말이 아닐 때만이다:
+ *  주소 "…, 3층" 다음 줄의 "제1호 의안 회칙 개정"·"3호차 배차"·"2호 서식 제출"·"300호 규모" 는 다른 글이다 */
+const NEXT_HO = '제?[A-Za-z]?\\d{1,5}호(?!선|기|점|봉|\\d)';
+const NOT_DOC = `(?!차|[ \\t]*${wholeWord('의안|안건|의제|서식|별지|별표|고시|공고|법률|조례|규칙|훈령|예규|사건|도면|태풍|규모|이상|이하|미만|초과|내외|가량|정도|공급|건설|건립')})`;
 
 /** 기본 주소 뒤에 이어 적은 상세주소(동·층·호): "한빛로 123, 101동 1004호", 주소 찾기 화면이 주는 기본 주소 "자양로 117 (자양동, 광진아파트)"
  *  뒤의 "101동 1004호", 칸 안 둘째 줄의 "101동 1004호". 기본 주소(건물번호·번지·닫는 괄호) 바로 뒤(같은 줄·다음 줄, breaks 면 칸 안 줄바꿈도)의
@@ -58,11 +83,11 @@ function tailRe(s: string): RegExp {
   const stop = '(?=[ \\t]*(?:$|[\\r\\n,.;|<)]))';
   const lives = '(?=(?:에서?|로|의)?[ \\t]*(?:거주|사는|살고|살던|소재|전입|입주|이사|세대))';
   const not = '(?!선|기|점|봉|\\d)';
-  const counted = '(?![ \\t]*(?:규모|이상|이하|미만|초과|내외|가량|정도|공급|건설|건립))';
+  const counted = `(?![ \\t]*${wholeWord('규모|이상|이하|미만|초과|내외|가량|정도|공급|건설|건립')})`;
   const dong = '제?(?:\\d{1,4}|[가나다라마바사아자차카타파하]|[A-Za-z]{1,2})동';
   const floor = `(?:(?:지하${sp})?제?\\d{1,3}|지하?)층`;
-  // 동·층이 앞에 있는 호 ("제101동 제10층 제1004호"·"3층 2호"·"지층 1호")
-  const unit = `(?:${dong}${sp}(?:${floor}${sp})?|${floor}${sp})제?[A-Za-z]?\\d{1,5}호${not}`;
+  // 동·층이 앞에 있는 호 ("제101동 제10층 제1004호"·"3층 2호"·"지층 1호"). 다음 줄의 호가 다른 글이면 동·층까지만
+  const unit = `(?:${dong}(?:${sp}${floor})?|${floor})(?:[ \\t]*${NEXT_HO}|${sp}${NEXT_HO}${NOT_DOC}|(?=${sp}${NEXT_HO}))`;
   // 홀로 적힌 세 자리부터의 호 ("1004호"·"B01호")
   const ho3 = `(?:[A-Za-z]\\d{1,5}|\\d{3,5})호${not}${counted}`;
   // 건물 이름 ("광진오피스텔 1004호"·"광진빌딩 3층 301호"). 문서 번호 앞의 낱말("의안 123호"·"허가번호 123호"·"접수 1234호")과 집 수를 세는 글
@@ -70,14 +95,17 @@ function tailRe(s: string): RegExp {
   const plain = '의안|안건|고시|공고|법률|조례|규칙|훈령|예규|서식|별지|별표|통권|지령|\\d+개[가-힣]*|(?:공동|임대|단독|다세대|다가구|연립|행복|공공|분양|매입)주택'
     + '|일대|일원|인근|주변|부근|전체|합계|총계|소계|누계|주택|세대수?|가구수?|호수|물량|[가-힣]*번호|접수|등록|허가|신고|인가|승인|\\d+(?:년도?|월|일|차|단계|분기)';
   // 건물 이름과 그 동·호는 같은 줄에 있다: 줄바꿈을 넘겨 보았더니 선 없는 표 PDF 의 문서 글 "… 자양로 117, 세대원⏎102동 1005호" 에서
-  // 옆 칸의 "세대원" 을 건물 이름으로 묶어, 쪽 글에 없는 그 글 때문에 가린 주소를 "쪽에서 자리를 찾지 못해 가리지 못했습니다" 로 알렸다
-  const name = `(?!(?:${plain})[ \\t])[가-힣A-Za-z0-9]{2,15}[ \\t]+`;
-  const more = `(?:\\d{1,2}(?:차|단지|블록|지구)|(?!(?:${plain})[ \\t])[가-힣A-Za-z][가-힣A-Za-z0-9]{0,14})[ \\t]+`;
+  // 옆 칸의 "세대원" 을 건물 이름으로 묶어, 쪽 글에 없는 그 글 때문에 가린 주소를 "쪽에서 자리를 찾지 못해 가리지 못했습니다" 로 알렸다.
+  // 건물이라고 알 수 있는 말("광진빌라"·"6차"·"2단지") 뒤에서만 다음 줄도 본다("자양현대 6차" / "101동 1004호")
+  const home = '아파트|[Aa][Pp][Tt]|맨션|빌라|타운|마을|주공|파크|하이츠|캐슬|오피스텔|빌리지|팰리스|빌';
+  const word = `(?!(?:${plain})[ \\t])[가-힣A-Za-z0-9]{2,15}`;
+  const name = `${word}(?:[ \\t]+|(?<=${home}|빌딩|타워)${s}+)`;
+  const more = `(?:\\d{1,2}(?:차|단지|블록|지구)${s}+|(?!(?:${plain})[ \\t])[가-힣A-Za-z][가-힣A-Za-z0-9]{0,14}(?:[ \\t]+|(?<=${home}|빌딩|타워)${s}+))`;
   // 줄여 적은 동·호 "103-1204" 앞의 공동주택 이름: 이름 끝이 아파트·맨션·타운 같은 낱말이거나("가온동국아파트"·"하동우방파크빌"), 이름 뒤에
   // 아파트·APT·"2단지"·"2차" 가 따로 적힌 것("가온주공 APT"·"한빛마을 2단지")만. 아무 낱말이나 받았더니 주소 뒤의 "총무과 450-7114"·
   // "김가온 주무관 2345-7240"·"사건 2026-1234"·"참석 인원 100-150" 이 가려졌다. 집 종류를 말하는 낱말("임대아파트 120-150")은 이름이 아니다
   const housing = `(?!(?:${plain})[ \\t])(?!(?:임대|공공|신축|분양|국민|영구|행복|공동|일반|전체|해당|기존)[ \\t]?아파트)`
-    + `(?:[가-힣A-Za-z0-9]{2,13}(?:아파트|[Aa][Pp][Tt]|맨션|빌라|타운|마을|주공|파크|하이츠|캐슬|오피스텔|빌리지|팰리스|빌)|[가-힣A-Za-z0-9]{2,15}[ \\t]+(?:아파트|[Aa][Pp][Tt]|\\d{1,2}(?:단지|차)))[ \\t]+`;
+    + `(?:[가-힣A-Za-z0-9]{2,13}(?:${home})|[가-힣A-Za-z0-9]{2,15}[ \\t]+(?:아파트|[Aa][Pp][Tt]|\\d{1,2}(?:단지|차)))[ \\t]+`;
   return new RegExp(`^(${sp},?${sp})(${[
     // 동·층이 앞에 붙은 호 앞에서는 건물 이름이 두세 낱말이어도 ("자양현대 6차 101동 1004호"·"래미안 광진 101동 1004호": 한 낱말만 받아 동·호까지 통째로 나갔다).
     // 낱말마다 문서 번호·집 수 낱말이 아니어야 하고, 둘째부터는 글자로 시작하는 낱말이거나 "6차"·"2단지" 꼴만이다
@@ -87,9 +115,12 @@ function tailRe(s: string): RegExp {
     `${dong}${sp}${floor}${stop}`,
     `[가-힣]{2,3}동${sp}${ho3}`,
     `\\d{1,2}호(?:${stop}|${lives})`,
-    `\\d{1,4}동(?:${stop}|${lives})`,
-    // 건물 이름 뒤의 동은 뒤 글과 상관없이 ("정부세종청사 2동 공정거래위원회"). 이름 없는 "3동 주민센터"·"101동 대표" 는 위 줄이 거른다
-    `${name}\\d{1,4}동${counted}`,
+    `(?:${name})?\\d{1,4}동(?:${stop}|${lives})`,
+    // 엔진이 바로 뒤의 낱말을 세는 말·문서 이름으로 잘못 알고 뺀 호·층 ("12호 이상봄"·"3층 문서보관실", 선 없는 명부의 옆 칸 "지하1층 세대주")
+    `(?:${name}(?:${more})?)?(?:${dong}${sp})?(?:제|지하[ \\t]?|[A-Za-z])?\\d{1,5}(?:-\\d{1,4})?(?:호(?=${sp}${MISREAD.ho})|층(?=${sp}${MISREAD.floor}))`,
+    // 같은 줄에서 건물 이름 뒤에 오는 동은 뒤 글과 상관없이 ("정부세종청사 2동 공정거래위원회"). 이름 없는 "3동 주민센터"·"101동 대표" 와
+    // 건물 이름 다음 줄의 "3동 주민센터" 는 위 줄이 거른다
+    `${word}[ \\t]+\\d{1,4}동${counted}`,
     // 연도 범위("2025-2026")는 줄여 적은 동·호가 아니다. 공동주택 이름 뒤에 줄여 적은 동·호도("가온동국아파트 103-1204"·"가온주공 APT 107-203",
     // 줄·칸 끝): 지번 주소 뒤에 아파트 이름과 함께 적는 옛 표기가 다섯 길 모두에 그대로 남았다
     `(?:${housing})?(?!(?:19|20)\\d\\d-(?:19|20)\\d\\d(?!\\d))\\d{1,4}-\\d{3,4}(?![\\d-])${stop}`,
@@ -104,25 +135,85 @@ const TAIL_BR = tailRe('(?:[ \\t]|\\r?\\n|<br\\s*/?>|\\\\n)');
 const parenRe = (s: string) => new RegExp(`^((?:${s})*,?(?:${s})*)\\((?:[가-힣0-9,·]|${s}){2,20}\\)`);
 const PAREN = parenRe('\\s');
 const PAREN_BR = parenRe('(?:\\s|<br\\s*/?>|\\\\n)');
+/** 엔진의 주소 걸림은 상세주소의 층·동에서 끝나기도 한다("지하1층 B02호"·"2층 제A203호" 의 층까지): 그 뒤의 호는 tailRe 의 동·층이 앞에 있는 호와 같다 */
+const CUT_AT = /(?:\d층|(?:\d|(?<![가-힣])[가나다라마바사아자차카타파하]|(?<![A-Za-z])[A-Za-z])동)$/;
+const restRe = (s: string) => new RegExp(`^(?:([ \\t]*)${NEXT_HO}|((?:${s})*)${NEXT_HO}${NOT_DOC})`);
+const REST = restRe('(?:[ \\t]|\\r?\\n)');
+/** 호수 가운데나 번호와 동·층·호 사이에서 줄이 바뀐 자리 ("101동 10" / "04호"·"1004" / "호"). 두 수는 동·층(after) 뒤에서만이다: "자양로 117 10" / "5호" 는 옆 칸의 수와 다음 줄이다 */
+const midRe = (after: string, br: string) => new RegExp(`(?:(?<=(?:${after})[ \\t]*제?[A-Za-z]?\\d{1,3})${br}(?=\\d{1,3}호)|(?<=\\d)${br}(?=[동층호](?![가-힣])|호에))`, 'g');
+/** no 는 건물번호·번지 가운데서 줄이 바뀐 자리와 나머지 번호 ("자양로 1" / "17, 101동 1004호"·"자양동 12" / "-3, 101동 1004호"). 그 뒤가 상세주소일 때만,
+ *  줄표 없이 갈렸으면 쉼표도 뒤따를 때만 받는다 */
+const mids = (br: string) => ({ tail: midRe('[동층]', br), rest: midRe('^', br),
+  no: new RegExp(`(?<=[로길동읍면리가][ \\t]*(?:산[ \\t]*)?\\d{1,5})(?:${br}\\d{1,3}(?:-\\d{1,3})?(?=,)|(?:-${br}|${br}-)\\d{1,4}(?!\\d))`, 'y') });
+const MID = mids('[ \\t]*\\r?\\n[ \\t]*');
+const MID_BR = mids('[ \\t]*(?:\\r?\\n|<br\\s*/?>|\\\\n)[ \\t]*');
+
+/** near 의 맨 앞에 이어진 상세주소의 길이와 그 앞 빈칸·쉼표의 길이 (re: tailRe·restRe). 번호 가운데서 줄이 바뀌었으면 붙인 글에서도 보고 더 긴 쪽을 받는다 */
+function tailAt(re: RegExp, mid: RegExp, near: string): { lead: number; len: number } | null {
+  const of = (m: RegExpExecArray | null) => m && { lead: (m[1] ?? m[2]).length, len: m[0].length };
+  const plain = of(re.exec(near));
+  const cuts = [...near.matchAll(mid)];
+  const whole = cuts.length ? re.exec(near.replace(mid, '')) : null;
+  // 붙인 수가 다섯 자리면 호수가 아니라 옆 칸의 수다 ("3층 59" / "102호")
+  if (!whole || /\d{5}/.test(whole[0])) return plain;
+  const glued = of(whole)!;
+  for (const c of cuts) if (c.index < glued.len) glued.len += c[0].length;
+  return glued.len > whole[0].length && glued.len > (plain?.len ?? 0) ? glued : plain;
+}
+const REST_BR = restRe('(?:[ \\t]|\\r?\\n|<br\\s*/?>|\\\\n)');
+
+/** 폭 없는 글자: 폭 없는 빈칸·이음·끊음, 낱말 잇기, 바이트 순서 표지, 줄 나눔 권고 붙임표, 방향 표지 */
+const INVISIBLE = /[­᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
+
+/** 글자 꾸밈 표지: 굵게·밑줄·취소선·첨자 (kordoc 이 가릴 것을 찾을 때 없는 셈 치는 것과 같은 목록) */
+export const STYLE_MARK = /(?<!\*)\*\*(?!\*)|(?<!_)__(?!_)|(?<!~)~~(?!~)|<\/?(?:u|b|i|s|em|strong|sup|sub|del|span|mark|small|big|ins|strike|tt|code|kbd|samp|var|q|cite|abbr|dfn)>/g;
+const UNSEEN = new RegExp(`${STYLE_MARK.source}|${INVISIBLE.source}`, 'g');
+/** 글을 엔진이 보는 대로: 꾸밈 표지와 폭 없는 글자를 빼고, 줄바꿈 아닌 빈칸(묶음 빈칸·전각 빈칸 …)과 전각 쉼표는 보통 것으로. pos 는 그 글의 자리 → raw 의 자리 */
+function plainView(raw: string): { near: string; pos: number[] } {
+  let near = '';
+  const pos: number[] = [];
+  const add = (from: number, to: number) => { near += raw.slice(from, to); for (let i = from; i < to; i++) pos.push(i); };
+  let i = 0;
+  for (const m of raw.matchAll(UNSEEN)) { add(i, m.index); i = m.index + m[0].length; }
+  add(i, raw.length);
+  return { near: near.replace(/[^\S\r\n]/g, ' ').replace(/，/g, ','), pos };
+}
 
 /** 주소 뒤 글의 판정 한 벌: 기본 주소(또는 그 괄호 참고항목)가 끝난 자리 end 뒤에 이어진 상세주소(동·층·호, tailRe)와 괄호 참고항목.
  *  가림의 네 길(외부 AI 로 보낼 글·글 파일 사본 withAddress, 한글 사본 손질 missedAddressHits, PDF 쪽 글)이 모두 이것으로 정한다.
  *  길마다 따로 정할 때는 같은 글이 길에 따라 달리 가려졌다: 보낼 글·글 파일 사본은 주소 다음 줄의 "101동 대표"·"3동 주민센터"·"1호 안건" 의
  *  동·호를 가리고 한글 사본은 남겼으며, "가동 3층"·건물 이름 + 호는 한글 사본만 가렸다.
  *  차례: 상세주소 → 괄호 → (상세주소가 앞에 없었으면) 상세주소. 닫는 괄호로 끝난 자리 뒤의 괄호는 다른 글이다.
- *  from 은 앞의 빈칸·쉼표·줄바꿈을 건너뛴 자리, unit 은 동·층·호가 바로 이어졌는가. probe 는 전각 숫자를 반각으로 바꾼 같은 자리의 글 */
-export function detailAfter(probe: string, end: number, breaks = false): { from: number; to: number; unit: boolean } | undefined {
-  const tail = (at: number) => (breaks ? TAIL_BR : TAIL).exec(probe.slice(at, at + 80));
+ *  from 은 앞의 빈칸·쉼표·줄바꿈·꾸밈 표지를 건너뛴 자리, unit 은 동·층·호가 바로 이어졌는가. probe 는 전각 숫자를 반각으로 바꾼 같은 자리의 글 */
+export function detailAfter(probe: string, end: number, breaks = false): Detail | undefined {
+  const start = Math.max(0, end - 40);
+  const raw = probe.slice(start, end + 320);
+  const asIs = detailIn(raw, end - start, breaks);
+  // 엔진이 보는 대로도 판정해 더 긴 쪽을 받는다. 있는 그대로만 보았더니 엔진이 뺀 호수를 못 찾아 굵은 글 "자양로 117, **301호** 이상봄"·묶음 빈칸
+  // "12호\u00a0이상봄" 의 호수가 네 길 모두에 남았고, 표지를 뺀 글만 보면 각주 번호가 붙은 "301호<sup>1)</sup>" 이 "301호1)" 이 되어 남는다
+  const { near, pos } = plainView(raw);
+  const plain = near === raw ? undefined : detailIn(near, pos.filter((p) => p < end - start).length, breaks);
+  const seen = plain && { from: pos[plain.from], to: pos[plain.to - 1] + 1, unit: plain.unit };
+  const best = seen && seen.to > (asIs?.to ?? 0) ? seen : asIs;
+  return best && { from: start + best.from, to: start + best.to, unit: best.unit };
+}
+type Detail = { from: number; to: number; unit: boolean };
+function detailIn(near: string, cut: number, breaks: boolean): Detail | undefined {
+  const mid = breaks ? MID_BR : MID;
+  const tail = (i: number) => tailAt(breaks ? TAIL_BR : TAIL, mid.tail, near.slice(i, i + 80));
   let from: number | undefined;
-  let to = end;
-  const t = tail(to);
-  if (t) { from = to + t[1].length; to += t[0].length; }
-  const p = probe[end - 1] === ')' ? null : (breaks ? PAREN_BR : PAREN).exec(probe.slice(to, to + 60));
+  let to = cut;
+  mid.no.lastIndex = cut;
+  const no = mid.no.exec(near)?.[0] ?? '';
+  if (no && tail(cut + no.length)) to += no.length;
+  const t = tail(to) ?? (CUT_AT.test(near.slice(Math.max(0, cut - 6), cut)) ? tailAt(breaks ? REST_BR : REST, mid.rest, near.slice(to, to + 40)) : null);
+  if (t) { from = to > cut ? cut + no.search(/\d/) : to + t.lead; to += t.len; }
+  const p = near[cut - 1] === ')' ? null : (breaks ? PAREN_BR : PAREN).exec(near.slice(to, to + 60));
   if (p) {
     from ??= to + p[1].length;
     to += p[0].length;
     const more = t ? null : tail(to);
-    if (more) to += more[0].length;
+    if (more) to += more.len;
   }
   return from === undefined ? undefined : { from, to, unit: !!t };
 }
@@ -194,8 +285,8 @@ export function applyHits(text: string, hits: RedactHit[]): string {
   return parts.join('');
 }
 
-/** 우리 주소 걸림이 kordoc 주소 걸림보다 뒤로 더 길면(칸 안 줄바꿈 뒤 "101동 1004호" 까지) 둘을 한 걸림으로 합친다:
- *  kordoc 은 줄 단위로 보아 "서울특별시 광진구 자양로 117" 까지만 잡고, 우리 걸림은 겹친다고 버려 동·호가 그대로 나갔다.
+/** 우리 주소 걸림이 kordoc 주소 걸림보다 앞이나 뒤로 더 길면 둘을 한 걸림으로 합친다. 뒤: kordoc 은 줄 단위로 보아 "서울특별시 광진구 자양로 117" 까지만
+ *  잡고, 우리 걸림은 겹친다고 버려 칸 안 줄바꿈 뒤의 "101동 1004호" 가 그대로 나갔다. 앞: "능동로" / "3길 12-1 (자양동, …)" 의 둘째 줄만 잡아 길 이름이 나갔다.
  *  합친 걸림의 가림 꼴은 앞은 kordoc 것, 뒤는 우리 것(시·구 이름은 그대로). 주소가 아닌 걸림과 겹치면 전처럼 버린다 */
 function mergeAddress(text: string, more: RedactHit[], base: RedactHit[]): { add: RedactHit[]; drop: Set<RedactHit> } {
   const sorted = [...base].sort((a, b) => a.index - b.index);
@@ -208,28 +299,35 @@ function mergeAddress(text: string, more: RedactHit[], base: RedactHit[]): { add
     const over: RedactHit[] = [];
     for (let k = j; k < sorted.length && sorted[k].index < end; k++) if (sorted[k].index + sorted[k].length > h.index) over.push(sorted[k]);
     if (!over.length) { add.push(h); continue; }
-    if (!over.every((b) => b.rule === 'address' && !drop.has(b)) || Math.max(...over.map((b) => b.index + b.length)) >= end) continue;
-    const from = Math.min(h.index, ...over.map((b) => b.index));
+    const first = Math.min(...over.map((b) => b.index));
+    const last = Math.max(...over.map((b) => b.index + b.length));
+    if (!over.every((b) => b.rule === 'address' && !drop.has(b)) || (first <= h.index && last >= end)) continue;
+    const from = Math.min(h.index, first);
+    const to = Math.max(end, last);
     const shift = (x: RedactHit) => ({ ...x, index: x.index - from });
-    add.push({ rule: 'address', index: from, length: end - from, masked: applyHits(text.slice(from, end), [...over.map(shift), shift(h)]) });
+    add.push({ rule: 'address', index: from, length: to - from, masked: applyHits(text.slice(from, to), [...over.map(shift), shift(h)]) });
     for (const b of over) drop.add(b);
   }
   return { add, drop };
 }
 
+/** 주소 걸림의 첫 줄. 줄이 바뀐 괄호("(자양동, 광진아파트" / ") 101동")는 닫는 괄호까지 한 덩이로 본다 */
+const FIRST_LINE = /^(?:[^\n(]|\([^()]*\)|\()*/;
+
 /** 엔진의 주소 걸림이 줄바꿈을 넘었으면 첫 줄까지만 남긴다: 다음 줄이 상세주소인지는 detailAfter 가 다시 정한다.
  *  엔진의 글 통째 규칙(redactText: PDF 쪽 글)은 주소 다음 줄의 "1호 안건"·"3층 대회의실"·"300호 규모" 의 호·층도 가려,
  *  같은 글이 한글·글 파일 사본(줄마다 봄)에서는 남고 가린 PDF 에서만 가려졌다 */
-function trimLines(text: string, base: { text: string; hits: RedactHit[] }): { text: string; hits: RedactHit[] } {
-  let out = base.text;
+function trimLines<T extends { text: string; hits: RedactHit[] }>(text: string, base: T): T {
+  let cut = false;
   const hits = base.hits.map((h) => {
-    const nl = h.rule === 'address' && h.masked.length === h.length ? text.slice(h.index, h.index + h.length).indexOf('\n') : -1;
-    if (nl < 0) return h;
-    const keep = text.slice(h.index, h.index + nl).replace(/[\s,]+$/, '').length;
-    out = out.slice(0, h.index + keep) + text.slice(h.index + keep, h.index + h.length) + out.slice(h.index + h.length);
+    if (h.rule !== 'address' || h.masked.length !== h.length) return h;
+    const line = FIRST_LINE.exec(text.slice(h.index, h.index + h.length))![0];
+    if (line.length === h.length) return h;
+    const keep = line.replace(/[\s,]+$/, '').length;
+    cut = true;
     return { ...h, length: keep, masked: h.masked.slice(0, keep) };
   });
-  return out === base.text ? base : { ...base, text: out, hits };
+  return cut ? { ...base, text: applyHits(text, hits), hits } : base;
 }
 
 function withAddress(text: string, found0: { text: string; hits: RedactHit[] }, opts: Opts) {
@@ -406,8 +504,26 @@ function withLocalPhones<T extends { text: string; hits: RedactHit[] }>(text: st
   return { ...found, text: applyHits(found.text, more), hits: [...found.hits, ...more].sort((a, b) => a.index - b.index) };
 }
 
+/** 줄이 바뀐 주소를 엔진이 첫 줄에서 더 알아본 것 (쪽 글: 좁은 칸의 주소는 어디서나 줄이 바뀐다). 엔진(4.26.11~)은 상세주소를 줄마다 보아
+ *  "자양로 117, 광진빌라" / "201호" 와 "자양로 117, 101동 10" / "04호" 는 건물번호까지만, "자양로 117," / "광진빌딩 301호 (자양동)" 은 하나도 잡지 않는다.
+ *  → 줄바꿈을 빈칸으로 바꾼 글(자리는 같다)에서 한 번 더 찾아 첫 줄의 몫만 받는다. 다음 줄이 상세주소인지는 withAddress 가 다시 정한다.
+ *  엔진은 낱말 사이 빈칸을 하나까지만 보고(PDF 의 줄바꿈은 \r\n 두 글자다) 폭 없는 글자는 건너뛴다 → 남는 자리는 폭 없는 글자로.
+ *  층·호 다음 줄의 낱말과 엔진이 잘못 아는 옆 칸의 낱말(MISREAD) 앞은 쌍반점으로 끊는다: "3층" / "건물 용도" 와 "1" / "004호 세대원" 을 이으면 엔진이 "3층 건물"·
+ *  "300호 세대" 같은 세는 말로 읽고 그 층·호를 상세주소에서 뺀다. 호수 가운데서 줄이 바뀐 뒤쪽 꼴은 tailRe 로는 못 찾는다 */
+const FLAT_GAP = new RegExp(`(?:(?<![^\\S\\r\\n])[^\\S\\r\\n]+)?\\r?\\n[^\\S\\r\\n]*|(?<=호)[^\\S\\r\\n](?=${MISREAD.ho})|(?<=층)[^\\S\\r\\n](?=${MISREAD.floor})`, 'g');
+function withWrapped(text: string, found: ReturnType<typeof kordocText>, opts: Opts): ReturnType<typeof kordocText> {
+  if (!(opts.rules ?? []).includes('address') || !text.includes('\n')) return found;
+  const base = trimLines(text, found);
+  const flat = text.replace(FLAT_GAP, (gap, at: number) => '\u200b'.repeat(gap.length - 1)
+    + (/^[호층](?!제\d|지[하층])[가-힣]/.test(text[at - 1] + text.slice(at + gap.length, at + gap.length + 2)) ? ';' : ' '));
+  // 첫 줄이 시·구 이름뿐이면 가릴 것이 없다 ("서울특별시 광진구" / "자양로 117")
+  const more = trimLines(text, kordocText(flat, { ...opts, rules: ['address'] })).hits.filter((h) => h.masked !== text.slice(h.index, h.index + h.length));
+  const { add, drop } = mergeAddress(text, more, base.hits);
+  return add.length ? { ...base, text: applyHits(base.text, add), hits: [...base.hits.filter((b) => !drop.has(b)), ...add].sort((a, b) => a.index - b.index) } : base;
+}
+
 export function redactText(text: string, opts: Opts = {}): ReturnType<typeof kordocText> {
-  return withLocalPhones(text, withAddress(text, kordocText(text, opts), opts), opts) as ReturnType<typeof kordocText>;
+  return withLocalPhones(text, withAddress(text, withWrapped(text, kordocText(text, opts), opts), opts), opts) as ReturnType<typeof kordocText>;
 }
 
 export function redactMarkdown(markdown: string, opts: Opts = {}): ReturnType<typeof kordocMarkdown> {
@@ -1082,9 +1198,6 @@ function joinBreaks(text: string, opts: Opts, probe = text): string {
 /** 글에 든 그림 바이트 (마크다운 ![](data:…)·<img src="data:…">) */
 const DATA_URI = /data:image\/[\w.+-]+;base64,[A-Za-z0-9+/=]+/gi;
 
-/** 폭 없는 글자: 폭 없는 빈칸·이음·끊음, 낱말 잇기, 바이트 순서 표지, 줄 나눔 권고 붙임표, 방향 표지 */
-const INVISIBLE = /[­᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
-
 /** 외부 AI 로 보낼 글 가리기. 문서 가리기·결재 전 점검과 같은 범위:칸에 나눠 적은 번호(마크다운·HTML 표, JSON 칸 배열)와
  *  줄바꿈(칸 안 <br>, JSON 의 \n, 강제 줄바꿈)으로 갈린 번호·전자우편·주소, 전화 열의 앞 0 빠진 숫자, 이름표 달린 카드번호까지.
  *  갈린 곳은 가릴 것이 걸칠 때만 붙인 글로 보낸다(되돌리기 대응표도 같은 글로 만든다) */
@@ -1128,6 +1241,10 @@ const MASKED_END = /(?<=[가-힣](?:시|군|구|도)[ \t]+)([^\s가-힣A-Za-z0-9
  *  (영문·숫자 가림 글자는 엔진이 받지 않는다). 못 알아보면 둘째 줄의 동·호가 가린 사본에 남고 남은 곳 0 으로 나갔다 */
 const maskedEnd = (maskChar: string) => (/[가-힣]/.test(maskChar) ? new RegExp(`(?<=[가-힣](?:시|군|구|도)[ \\t]+)(${maskChar}(?:${maskChar}|[ \\t,-])*)`, 'g') : MASKED_END);
 
+/** 가린 주소의 다음 줄이 가림 글자뿐인가: 엔진이 둘째 줄의 동·호까지 가린 꼴("●●● ●●●<br>●●●● ●●●●<br>(자양동, 광진아파트)").
+ *  그 줄의 끝도 주소가 끝난 자리다. 첫 줄 끝만 보면 셋째 줄의 괄호 참고항목이 가린 한글 사본에 그대로 남는다 */
+const maskedLine = (maskChar: string) => new RegExp(`[ \\t,]*<br\\s*/?>(?:[ \\t,-]*${maskChar.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})+(?=[ \\t,]*(?:<br|\\||\\(|\\n|$))`, 'iy');
+
 /** kordoc 주소 규칙이 못 잡는 주소만 (같은 글에서 kordoc 이 잡은 곳과 겹치면 뺀다).
  *  tail: 이미 센 주소(엔진이 가렸거나 여기서 찾은 것)의 괄호 뒤에 이어진 상세주소. 마저 가리되 건수에는 더하지 않는다.
  *  owner: 그 앞 주소가 이 글에 가려지지 않은 채 있을 때 그 걸림 (남길 글 판정을 한 주소로 하려고) */
@@ -1144,9 +1261,15 @@ export function missedAddressHits(text: string, maskChar = '●'): Array<RedactH
   for (let i = text.indexOf(shut); i >= 0; i = text.indexOf(shut, i + 1)) if (maskedAddressParen(text, i + shut.length, maskChar) && !ends.has(i + shut.length)) ends.set(i + shut.length, undefined);
   // 엔진이 가린 주소("광진구 ●●● ●●●")가 끝난 자리 (같은 줄의 괄호 참고항목, 줄이 바뀐 뒤의 동·호)
   // 끝은 마지막 가림 글자 바로 뒤: 그 뒤의 빈칸·쉼표는 detailAfter 가 원문에서와 같은 규칙으로 건너뛴다
+  const nextLine = maskedLine(maskChar);
   for (const m of text.matchAll(maskedEnd(maskChar))) {
-    const end = m.index + m[0].lastIndexOf(maskChar) + maskChar.length;
-    if (m[1].includes(maskChar) && !ends.has(end)) ends.set(end, undefined);
+    let end = m.index + m[0].lastIndexOf(maskChar) + maskChar.length;
+    if (!m[1].includes(maskChar)) continue;
+    if (!ends.has(end)) ends.set(end, undefined);
+    for (nextLine.lastIndex = end; nextLine.test(text);) {
+      end = nextLine.lastIndex;
+      if (!ends.has(end)) ends.set(end, undefined);
+    }
   }
   const tails = [...ends].flatMap(([end, owner]) => {
     const d = detailAfter(probe, end, true);
@@ -1159,9 +1282,38 @@ export function missedAddressHits(text: string, maskChar = '●'): Array<RedactH
   return [...extra, ...notOverlapping(tails, [...base, ...extra])].sort((a, b) => a.index - b.index);
 }
 
+/** 엔진이 가린 글을 줄마다 원본 줄로 되돌린다(원본에서 글자만 가린 줄일 때). 길이와 자리는 text 와 같다. 줄 수가 다르면 견줄 수 없어 text 그대로 */
+function unmasked(text: string, orig: string, maskChar: string): string {
+  const lines = text.split('\n');
+  const raw = orig.split('\n');
+  if (lines.length !== raw.length) return text;
+  const fits = (a: string, b: string) => {
+    if (a.length !== b.length) return false;
+    for (let k = 0; k < a.length; k++) if (a[k] !== b[k] && a[k] !== maskChar) return false;
+    return true;
+  };
+  return lines.map((line, i) => (fits(line, raw[i]) ? raw[i] : line)).join('\n');
+}
+
 /** 한글 사본 손질이 마저 가릴 곳: 엔진 주소 규칙이 못 잡는 주소(missedAddressHits)와 엔진 전화 규칙이 못 잡는 지역번호 없는 전화.
- *  전화는 보낼 글·글 파일 사본·PDF 쪽 글과 같은 판정(localPhoneHits)이다. 엔진이 같은 글에서 잡은 곳·주소 걸림과 겹치면 뺀다 */
-export function missedHits(text: string, rules: readonly RedactRule[], maskChar = '●'): ReturnType<typeof missedAddressHits> {
+ *  전화는 보낼 글·글 파일 사본·PDF 쪽 글과 같은 판정(localPhoneHits)이다. 엔진이 같은 글에서 잡은 곳·주소 걸림과 겹치면 뺀다.
+ *  orig: text 를 가리기 전의 원본 글. 주면 원본에서 찾아 text 에 남은 글자만 돌려준다. 가린 글에서만 찾으면 앞부분이 가려진 주소를 알아보지 못한다:
+ *  엔진은 "지하1층 B02호" 의 층까지만 가리고, 한 주소에서 찾은 "101동 1004호" 를 문서 전체에서 가려 다른 주소의 "자양현대 6차 ●●●● ●●●●●" 를 남긴다.
+ *  둘 다 사본에 그대로 남고 남은 곳 0 이었다. done: 그 주소에서 엔진이 이미 가린 토막(따로 한 곳으로 셌을 수 있다) */
+export function missedHits(text: string, rules: readonly RedactRule[], maskChar = '●', orig?: string): Array<ReturnType<typeof missedAddressHits>[number] & { done?: string[] }> {
+  const raw = orig === undefined ? text : unmasked(text, orig, maskChar);
+  if (raw !== text) {
+    const m0 = maskChar.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const run = new RegExp(`${m0}(?:[ \\t,()-]*${m0})*\\)?`, 'g');
+    return missedHits(raw, rules, maskChar).flatMap(({ owner, ...h }) => {
+      const now = text.slice(h.index, h.index + h.length);
+      const masked = Array.from({ length: h.length }, (_, k) => (h.masked[k] === maskChar ? maskChar : now[k])).join('');
+      if (masked === now) return [];
+      const done = [...now.matchAll(run)].filter((m) => !raw.startsWith(m[0], h.index + m.index)).map((m) => m[0]);
+      // owner 는 앞 주소가 text 에 가려지지 않은 채 있을 때만이다
+      return [{ ...h, masked, ...(owner && raw.startsWith(text.slice(owner.index, owner.index + owner.length), owner.index) ? { owner } : {}), ...(done.length ? { done } : {}) }];
+    });
+  }
   const address = rules.includes('address') ? missedAddressHits(text, maskChar) : [];
   if (!rules.includes('phone')) return address;
   const probe = narrow(text);

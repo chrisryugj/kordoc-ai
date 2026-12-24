@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import JSZip from 'jszip';
 import { markdownToHwpx, parse } from 'kordoc';
 import { maskForCloud } from '../src/infra/llm/index.js';
+import { dropPreviewDuplicates, joinSplitLines } from '../src/core/redact/index.js';
 import { missedAddressHits } from '../src/core/redact/rules.js';
 import { call, setupEnv } from './doc-helpers.js';
 
@@ -92,5 +93,36 @@ describe('칸 안 줄바꿈을 넘는 주소 (가린 사본)', () => {
     ]) expect(missedAddressHits(s).map((h) => s.slice(h.index, h.index + h.length)), s).toEqual([]);
     const copy = '| 주소 | 서울특별시 광진구 ●●● ●●●,<br>101동 1004호<br>(자양동, 광진아파트) |';
     expect(missedAddressHits(copy).map((h) => [copy.slice(h.index, h.index + h.length), h.tail ?? false])).toEqual([['101동 1004호<br>(자양동, 광진아파트)', true]]);
+  });
+});
+
+/** 엔진(kordoc 4.26.11)은 파일 안을 셀 때 두세 줄 주소를 줄마다 센다: 주소 하나가 미리보기 글까지 "주소 3곳" 이 되었다 */
+describe('줄마다 센 주소를 주소마다 한 곳으로', () => {
+  const hit = (masked: string, where = 'table') => ({ rule: 'address' as const, masked, where });
+  const count = (file: ReturnType<typeof hit>[], text: string[]) => dropPreviewDuplicates(joinSplitLines(file, text.map((t) => hit(t)))).map((h) => h.masked);
+
+  it('줄로 나뉜 것과 미리보기 글이 한 곳이 된다', () => {
+    expect(count([hit('광진구 ●●● ●●●,'), hit('●●●● ●●●●●'), hit('광진구 ●●● ●●●, ●●●● ●●●●●', 'preview')], ['광진구 ●●● ●●●,<br>●●●● ●●●●●'])).toEqual(['광진구 ●●● ●●●, ●●●● ●●●●●']);
+  });
+
+  it('첫 줄과 이은 글을 함께 센 꼴도 한 곳이고, 같은 모양의 한 줄 주소는 그대로 센다', () => {
+    const whole = '●●● ●● (●●●) ●●●● ●●●●';
+    expect(count([hit(whole, 'body'), hit('●●● ●● (●●●)'), hit(whole)], [whole, '●●● ●● (●●●)<br>●●●● ●●●●'])).toEqual([whole, whole]);
+  });
+
+  it('첫 줄에서 기본 주소만 따로 센 꼴도 그 주소의 것이다', () => {
+    const [base, whole] = ['광진구 ●●● ●●●', '광진구 ●●● ●●●, ●●●● ●●●●●'];
+    for (const part of [base, `${base},`]) expect(count([hit(part), hit(whole), hit(base)], [`${base}, ●●●●<br>●●●●●`, base])).toHaveLength(2);
+  });
+
+  it('같은 주소를 한 줄로도 적었으면 그 몫은 따로 센다', () => {
+    const [first, second, whole] = ['광진구 ●●● ●●●,', '●●●● ●●●●●', '광진구 ●●● ●●●, ●●●● ●●●●●'];
+    expect(count([hit(whole), hit(first), hit(second)], [whole, `${first}<br>${second}`])).toEqual([whole, whole]);
+    expect(count([hit(first), hit(second), hit(whole), hit(first), hit(second), hit(whole)], [`${first}<br>${second}`, whole, `${first}<br>${second}`, whole])).toHaveLength(4);
+  });
+
+  it('줄이 나뉜 주소가 없으면 받은 그대로', () => {
+    const file = [hit('광진구 ●●● ●●●'), hit('●●●● ●●●●●')];
+    expect(joinSplitLines(file, [hit('광진구 ●●● ●●●')])).toBe(file);
   });
 });

@@ -3,15 +3,17 @@
 
 import { describe, it, expect } from 'vitest';
 import { maskForCloud } from '../src/infra/llm/index.js';
-import { redactMarkdown } from '../src/core/redact/rules.js';
+import { detailAfter, redactMarkdown } from '../src/core/redact/rules.js';
 
 const BASE = '서울특별시 광진구 자양로 117 (자양동, 광진아파트)';
 
 describe('주소 괄호 뒤의 세는 말·안건 번호는 주소가 아니다', () => {
   it('외부 AI 로 보낼 글에 그대로 남는다', () => {
-    for (const tail of [' 2호 서식', ' 1호 안건을 상정', ' 300호 규모의 공동주택', ' 2호 태풍', ' 1호 법정', ' 5호 이상', ' 1,200호 공급', ' 500호 건설', ' 공동 1호 안건', ' 1동 2층 규모', ' 제3호']) {
+    for (const tail of [' 2호 서식', ' 1호 안건을 상정', ' 300호 규모의 공동주택', ' 5호 이상', ' 1,200호 공급', ' 공동 1호 안건', ' 1동 2층 규모']) {
       expect(maskForCloud(`${BASE}${tail}`), tail).toContain(tail.trim());
     }
+    // 같은 줄에 바로 이어 적은 호는 엔진(kordoc 4.26.11)이 상세주소로 보아 가린다. 우리 규칙은 그대로 둔다
+    for (const tail of [' 2호 태풍', ' 1호 법정', ' 500호 건설', ' 제3호']) expect(detailAfter(`${BASE}${tail}`, BASE.length), tail).toBeUndefined();
     expect(maskForCloud(`| 회의 | ${BASE}<br>2호 안건 심의 |`)).toContain('2호 안건');
     expect(redactMarkdown(`${BASE} 2호 서식`, { rules: ['address'] }).text).toContain('2호 서식');
   });

@@ -19,8 +19,12 @@ describe('가림 글자를 바꿔도 줄바꿈 뒤 상세주소를 찾는다', (
 
   it.each(['●', '*', '■', 'ㅁ', '모', '공'])('가림 글자 %s', (mc) => {
     const copy = redactMarkdown(ROW, { rules: ['address'], maskChar: mc }).text;
-    expect(copy).toContain('102동 1005호');
-    expect(missedAddressHits(copy, mc).map((h) => [copy.slice(h.index, h.index + h.length), h.tail ?? false])).toEqual([['102동 1005호<br>(자양동, 광진아파트)', true]]);
+    // 둘째 줄의 동·호는 엔진(kordoc 4.26.11)이 가리고, 셋째 줄의 괄호 참고항목은 우리가 마저 찾는다
+    expect(copy).not.toContain('102동 1005호');
+    expect(missedAddressHits(copy, mc).map((h) => [copy.slice(h.index, h.index + h.length), h.tail ?? false])).toEqual([['(자양동, 광진아파트)', true]]);
+    // 첫 줄만 가려진 글(4.26.10 까지의 사본)에서는 동·호부터
+    const old = `| 김가온 | 서울특별시 광진구 ${mc.repeat(3)} ${mc.repeat(3)},<br>102동 1005호<br>(자양동, 광진아파트) | 세대원 |`;
+    expect(missedAddressHits(old, mc).map((h) => [old.slice(h.index, h.index + h.length), h.tail ?? false])).toEqual([['102동 1005호<br>(자양동, 광진아파트)', true]]);
   });
 
   it('주소가 아닌 글 뒤의 줄은 건드리지 않는다', () => {

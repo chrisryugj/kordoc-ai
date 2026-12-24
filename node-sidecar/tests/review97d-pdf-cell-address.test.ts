@@ -73,6 +73,31 @@ describe('PDF: 괄호로 끝난 주소 다음 줄의 동·호', () => {
     expect([r.residual, r.notes]).toEqual([0, []]);
   }, 120_000);
 
+  it('시·구 이름 없는 주소가 건물번호 뒤에서 줄이 바뀌어도 가린다 (kordoc 4.26.11 은 한 줄일 때만 안다)', async () => {
+    const r = await redactPdf(await hangulPdf([[50, 780, '입주자 명부'], [150, 740, '자양로 117,'], [150, 726, '광진빌딩 1004호 (자양동)']]), { rules: ['address'], keep: () => false, dryRun: true });
+    expect(r.hits.map((h) => h.masked)).toEqual(['●●● ●●●,\r\n●●●● ●●●●● (●●●)']);
+    expect([r.residual, r.notes]).toEqual([0, []]);
+  }, 120_000);
+
+  it('건물 이름 뒤에서 줄이 바뀐 호까지 가린다', async () => {
+    const r = await redactPdf(await hangulPdf([[50, 780, '입주자 명부'], [150, 740, '서울특별시 광진구 자양로 117, 광진빌라'], [150, 726, '201호']]), { rules: ['address'], keep: () => false, dryRun: true });
+    expect(r.hits.map((h) => h.masked)).toEqual(['서울특별시 광진구 ●●● ●●●, ●●●●\r\n●●●●']);
+    expect([r.residual, r.notes]).toEqual([0, []]);
+  }, 120_000);
+
+  // 옆 칸이 있는 행은 쪽 글이 "101\r\n동 1004\r\n호" 처럼 갈려 앞부분만 찾는다: 문서 글에서 찾은 긴 주소를 겹친다고 버리면서 자리를 찾은 것으로 적어, 동·호가 보이는데 남은 곳 0 이었다
+  it.each([
+    ['서울특별시 광진구 자양로 117 (자양동,', '광진아파트) 101동 1004호', '●●● ●●● (●●●, ●●●●●) ●●●● ●●●●●'],
+    ['서울특별시 광진구 자양동 12-', '3 광진빌라 201호', '●●● ●●-● ●●●● ●●●●'],
+    ['서울특별시 광진구 자양로 1', '17, 101동 1004호', '●●● ●●●, ●●●● ●●●●●'],
+  ])('쪽 글에서 앞부분만 찾은 주소를 끝까지 가린다: %s / %s', async (first, second, masked) => {
+    const rows: Array<[number, number, string]> = [[50, 740, '홍가온'], [150, 740, first], [150, 726, second], [470, 740, '확인'], [50, 690, '나루'], [150, 690, '없음'], [470, 690, '확인']];
+    const r = await redactPdf(await hangulPdf(rows), { rules: ['address'], keep: () => false, dryRun: true });
+    const flat = (s: string) => s.replace(/\s+/g, '');
+    expect(r.hits.map((h) => flat(h.masked))).toEqual([flat(`서울특별시 광진구 ${masked}`)]);
+    expect([r.residual, r.notes]).toEqual([0, []]);
+  }, 120_000);
+
   it('가린 PDF 를 만들 때도 같은 수로 센다', async () => {
     const src = join(env.work, '입주자 명부.pdf');
     writeFileSync(src, await hangulPdf(ROWS));

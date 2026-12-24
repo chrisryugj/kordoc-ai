@@ -4,13 +4,17 @@
  * 쪽 SVG 의 <text> 는 글자 하나(rhwp)이거나 글 조각(kordoc, textLength 로 폭 고정)이라 라벨 문자열이 한 덩어리로 있지 않을 수 있다.
  * 글자마다 자리(조각은 폭을 글자 수로 나눠)를 잡고, 같은 y(±1)에서 x 오름차순으로 라벨 문자 시퀀스를 찾아
  * 그 글자가 든 <text> 요소에 data-kd-label 속성을 붙인다 (조각은 통째로).
+ * kordoc 조각 가운데 폭이 다른 글자가 섞인 것은 x 가 글자 가운데의 목록이고(4.26.11~), 장평을 배율로 건 조각은 자리가 제 matrix 안에 있다.
  */
 
 const TEXT_RE = /<text ([^>]*?)>([^<]+)<\/text>/g;
-const X_RE = /\bx="([\d.]+)"/;
+const X_RE = /\bx="([\d.]+(?: [\d.]+)*)"/;
 const Y_RE = /\by="([\d.]+)"/;
 const FS_RE = /\bfont-size="([\d.]+)"/;
 const TL_RE = /\btextLength="([\d.]+)"/;
+const MATRIX_RE = /\btransform="matrix\(([\d.]+) 0 0 1 (-?[\d.]+) (-?[\d.]+)\)"/;
+/** 한글·한자·전각은 글자 크기만큼, 나머지는 절반쯤 */
+const wide = (c: string) => (c.codePointAt(0) ?? 0) >= 0x1100;
 
 interface TextEl {
   /** 원본 SVG 문자열 내 시작/끝 오프셋 */
@@ -26,7 +30,7 @@ interface CharEl {
   ch: string;
   x: number;
   y: number;
-  /** 글자 폭(조각은 textLength 를 글자 수로 나눈 값)·글자 크기 */
+  /** 글자 폭(조각은 textLength 를 글자 수로 나눈 값, x 목록이면 글자 종류로 어림한 값)·글자 크기 */
   w: number;
   fs: number;
 }
@@ -50,8 +54,15 @@ function collectChars(svg: string): CharEl[] {
     const text = [...unescapeXml(m[2])];
     const fs = parseFloat(FS_RE.exec(m[1])?.[1] ?? "10");
     const tl = TL_RE.exec(m[1]);
+    const [, sx, dx, dy] = (MATRIX_RE.exec(m[1]) ?? ["", "1", "0", "0"]).map(Number);
+    const xs = x[1].split(" ").map(Number);
     const each = tl ? parseFloat(tl[1]) / text.length : fs * 0.9;
-    text.forEach((ch, k) => { if (ch.trim()) chars.push({ el, ch, x: parseFloat(x[1]) + k * each, y: parseFloat(y[1]), w: each, fs }); });
+    text.forEach((ch, k) => {
+      if (!ch.trim()) return;
+      const w = xs.length > 1 ? fs * (wide(ch) ? 1 : 0.55) : each;
+      const left = xs.length > 1 ? (xs[k] ?? xs[xs.length - 1]) - w / 2 : xs[0] + k * each;
+      chars.push({ el, ch, x: dx + left * sx, y: dy + parseFloat(y[1]), w: w * sx, fs });
+    });
   }
   lastEls = els;
   return chars;

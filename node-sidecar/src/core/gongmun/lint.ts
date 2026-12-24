@@ -98,9 +98,11 @@ function fitsAfter(rule: string, from: string, to: string, after: string): boole
   return !(from.endsWith('년') && !to.endsWith('년') && after.startsWith('도')); // 익년도·금년도는 '년도'가 한 낱말(명년도 → 내년도는 맞다)
 }
 
-/** 줄표 날짜 뒤에 물결로 이어 적은 월·일("2026-06-11~06-15", 파싱한 글의 물결은 "\~"): 1묶음 앞 날짜의 마침표, 2묶음 물결, 3·4묶음 월·일, 5묶음 뒤 마침표.
- *  엔진은 연도가 있는 앞 날짜만 지적해, 앞만 고치면 "2026. 6. 11.~06-15" 가 됐다(실제 공문 1건의 제목) */
+/** 줄표 날짜 뒤에 마침표나 빈칸을 두고 물결로 이어 적은 월·일("2026-06-11.∼06-15"·"2026-06-11 ~ 06-15"): 1묶음 앞 날짜의 마침표, 2묶음 물결, 3·4묶음 월·일,
+ *  5묶음 뒤 마침표. 바로 이어 적은 "2026-06-11~06-15" 는 엔진이 한 건으로 잡지만 이 꼴은 앞 날짜만 잡아, 앞만 고치면 "2026. 6. 11.∼06-15" 가 된다 */
 const HYPHEN_TAIL = /^(\.)?(\s*\\?[~∼～]\s*)(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])(?![\d-])(\.(?!\d))?/;
+/** 일만 적은 뒤 날짜("2026-06-11~15") 바로 뒤에 오면 그 수가 날짜가 아닌 글: "~15:00"·"~15%"·"~15명"·"~06월 15일". 조사와 "일" 은 날짜다 */
+const NOT_DAY = /^(?:[:%]|(?!일|까지|부터|에|의|로|자|중)[가-힣A-Za-z])/;
 
 /** 걸린 조각(match)을 무엇으로 바꾸면 되는가 — 정해진 값이 있을 때만. after 는 줄에서 match 뒤에 오는 글 */
 function correctedOf(f: { rule: string; match: string; suggest?: string }, after: string): string | undefined {
@@ -132,11 +134,21 @@ function correctedOf(f: { rule: string; match: string; suggest?: string }, after
     case 'MONEY_HANGUL_MISMATCH': return f.suggest && /^금[\d,]+원/.test(f.suggest) ? groupDigits(f.suggest) : undefined;
   }
   const a = /^(.+?)\s*→\s*(.+)$/.exec(f.suggest ?? '');
-  if (!a || a[1].trim() !== m || /[,·/]|또는/.test(a[2].replace(/(\d),(\d)/g, '$1$2'))) return undefined;
+  // 파싱한 글의 물결은 걸린 글에 "\~" 로, 엔진 제안에는 "~" 로 온다
+  const tilde = f.rule === 'DATE_HYPHEN' && m.includes('\\~');
+  if (!a || a[1].trim() !== (tilde ? m.replace('\\~', '~') : m) || /[,·/]|또는/.test(a[2].replace(/(\d),(\d)/g, '$1$2'))) return undefined;
   if (f.rule.startsWith('MONEY_')) return groupDigits(a[2].trim());
   if (!fitsAfter(f.rule, m, a[2].trim(), after)) return undefined;
-  const tail = f.rule === 'DATE_HYPHEN' ? HYPHEN_TAIL.exec(after) : null;
-  return tail ? `${a[2].trim()}${tail[2]}${Number(tail[3])}. ${Number(tail[4])}.` : a[2].trim();
+  if (f.rule !== 'DATE_HYPHEN') return a[2].trim();
+  // 뒤에 마침표가 있으면 엔진은 끝 마침표를 뺀 값을 준다. 우리는 그 마침표까지 바꾸므로(spanOf) 다시 넣는다
+  const to = tilde ? a[2].trim().replace('~', '\\~') : a[2].trim();
+  const tail = HYPHEN_TAIL.exec(after);
+  const day = /\\?[~∼～]\d{1,2}$/.exec(m);
+  if (day && NOT_DAY.test(after)) return to.replace(/\\?[~∼～].*$/, day[0]);
+  // 바로 뒤에 "일" 이 이어지면("~15일까지") 끝 마침표를 넣지 않는다: "15.일까지" 가 됐다
+  const end = (s: string, rest: string) => (rest.startsWith('일') ? s.replace(/\.$/, '') : s);
+  if (tail) return end(`${to.replace(/\.?$/, '.')}${tail[2]}${Number(tail[3])}. ${Number(tail[4])}.`, after.slice(tail[0].length));
+  return /^\.(?!\d)/.test(after) ? to.replace(/\.?$/, '.') : end(to, after);
 }
 
 /** TIME_AMPM 은 "오후 2시 30분"처럼 match 뒤까지 바꾼다 — 바꿀 길이 */

@@ -103,15 +103,15 @@ describe('63차 남은 것: 한글 가리기 손질의 읽기 수', () => {
     }
   }, 60_000);
 
-  it('CLI 로 읽은 글이 기본 출력과 자리가 어긋나면 쓰지 않고, 손질은 맞춰 보려고 다시 읽지 않고 예전처럼 두 출력을 읽는다', async () => {
+  it('CLI 로 읽은 글이 기본 출력과 자리가 어긋나면 서식 그대로 읽은 글로만 쓰고, 기본 출력은 따로 읽는다', async () => {
     const { work } = setupEnv();
     const path = await write(work, '명부.hwpx', roster(40, ['', '담당: 02-450-1234']));
     const { redact } = await import('../src/core/redact/index.js');
     seen.shiftRead = true;
     try {
       const r = await redact({ path, rules: ['phone', 'name', 'address'], keep: ['02-450-1234'] });
-      // CLI 읽기 1번 + 작업자 서식 그대로·기본 1번씩 (예전과 같은 두 번)
-      expect(seen.original).toBe(3);
+      // CLI 로 서식 그대로 1번 + 작업자에서 기본 출력 1번
+      expect(seen.original).toBe(2);
       expect(r.kept).toBe(1);
       expect(r.total).toBe(80);
       const back = await (await import('kordoc')).parse(readFileSync(r.output_path!));

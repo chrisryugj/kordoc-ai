@@ -5,6 +5,7 @@
  */
 
 import { readFile } from 'node:fs/promises';
+import { rasterizePageSvg } from 'kordoc';
 import { previewClose, previewOpen, previewPages } from './kordoc-preview.js';
 import type { PagePreview } from '../../types/rpc-contract.js';
 import { formatOf, tiffPages } from '../files/format.js';
@@ -70,7 +71,6 @@ async function renderHangul(path: string, spec: string | undefined, maxW: number
     // 끝 쪽을 안 적은 범위("2-")는 쪽 수를 안 뒤에 끝 쪽까지로 푼다 (PDF 와 같게)
     const all = parsePageSpec(spec, meta.page_count);
     const nums = (all.length ? all.filter((n) => n <= meta.page_count) : Array.from({ length: Math.min(DEFAULT_PAGES, meta.page_count) }, (_, i) => i + 1)).slice(0, MAX_PAGES);
-    const sharp = (await import('sharp')).default;
     const pages: PagePreview[] = [];
     for (let i = 0; i < nums.length; i += 12) {
       const got = await previewPages({ id: meta.id, pages: nums.slice(i, i + 12) }, signal);
@@ -78,10 +78,10 @@ async function renderHangul(path: string, spec: string | undefined, maxW: number
         signal?.throwIfAborted();
         const w = meta.sizes[(page - 1) * 2], h = meta.sizes[(page - 1) * 2 + 1];
         if (!svg || !w) continue;
-        // pt 단위 SVG 는 libvips·rsvg 판에 따라 밀도가 제곱으로 먹는다(kordoc rasterize 실측) → 같은 수의 px 단위로 바꿔 선형으로
-        const px = svg.replace(/^(<svg\b[^>]*?)\swidth="[\d.]+pt"\sheight="[\d.]+pt"/, `$1 width="${w}" height="${h}"`);
-        const png = await sharp(Buffer.from(px), { density: Math.min(600, (72 * maxW) / w), limitInputPixels: false }).png().toBuffer();
-        pages.push({ page, width: pt(w), height: pt(h), data_url: dataUrl('image/png', png) });
+        // sharp 에 쪽 SVG 를 바로 넘기면 글 조각의 폭(textLength)과 글자 자리(x 목록)를 읽지 않아 글이 겹치고 왼쪽으로 밀린다.
+        // 폭은 쪽 크기의 2배(A4 1,190px)까지다. 한글 문서의 PNG 는 쪽 SVG 를 못 연 때와 작은 그림에만 쓴다
+        const { data } = await rasterizePageSvg(svg, w, h, { maxWidthPx: maxW });
+        pages.push({ page, width: pt(w), height: pt(h), data_url: dataUrl('image/png', data) });
       }
     }
     return { page_count: meta.page_count, pages };

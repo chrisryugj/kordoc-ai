@@ -182,14 +182,22 @@ function pageHits(text: string, rules: readonly RedactRule[], known: Known, keep
 function plainHits(text: string, rules: readonly RedactRule[], known: Known, located?: Set<string>): RedactHit[] {
   // 쪽 글에서는 칸 안 두 줄 주소가 줄바꿈으로 갈린다: 주소 다음 줄의 동·호까지 본다(rules.ts detailAfter 가 줄바꿈을 넘는다).
   // 줄마다 보면 "… (자양동, 광진아파트)" / "101동 1004호" 의 둘째 줄이 가린 PDF 에 그대로 보이고 남은 곳 0 으로 나갔다
-  const hits: RedactHit[] = redactText(text, { rules }).hits.slice();
+  let hits: RedactHit[] = redactText(text, { rules }).hits.slice();
   for (const [orig, k] of known) {
     // 쪽 글은 줄바꿈·띄어쓰기가 문서 전체 글과 다르다 → 띄어쓰기를 무시하고 찾는다
     for (const m of text.matchAll(spaceBlind(orig))) {
       located?.add(orig);
       const i = m.index;
       const length = m[0].length;
-      if (!hits.some((h) => i < h.index + h.length && h.index < i + length)) hits.push({ rule: k.rule, index: i, length, masked: k.masked });
+      const over = hits.filter((h) => i < h.index + h.length && h.index < i + length);
+      if (over.some((h) => h.rule !== k.rule || (h.index <= i && h.index + h.length >= i + length))) continue;
+      // 쪽 글에서는 앞부분만 찾은 것("…117 (자양동," / "광진아파트)" 까지)이면 둘을 합쳐 끝까지 가린다: 겹친다고 버렸더니 동·호가 그대로 보이는데
+      // 위에서 자리를 찾은 것으로 적어 남은 곳 0 으로 알렸다
+      const a = over.find((h) => h.index < i);
+      const b = over.find((h) => h.index + h.length > i + length);
+      const index = a?.index ?? i;
+      hits = hits.filter((h) => !over.includes(h));
+      hits.push({ rule: k.rule, index, length: (b ? b.index + b.length : i + length) - index, masked: (a?.masked.slice(0, i - index) ?? '') + k.masked + (b?.masked.slice(i + length - b.index) ?? '') });
     }
   }
   return hits;
@@ -323,8 +331,9 @@ export async function redactPdf(
     const joined = joinBroken(whole.markdown);
     for (const md of joined === whole.markdown ? [whole.markdown] : [whole.markdown, joined]) {
       for (const h of redactMarkdown(md, { rules }).hits) {
-        const orig = md.slice(h.index, h.index + h.length);
-        if (squeeze(orig).length >= 2 && !/[\\*|]/.test(orig) && !known.has(orig)) known.set(orig, { rule: h.rule, masked: h.masked });
+        // 두 줄로 적은 주소를 한 걸림으로 받으면 칸 안 줄바꿈 표지(<br>)가 들어 있다: 쪽 글에는 없는 글자라 빈칸으로 바꿔 찾는다
+        const [orig, masked] = [md.slice(h.index, h.index + h.length), h.masked].map((t) => t.replace(/<br\s*\/?>/gi, ' '));
+        if (squeeze(orig).length >= 2 && !/[\\*|]/.test(orig) && !known.has(orig)) known.set(orig, { rule: h.rule, masked });
       }
     }
   }

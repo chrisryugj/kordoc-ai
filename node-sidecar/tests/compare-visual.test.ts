@@ -50,6 +50,17 @@ describe('svgGlyphs (rhwp 쪽 SVG)', () => {
     expect(out[2]).toMatchObject({ x: 100, w: 5 }); // textLength × 장평
   });
 
+  it('kordoc 조각의 x 목록(글자 가운데)과 제 배율(matrix)을 읽는다', () => {
+    const list = svgGlyphs('<g transform="translate(100,0)"><text x="15 22.75 35" y="50" font-size="10" text-anchor="middle">가1나</text></g>', 0);
+    expect(list.map((x) => [x.c, Math.round(x.x * 100) / 100])).toEqual([['가', 110], ['1', 120], ['나', 130]]);
+    const scaled = svgGlyphs('<text x="5 14 23" y="0" transform="matrix(0.8 0 0 1 100 200)" font-size="10" text-anchor="middle">홍길동</text>', 0);
+    expect(scaled.map((x) => Math.round(x.x * 100) / 100)).toEqual([100, 107.2, 114.4]);
+    expect(scaled[2].w).toBeCloseTo(8);
+    expect(scaled[0].y).toBeCloseTo(200 - 8.8);
+    // 글 하나를 배율로 건 조각은 x 가 0 이고 자리는 matrix 안에 있다
+    expect(svgGlyphs('<text x="0" y="0" transform="matrix(0.9 0 0 1 60 70)" font-size="10">가</text>', 0)[0]).toMatchObject({ x: 60 });
+  });
+
   it('같은 줄 다음 글자까지를 폭으로', () => {
     const out = svgGlyphs('<text x="0" y="10" font-size="10">가</text><text x="12" y="10" font-size="10">나</text>', 0);
     expect(out[0].w).toBeCloseTo(10.5); // 간격 12 는 글자 크기 × 1.05 로 자른다

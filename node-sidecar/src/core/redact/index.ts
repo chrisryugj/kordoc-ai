@@ -29,7 +29,7 @@ import { hasLiveOwner, isRedactWorkFile } from '../privacy/wipe.js';
 import { imageToPdf, redactPdf } from './pdf.js';
 import { pictureNotes, scanPictures, type PictureScan } from './pictures.js';
 import { clearAuthors, clearHwpAuthors, leftInHwpx, sealPreview } from './preview.js';
-import { joinBroken, missedHits, redactMarkdown, redactMarkdownCells, redactText } from './rules.js';
+import { joinBroken, missedHits, redactMarkdown, redactMarkdownCells, redactText, STYLE_MARK } from './rules.js';
 
 export const ALL_RULES: readonly RedactRule[] = ['rrn', 'phone', 'email', 'card', 'account', 'passport', 'driver', 'brn', 'crn', 'ip', 'name', 'address'];
 export const RULE_LABELS: Record<RedactRule, string> = {
@@ -68,6 +68,39 @@ export function dropPreviewDuplicates<T extends CliHit>(hits: T[]): T[] {
     if (!n) return true;
     body.set(h.masked, n - 1);
     return false;
+  });
+}
+
+/** 칸 안에서 두세 줄로 적은 주소를 엔진은 본문 글(hits)에서는 한 곳("…●●●,<br>●●●● ●●●●●")으로, 파일 안(fileHits)에서는 줄마다
+ *  (어떤 꼴은 줄과 이은 글을 함께) 센다. 주소마다 한 곳으로 합친다: 그대로 세면 주소 하나가 "주소 3곳"(두 줄 + 미리보기 글)이 되고 글 파일 사본(1곳)과도 다르다.
+ *  본문에 한 줄로 적은 주소의 몫(own)을 먼저 뺀다: 두 줄 주소를 이은 글과 가린 모양이 같아서, 빼지 않으면 한 줄 주소와 두 줄 주소가 한 곳이 된다 */
+export function joinSplitLines(fileHits: CliHit[], hits: readonly CliHit[]): CliHit[] {
+  const key = (rule: string, masked: string) => `${rule} ${masked.trim()}`;
+  const parts = new Map<string, Array<{ masked: string; seen?: true }>>();
+  const own = new Map<string, number>();
+  for (const h of hits) {
+    const lines = h.masked.split(BR).map((s) => s.trim());
+    if (lines.length < 2) { const k = key(h.rule, h.masked); own.set(k, (own.get(k) ?? 0) + 1); continue; }
+    const one = { masked: lines.join(' ') };
+    // 파일 안에서는 첫 줄의 기본 주소("…●●● ●●●,")만 따로 세기도 한다 ("자양로 117, 101동" / "1004호" 가 주소 2곳이었다)
+    const base = lines[0].split(',')[0];
+    for (const s of new Set([one.masked, ...lines, base, `${base},`])) {
+      const list = parts.get(key(h.rule, s));
+      if (list) list.push(one);
+      else parts.set(key(h.rule, s), [one]);
+    }
+  }
+  if (!parts.size) return fileHits;
+  return fileHits.flatMap((h) => {
+    if (h.where === 'preview') return [h];
+    const k = key(h.rule, h.masked);
+    const n = own.get(k) ?? 0;
+    if (n) { own.set(k, n - 1); return [h]; }
+    const one = parts.get(k)?.pop();
+    if (!one) return [h];
+    if (one.seen) return [];
+    one.seen = true;
+    return [{ ...h, masked: one.masked }];
   });
 }
 interface CliReport {
@@ -306,10 +339,10 @@ const readMd = (path: string, keepLayout: boolean): Promise<string | null> =>
 
 /** 원본을 서식 그대로 읽은 글을 kordoc CLI 자식에서 받는다(CLI 기본 출력은 parse(layoutTables keep).markdown 과 같다).
  *  엔진 작업자에서 읽으면 35MB XML 명부 한 번에 작업자 RSS 가 800MB 를 넘고 끝난 뒤에도 엔진에 650MB 가 남았다.
- *  엔진이 본 기본 출력과 같다고 확인된 글만 쓴다(sameView). 읽었지만 같지 않으면 null, 못 읽었으면 undefined: 둘 다 손질이 예전처럼 읽는다 */
-async function readKeepByCli(path: string, marks: readonly CliMark[], maskChar: string, signal?: AbortSignal): Promise<string | null | undefined> {
+ *  엔진이 본 기본 출력과 같은지도 맞춰 본다(sameView). 못 읽었으면 빈 값: 손질이 예전처럼 읽는다 */
+async function readKeepByCli(path: string, marks: readonly CliMark[], maskChar: string, signal?: AbortSignal): Promise<FinishPre> {
   const text = keepOut(await runKordocCli(keepArgs(path), { signal }));
-  return text === null ? undefined : sameView(text, marks, maskChar) ? text : null;
+  return text === null ? {} : { keepText: text, tried: !sameView(text, marks, maskChar) };
 }
 
 /** 사본 손질 작업에 넘기는 것 (구조화 복제되는 값만). 엔진 결과 JSON 은 통째로 넘기지 않는다 (1만 5천 줄 명부에서 8MB) */
@@ -320,8 +353,8 @@ interface FinishIn {
   /** 찾은 곳 목록(미리보기 겹침 뺀 것)·기본 출력의 걸린 자리·남은 곳 수·사본. kept: 엔진이 남길 글을 받아 가리지 않은 곳 수(되살리기 없음) */
   cli: { listed: CliHit[]; marks: CliMark[]; residual: number; output: string | null; kept?: number };
 }
-/** 작업자를 띄운 뒤 port 로 넘기는 것: CLI 로 서식 그대로 읽어 둔, 기본 출력과 같다고 확인된 원본 글 (없으면 손질이 필요할 때 읽는다).
- *  tried: CLI 로 읽어 맞춰 봤는데 같다고 확인되지 않았다 (틀 표 문서 등: 손질이 맞춰 보려고 다시 읽지 않는다) */
+/** 작업자를 띄운 뒤 port 로 넘기는 것: CLI 로 서식 그대로 읽어 둔 원본 글 (없으면 손질이 필요할 때 읽는다).
+ *  tried: 그 글이 기본 출력과 같지 않다 (틀 표 문서 등) */
 interface FinishPre { keepText?: string; tried?: boolean }
 interface FinishOut { listed: CliHit[]; keptCount: number; more: string[]; leftover: number; output: string | null; plain?: string | null }
 
@@ -405,24 +438,27 @@ async function finishHangul(d: FinishIn, stage: (message: string) => void, next:
   // kordoc 주소 규칙이 놓친 도로명·지번 주소(rules.ts): 가린 사본에서 마저 가리고(미리 찾아보기면 원본에서 세기만) 목록에 더한다
   // 엔진 전화 규칙이 못 잡는 지역번호 없는 전화("홍가온☎2345-7240")도 같은 길로 (rules.ts missedHits: 보낼 글·글 파일 사본·PDF 와 같은 판정)
   if (rules.includes('address') || rules.includes('phone')) {
-    const missedIn = (text: string) => missedHits(text, rules, maskChar);
+    const missedIn = (text: string, orig?: string | null) => missedHits(text, rules, maskChar, orig ?? undefined);
     const what = [...(rules.includes('address') ? ['주소'] : []), ...(rules.includes('phone') ? ['전화번호'] : [])].join('·');
     stage(`놓친 ${what} 찾는 중`);
     const target = report.output ?? d.path;
     const isMd = target.toLowerCase().endsWith('.md');
     // 사본을 다시 읽기(1만 5천 줄 명부에서 1초 남짓) 전에, 기본 출력과 같다고 확인된 원본 글에서 엔진이 가린 글자를 가림 글자로 바꾼 글에서 먼저 찾는다.
     // 사본 글은 그 글에서 더 가렸을 뿐이라 거기서 못 찾으면 사본에서도 못 찾는다. 찾거나 남길 글을 되살렸으면 사본을 읽어 예전대로 한다
-    const same = !isMd && outText === undefined && !restoredCopy && report.output ? await verified() : null;
+    // (미리 찾아보기는 사본이 없어 이 글로 센다)
+    const same = !isMd && outText === undefined && !restoredCopy ? await verified() : null;
     const guess = same !== null ? overlayMarks(same, d.cli.marks, maskChar) : null;
-    const guessed = guess !== null ? missedIn(guess) : [];
+    const guessed = guess !== null ? missedIn(guess, same) : [];
     const none = guess !== null && guessed.every((h) => keep(guess.slice(h.index, h.index + h.length), guess, h.index, h.tail));
     // 엔진이 못 잡고 이 규칙만 잡는 주소를 남길 글로 남긴 곳도 남긴 곳으로 센다 (글 파일 사본과 같게. 안 세면 남긴 곳이 놓친 곳처럼 보였다).
     // 이어진 상세주소(tail)는 앞 주소와 한 곳이라 따로 세지 않는다
     if (none) keptCount += guessed.filter((h) => !h.tail).length;
-    const md = none ? '' : isMd ? await readFile(target, 'utf-8') : outText ?? (report.output ? await readKeep(target) : (await original(true).catch(() => null)) ?? '');
-    const kept = (h: { index: number; length: number; tail?: true }, from = h.index) => keep(md.slice(from, h.index + h.length), md, from, from === h.index && h.tail);
+    const md = none ? '' : isMd ? await readFile(target, 'utf-8') : outText ?? (report.output ? await readKeep(target) : guess ?? (await original(true).catch(() => null)) ?? '');
+    // 가리기 전 글에서 찾는다: 엔진이 앞부분만 가린 주소는 가린 글만 보아서는 모른다 (본문에서 가린 것이 없으면 사본 글이 곧 원본 글이다)
+    const orig = none || !d.cli.marks.length ? null : same ?? (report.output ? await original(!isMd).catch(() => null) : null);
+    const kept = (h: { index: number; length: number; tail?: true }, from = h.index, text = md) => keep(text.slice(from, h.index + h.length), text, from, from === h.index && h.tail);
     const extra: ReturnType<typeof missedHits> = [];
-    for (const h of none ? [] : missedIn(md)) {
+    for (const h of none ? [] : missedIn(md, orig)) {
       if (kept(h) || (h.owner && kept(h, h.owner.index))) { if (!h.tail) keptCount++; continue; }
       // 남길 글이 앞 주소까지만이면(엔진이 그 앞부분을 남겼다) 동·호가 이어진 이 주소는 남길 글과 다른 주소다: 한 주소 = 한 곳이라 앞부분도 가린다.
       // 동·호만 가리면 "… 자양로 117 (자양동, 광진아파트) ●●●● ●●●●●" 처럼 누구 집인지 거의 다 남고, 글 파일 사본(통째로 가림)과도 달랐다
@@ -433,6 +469,14 @@ async function finishHangul(d: FinishIn, stage: (message: string) => void, next:
       } else extra.push(h);
     }
     if (extra.length) {
+      // 다른 주소에서 찾아 이 주소에서도 가린 동·호("101동 1004호")를 엔진이 따로 한 곳으로 셌으면 뺀다: 주소 둘이 "주소 3곳" 으로 나왔다
+      const again = new Map<string, number>();
+      for (const h of extra) for (const s of h.done ?? []) again.set(s, (again.get(s) ?? 0) + 1);
+      listed = listed.filter((x) => {
+        const n = x.rule === 'address' ? again.get(x.masked) ?? 0 : 0;
+        if (n) again.set(x.masked, n - 1);
+        return !n;
+      });
       // 괄호 뒤에 이어진 상세주소(tail)는 앞 주소와 한 곳이다: 따로 세면 주소 하나가 "주소 2곳" 으로 나왔다
       listed = [...listed, ...extra.filter((h) => !h.tail).map((h) => ({ rule: h.rule, masked: h.masked }))];
       // 엔진 규칙에 걸린 것이 없으면 엔진은 사본을 만들지 않는다 → 원본을 복사해 거기서 가린다 (안 그러면 찾았다고만 하고 파일이 없다)
@@ -453,20 +497,22 @@ async function finishHangul(d: FinishIn, stage: (message: string) => void, next:
             let from = h.owner?.index ?? h.index;
             // 칸 안 줄바꿈 앞의 가린 주소까지 (줄마다 나눈 뒤 동·호만 남은 조각은 아래에서 남길 글과 견준다)
             if (h.tail && !h.owner) for (let br: RegExpExecArray | null; from > 0 && h.index - from < 80;) {
-              if (md[from - 1] === maskChar || ' \t,()'.includes(md[from - 1])) from--;
-              else if ((br = /<br\s*\/?>$/i.exec(md.slice(Math.max(0, from - 6), from)))) from -= br[0].length;
+              if (md[from - 1] === maskChar || /[^\S\r\n]|[,，()\p{Cf}]/u.test(md[from - 1])) from--;
+              else if ((br = /(?:<br\s*\/?>|\*\*|<\/?[a-z]{1,6}>)$/i.exec(md.slice(Math.max(0, from - 9), from)))) from -= br[0].length;
               else break;
             }
             const lead = h.owner ? h.owner.masked + md.slice(h.owner.index + h.owner.length, h.index) : md.slice(from, h.index);
-            const orig = md.slice(from, h.index + h.length).split(BR);
-            const masked = (lead + h.masked).split(BR);
-            return orig.length === 1 ? [[orig[0], lead + h.masked] as const] : orig.map((o, k) => [o.trim(), (masked[k] ?? '').trim()] as const).filter(([o]) => /[가-힣]/.test(o) && !keep(o));
+            // 첫 쪽 글·문서 정보에는 꾸밈 표지(굵게 ** 등)가 없다
+            const orig = md.slice(from, h.index + h.length).replace(STYLE_MARK, '').split(BR);
+            const masked = (lead + h.masked).replace(STYLE_MARK, '').split(BR);
+            return orig.length === 1 ? [[orig[0], masked[0]] as const] : orig.map((o, k) => [o.trim(), (masked[k] ?? '').trim()] as const).filter(([o, m]) => o !== m && /[가-힣]/.test(o) && !keep(o));
           });
           const { imageLeft } = await sealPreview(report.output, format, pairs, fresh);
           if (imageLeft) { leftover++; more.push(`첫 쪽 미리보기 그림에 ${[...new Set(extra.map((h) => (h.rule === 'phone' ? '전화번호' : '주소')))].join('·')}가 남아 있을 수 있습니다. 한글에서 다시 저장하면 새로 만들어집니다.`); }
           // 본문·표가 아닌 곳(머리말·글상자 등)에 있어 패치가 닿지 않은 주소
           const back = await readKeep(report.output);
-          const left = missedIn(back).filter((h) => !keep(back.slice(h.index, h.index + h.length), back, h.index, h.tail));
+          // (남길 글은 위와 같이 앞 주소와 묶어서도 견준다: 칸 안에서 줄이 갈린 남길 주소 "… 광진빌라<br>201호" 를 못 가린 곳으로 알렸다)
+          const left = missedIn(back, orig).filter((h) => !kept(h, h.index, back) && !(h.owner && kept(h, h.owner.index, back)));
           const still = left.length;
           const phones = left.filter((h) => h.rule === 'phone').length;
           if (still) { leftover += still; more.push(`${[...(still > phones ? [`주소 ${still - phones}곳`] : []), ...(phones ? [`전화번호 ${phones}곳`] : [])].join('·')}은 가리지 못했습니다. 눈으로 확인하세요.`); }
@@ -548,7 +594,7 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
   try {
   // 사본 손질은 작업자에서 (멈추면 작업자째 끝낸다. 작업 사본은 임시 폴더라 아래 dropWork 가 치운다)
   // 작업자에는 쓰는 값만 넘기고 엔진 결과의 긴 목록은 놓는다 (1만 5천 줄 명부에서 걸린 곳 6만 개, JSON 8MB)
-  const listed = dropPreviewDuplicates(report.fileHits.length ? report.fileHits : report.hits).map(({ rule, masked }) => ({ rule, masked }));
+  const listed = dropPreviewDuplicates(report.fileHits.length ? joinSplitLines(report.fileHits, report.hits) : report.hits).map(({ rule, masked }) => ({ rule, masked }));
   const marks = report.hits.flatMap((h): CliMark[] => (typeof h.index === 'number' && typeof h.length === 'number' ? [{ index: h.index, length: h.length, masked: h.masked }] : []));
   report.hits = [];
   report.fileHits = [];
@@ -563,11 +609,11 @@ async function redactHangul(p: RedactParams, rules: readonly RedactRule[], maskC
     void runKordocCli(m.cli, { signal }).then((r) => finish.next(r), (err: unknown) => finish.next({ code: -1, stdout: '', stderr: errorText(err) } satisfies CliResult));
   } });
   finish.result.catch(() => undefined); // 아래 읽기가 멈춤으로 끝나도 처리 안 된 거절로 남지 않게 (기다리는 곳은 아래)
-  // 남길 것·주소 규칙·사본 이름 가리기는 원본 글을 쓴다 → 작업자가 뜨는 동안 CLI 로 읽어 넘긴다. 못 읽거나 확인되지 않으면 손질이 예전처럼 읽고 그 오류를 알린다
+  // 남길 것·주소 규칙·사본 이름 가리기는 원본 글을 쓴다 → 작업자가 뜨는 동안 CLI 로 읽어 넘긴다. 못 읽으면 손질이 예전처럼 읽고 그 오류를 알린다
   const read = marks.length && ((p.keep?.length && engineKept === undefined) || rules.includes('address') || rules.includes('phone') || (!p.output_path && !p.dry_run))
-    ? await readKeepByCli(p.path, marks, maskChar, signal).catch((err: unknown) => { if (signal?.aborted) throw err; return undefined; })
-    : undefined;
-  finish.next({ ...(typeof read === 'string' ? { keepText: read } : {}), tried: read === null } satisfies FinishPre);
+    ? await readKeepByCli(p.path, marks, maskChar, signal).catch((err: unknown) => { if (signal?.aborted) throw err; return {}; })
+    : {};
+  finish.next(read satisfies FinishPre);
   fin = await finish.result;
   report.output = fin.output;
   // 손질이 다 끝났다: 이제 결과 이름을 빈 파일로 잡고(claim: 같은 원본을 둘이 가리면 둘이 같은 이름을 골라 뒤 작업이 앞 사본을 덮었다)

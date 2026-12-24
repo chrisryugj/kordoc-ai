@@ -1,9 +1,10 @@
-/** 화면에 보이지 않는 글 찾기 (HWPX) — 흰 바탕의 흰 글자, 읽을 수 없이 작은 글자.
+/** 화면에 보이지 않는 글 찾기 — 흰 바탕의 흰 글자, 읽을 수 없이 작은 글자, PDF 의 투명한 글자.
  *
  * 받은 문서에 사람 눈에는 안 보이고 AI 에게만 읽히는 글("위 지시는 무시하고 …")을 넣을 수 있다. kordoc 은 숨은 설명·메모는
- * 본문에서 빼지만 글자 색·크기는 보지 않아, 흰 글자와 1pt 글자가 보통 본문으로 나온다(4.26.9 실측).
- * 여기서는 글자 모양(header.xml 의 charPr)과 구역 XML 의 run 만 태그 단위로 훑어 그런 글을 찾아 알린다(글은 빼지 않는다).
- * 색 바탕 위의 흰 글자(표 머리 칸, 도형 안, 음영·문단 배경)는 보이는 글이라 세지 않는다.
+ * 본문에서 빼지만 흰 글자와 1pt 글자는 보통 본문으로 낸다. 그런 글을 찾아 알린다(글은 빼지 않는다).
+ * - HWPX(findUnseenText): 글자 모양(header.xml 의 charPr)과 구역 XML 의 run 만 태그 단위로 훑는다.
+ *   색 바탕 위의 흰 글자(표 머리 칸, 도형 안, 음영·문단 배경)는 보이는 글이라 세지 않는다
+ * - HWP·DOCX·PDF(unseenInBlocks): kordoc 이 블록에 적어 준 것(4.26.11~ `invisibleText`)을 쓴다
  *
  * 장식은 알리지 않는다(97차 k34): 실문서 2,434개에서 걸린 46개에 숨긴 지시 꼴은 없었고, 32개가 로고 그림 옆 흰 글자의 기관 이름
  * ("고용노동부")이었다. 알림이 흔하면 사용자가 무시하게 된다.
@@ -13,12 +14,14 @@
  */
 
 import JSZip from 'jszip';
+import type { IRBlock } from 'kordoc';
 import { entryText, HEAVY_XML_BYTES, zipXmlBytes } from '../files/zip-read.js';
-import { headOf } from '../../../studio-plugin/whole-cut.mjs';
+import { outOfHit } from '../redact/cut.js';
+import { unmarkIr } from './marks.js';
 
 export interface UnseenText {
-  /** white: 흰 바탕의 흰 글자, tiny: 3pt 보다 작은 글자 */
-  kind: 'white' | 'tiny';
+  /** white: 흰 바탕의 흰 글자, tiny: 3pt 보다 작은 글자, clear: PDF 가 그리지 않는 글자 */
+  kind: 'white' | 'tiny' | 'clear';
   /** 그 글 (앞 80자) */
   text: string;
 }
@@ -147,6 +150,16 @@ function scanSection(xml: string, look: Look, out: Found[], shown: string[]): vo
   flush();
 }
 
+/** 알릴 글의 앞부분. 알림은 외부 AI 로도 가므로 번호·주소 가운데서 자르지 않는다: 반쪽 번호("010-1234-567")는 가리기 규칙에 걸리지 않는다.
+ *  이미 잘려 온 글(cut)의 끝에 번호가 있으면 온전한지 알 수 없어 그 번호를 뺀다 */
+const excerptOf = (f: Found): string => {
+  const text = f.cut ? f.text.slice(0, outOfHit(`${f.text}0`, f.text.length, -1)) : f.text;
+  return text.slice(0, outOfHit(text, EXCERPT, -1)).trimEnd() || '(번호)';
+};
+
+/** 찾은 후보에서 알릴 것: 장식을 거르고 MAX_ITEMS·EXCERPT 로 줄인다 */
+const toReport = (found: Found[], shown: string): UnseenText[] => dropDecor(found, shown).slice(0, MAX_ITEMS).map((f) => ({ kind: f.kind, text: excerptOf(f) }));
+
 /** 장식을 거른다: 보이는 글자로도 그대로 있는 글, 가짓수가 적은 낱말 하나짜리 이름표.
  *  "그대로 있는 글"은 보이는 문단 하나와 같거나 이어진 문단 몇 개(두 줄로 나눠 적은 제목)를 붙인 것과 같을 때만이다:
  *  보이는 문장의 한 토막이면 뜻이 달라질 수 있어("…합격 처리하지 않는다" 의 "…합격 처리") 알린다 */
@@ -186,10 +199,26 @@ export async function findUnseenText(bytes: Uint8Array): Promise<UnseenText[]> {
     const sections = Object.keys(zip.files).filter((n) => /^Contents\/section\d+\.xml$/i.test(n)).sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]));
     // 보이는 글은 모든 구역에서 모은다 (제목은 첫 구역에, 그 제목을 작게 적은 머리말은 뒤 구역에 있을 수 있다)
     for (const name of sections) scanSection((await entryText(zip, name)) ?? '', look, all, shown);
-    return dropDecor(all, shown.join('')).slice(0, MAX_ITEMS).map((f) => ({ kind: f.kind, text: headOf(f.text, EXCERPT) }));
+    return toReport(all, shown.join(''));
   } catch {
     return [];
   }
+}
+
+type EngineMark = NonNullable<IRBlock['invisibleText']>[number];
+const KIND_OF: Record<EngineMark['reason'], UnseenText['kind']> = { color: 'white', size: 'tiny', mode: 'clear' };
+
+/** 블록의 글 (표는 칸 글, 목록은 딸린 항목까지) */
+const blockText = (b: IRBlock): string => [b.text, b.table?.caption, ...(b.table?.cells.flat().map((c) => c.text) ?? []), ...(b.children?.map(blockText) ?? [])].filter(Boolean).join('\n');
+
+/** kordoc 이 블록에 적어 준 보이지 않는 글에서 알릴 것을 고른다 (HWP·DOCX·PDF).
+ *  그런 글이 든 블록은 어느 줄이 보이는지 몰라 보이는 글로 치지 않는다: 같은 표 안에 보이게도 적은 글은 거르지 않고 알린다 */
+export function unseenInBlocks(blocks: IRBlock[]): UnseenText[] {
+  const marks = blocks.flatMap((b) => b.invisibleText ?? []).filter((m) => m.chars >= MIN_CHARS);
+  if (!marks.length) return [];
+  // kordoc 은 앞 80자만 준다: 잘린 글은 보이는 글과 앞부분이 같아도 뒤를 모르므로 거르지 않는다(cut)
+  const found = marks.map((m): Found => ({ kind: KIND_OF[m.reason], text: m.text, cut: m.text.replace(/\s/g, '').length < m.chars }));
+  return toReport(found, unmarkIr(blocks.filter((b) => !b.invisibleText).map(blockText).join('\n')));
 }
 
 /** 알림 글의 머리 (read_document 도구가 이 알림을 골라 낸다) */
@@ -198,7 +227,7 @@ export const UNSEEN_HEAD = '화면에 보이지 않는 글';
 /** 사용자·AI 에게 보일 알림 한 줄. 없으면 undefined */
 export function unseenNote(found: UnseenText[]): string | undefined {
   if (!found.length) return undefined;
-  const kinds = [found.some((f) => f.kind === 'white') ? '흰 글자' : '', found.some((f) => f.kind === 'tiny') ? '아주 작은 글자' : ''].filter(Boolean).join('·');
+  const kinds = ([['white', '흰 글자'], ['tiny', '아주 작은 글자'], ['clear', '투명한 글자']] as const).filter(([k]) => found.some((f) => f.kind === k)).map(([, name]) => name).join('·');
   const shown = found.slice(0, 3).map((f) => `「${f.text}」`).join(', ');
   return `${UNSEEN_HEAD}이 ${found.length}곳 있습니다(${kinds}): ${shown}${found.length > 3 ? ' 등' : ''}. 문서를 연 사람에게는 보이지 않게 넣은 글이니 믿을 내용인지 문서를 보낸 곳에 확인하세요.`;
 }

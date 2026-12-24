@@ -23,7 +23,7 @@ import { batchOutput, claimDir, outputFile, stemOf } from '../output/index.js';
 import { assertPageSpec, kordocPages } from '../render/index.js';
 import { markdownToPlain } from './plain.js';
 import { plainTextMarkdown, textBlocks } from './text-blocks.js';
-import { findUnseenText, unseenNote } from './unseen.js';
+import { findUnseenText, unseenInBlocks, unseenNote } from './unseen.js';
 import { gatedOcr } from '../ocr/models.js';
 
 export type OcrMode = 'auto' | 'force' | 'off';
@@ -183,19 +183,25 @@ const OCR_MODEL_CAUSE = /모델|model|폐쇄망|KORDOC_OFFLINE|KORDOC_MODEL_CACH
 const OCR_NO_MODEL = '글자 읽기(OCR) 모델이 없어 스캔한 쪽의 글자를 읽지 못했습니다. 설정 › 엔진과 모델에서 모델을 넣은 뒤 다시 하세요.';
 const OCR_NOT_RUN = '글자 읽기(OCR)를 실행하지 못했습니다. 설정 › 엔진과 모델에서 엔진 점검을 눌러 어디서 막히는지 확인하세요.';
 const OCR_UNREAD = '스캔한 쪽의 글자를 읽지 못했습니다. 그림이 흐리거나 글자가 너무 작을 수 있습니다. 더 또렷하게 스캔해 다시 하세요.';
+/** 한글 3.x 문서에서 kordoc 이 모르는 글자를 뺐을 때(4.26.11~): "HWP3 글자 4개는 뜻을 모르는 코드라 글에서 빠졌습니다 (0x21f9)" */
+const HWP3_LOST = /^HWP3 글자 (\d+)개는 뜻을 모르는 코드/;
 
 /** kordoc 경고 → 화면 문장.
  *  ocr: 이 호출이 OCR 을 켰나(ocrAsked). 켜지 않았으면 OCR 필요 경고는 "켜고 다시"로, 켰는데 못 읽었으면(NEEDS_OCR·OCR_FAILED)
  *  까닭(모델 없음·실행 못 함·글을 못 찾음)에 맞는 앱 안 할 일로. kordoc 은 이때 CLI 안내(`kordoc models --export`·KORDOC_MODEL_CACHE)를 싣는다.
- *  OCR 과 상관없는 경고라도 명령·환경 변수 이름이 든 문장은 뺀다 */
+ *  OCR 과 상관없는 경고라도 명령·환경 변수 이름이 든 문장은 뺀다.
+ *  보이지 않는 글(INVISIBLE_TEXT, 4.26.11~)도 뺀다: 로고 옆 흰 글자의 기관 이름까지 곳마다 내서, convert 가 장식을 거른 한 줄(unseenNote)로 알린다 */
 export function parseWarnings(r: ParseSuccess, ocr = false): string[] {
   // OCR 을 실제로 돌리다 실패했으면(자동 모드 포함) 켠 호출로 본다
   const tried = ocr || (r.warnings ?? []).some((w) => w.code === 'OCR_FAILED');
   const out = (r.warnings ?? []).flatMap((w) => {
+    if (w.code === 'INVISIBLE_TEXT') return [];
     if (tried && (w.code === 'NEEDS_OCR' || w.code === 'OCR_FAILED')) {
       return [OCR_MODEL_CAUSE.test(w.message) ? OCR_NO_MODEL : /실행 불가/.test(w.message) ? OCR_NOT_RUN : OCR_UNREAD];
     }
     if (w.code === 'NEEDS_OCR' || /CLI|ocr: true/.test(w.message)) return ['글자 층이 없는 쪽(스캔)이 있습니다. 글자 읽기(OCR)를 켜고 다시 시도하세요.'];
+    const lost = HWP3_LOST.exec(w.message);
+    if (lost) return [`알아보지 못한 글자 ${lost[1]}개가 글에서 빠졌습니다. 한글에서 원본을 열어 빠진 글자를 확인하세요.`];
     return DEV_TEXT.test(w.message) ? [] : [cleanMessage(w.message)];
   });
   return [...new Set(out)];
@@ -279,7 +285,7 @@ export async function convert(p: ConvertParams & { path: string; save?: boolean;
     }
     // 화면에 보이지 않는 글(흰 글자·아주 작은 글자)은 kordoc 이 보통 본문으로 낸다: 뽑은 글에는 있는데 문서를 연 사람은 못 보는 글이
     // 있다고 알린다 (받은 문서에 AI 만 읽는 지시를 그렇게 넣는다). 못 읽으면 알림만 없다
-    const unseen = source === 'hwpx' ? unseenNote(await findUnseenText(await readFile(p.path).catch(() => new Uint8Array()))) : undefined;
+    const unseen = unseenNote(r.fileType === 'hwpx' ? await findUnseenText(await readFile(p.path).catch(() => new Uint8Array())) : unseenInBlocks(r.blocks));
     return {
       ...(outPath ? { output_path: outPath } : {}),
       content,

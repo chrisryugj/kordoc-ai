@@ -53,7 +53,8 @@ function parseTransform(t: string): Mat {
 }
 
 /** 쪽 SVG → 글자 자리. <text> 는 x·y 또는 transform="translate(x,y) scale(sx,…)" 로 놓인다(rhwp 0.8.7).
- *  kordoc 쪽 SVG 는 글 조각마다 <text>(textLength 로 폭 고정)이고 표·도형 안 글은 <g transform> 안에 있어 묶음 변환을 곱한다 */
+ *  kordoc 쪽 SVG 는 글 조각마다 <text>(textLength 로 폭 고정)이고 표·도형 안 글은 <g transform> 안에 있어 묶음 변환을 곱한다.
+ *  폭이 다른 글자가 섞인 조각은 x 가 글자 가운데의 목록이고(4.26.11~), 장평을 배율로 건 조각은 자리가 제 matrix 안에 있다 */
 export function svgGlyphs(svg: string, page: number, images?: ImageBox[]): Glyph[] {
   const out: Array<Glyph & { fs: number; sx: number; tl?: number }> = [];
   const stack: Mat[] = [[1, 0, 0, 1, 0, 0]];
@@ -88,16 +89,19 @@ export function svgGlyphs(svg: string, page: number, images?: ImageBox[]): Glyph
     if (!content.trim()) continue;
     const fs = num(attrs, 'font-size') ?? 12;
     const tr = /translate\((-?[\d.]+)[ ,]+(-?[\d.]+)\)(?:\s*scale\((-?[\d.]+))?/.exec(attrs);
-    const x0 = tr ? Number(tr[1]) : num(attrs, 'x') ?? 0;
-    const y = tr ? Number(tr[2]) : num(attrs, 'y') ?? 0;
-    const sx = tr?.[3] ? Number(tr[3]) : 1;
+    const mx = /\bmatrix\((-?[\d.]+) 0 0 1 (-?[\d.]+) (-?[\d.]+)\)/.exec(attrs);
+    const sx = tr?.[3] ? Number(tr[3]) : mx ? Number(mx[1]) : 1;
+    const x0 = tr ? Number(tr[1]) : (num(attrs, 'x') ?? 0) * sx + (mx ? Number(mx[2]) : 0);
+    const y = tr ? Number(tr[2]) : (num(attrs, 'y') ?? 0) + (mx ? Number(mx[3]) : 0);
+    const spots = /\bx="(-?[\d.]+(?: -?[\d.]+)+)"/.exec(attrs)?.[1].split(' ').map((v) => Number(v) * sx + (mx ? Number(mx[2]) : 0));
     const chars = Array.from(content);
     const tl = num(attrs, 'textLength');
     const each = tl != null ? (tl * sx) / chars.length : undefined;
     let x = x0;
     const kx = Math.hypot(M[0], M[1]), ky = Math.hypot(M[2], M[3]);
-    for (const c of chars) {
+    for (const [k, c] of chars.entries()) {
       const w = each ?? fs * sx * (wide(c) ? 1 : 0.55);
+      if (spots) x = (spots[k] ?? x) - w / 2;
       const top = y - fs * 0.88;
       if (!SPACE.test(c)) out.push({ c, p: page, x: M[0] * x + M[2] * top + M[4], y: M[1] * x + M[3] * top + M[5], w: w * kx, h: fs * 1.12 * ky, fs: fs * ky, sx: sx * kx, tl: each == null ? undefined : each * kx });
       x += w;

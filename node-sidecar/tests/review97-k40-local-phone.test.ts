@@ -124,30 +124,28 @@ describe('지역번호 없는 전화를 네 길이 같게 가린다', () => {
     expect(missedHits('전화 2345-7240', ['rrn', 'address'])).toEqual([]);
   });
 
-  it('엔진이 이미 가린 사본에서도 같은 자리를 찾고, 다 가린 사본에는 남은 곳이 없다', () => {
-    const md = '전화 02-345-3119 /전송 346-2175, 346-2176';
-    const copy = engine(md, { rules }).text;
-    expect(copy).toBe('전화 02-●●●-3119 /전송 346-2175, 346-2176');
-    const hits = missedHits(copy, rules);
-    expect(hits.map((h) => [h.rule, copy.slice(h.index, h.index + h.length), h.masked])).toEqual([['phone', '346-2175', '●●●-2175'], ['phone', '346-2176', '●●●-2176']]);
-    let done = copy;
-    for (const h of hits) done = done.slice(0, h.index) + h.masked + done.slice(h.index + h.length);
-    expect(missedHits(done, rules)).toEqual([]);
-    // 남은 곳 세기(redactText)도 같은 판정: 못 가린 사본은 남은 곳으로 센다
-    expect(redactText(copy, { rules }).hits.map((h) => h.rule)).toEqual(['phone', 'phone']);
-    expect(redactText(done, { rules }).hits).toEqual([]);
-    // 띄어 적은 앞 전화를 엔진이 가린 꼴("02 ●●● 4701")도 앞 전화로 본다
-    const spaced = engine('모사전송 (02 345 4701, 346-9129)', { rules }).text;
-    expect(spaced).toBe('모사전송 (02 ●●● 4701, 346-9129)');
-    expect(missedHits(spaced, rules).map((h) => h.masked)).toEqual(['●●●-9129']);
+  it('엔진(kordoc 4.26.11)이 스스로 가린 사본에는 남은 곳이 없고, 덜 가린 사본은 남은 곳으로 센다', () => {
+    // 4.26.10 까지는 지역번호 없는 번호를 앱이 뒤이어 가렸다
+    for (const [md, want, half] of [
+      ['전화 02-345-3119 /전송 346-2175, 346-2176', '전화 02-●●●-3119 /전송 ●●●-2175, ●●●-2176', '전화 02-●●●-3119 /전송 346-2175, 346-2176'],
+      // 띄어 적은 앞 전화를 가린 꼴("02 ●●● 4701")도 앞 전화로 본다
+      ['모사전송 (02 345 4701, 346-9129)', '모사전송 (02 ●●● 4701, ●●●-9129)', '모사전송 (02 ●●● 4701, 346-9129)'],
+    ]) {
+      const copy = engine(md, { rules }).text;
+      expect(copy).toBe(want);
+      expect(missedHits(copy, rules)).toEqual([]);
+      expect(redactText(copy, { rules }).hits).toEqual([]);
+      expect(redactText(half, { rules }).text).toBe(want);
+    }
   });
 
   it('이름 규칙을 함께 켜 엔진이 이름을 가린 사본에서도 직위·이름 뒤의 번호를 찾는다', () => {
     const all = [...rules, 'name' as const];
     for (const [copy, masked] of [['담당: 김●● 주무관 2345-7240', '●●●●-7240'], ['홍보담당관 이●● 456-7070', '●●●-7070'], ['담당자 김●●(450-7114)', '●●●-7114'], ['담당자: ●●● 450-7114', '●●●-7114']]) {
-      expect(missedHits(copy, all).map((h) => h.masked), copy).toEqual([masked]);
       expect(redactText(copy, { rules: all }).hits.map((h) => h.masked), copy).toEqual([masked]);
     }
+    // 엔진이 못 찾는 꼴(이름을 모두 가린 사본)은 손질이 찾는다
+    expect(missedHits('담당자: ●●● 450-7114', all).map((h) => h.masked)).toEqual(['●●●-7114']);
   });
 
   it('앞서 가린 글과 상관없이 같은 글은 같은 결과다', () => {
@@ -237,7 +235,7 @@ describe('꼴이 같은 다른 번호·범위는 가리지 않는다', () => {
     const text = '가온시 한빛로 123 가온아파트 103-1204';
     const r = redactForCloud(`연락처 ${text}`, { rules });
     expect(r.hits.map((h) => h.rule)).toEqual(['address']);
-    expect(r.text).toBe('연락처 가온시 ●●● ●●● ●●●●● ●●●●●●●●');
+    expect(r.text).toBe('연락처 가온시 ●●● ●●● ●●●●● ●●●-●●●●');
   });
 });
 

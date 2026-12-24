@@ -53,6 +53,23 @@ describe("annotateValues", () => {
   });
 });
 
+describe("글자마다 자리를 적은 kordoc 조각 (x 목록은 글자 가운데, 장평은 matrix 배율)", () => {
+  const LIST = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 595 842">`
+    + `<text x="10" y="50" font-size="10" textLength="20">성명</text>`
+    + `<text x="65 72.75 80.5" y="50" font-size="10" text-anchor="middle">가1나</text>`
+    + `<text x="5 14 23" y="0" transform="matrix(0.8 0 0 1 100 200)" font-size="10" text-anchor="middle">홍길동</text></svg>`;
+  const box = (out: string) => /<rect data-kd-mark="1" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)"/.exec(out)!.slice(1).map(Number);
+
+  it("찾은 글자만큼 상자를 깐다", () => {
+    expect(box(markText(LIST, "1나"))).toEqual([69, 41, 17.5]);
+    expect(box(markText(LIST, "홍길동"))).toEqual([99, 191, 24.4]);
+  });
+  it("값과 고칠 칸도 찾는다. 자리를 못 읽어 그 글을 통째로 건너뛰었다", () => {
+    expect(annotateValues(LIST, [{ label: "성명", value: "홍길동" }])).toContain(`data-kd-value="성명" x="5 14 23"`);
+    expect(annotateBlocks(LIST, [{ block: 3, text: "성명 가1나", locked: false }]).match(/data-kd-block="3"/g)).toHaveLength(2);
+  });
+});
+
 describe("annotateBlocks 키보드 자리 (51차 UI-3)", () => {
   // 문단 하나(두 조각)와 표 한 줄(고칠 수 있는 칸 · 잠긴 칸)
   const SVG = `<svg xmlns="http://www.w3.org/2000/svg">`

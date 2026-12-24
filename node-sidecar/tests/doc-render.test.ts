@@ -4,7 +4,7 @@ import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
-import { fillHwpx, readBuiltinTemplate, resolveBuiltinTemplate } from 'kordoc';
+import { fillHwpx, readBuiltinTemplate, renderDocument, resolveBuiltinTemplate } from 'kordoc';
 import { call, corpus, hasCorpus, makePng, sample, setupEnv } from './doc-helpers.js';
 import { findBrowser } from '../src/core/export/chromium.js';
 import { rhwpPageSvgs } from '../src/core/render/rhwp.js';
@@ -36,6 +36,12 @@ describe('render_pages', () => {
     expect(s.w).toBe(800);
     expect(s.h).toBeGreaterThan(1000);
     expect(s.bytes).toBeGreaterThan(10_000);
+  });
+
+  it('글자 자리가 kordoc PNG 와 같다. 쪽 SVG 를 sharp 에 바로 넘겨 글이 겹치고 밀렸다', async () => {
+    const r = await call('render_pages', { path: LETTER_HWPX, max_width: 800 });
+    const { assets } = await renderDocument(LETTER_HWPX, { format: 'png', pages: [1], maxWidthPx: 800 });
+    expect(Buffer.from(r.pages[0].data_url.split(',')[1], 'base64').equals(assets[0].data as Buffer)).toBe(true);
   });
 
   it.skipIf(!hasCorpus('hwp5/changing-paragraph-text.hwp', 'korea-kr'))('HWP5 실문서 + 쪽 고르기', async () => {
