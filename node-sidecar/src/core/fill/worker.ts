@@ -14,6 +14,7 @@ import { isMainThread } from 'node:worker_threads';
 import { fillHwpx } from 'kordoc';
 import { entryText, HEAVY_XML_BYTES, zipXmlBytes } from '../files/zip-read.js';
 import { registerJob, runJob, type JobHandle } from '../../infra/worker.js';
+import { logger } from '../../infra/logger.js';
 
 type Values = Parameters<typeof fillHwpx>[1];
 type Filled = Awaited<ReturnType<typeof fillHwpx>>;
@@ -99,6 +100,8 @@ const queue: Task[] = [];
 let idleTimer: NodeJS.Timeout | undefined;
 let seq = 0;
 
+const NOT_STARTED = '양식을 채울 작업을 시작하지 못했습니다. 메모리가 부족했을 수 있습니다. 다른 프로그램을 닫고 다시 해 보세요.';
+
 function endWorker() {
   const j = job;
   job = null;
@@ -148,7 +151,17 @@ function pump() {
     return;
   }
   running = next;
-  worker().next(next.req);
+  try {
+    worker().next(next.req);
+  } catch (err) {
+    // 작업자를 띄우지 못했거나(스레드를 만들 수 없음) 메모리가 모자라 서식을 복사해 보내지 못했다. 던지게 두면 running 이 남아
+    // 뒤의 채우기가 모두 엔진을 다시 켤 때까지 끝나지 않았다: 이 요청만 실패로 알리고 줄에 선 것은 새 작업자로
+    logger.error(`[fill] 채우기 작업자에 넘기지 못함: ${err}`);
+    running = null;
+    endWorker();
+    next.reject(new Error(NOT_STARTED));
+    pump();
+  }
 }
 
 function inWorker(buf: ArrayBuffer, values: Values, once: boolean, blocked?: Set<string>, signal?: AbortSignal): Promise<Filled> {
