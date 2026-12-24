@@ -833,7 +833,8 @@ function withoutFileNames(text: string, files: string[]): string {
     const name = f.normalize('NFC').split(/[\\/]/).pop() ?? '';
     if (/\.[a-z0-9]{2,5}$/i.test(name)) t = t.split(name).join(' ');
   }
-  return t.replace(/\([^()\n]*\.[a-z0-9]{2,5}\)/gi, ' ').replace(/[^\s"'“”‘’()<>]+\.[a-z0-9]{2,5}(?![a-z0-9])/gi, ' ');
+  // 낱말의 첫 글자에서만 찾기 시작한다: 글자마다 낱말 끝까지 다시 훑어, 띄어쓰기 없는 20만 자가 든 대화에서 도구를 부를 때마다 32초 걸렸다 (97차 k43)
+  return t.replace(/\([^()\n]*\.[a-z0-9]{2,5}\)/gi, ' ').replace(/(?<![^\s"'“”‘’()<>])[^\s"'“”‘’()<>]+\.[a-z0-9]{2,5}(?![a-z0-9])/gi, ' ');
 }
 const asksVersions = (scope: WorkScope): boolean => scope.said.some((raw) => {
   const t = withoutFileNames(raw, [...scope.files, ...(scope.made ?? [])]);
