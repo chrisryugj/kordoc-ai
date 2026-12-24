@@ -269,6 +269,8 @@ const PHONE_LETTER = /(?<![A-Za-z.])[TF](?=\s?[.:)])/g;
 const PHONE_LABEL_END = /(?:전화(?:번호)?|연락처|휴대폰(?:번호)?|핸드폰(?:번호)?|팩스(?:번호)?|電話(?:番號)?|TEL|FAX|H\.?P)(?:\([^()]{0,6}\))?[:：]?$/i;
 /** 전화 열의 머리 (heads.ts 가 준 그 열의 머리 글, 빈칸을 뺀 글) */
 const PHONE_COLUMN = /전화|연락처|휴대폰|핸드폰|팩스|내선|직통|TEL|FAX|[☎☏]/i;
+/** 결재 문서 결문의 팩스 칸 "/전송" (빈칸을 뺀 칸 글 전체) */
+const SEND_CELL = /^\/?전송$/;
 /** 번호가 바로 뒤에 올 때만 이름표인 말 */
 const PHONE_TIGHT = /(?:전\s?송|교\s?환|내\s?선|직\s?통|담\s?당\s?자?)[\s:：).]{0,4}$/;
 /** 이름표와 번호 사이, 앞 전화와 번호 사이, 번호 바로 앞, 열 머리에 있으면 다른 번호·수다 ("전화 접수번호 2026-1234"·"010-1234-5678, 사번 2019-0123") */
@@ -356,8 +358,16 @@ export function localPhoneHits(probe: string, maskChar = '●', anchors: readonl
     const badHead = () => { const head = headAt(at); return PHONE_HEAD_NOT.test(head) || PHONE_GAP_STOP.test(head); };
     const labelCell = () => prev.length <= 14 && lettersIn(own) <= 2 && own.length <= 6 && !PHONE_HEAD_NOT.test(prev) && !PHONE_GAP_STOP.test(prev)
       && (PHONE_LABEL_END.test(prev.replace(/\s+/g, '')) || /^[☎☏℡✆\u{1F57F}\u{1F4DE}]$/u.test(prev)) && !badHead();
+    const cell = prev.replace(/\s+/g, '');
+    // 결문의 틀 표 "전화 | 500-7712 | /전송 | 500-7995": 한글 사본 손질은 틀 표가 표로 온 글을 보아 팩스 번호가 사본에만 남았다. "/전송" 의 앞 두 칸이 "전화" 와
+    // 그 번호(빈칸일 수 있다)일 때만이고, 그 표에서는 결재선 줄("시설관리팀장")이 열 머리로 읽혀 머리는 보지 않는다
+    const sent = () => {
+      if (!SEND_CELL.test(cell) || lettersIn(own) > 2 || own.length > 6) return false;
+      const row = probe.slice(Math.max(0, at - 300), at).replace(/^[^]*\n/, '').split(/\||<\/t[dh]\s*>\s*<t[dh]\b[^<>]*>/i).map((c) => c.replace(/<[^<>]*>|\s+/g, ''));
+      return /^전화(?:번호)?$/.test(row.at(-4) ?? '') && /^$|-\d{4}/.test(row.at(-3)!);
+    };
     const headed = () => PHONE_COLUMN.test(headAt(at)) && !badHead();
-    const phone = marked || (!range && (worded() || PHONE_TIGHT.test(own) || AREA_BEFORE_RE.test(own) || WHO_PAREN.test(who) || WHO_PLAIN.test(who) || asked() || chain() || labelCell() || headed()));
+    const phone = marked || (!range && (worded() || PHONE_TIGHT.test(own) || AREA_BEFORE_RE.test(own) || WHO_PAREN.test(who) || WHO_PLAIN.test(who) || asked() || chain() || labelCell() || sent() || headed()));
     if (!phone) continue;
     out.push({ rule: 'phone', index: at, length: m[0].length, masked: `${maskChar.repeat(m[1].length)}${m[2]}${m[3]}` });
     last = end;
