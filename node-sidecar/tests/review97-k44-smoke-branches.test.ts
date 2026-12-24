@@ -57,7 +57,8 @@ beforeAll(() => {
   if (process.platform === 'win32') copyFileSync(process.execPath, join(nodeDir, 'node.exe'));
   else symlinkSync(process.execPath, join(nodeDir, 'node'));
 });
-afterAll(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+// Windows 는 막 끝난 node.exe 를 잠깐 못 지울 수 있다: 임시 폴더가 남는 것은 시험의 실패가 아니다
+afterAll(() => { try { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* 남겨 둔다 */ } });
 
 function smoke(mode: string) {
   writeFileSync(log, '');
