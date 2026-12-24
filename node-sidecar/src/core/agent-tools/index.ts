@@ -67,21 +67,40 @@ const YES = '응|네|넵|넹|예|그래요?|그럼요?|좋아요?|좋습니다|�
 const LEAD_YES = new RegExp(`^\\s*(?:${YES})(?![가-힣a-z])`, 'i');
 /** 그러라는 말뿐인 짧은 답 ("네"·"응 그래"·"예 맞습니다"·"넵 그대로요") */
 const PURE_YES = new RegExp(`^(?:[\\s.,!~]|${YES}|그대로요?|그렇게요?|전부요?|모두요?)+$`, 'i');
+/** 낱말이 모두 아래 두 표에 있고 GO 가 하나는 있는 답도 받는다 ("ㄱㄱ"·"네~^^"·"네 👍"·"확인했습니다. 진행해 주세요"). 97차 k43: 실제로 칠 만한 그러라는 답 84가지
+ *  가운데 41가지가 막혀 같은 물음이 되풀이됐다. 표에 없는 낱말이 하나라도 섞이면 아니다: 이 말들을 글의 한 토막으로 받았더니 "결재 후 진행 바랍니다"·
+ *  "확인했습니다. 두 명 추가해서 만들어 주세요" 가 확인이 됐다 */
+const GO = new Set(('네 넵 넹 예 응 웅 엉 그려 그래 그래요 그럼요 그러세요 그러자 좋아 좋아요 좋습니다 맞아 맞아요 맞습니다 당연 당연하지 당연하지요 당연하죠 물론 물론이지 물론이죠 물론이지요 물론입니다 ㄱㄱ 고고 콜 오키 오케 오케이 오케이요 예스 '
+  + 'ok okay yes yep y sure go 이대로 이대로요 해 해요 해라 해줘 해줘요 해주세요 만들어 만들어라 만들어줘 만들어줘요 만들어주세요 만들죠 만듭시다 만드시죠 만드시면 진행 진행요 진행해 진행해요 진행해줘 진행해주세요 진행하죠 진행하시죠 '
+  + '부탁 부탁해 부탁해요 부탁합니다 부탁드립니다 부탁드려요').split(' '));
+/** GO 에 곁들이는 말: 이것만으로는 그러라는 답이 아니다 ("확인했습니다"·"모두 감사합니다"·"장수가 그대로") */
+const BESIDE = new Set(('전부 전부요 모두 모두요 다 다요 그냥 그대로 그대로요 그렇게 그럼 알겠어 알겠어요 알겠습니다 확인했습니다 확인했어요 확인했음 확인함 감사합니다 감사해요 고맙습니다 감사하겠습니다 please '
+  + '이상 문제 없습니다 없어요 없음 이상없습니다 문제없습니다 그 장수 장수가 장수는 줘 줘요 주세요 주십시오 주시면 됩니다 돼요 바랍니다').split(' '));
+function goWords(t: string): boolean {
+  // "확인. 만들어" 의 확인은 확인했다는 말이다 ("확인, 부탁합니다"·"전부 확인!" 은 확인해 달라는 말)
+  const words = t.replace(/^\s*확인\s*[.!](?!\s*부탁)/, ' ').replace(/[👍👌🙆]/gu, ' 네 ').replace(/[\s.,!~^ㅎ😀😃😄😊🙂🙏\uFE0F]|\p{Emoji_Modifier}/gu, ' ').toLowerCase().split(' ').filter(Boolean)
+    .map((w) => (/^ㅇ[ㅇㅋ]+$/.test(w) ? '네' : w.replace(/ㅋ+$/, '').replace(/^(네|넵|넹|예|응|웅)\1+$/, '$1')));
+  // "그냥 그래"·"다 그래"·"장수가 그래요" 는 그러라는 말이 아니다
+  return words.length <= 12 && words.every((w) => GO.has(w) || BESIDE.has(w)) && words.some((w) => GO.has(w)) && !/(?:그냥|다|장수가)\s*그래/.test(t);
+}
 /** 만들라고 시키는 꼴. 낱말("만들어"·"진행"·"그렇게"·"부탁")만 보면 "명부부터 다시 만들어 올게"·"진행 상황 알려줘"·"그렇게 많아?" 가 그러라는 답이 됐다 */
 const TELLS_MAKE = /(?:만들어|작성해|생성해|뽑아|출력해|채워|찍어|발급해|진행해|해)\s*(?:줘|주세요|줘요|주십시오|주라|줄래요?|주실래요|주시겠어요|봐|도\s*(?:돼|됩니다|좋))|(?:만들|진행하|하)(?:자|세요|십시오|면\s*(?:돼|됩니다))|진행(?:해|시켜)|그대로\s*(?:해|진행|만들|가)|그렇게\s*(?:해|진행|만들)|부탁(?:해요?|합니다|드립니다|드려요)?\s*[.!~]*\s*$|만들어\s*[.!~]*\s*$/;
 const SAYS_NO = /아니|(?<![가-힣])안\s*(?:돼|되|됩|만들|해|할)|않|하지\s*마|지\s*마|지\s*말|말아|말고|마세요|마라|취소|그만|멈춰|멈추|중지|중단|잠깐|잠시|기다려|보류|됐고|됐어|됐습니다|나중|다음에|이따|필요\s*없|싫|너무|많(?:아|은데|네|다|군|잖)|ㄴㄴ|\bno\b|\bstop\b/i;
 /** 다른 일을 시키는 말 ("요약 부탁해"·"진행 상황 알려줘"·"문서 전부 읽고 보고서 작성해 줘") */
 const OTHER_TASK = /요약|정리|번역|읽|찾아|비교|검토|점검|가려|알려|보여|설명|확인|고쳐|수정|바꿔|줄여|지워|삭제/;
+/** 고칠 일·결재·다음 날이 바로 앞선 시키는 말 ("제목을 바꾸고 만들어 줘"·"결재 후 진행해 주세요"·"명단 확정되면 만들어 줘"·"내일 만들어 줘"). 바로 뒤가 시키는 꼴일 때만이다:
+ *  "내일 진행할 교육이라 120장 다 만들어 주세요"·"회의 전에 만들어 주세요"·"문제 없으면 진행해 줘" 는 그러라는 말이다 */
+const NOT_YET = /(?:고치고|바꾸고|지우고|추가(?:해서|하고)|(?:고친|바꾼|지운|뺀|추가한|수정한)\s*(?:다음|뒤|후)에?|(?:결재|승인|검토|확정|수정)\s*(?:후|뒤)에?|(?:결재|승인)\s*나면|(?:결재|승인|확정|완료|수정)\s*되면|끝나면|내일|모레|다음\s*(?:주|달)에?)\s*(?:만들어|진행해|작성해|출력해|해)\s*(?:줘|주세요|주십시오)/;
 /** 시키는 말을 물음표로 끝낸 꼴 ("만들어 줄래?") 은 되묻는 말이 아니다 */
 const POLITE_ASK = /(?:줄래요?|주실래요|주시겠어요|주겠니|줄\s*수\s*있(?:어요?|나요|니|을까요?))\s*[?？]+\s*$/;
 const WONDERS = /몇\s*(?:장|명|개|건|줄)|왜|모르겠|글쎄|[는은인을]지(?=[\s.,!]|$)/;
-/** 일부만·조건을 달아 만들라는 말: 그 수만큼만 만드는 길이 없어(명부를 나눠야 한다) 확인으로 받지 않는다 */
-const PART_WORD = /일부|절반|반만|한두|하나만|한\s*(?:장|명|건|부)(?!씩)|샘플|견본|시험\s*삼아|테스트|빼고|제외|까지만|부터만|만\s+(?:만들|뽑|출력|작성|해|진행|보내|찍|발급|채워)/;
+/** 일부만·다른 명부로 만들라는 말: 그 수만큼만 만드는 길이 없어(명부를 나눠야 한다) 확인으로 받지 않는다 */
+const PART_WORD = /일부|절반|반만|한두|하나만|한\s*(?:장|명|건|부)(?!씩)|샘플|견본|시험\s*삼아|테스트|빼고|제외|(?:새|새로운|다른)\s*(?:명부|명단|서식|양식|파일)(?:으로|로)\s*(?:다시\s*)?(?:만들어|진행해|작성해|해)\s*(?:줘|주세요|주십시오)|까지만|부터만|만\s+(?:만들|뽑|출력|작성|해|진행|보내|찍|발급|채워)/;
 const COUNT_UNIT = '(?:장|명|건|개|줄|부|매|행|통)';
 
 /** 사용자가 스스로 하겠다는 말 ("명부부터 다시 만들어 올게"·"제가 직접 만들겠습니다"): ㄹ 받침 + 게 */
 function selfAct(t: string): boolean {
-  if (/내가|제가|직접/.test(t)) return true;
+  if (/(?<![가-힣])[내제]가|직접/.test(t)) return true;
   for (const m of t.matchAll(/([가-힣])게요?(?=[\s.,!~]|$)/g)) if ((m[1].charCodeAt(0) - 0xac00) % 28 === 8) return true;
   return false;
 }
@@ -103,7 +122,7 @@ function otherCount(t: string, rows: number): boolean {
 function userConfirmedCount(rows: number, said: string[], askedAt: number | undefined, files: string[] = []): boolean {
   const last = withoutFileNames(said.at(-1) ?? '', files);
   if (SAYS_NO.test(last) || WONDERS.test(last) || (/[?？]/.test(last) && !POLITE_ASK.test(last))) return false;
-  if (selfAct(last) || PART_WORD.test(last) || otherCount(last, rows)) return false;
+  if (selfAct(last) || PART_WORD.test(last) || NOT_YET.test(last) || otherCount(last, rows)) return false;
   const digits = String(rows).replace(/\B(?=(\d{3})+(?!\d))/g, ',?');
   const count = new RegExp(`(?<![\\d,.])${digits}\\s*${COUNT_UNIT}(?![가-힣]*\\s*(?:이상|넘|초과))|^\\s*${digits}\\s*[.!]?\\s*$`).test(last);
   const make = last.search(MAKE_WORD);
@@ -113,7 +132,7 @@ function userConfirmedCount(rows: number, said: string[], askedAt: number | unde
   if (makeFirst && (count || (ALL_WORD.test(last) && ROSTER_WORD.test(last)))) return true;
   if (askedAt === undefined || said.length <= askedAt) return false;
   if (other < 0 && (count || TELLS_MAKE.test(last))) return true;
-  return (last.length <= 200 && /[가-힣a-zㅇ]/i.test(last) && PURE_YES.test(last)) || (LEAD_YES.test(last) && makeFirst);
+  return (last.length <= 200 && ((/[가-힣a-zㅇ]/i.test(last) && PURE_YES.test(last)) || goWords(last))) || (LEAD_YES.test(last) && makeFirst);
 }
 
 /** 글을 max 자 안에서 자른다: 줄 끝에서 (앞 절반 안에 줄 끝이 없으면 글자에서) */
@@ -408,14 +427,18 @@ export const WORK_TOOLS: WorkTool[] = [
         const n = plan.rows.toLocaleString('en-US');
         const key = said ? [said[0] ?? '', s(a.template_path), s(a.data_path), plan.rows].join('\0') : '';
         if (said && !userConfirmedCount(plan.rows, said, mergeAsked.get(key), [...(ctx.scope?.files ?? []), ...(ctx.scope?.made ?? [])])) {
-          if (!mergeAsked.has(key)) {
+          const asked = mergeAsked.get(key);
+          if (asked === undefined) {
             if (mergeAsked.size >= 200) mergeAsked.delete(mergeAsked.keys().next().value!);
             mergeAsked.set(key, said.length);
           }
           const already = before ? `이 요청에서 이미 ${before.toLocaleString('en-US')}장을 만들었습니다. ` : '';
+          // 물은 뒤의 답을 알아보지 못했으면 무엇을 치면 되는지 적게 한다: 같은 물음만 돌려주어, 사용자가 무엇을 쳐야 하는지 모른 채 같은 물음이 되풀이됐다 (97차 k43)
+          const unread = asked !== undefined && said.length > asked ? `사용자의 답을 이 장수로 만들라는 말로 알아보지 못했습니다. 같은 물음만 되풀이하지 말고, 이대로 만들려면 "네" 라고만 답하고 아니면 무엇을 바꿀지 알려 달라고 적으세요. ` : '';
           return {
-            output: `${already}명부에 ${n}줄이 있어 문서 ${n}장을 ${before ? '더 ' : ''}만들게 됩니다. 사용자가 이 장수를 아직 확인하지 않았습니다. 지금은 만들지 말고 사용자에게 ${n}장을 만들지 물어보세요. 사용자가 다음 요청에서 그러라고 답하면(또는 요청에 ${n}장이나 "명부 전부 만들어 줘"라고 적으면) count 에 ${plan.rows} 를 넣어 다시 부르세요. count 를 스스로 채워 다시 부르지 마세요. 일부만 만들려면 명부를 나눠 달라고 하세요.`,
-            summary: `장수 확인 필요(${plan.rows}장)`,
+            output: `${unread}${already}명부에 ${n}줄이 있어 문서 ${n}장을 ${before ? '더 ' : ''}만들게 됩니다. 사용자가 이 장수를 아직 확인하지 않았습니다. 지금은 만들지 말고 사용자에게 ${n}장을 만들지 물어보세요. 만들려면 "네" 라고 답하면 된다고 물음에 함께 적으세요. 사용자가 다음 요청에서 그러라고 답하면(또는 요청에 ${n}장이나 "명부 전부 만들어 줘"라고 적으면) count 에 ${plan.rows} 를 넣어 다시 부르세요. count 를 스스로 채워 다시 부르지 마세요. 일부만 만들려면 명부를 나눠 달라고 하세요.`,
+            // 활동 줄은 모델을 거치지 않고 사용자에게 보인다
+            summary: `장수 확인 필요(${plan.rows}장, "네"라고 답하면 만듭니다)`,
           };
         }
         if (!said && a.count !== plan.rows) {
