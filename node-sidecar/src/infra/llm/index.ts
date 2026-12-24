@@ -197,7 +197,7 @@ function masksOf(source: string): Map<string, { masked: string; originals: Set<s
     byMask.get(masked)!.flat = true;
   }
   // 앞자리가 붙은 다른 번호와 끝 네 자리가 같은 지역번호 없는 전화는 그 앞자리(leads)를 적어 두고, 답에서 그 앞자리 바로 뒤에는 되돌리지 않는다: 끝자리가 같은
-  // 휴대전화 둘("010-●●●●-5678", 어느 것인지 몰라 되돌리지 않는 꼴)의 뒷부분에 사무실 번호가 들어가 "010-2133-5678" 이 되고 알림도 없었다
+  // 휴대전화 둘("010-●●●●-5678", 어느 것인지 몰라 되돌리지 않는 꼴)의 뒷부분에 사무실 번호가 들어가 "010-2345-5678" 이 되고 알림도 없었다
   const tails = new Map<string, Array<{ lead: string; full: string }>>();
   const dashed = (x: string) => x.replace(/[\s.‐‑–−－]/g, '-');
   for (const e of byMask.values()) {

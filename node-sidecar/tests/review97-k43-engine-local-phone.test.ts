@@ -30,7 +30,7 @@ const rules = [...DEFAULT_REDACT_RULES, 'address' as const];
 
 describe('지역번호 없는 전화를 엔진도 가릴 때', () => {
   it('시험 전제: 흉내 낸 엔진이 국번부터 적은 전화를 가린다', () => {
-    expect(engine('시설과장 ☎2133-7240', { rules }).text).toBe('시설과장 ☎●●●●-7240');
+    expect(engine('시설과장 ☎2345-7240', { rules }).text).toBe('시설과장 ☎●●●●-7240');
   });
 
   it.each([
@@ -49,7 +49,7 @@ describe('지역번호 없는 전화를 엔진도 가릴 때', () => {
   });
 
   it('엔진과 앱이 함께 잡는 번호를 두 번 세지 않는다', () => {
-    const md = '시설과장 ☎2133-7240, 전화 450-7114 /전송 450-7115\n\n이가온 과장(2110-1450), TEL (02)2253-7521-3\n\n| 성명 | 연락처 |\n| --- | --- |\n| 김가온 | 2133-7244 |';
+    const md = '시설과장 ☎2345-7240, 전화 450-7114 /전송 450-7115\n\n이가온 과장(2456-1450), TEL (02)2345-7521-3\n\n| 성명 | 연락처 |\n| --- | --- |\n| 김가온 | 2345-7244 |';
     const n = 6;
     for (const [name, hits] of Object.entries({ 보낼글: redactForCloud(md, { rules }).hits, 글사본: redactMarkdownCells(md, { rules, breaks: true }).hits, 쪽글: redactText(md, { rules }).hits, 미리: [...engine(md, { rules }).hits, ...missedHits(md, rules)] })) {
       const phones = hits.filter((h) => h.rule === 'phone').sort((a, b) => a.index - b.index);

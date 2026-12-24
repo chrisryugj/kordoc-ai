@@ -403,7 +403,7 @@ async function finishHangul(d: FinishIn, stage: (message: string) => void, next:
     }
   }
   // kordoc 주소 규칙이 놓친 도로명·지번 주소(rules.ts): 가린 사본에서 마저 가리고(미리 찾아보기면 원본에서 세기만) 목록에 더한다
-  // 엔진 전화 규칙이 못 잡는 지역번호 없는 전화("홍가온☎2133-7240")도 같은 길로 (rules.ts missedHits: 보낼 글·글 파일 사본·PDF 와 같은 판정)
+  // 엔진 전화 규칙이 못 잡는 지역번호 없는 전화("홍가온☎2345-7240")도 같은 길로 (rules.ts missedHits: 보낼 글·글 파일 사본·PDF 와 같은 판정)
   if (rules.includes('address') || rules.includes('phone')) {
     const missedIn = (text: string) => missedHits(text, rules, maskChar);
     const what = [...(rules.includes('address') ? ['주소'] : []), ...(rules.includes('phone') ? ['전화번호'] : [])].join('·');
