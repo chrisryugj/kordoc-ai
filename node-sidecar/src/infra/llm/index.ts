@@ -137,12 +137,25 @@ const wordBefore = (s: string) => /([가-힣A-Za-z0-9]+)(?:\s|<\/?t[dhr]\b[^<>]*
 /** 글 앞의 낱말 (같은 건너뛰기): 같은 모양·같은 앞 낱말의 값이 여럿일 때 다음 칸 글로 가른다 */
 const wordAfter = (s: string) => /^(?:\s|<\/?t[dhr]\b[^<>]*>|\||[-.·])*([가-힣A-Za-z0-9]+)/i.exec(s.slice(0, 64))?.[1] ?? '';
 
+/** 지역번호 없이 적은 전화의 가린 꼴("●●●●-7240"): 앞자리가 붙은 번호의 가린 꼴("010-●●●●-7240")의 뒷부분과 같다 */
+const LOCAL_MASK = /^●+[-‐‑–−－][\d０-９]{4}$/;
+const digitsOf = (s: string) => s.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/\D/g, '');
+/** 지역번호 없는 전화의 가린 꼴이 답에서 더 긴 번호의 뒷부분인가: 뒤에 숫자가 이어지거나(계좌 "●●●-●●●-010199"), 앞이 다른 가린 묶음이거나,
+ *  끝자리가 같은 다른 번호의 앞자리(leads: "010"·"02")가 앞에 있다. 앞자리와는 부호·괄호·칸 경계만 사이에 둔 것까지 보고("(02)"·"010 "·"| 010 | "·"+82-10-"),
+ *  수 한 덩이가 꼭 같을 때만이다: 호실 "102"·연도 "2010" 의 뒷부분은 앞자리가 아니다 */
+function insideLonger(answer: string, start: number, end: number, leads: readonly string[]): boolean {
+  if (/\d/.test(answer[end] ?? '') || /●[-‐‑–−－]$/.test(answer.slice(Math.max(0, start - 2), start))) return true;
+  if (!leads.length) return false;
+  const near = /[^가-힣A-Za-z●]*$/.exec(answer.slice(Math.max(0, start - 60), start).replace(/<[^<>]*>/g, ' '))![0].match(/\d{1,3}(?:,\d{3})+(?!\d)|[\d０-９]+/g) ?? [];
+  return [1, 2, 3].some((n) => leads.includes(digitsOf(near.slice(-n).join(''))));
+}
+
 /** 가린 모양마다 원래 값들: 보낸 글과 같은 가리기로 (칸에 나눠 적은 번호·끊긴 번호까지), 자리는 끊긴 곳을 붙인 글(r.source) 기준.
  *  모두 ● 인 꼴은 보낸 글에서 그 꼴 바로 앞에 있던 낱말(시·구 이름, 표의 앞 칸 글)과 함께 묶는다: 앞 낱말이 다르면 다른 값이다
  *  (명부의 칸에 나눠 적은 전화 가운데 칸 "●●●●" 는 사람마다 같은 모양이라 모양만 보면 되돌릴 수 없었다. 칸 단위 대응표) */
-function masksOf(source: string): Map<string, { masked: string; originals: Set<string>; before: Set<string>; after?: string; flat?: true }> {
+function masksOf(source: string): Map<string, { masked: string; originals: Set<string>; before: Set<string>; after?: string; flat?: true; leads?: string[] }> {
   const r = redactForCloud(source, { rules: CLOUD_RULES });
-  type Entry = { masked: string; originals: Set<string>; before: Set<string>; after?: string; flat?: true };
+  type Entry = { masked: string; originals: Set<string>; before: Set<string>; after?: string; flat?: true; leads?: string[] };
   const byMask = new Map<string, Entry>();
   const add = (key: string, masked: string, original: string, w: string, after?: string) => {
     if (!byMask.has(key)) byMask.set(key, { masked, originals: new Set(), before: new Set(), ...(after === undefined ? {} : { after }) });
@@ -183,6 +196,23 @@ function masksOf(source: string): Map<string, { masked: string; originals: Set<s
     add(masked, masked, [...originals][0], '');
     byMask.get(masked)!.flat = true;
   }
+  // 앞자리가 붙은 다른 번호와 끝 네 자리가 같은 지역번호 없는 전화는 그 앞자리(leads)를 적어 두고, 답에서 그 앞자리 바로 뒤에는 되돌리지 않는다: 끝자리가 같은
+  // 휴대전화 둘("010-●●●●-5678", 어느 것인지 몰라 되돌리지 않는 꼴)의 뒷부분에 사무실 번호가 들어가 "010-2133-5678" 이 되고 알림도 없었다
+  const tails = new Map<string, Array<{ lead: string; full: string }>>();
+  const dashed = (x: string) => x.replace(/[\s.‐‑–−－]/g, '-');
+  for (const e of byMask.values()) {
+    const i = e.masked.indexOf('●');
+    if (i <= 0) continue;
+    const key = dashed(e.masked.slice(i));
+    if (!tails.has(key)) tails.set(key, []);
+    for (const o of e.originals) tails.get(key)!.push({ lead: digitsOf(e.masked.slice(0, i)), full: digitsOf(o) });
+  }
+  for (const e of byMask.values()) {
+    if (!LOCAL_MASK.test(e.masked)) continue;
+    const others = (tails.get(dashed(e.masked)) ?? []).filter((t) => t.lead && ![...e.originals].every((o) => t.full.endsWith(digitsOf(o))));
+    // 국제 표기("+82-10-")와 국내 표기("010")를 서로 바꿔 적은 답도 본다
+    if (others.length) e.leads = [...new Set(others.flatMap((t) => [t.lead, t.lead.startsWith('82') ? `0${t.lead.slice(2)}` : t.lead.replace(/^0/, '82')]))];
+  }
   return byMask;
 }
 
@@ -205,7 +235,7 @@ export function ambiguousMasks(source: string, literal = source): string[] {
 }
 
 /** 가린 모양 → 원래 값 (모두 ● 인 꼴은 셋째 칸에 보낸 글에서 그 꼴 앞에 있던 낱말, 넷째 칸에 가를 때만 뒤 낱말.
- *  같은 모양이 앞·뒤 낱말마다 따로 있을 수 있다) */
+ *  같은 모양이 앞·뒤 낱말마다 따로 있을 수 있다. 지역번호 없는 전화의 셋째 칸은 답에서 바로 앞에 있으면 다른 번호인 앞자리) */
 export type MaskTable = Array<[string, string, string[]?, string?]>;
 
 export function maskTable(source: string, literal = source): MaskTable {
@@ -216,7 +246,7 @@ export function maskTable(source: string, literal = source): MaskTable {
     .filter((e) => e.originals.size === 1 && !mine(e.masked, e.flat))
     .map((e): [string, string, string[]?, string?] => (allDots(e.masked)
       ? [e.masked, [...e.originals][0], [...e.before], ...(e.after === undefined ? [] : [e.after])] as [string, string, string[], string?]
-      : [e.masked, [...e.originals][0]]))
+      : e.leads ? [e.masked, [...e.originals][0], e.leads] : [e.masked, [...e.originals][0]]))
     .sort((a, b) => b[0].length - a[0].length);
 }
 
@@ -269,6 +299,7 @@ export function restoreWith(table: MaskTable, answer: string): string {
       // (모양 전체 앞뒤를 보았더니 "900101-●●●●●●●, 010-●●●●-5678"·"(주소, 전화)"·"● 글머리표 뒤 전화"의 전화를 되돌리지 않았다)
       if (list === undefined || (cand.startsWith('●') && dotBefore(start)) || (cand.endsWith('●') && dotAfter(start + s.len))) continue;
       if (allDots(cand) && (numberSide(answer[start - 1], answer[start - 2]) || numberSide(answer[start + s.len], answer[start + s.len + 1]))) continue;
+      if (LOCAL_MASK.test(cand) && insideLonger(answer, start, start + s.len, list[0][1])) continue;
       // 모두 ● 인 꼴은 보낸 글에서 그 꼴 바로 앞에 있던 낱말(시·구 이름, 표의 앞 칸 글)이 답에서도 바로 앞에 있을 때만, 그 낱말의 값으로:
       // 모델이 스스로 쓴 자리표시 "참석 인원 ●●●●명"·"행사 장소: ●●●●" 가 같은 길이 주소로 바뀌어 "참석 인원 시청로1명" 이 되었다
       const word = allDots(cand) ? wordBefore(answer.slice(Math.max(0, start - 64), start)) : '';
