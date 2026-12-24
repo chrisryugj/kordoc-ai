@@ -504,9 +504,10 @@ export function splitCellHits(markdown: string, opts: Opts = {}): RedactHit[] {
     const chunk = rows.slice(s, s + ROWS_PER_CHECK);
     const joined = chunk.map((r) => r.tight.text).join(ROW_SEP);
     // 주민번호·전화번호만: 통계 표의 "-"(빈 값) 칸을 이어 보면 숫자 칸이 계좌번호 꼴(110-3456-7890)이 되어 가려졌다
-    // 엔진 규칙만 건다: 지역번호 없는 전화 규칙(withLocalPhones)까지 걸면 통계 표의 빈 값 칸을 사이에 둔 두 수("| 전화 | 3210 | - | 2984 |")가 전화로 가려진다
+    // 엔진 규칙만 걸고, 그 가운데 국번부터 적은 전화(가림 글자로 시작하는 꼴)는 뺀다: 지역번호 없는 전화는 칸을 이어 보면 통계 표의 빈 값 칸을 사이에 둔
+    // 두 수("| 전화 | 3210 | - | 2984 |")가 전화로 가려진다. 엔진이 그런 번호를 스스로 가리게 되어도 같게
     for (const g of kordocText(joined, { ...opts, rules: rowRules(opts), maskChar }).hits) {
-      if (g.rule === 'rrn' || g.rule === 'phone') hits.push({ ...g, index: g.index + chunk[0].off });
+      if (g.rule === 'rrn' || (g.rule === 'phone' && !g.masked.startsWith(maskChar))) hits.push({ ...g, index: g.index + chunk[0].off });
     }
   }
   for (const g of hits) {
