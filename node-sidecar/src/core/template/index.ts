@@ -88,7 +88,7 @@ export async function templateFields(p: { template?: string; path?: string }): P
 
 const nonEmpty = (values: Record<string, string>) => Object.fromEntries(Object.entries(values ?? {}).filter(([, v]) => typeof v === 'string' && v.trim() !== ''));
 
-export async function templateFill(p: { template?: string; path?: string; values: Record<string, string>; output_path?: string }): Promise<{ output_path: string; filled: string[]; unmatched: string[]; rejected?: string[]; elsewhere?: Array<{ key: string; label: string }>; label_cells?: Array<{ key: string; label: string }> }> {
+export async function templateFill(p: { template?: string; path?: string; values: Record<string, string>; output_path?: string }, signal?: AbortSignal): Promise<{ output_path: string; filled: string[]; unmatched: string[]; rejected?: string[]; elsewhere?: Array<{ key: string; label: string }>; label_cells?: Array<{ key: string; label: string }> }> {
   const values = nonEmpty(p.values);
   if (!Object.keys(values).length) throw new Error('채울 값이 없습니다. 칸에 내용을 적으세요.');
   const t = await loadTemplate(p.template, p.path);
@@ -96,7 +96,7 @@ export async function templateFill(p: { template?: string; path?: string; values
   // 그런 이름은 넣지 않고 알린다(양식 채우기·명부 채우기와 같은 막이). 내장 서식은 누름틀 이름이 계약이라 그대로.
   // 이름이 앞부분만 같은 다른 칸의 글을 지우는 것도 양식 채우기와 같이 막는다("검침시간" 값이 "검침 시간대" 칸의 "항목 구분"을 지웠다).
   // 넣을 칸에 다른 칸 이름이 적혀 있으면("성명(법인명) | 생년월일(…)") 넣지 않고 label_cells 로 알린다(이름 칸이 사람 이름으로 바뀌고 "채움"이었다)
-  const checked = t.source ? await fillPlaced(t.buf, values) : null;
+  const checked = t.source ? await fillPlaced(t.buf, values, undefined, signal) : null;
   const r = checked ? checked.fill : { ...(await fillHwpx(t.buf, values)), rejected: [] as string[] };
   // 맞는 칸이 하나도 없으면 원본과 같은 "_채움" 파일을 만들고 "빈칸 0개 채움"으로 끝났다 → 쓰지 않고 서식의 칸 이름을 알린다
   if (!r.filled.length) {
@@ -105,6 +105,8 @@ export async function templateFill(p: { template?: string; path?: string; values
       + (checked?.labelCells.length ? `넣을 칸에 다른 칸 이름이 적혀 있어 넣지 않은 이름: ${checked.labelCells.map((c) => `${c.key}("${c.label}" 칸)`).join(', ')}. 그 칸은 편집기에서 직접 채우세요. ` : '');
     throw new Error(`서식에서 맞는 칸을 찾지 못해 채우지 않았습니다. ${why}${names.length ? `서식의 칸 이름: ${names.slice(0, 20).join(', ')}${names.length > 20 ? ' 등' : ''}. 이 이름으로 다시 넣으세요.` : '서식의 칸 이름을 확인해 다시 넣으세요.'}`);
   }
+  // 멈췄으면 결과를 만들지 않는다: 작업 AI 를 멈춘 뒤에도 끝까지 채워 "_채움" 파일이 저장 폴더에 생겼다
+  signal?.throwIfAborted();
   const name = t.source ? `${t.name}_채움.hwpx` : `${safeFileName(values['제목'] ?? '', t.name)}.hwpx`;
   // 자리를 먼저 잡는다: 같은 서식 채우기 두 건이 같은 이름으로 "성공"하고 파일은 하나만 남았다
   const outPath = outputFile({ output_path: p.output_path, source: t.source, name, claim: true });
@@ -274,7 +276,7 @@ async function planMerge(p: MergeParams, t: LoadedTemplate, header: string[], ro
   };
   // 빈칸으로 지울 칸 값(공백). 같은 이름 칸이 여러 곳이면 채우기가 거절해 남으므로 leftovers 가 자리(cells)로 지운다
   const clear = Object.fromEntries(plan.fields.filter((f) => f.clears).map((f) => [f.name, ' ']));
-  return { plan, blocked, clear, cells: p.template_path ? await leftovers(t.buf, plan, blocked, clear, valueOf, isBlocked) : [] };
+  return { plan, blocked, clear, cells: p.template_path ? await leftovers(t.buf, plan, blocked, clear, valueOf, isBlocked, signal) : [] };
 }
 
 const looksPersonal = (v: string) => redactText(v).hits.length > 0;
@@ -286,7 +288,7 @@ const usedColumns = (plan: MailMergePlan) => plan.columns.filter((c) => c.fields
  *  같은 이름 칸이 두 곳(신청인·보호자)이면 명부·지우기가 앞 칸만 바꾸거나 거절돼 둘째 칸의 번호가 만든 문서마다 남고 "지웁니다"라고 했다
  *  (법령 서식에 앞 사람 값을 넣어 양식으로 쓴 26개 중 12개). 개인정보로 보이는 칸은 자리로 지울 목록(cells)으로 돌려주고,
  *  지우지 못해 남는 값은 plan 의 value·body_pii 로 알린다(plan 을 고친다) */
-async function leftovers(src: ArrayBuffer, plan: MailMergePlan, blocked: Set<string>, clear: Record<string, string>, valueOf: (name: string) => string | undefined, isBlocked: (name: string) => boolean): Promise<CellAt[]> {
+async function leftovers(src: ArrayBuffer, plan: MailMergePlan, blocked: Set<string>, clear: Record<string, string>, valueOf: (name: string) => string | undefined, isBlocked: (name: string) => boolean, signal?: AbortSignal): Promise<CellAt[]> {
   const before = await readBack(src);
   const pii = [...new Set(redactText(before.markdown).hits.map((h) => before.markdown.slice(h.index, h.index + h.length)))];
   const click = (await extractClickHereFields(src)).length > 0;
@@ -310,7 +312,7 @@ async function leftovers(src: ArrayBuffer, plan: MailMergePlan, blocked: Set<str
   const isValue = (v: string) => looksPersonal(v) || (used && !isPrintedLabel(v) && !VALUE_SLOT.test(normLabel(v)) && !hasBox(v));
 
   const fill = { ...clear, ...org, ...Object.fromEntries(usedColumns(plan).map((name, i) => [name, `명부${i + 1}`])) };
-  const sim = await fillGuarded(src, fill, blocked);
+  const sim = await fillGuarded(src, fill, blocked, signal);
   let after = await readBack(sim.buffer);
   const stays = (c: CellAt) => sq(after.tables[c.table]?.[c.row]?.[c.col] ?? '') === sq(c.was);
   const cells = [...at].filter(([name]) => !isBlocked(name)).flatMap(([, list]) => list.filter((c) => looksPersonal(c.was) && stays(c)));

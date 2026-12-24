@@ -50,12 +50,12 @@ export function registerDocumentWork(router: RpcRouter): void {
     }, signal);
   });
   reg('template_fields', (p) => templateFields({ template: str(p.template), path: optPath(p.path) }));
-  reg('template_fill', (p) => templateFill({
+  reg('template_fill', (p, signal) => templateFill({
     template: str(p.template),
     path: optPath(p.path),
     values: (p.values && typeof p.values === 'object' ? p.values : {}) as Record<string, string>,
     output_path: optPath(p.output_path),
-  }), { heavy: true });
+  }, signal), { heavy: true });
   reg('mail_merge', (p, signal) => mailMerge({
     template_path: optPath(p.template_path),
     template: str(p.template),

@@ -1,12 +1,15 @@
 /** 하나를 띄워 차례로 쓰는 채우기 작업자의 수명 (97차 k44)
  *
- *  요청 하나를 작업자에 넘기지 못하면(스레드를 만들 수 없음, 메모리가 모자라 서식을 복사하지 못함) 그 요청이 "채우는 중"으로 남아,
- *  그 뒤의 채우기가 모두 엔진을 다시 켤 때까지 끝나지 않았다(9회차부터: 그 앞에는 호출마다 작업자를 따로 띄웠다).
+ *  1) 요청 하나를 작업자에 넘기지 못하면(스레드를 만들 수 없음, 메모리가 모자라 서식을 복사하지 못함) 그 요청이 "채우는 중"으로 남아,
+ *     그 뒤의 채우기가 모두 엔진을 다시 켤 때까지 끝나지 않았다(9회차부터: 그 앞에는 호출마다 작업자를 따로 띄웠다).
+ *  2) 멈춤 신호가 닿지 않던 두 길: 서식함·작업 AI·MCP 의 빈칸 채우기(template_fill)는 신호를 받지 않아 멈춘 뒤에도 끝까지 채워
+ *     "_채움" 파일을 만들었고(1만 행 표 서식에서 11초), 값이 든 문서를 양식으로 쓴 명부 짝 미리보기는 남는 값을 견주는 채우기가 끝까지 돌았다.
  *  가짜 작업자로 본다: 무엇을 보냈고 언제 끝냈는지 */
 
-import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeAll, beforeEach } from 'vitest';
 import type { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { sample, setupEnv } from './doc-helpers.js';
 
 type Req = { id: number; buf: ArrayBuffer; values: Record<string, string>; blocked?: string[] };
@@ -40,10 +43,13 @@ vi.mock('node:worker_threads', async (orig) => {
 
 const { setWorkerEntry } = await import('../src/infra/worker.js');
 const { FILL_TUNING, fillRaw } = await import('../src/core/fill/worker.js');
+const { mailMergePlan } = await import('../src/core/template/index.js');
+const { RpcRouter } = await import('../src/rpc/router.js');
+const { registerAllMethods } = await import('../src/rpc/methods/index.js');
 const kordoc = await import('kordoc');
 
 setWorkerEntry(new URL('file:///k44-entry.mjs'));
-setupEnv();
+const env = setupEnv();
 const FORM = sample('3-민원서류_정보공개 청구서.hwpx');
 const bytes = readFileSync(FORM);
 const buf = () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
@@ -89,5 +95,53 @@ describe('작업자에 넘기지 못한 채우기 뒤', () => {
     const third = fillRaw(buf(), { 주소: '셋째' });
     await serve((r) => r.values.주소 === '셋째').then((w) => answer(w, w.posted.at(-1)!));
     expect((await third).filled.map((f) => f.value)).toEqual(['셋째']);
+  }, 60_000);
+});
+
+describe('멈춤 신호가 채우기 작업자까지 닿는다', () => {
+  let router: InstanceType<typeof RpcRouter>;
+  let used = '';
+  beforeAll(async () => {
+    router = new RpcRouter();
+    registerAllMethods(router);
+    used = join(env.work, '작년 신청서.hwpx');
+    writeFileSync(used, Buffer.from(await kordoc.markdownToHwpx(['# 교육 신청서', '', '| 신청자 성명 | 이한결 | 신청자 소속 | 총무과 |', '| --- | --- | --- | --- |', '| 연락처 | 010-2345-6789 | 비고란 |  |', ''].join('\n'))));
+  });
+
+  it('서식 칸 채우기(template_fill): 멈추면 바로 끝나고, 멈춘 뒤에 결과 파일이 생기지 않는다', async () => {
+    const form = join(env.work, 'k44 청구서.hwpx');
+    copyFileSync(FORM, form);
+    const run = router.dispatch('template_fill', { path: form, values: { 주소: '가온시 시청로 1' }, __stream: 'k44-fill' }, 1);
+    const w = await serve(() => true);
+    expect(w.ended).toBe(false);
+    await router.dispatch('cancel', { stream: 'k44-fill' });
+    const r = await Promise.race([run, sleep(5000).then(() => '끝나지 않음')]);
+    expect(r).toMatchObject({ error: { message: 'Request cancelled' } });
+    expect(w.ended).toBe(true);
+    expect(readdirSync(env.out).filter((n) => n.normalize('NFC').startsWith('k44 청구서'))).toEqual([]);
+  }, 60_000);
+
+  it('작업 AI 도구로 부른 채우기(agent_tool_run fill_form)도 같다', async () => {
+    const run = router.dispatch('agent_tool_run', { name: 'fill_form', input: { path: used, values: { '신청자 성명': '김가온' } }, scope: { files: [used], said: ['채워 줘'] }, __stream: 'k44-agent' }, 2);
+    const w = await serve(() => true);
+    await router.dispatch('cancel', { stream: 'k44-agent' });
+    const r = await Promise.race([run, sleep(5000).then(() => '끝나지 않음')]);
+    expect(r).not.toBe('끝나지 않음');
+    expect(w.ended).toBe(true);
+    expect(readdirSync(env.out).filter((n) => n.normalize('NFC').startsWith('작년 신청서'))).toEqual([]);
+  }, 60_000);
+
+  it('명부 짝 미리보기: 값이 든 문서를 양식으로 써 남는 값을 견주는 채우기 도중에 멈춰도 바로 끝난다', async () => {
+    const roster = join(env.work, '명부.csv');
+    writeFileSync(roster, '신청자 성명\n김가온\n이나래\n');
+    const ac = new AbortController();
+    const plan = failed(mailMergePlan({ template_path: used, data_path: roster }, ac.signal));
+    // 남는 값 견주기는 열마다 "명부1" 같은 견본 값을 넣어 채운다
+    const w = await serve((r) => Object.values(r.values).includes('명부1'));
+    expect(w.ended).toBe(false);
+    ac.abort();
+    const err = await Promise.race([plan, sleep(5000).then(() => '끝나지 않음')]);
+    expect((err as Error)?.name).toBe('AbortError');
+    expect(w.ended).toBe(true);
   }, 60_000);
 });
