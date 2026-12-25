@@ -8,6 +8,7 @@ import { toUserError } from '../src/core/errors.js';
 import { pdfCompose, pdfOpen } from '../src/core/pdf-pages/index.js';
 import { MAX_WORK_PAGES } from '../src/core/pdf-pages/tree.js';
 import { tempDir } from './tmp-dirs.js';
+import { budget } from './cpu-time.js';
 
 /** 파일 이름을 뺀 글에 영어 낱말(네 글자 이상)이 있는가 */
 const english = (s: string) => /[A-Za-z]{4,}/.test(s.replace(/[^\s]+\.(hwpx?|pdf)/g, ''));
@@ -36,7 +37,7 @@ describe('59차 M2: 작은 PDF 가 쪽 수를 부풀림', () => {
       [4, `<< /Type /Pages /Parent 2 0 R /Kids [${kids('3 0 R', 1000)}] /Count 1000 >>`], [3, page(4)], content]));
     const t = Date.now();
     const msg = await shown(pdfOpen({ path: p }));
-    expect(Date.now() - t).toBeLessThan(5000 * (process.env.CI ? 3 : 1));
+    expect(Date.now() - t).toBeLessThan(budget(5000));
     expect(msg).toMatch(/쪽 목록이 손상/);
     expect(english(msg), msg).toBe(false);
   });

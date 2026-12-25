@@ -11,6 +11,7 @@ import * as ops from '../studio-plugin/kordoc-ai-ops.mjs';
 import { aiPlugin } from '../studio-plugin/kordoc-ai-plugin.mjs';
 import { checkArgs, fitMessages, toMessages } from '../src/core/ai/agent-step.js';
 import { TOOLS } from '../../src/lib/hwp-agent/tools.js';
+import { budget } from './cpu-time.js';
 
 const require = createRequire(import.meta.url);
 beforeAll(async () => {
@@ -131,7 +132,7 @@ describe('45차: 묶음 모드·되돌리기', () => {
     const d = blank(Array.from({ length: 1500 }, (_, i) => `${i}번째 문단에 할 일이 있다.`));
     const t0 = Date.now();
     expect(ops.replace(d, { find: '있다', replace: '있습니다', all: true }).replaced).toBe(1500);
-    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect(Date.now() - t0).toBeLessThan(budget(5_000));
     expect(texts(d)[1499]).toBe('1499번째 문단에 할 일이 있습니다.');
   }, 120_000);
 

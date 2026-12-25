@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { createServer } from 'node:http';
 import { tempDir } from './tmp-dirs.js';
+import { budget } from './cpu-time.js';
 
 process.env.KORDOC_AI_DATA_DIR = tempDir('kordoc-r97f-law-');
 const { updateSettings } = await import('../src/infra/config.js');
@@ -56,7 +57,7 @@ describe('법제처가 느리게 답할 때', () => {
       const r = await lawCheck({ text: doc(12, 2000), as_of: '2026-08-01', ai: false }, undefined, { base: drf.base, today: '2026-12-20', budgetMs: 1200 });
       const took = Date.now() - t;
       // 상한 없이는 요청 44번(법령 12개 × 검색·조문, 그 당시 판 10개 × 검색·조문), 요청마다 0.15초 + 간격 0.15초로 13초
-      expect(took).toBeLessThan(1200 + 5 * 150 + 1500);
+      expect(took).toBeLessThan(budget(1200 + 5 * 150 + 1500));
       expect(drf.count()).toBeLessThan(20);
       expect(r.citations).toHaveLength(12);
       // 상한 전에 물은 법령은 대조한 그대로

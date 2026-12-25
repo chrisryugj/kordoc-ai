@@ -9,6 +9,7 @@ import { estimatePages } from '../src/core/render/rhwp.js';
 import { guessPreset } from '../src/core/gongmun/index.js';
 import { parseDoc } from '../src/core/converter/index.js';
 import { sendProgress } from '../src/infra/progress.js';
+import { budget } from './cpu-time.js';
 
 vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof import('../src/infra/progress.js')>()), sendProgress: vi.fn(), sendNotification: vi.fn() }));
 
@@ -126,7 +127,7 @@ describe('doc_info', () => {
     expect(r.needs_ocr).toBe(true);
     expect(r.page_count).toBe(24);
     expect(r.warnings.join(' ')).not.toMatch(/CLI/);
-    expect(Date.now() - t).toBeLessThan(8000);
+    expect(Date.now() - t).toBeLessThan(budget(8000));
   });
 });
 

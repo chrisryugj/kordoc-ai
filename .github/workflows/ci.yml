@@ -5,19 +5,29 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # 맥까지 볼 때는 손으로: gh workflow run CI
+  workflow_dispatch:
+
+# 같은 가지에 새 커밋이 올라오면 앞 커밋의 실행은 멈춘다 (이미 고친 실패를 다시 알리지 않게)
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 # 읽기만: 의존 패키지 설치 스크립트가 저장소 토큰으로 쓰지 못하게 (토큰은 .git 에도 남기지 않는다)
 permissions:
   contents: read
 
+# 맥 잡은 손으로 돌릴 때만 넣는다. GitHub 의 맥(arm64) 실행기가 모자라 15분 안에 배정되지 않으면, 시험을 한 줄도 돌리지 않은 채 실행 전체가
+# 실패로 끝난다(12-22~12-25 의 실패 41번 가운데 32번이 이것뿐). 맥 시험은 푸시 전에 맥에서 scripts/check.mjs 로, 설치 파일을 만들 때 release.yml 에서 돈다.
+# 실행기가 넉넉해지면(GitHub 안내로는 2027년 1~2월) 아래 두 os 줄을 [windows-latest, macos-latest] 로 되돌린다
 jobs:
-  # 문서 엔진: 테스트 + 설치본 조건 셀프테스트 (Windows·macOS 각각 — 네이티브 모듈이 OS 마다 다르다)
+  # 문서 엔진: 테스트 + 설치본 조건 셀프테스트 (OS 마다: 네이티브 모듈이 다르다)
   engine:
     name: Engine (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-latest","macos-latest"]' || '["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -79,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-latest","macos-latest"]' || '["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

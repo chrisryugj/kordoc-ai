@@ -19,6 +19,7 @@ import { templateFields } from '../src/core/template/index.js';
 import { splitHangul } from '../src/core/merge/index.js';
 import { splitHwpx } from '../src/core/merge/hwpx-split.js';
 import { sample } from './doc-helpers.js';
+import { budget } from './cpu-time.js';
 
 let dir: string;
 beforeAll(() => { dir = mkdtempSync(join(tmpdir(), 'kordoc-hostile-')); });
@@ -44,19 +45,19 @@ describe('미리보기 안내문 넣기 (showFieldGuides)', () => {
     const section = `<hs:sec xmlns:hs="s" xmlns:hp="p"><hp:p><hp:run charPrIDRef="0"><hp:t>담당 </hp:t>${FIELD(GUIDE)}<hp:t> 끝</hp:t></hp:run></hp:p>${'<hp:ctrl><hp:fieldBegin id="1" type="CLICK_HERE" name="x">'.repeat(20_000)}</hs:sec>`;
     const src = await hwpx(section);
     let out!: Uint8Array;
-    expect(await ms(async () => { out = await showFieldGuides(src); })).toBeLessThan(1500);
+    expect(await ms(async () => { out = await showFieldGuides(src); })).toBeLessThan(budget(1500));
     expect(await sectionOf(out)).toContain('<hp:t>성명</hp:t>');
   });
 
   it('머리의 닫히지 않는 글자 모양 4만 개도 금방', async () => {
     const header = HEADER.replace('</hh:charProperties>', `</hh:charProperties>${'<hh:charPr id="7" height="1000">'.repeat(40_000)}`);
     const src = await hwpx(`<hs:sec xmlns:hs="s" xmlns:hp="p"><hp:p><hp:run charPrIDRef="0">${FIELD(GUIDE)}</hp:run></hp:p></hs:sec>`, header);
-    expect(await ms(() => showFieldGuides(src))).toBeLessThan(1500);
+    expect(await ms(() => showFieldGuides(src))).toBeLessThan(budget(1500));
   });
 
   it('누름틀 앞에 run 이 없는 누름틀 2만 개 (누름틀마다 문서 처음까지 거꾸로 훑지 않는다)', async () => {
     const src = await hwpx(`<hs:sec xmlns:hs="s" xmlns:hp="p"><hp:p>${FIELD(GUIDE).repeat(20_000)}</hp:p></hs:sec>`);
-    expect(await ms(() => showFieldGuides(src))).toBeLessThan(2000);
+    expect(await ms(() => showFieldGuides(src))).toBeLessThan(budget(2000));
   });
 
   it('글자 모양이 20만 개인 머리에서도 RangeError 없이', async () => {
@@ -92,7 +93,7 @@ describe('DOCX 합치기: 닫히지 않는 서식·번호 수만 개', () => {
       `<w:numbering xmlns:w="${W}"><w:abstractNum w:abstractNumId="0"/><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>${'<w:abstractNum w:abstractNumId="1">'.repeat(20_000)}${'<w:num w:numId="2">'.repeat(20_000)}</w:numbering>`);
     const out = join(dir, 'ab.docx');
     let r!: Awaited<ReturnType<typeof concatDocx>>;
-    expect(await ms(async () => { r = await concatDocx({ files: [a, b], output_path: out, mode: 'native' }, new AbortController().signal); })).toBeLessThan(4000);
+    expect(await ms(async () => { r = await concatDocx({ files: [a, b], output_path: out, mode: 'native' }, new AbortController().signal); })).toBeLessThan(budget(4000));
     expect(r.failed_files).toEqual([]);
     const doc = await (await JSZip.loadAsync(readFileSync(out))).file('word/document.xml')!.async('string');
     expect(doc).toContain('둘째 문서');
@@ -100,7 +101,7 @@ describe('DOCX 합치기: 닫히지 않는 서식·번호 수만 개', () => {
 
   it('문서 기본값(rPrDefault) 안의 닫히지 않는 요소 2만 개 (withDocDefaults)', async () => {
     const donor = STYLES().replace('<w:sz w:val="22"/>', `<w:sz w:val="20"/>${'<w:i>'.repeat(20_000)}`);
-    expect(await ms(async () => { withDocDefaults(donor, STYLES()); })).toBeLessThan(1000);
+    expect(await ms(async () => { withDocDefaults(donor, STYLES()); })).toBeLessThan(budget(1000));
   });
 });
 
@@ -123,7 +124,7 @@ describe('XLSX 합치기: 닫히지 않는 칸·글꼴 수만 개', () => {
     const b = await xlsx('b.xlsx', `<row r="1"><c r="A1" t="s"><v>0</v></c></row>${'<c r="B1" t="s">'.repeat(20_000)}`, ['둘째 파일']);
     const out = join(dir, 'ab.xlsx');
     let r!: Awaited<ReturnType<typeof concatXlsx>>;
-    expect(await ms(async () => { r = await concatXlsx({ files: [a, b], output_path: out, mode: 'native' }, new AbortController().signal); })).toBeLessThan(4000);
+    expect(await ms(async () => { r = await concatXlsx({ files: [a, b], output_path: out, mode: 'native' }, new AbortController().signal); })).toBeLessThan(budget(4000));
     expect(r.failed_files).toEqual([]);
     const sheet2 = await (await JSZip.loadAsync(readFileSync(out))).file('xl/worksheets/sheet2.xml')!.async('string');
     expect(sheet2).toContain('<is><t>둘째 파일</t></is>');
@@ -136,7 +137,7 @@ describe('쪽 SVG id 접두어 (scopeSvgIds)', () => {
     const svg = `<svg>${Array.from({ length: 40_000 }, (_, i) => `<clipPath id="${id(i)}"><rect/></clipPath><g clip-path="url(#${id(i)})"/><use href="#${id(i)}"/>`).join('')}</svg>`;
     const t = performance.now();
     const out = scopeSvgIds(svg, 'p0-');
-    expect(performance.now() - t).toBeLessThan(500);
+    expect(performance.now() - t).toBeLessThan(budget(500));
     expect(out).toContain(`id="p0-${id(39_999)}"`);
     expect(out).toContain(`url(#p0-${id(39_999)})`);
     expect(out).toContain(`href="#p0-${id(39_999)}"`);
@@ -146,7 +147,7 @@ describe('쪽 SVG id 접두어 (scopeSvgIds)', () => {
     const svg = `<svg><clipPath id="c1"/><text>${'url(#'.repeat(50_000)}</text><g clip-path="url(#c1)"/></svg>`;
     const t = performance.now();
     const out = scopeSvgIds(svg, 'p0-');
-    expect(performance.now() - t).toBeLessThan(500);
+    expect(performance.now() - t).toBeLessThan(budget(500));
     expect(out).toContain('url(#p0-c1)');
     expect(out.split('url(#').length - 1).toBe(50_001);
   });
@@ -184,7 +185,7 @@ describe('한글 나누기: 문단이 아주 많은 문서', () => {
   it('문단 2만 개 + 쪽 나눔 2개: 조각마다 구역 전체를 다시 읽지 않아 금방, 조각 글은 그대로', async () => {
     const src = await splitDoc(20_000, 2);
     let r!: Awaited<ReturnType<typeof splitHwpx>>;
-    expect(await ms(async () => { r = await splitHwpx(src); })).toBeLessThan(10_000);
+    expect(await ms(async () => { r = await splitHwpx(src); })).toBeLessThan(budget(10_000));
     expect(r.parts).toHaveLength(3);
     const first = await sectionOf(r.parts[0]);
     expect(first).toContain('<hp:t>본문 19999</hp:t>');

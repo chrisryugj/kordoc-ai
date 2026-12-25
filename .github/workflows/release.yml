@@ -63,7 +63,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # 그 태그 커밋의 CI(엔진·화면·Rust, Windows·macOS)가 통과했어야 한다 — 실패한 커밋이 설치 파일로 나가지 않게
+      # 그 태그 커밋의 CI(엔진·화면·Rust)가 통과했어야 한다: 실패한 커밋이 설치 파일로 나가지 않게. 맥 시험은 CI 에 없어 아래 "시험" 단계가 돌린다
       - name: CI 통과 확인
         shell: bash
         env:
@@ -111,11 +111,14 @@ jobs:
         working-directory: node-sidecar
         run: node scripts/smoke-bundle.mjs
 
-      - name: 시험 (엔진·화면)
+      # tauri 가 컴파일할 때 dist/index.html 을 읽는다. 진짜 화면은 아래 "설치 파일 만들기"가 덮어쓴다
+      - name: 시험 (엔진·화면·Rust)
         shell: bash
         run: |
           (cd node-sidecar && node node_modules/vitest/vitest.mjs run --maxWorkers=2)
           pnpm exec vitest run
+          mkdir -p dist && echo "<!doctype html>" > dist/index.html
+          cargo test --lib --locked --manifest-path src-tauri/Cargo.toml
 
       # 코드 서명 — 저장소 시크릿이 있을 때만. 없으면 지금처럼 서명 없이(Windows SmartScreen·macOS Gatekeeper 경고)
       #   Windows: WINDOWS_CERTIFICATE(PFX base64)·WINDOWS_CERTIFICATE_PASSWORD

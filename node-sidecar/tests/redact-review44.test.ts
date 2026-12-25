@@ -17,6 +17,7 @@ import { asksToMaskText } from '../src/core/ai/agent-step.js';
 import { redactForCloud } from '../src/core/redact/rules.js';
 import { swapper } from '../src/core/redact/preview.js';
 import { keepMatcher, redact } from '../src/core/redact/index.js';
+import { budget } from './cpu-time.js';
 
 let fake: FakeServer;
 let reply: (b: ChatBody) => string = () => '';
@@ -126,7 +127,7 @@ describe('44차: 미리보기 글 바꾸기', () => {
     const text = pairs.map(([o]) => `주소 ${o}\n`).join('');
     const t0 = Date.now();
     const out = swapper(pairs)(text);
-    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(Date.now() - t0).toBeLessThan(budget(2000));
     expect(out).not.toMatch(/행복로/);
   });
 });

@@ -21,6 +21,7 @@ import { docToPdf, loadPdf } from '../src/core/export/index.js';
 import { imageToPdf } from '../src/core/redact/pdf.js';
 import { findBrowser, pagesToPdf } from '../src/core/export/chromium.js';
 import { layoutOf } from '../src/core/comparator/visual.js';
+import { budget } from './cpu-time.js';
 
 let env: ReturnType<typeof setupEnv>;
 let tall: string;
@@ -78,7 +79,7 @@ describe('그림이 아주 큰 쪽 (적힌 그림 크기 합)', () => {
     const t0 = performance.now();
     expect((await call('pdf_thumbs', { path: heavy, pages: '1', width: 240 })).pages).toEqual([]);
     expect((await call('render_pages', { path: heavy, pages: '1' })).pages).toEqual([]);
-    expect(performance.now() - t0).toBeLessThan(4000);
+    expect(performance.now() - t0).toBeLessThan(budget(4000));
   }, 30_000);
 
   it('쪽을 그림 파일로: 그리지 않고 알아들을 오류', async () => {

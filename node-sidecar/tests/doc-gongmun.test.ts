@@ -10,6 +10,7 @@ import { gongmunDate, headTitle } from '../src/core/template/org.js';
 import JSZip from 'jszip';
 import { generateHwpx } from '../src/core/gongmun/index.js';
 import { openRhwp } from '../src/core/render/rhwp.js';
+import { budget } from './cpu-time.js';
 
 vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof import('../src/infra/progress.js')>()), sendProgress: vi.fn(), sendNotification: vi.fn() }));
 
@@ -44,7 +45,7 @@ describe('generate_hwpx', () => {
     expect(r.preview).toHaveLength(1);
     expect(r.preview[0].data_url).toMatch(/^data:image\/png;base64,/);
     expect(r.lint.some((f: { rule: string }) => f.rule === 'DATE_NO_SPACE')).toBe(true);
-    expect(Date.now() - t).toBeLessThan(5000);
+    expect(Date.now() - t).toBeLessThan(budget(5000));
   });
 
   it('preview_hwpx — RPC 로도 화면이 rhwp 로 그릴 HWPX 를 받는다', async () => {
@@ -76,7 +77,7 @@ describe('generate_hwpx preview_hwpx', () => {
   it('preview_only 와 함께 — 쪽 그림 대신 저장본과 같은 HWPX(rhwpCompat 적용), 저장 없음', async () => {
     const t = Date.now();
     const r = await generateHwpx({ ...opts, preview_only: true, preview_hwpx: true });
-    expect(Date.now() - t).toBeLessThan(5000);
+    expect(Date.now() - t).toBeLessThan(budget(5000));
     expect(r.output_path).toBeUndefined();
     expect(r.preview).toBeUndefined();
     expect(r.lint.some((f) => f.rule === 'DATE_NO_SPACE')).toBe(true);

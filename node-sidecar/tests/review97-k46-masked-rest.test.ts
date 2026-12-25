@@ -9,6 +9,7 @@ import JSZip from 'jszip';
 import { markdownToHwpx, parse, redactMarkdown as kordocMarkdown, type RedactRule } from 'kordoc';
 import { detailAfter, missedHits, redactForCloud, redactMarkdownCells, redactText } from '../src/core/redact/rules.js';
 import { call, setupEnv } from './doc-helpers.js';
+import { budget } from './cpu-time.js';
 
 vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof import('../src/infra/progress.js')>()), sendProgress: vi.fn(), sendNotification: vi.fn() }));
 
@@ -119,7 +120,7 @@ describe('상세주소 둘레의 꾸밈 표지와 특수 빈칸', () => {
   it('긴 빈칸이 든 쪽 글도 바로 끝난다 (빈칸 8만 자에 3초였다)', () => {
     const t = performance.now();
     expect(redactText(`${BASE}${' '.repeat(200_000)}301호 이상봄\n끝`, { rules }).text).toMatch(/^서울특별시 광진구 ●●● ●●● /);
-    expect(performance.now() - t).toBeLessThan(5_000);
+    expect(performance.now() - t).toBeLessThan(budget(5_000));
   });
 });
 

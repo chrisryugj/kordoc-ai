@@ -23,6 +23,7 @@ import { searchLaws } from '../src/core/law/drf.js';
 import { RpcRouter } from '../src/rpc/router.js';
 import { registerLaw } from '../src/rpc/methods/law.js';
 import { tempDir } from './tmp-dirs.js';
+import { budget } from './cpu-time.js';
 
 const DATA = tempDir('kordoc-law-');
 process.env.KORDOC_AI_DATA_DIR = DATA;
@@ -278,7 +279,7 @@ describe('lawCheck — 묻지 못할 때는 인용만 (unchecked)', () => {
     const t0 = Date.now();
     const r = await check('「느린 응답법」 제1조', { timeoutMs: 150 });
     expect(r.citations[0].status).toBe('unchecked');
-    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(Date.now() - t0).toBeLessThan(budget(2000));
   });
 });
 

@@ -49,7 +49,10 @@ node node-sidecar/scripts/smoke-bundle.mjs     # 설치본 조건: node_modules 
 cd node-sidecar && node node_modules/vitest/vitest.mjs run
 pnpm exec tsc --noEmit && pnpm exec vite build
 cd src-tauri && cargo test --lib
+node scripts/check.mjs                         # 푸시 전 점검: 위 빌드와 시험을 차례로(약 5분). 맥 시험은 여기서만 돈다 (--slow 는 느린 CI 러너 흉내)
 ```
+
+**CI**: 푸시마다 도는 것은 Windows 엔진·Rust 와 Linux 화면이다. 맥은 뺐다: GitHub 의 맥(arm64) 실행기가 모자라 15분 안에 배정되지 않으면 시험을 돌리지 않은 채 실패로 끝난다(12-22~12-25 의 실패 41번 가운데 32번이 이것뿐). 맥은 푸시 전 `scripts/check.mjs` 와 릴리스 빌드(release.yml)가 보고, CI 로도 보려면 `gh workflow run CI`. 푸시한 뒤 CI 를 끝까지 보고 실패면 다른 일보다 먼저 고친다: 12-09~12-14 에는 시험 넷(review47-precheck 62번, redact-review44 37번, review55-installer 19번, Rust spawn_error 12번)이 실패한 채로 푸시를 계속했다. CI 에서만 깨지지 않게 시험을 쓰는 법: 걸린 시간의 상한은 `tests/cpu-time.ts` `budget()` 으로(`time-limits.test.ts` 가 찾아낸다), 끝나기를 기다릴 때는 정한 시간이 아니라 결과가 생길 때까지, 두 번 만든 파일은 바이트가 아니라 내용으로 견주고(만든 시각이 든다), 저장소 글의 줄 끝은 어디서나 `\n`(`.gitattributes`), 파일 이름의 NFD·255자 한도·파일 시각 눈금은 Windows 에서 다르다.
 
 ## 함정 (실측)
 

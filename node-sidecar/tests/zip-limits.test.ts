@@ -22,6 +22,7 @@ import { concatXlsx } from '../src/core/merge/concat-xlsx.js';
 import { seal } from '../src/core/hwpx-tools/index.js';
 import { readHwp5 } from '../src/core/hwp-save/hwp5.js';
 import { makePng, sample } from './doc-helpers.js';
+import { budget } from './cpu-time.js';
 
 const TOO_BIG = /너무 커서\(4MB 넘음\)/;
 const MB = 1024 * 1024;
@@ -73,7 +74,7 @@ describe('entryText (풀며 세기)', () => {
     const zip = await JSZip.loadAsync(buf);
     const p = entryText(zip, 'Contents/section0.xml');
     await expect(p).rejects.toMatchObject({ code: 'ZIP_TOO_BIG' });
-    expect(await elapsed(p)).toBeLessThan(500);
+    expect(await elapsed(p)).toBeLessThan(budget(500));
   });
 
   it('한 묶음에서 푼 양을 합쳐 센다 (3MB 두 항목이면 둘째에서 끊는다)', async () => {

@@ -21,6 +21,7 @@ process.env.KORDOC_AI_DATA_DIR = tempDir('kordoc-law61dns-');
 
 import { updateSettings } from '../src/infra/config.js';
 import { lawCheck } from '../src/core/law/index.js';
+import { budget } from './cpu-time.js';
 
 let fetches = 0;
 vi.stubGlobal('fetch', (_url: unknown, init?: RequestInit) => new Promise((_, reject) => {
@@ -39,7 +40,7 @@ describe('61차: 법령 요청의 이름 풀기도 시간 초과·멈추기 안'
     const r = await lawCheck({ text: text('디엔에스'), ai: false }, undefined, { base, timeoutMs: 500 });
     const ms = Date.now() - t0;
     // 두 번 받지 못하면 멈춘다: 0.5초 × 2 + 요청 간격 (옛 판은 이름 풀기 3초 × 2 + 0.5초 × 2 = 7초)
-    expect(ms).toBeLessThan(2500);
+    expect(ms).toBeLessThan(budget(2500));
     expect(r.citations.every((c) => c.status === 'unchecked')).toBe(true);
     expect(fetches).toBe(0);
   });
@@ -49,6 +50,6 @@ describe('61차: 법령 요청의 이름 풀기도 시간 초과·멈추기 안'
     setTimeout(() => ac.abort(), 200);
     const t0 = Date.now();
     await expect(lawCheck({ text: text('멈춤'), ai: false }, ac.signal, { base, timeoutMs: 5000 })).rejects.toThrow();
-    expect(Date.now() - t0).toBeLessThan(1500);
+    expect(Date.now() - t0).toBeLessThan(budget(1500));
   });
 });

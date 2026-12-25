@@ -20,6 +20,7 @@ import { HANDWRITING_REC } from '../src/core/ocr/models.js';
 import { RpcRouter } from '../src/rpc/router.js';
 import { registerAi } from '../src/rpc/methods/ai.js';
 import { tempDir } from './tmp-dirs.js';
+import { budget } from './cpu-time.js';
 
 const dir = tempDir('kordoc-r57-models-');
 process.env.KORDOC_AI_DATA_DIR = dir;
@@ -121,26 +122,26 @@ describe('M3 받기 멈춤 감시', () => {
     const err = await downloadModel(e, signal(), 400).catch((x: Error) => x);
     expect((err as Error).message).toMatch(STALL);
     expect((err as Error).message).toMatch(/받은 데까지는 남아 있어 이어서 받습니다/);
-    expect(Date.now() - t).toBeLessThan(4000);
+    expect(Date.now() - t).toBeLessThan(budget(4000));
     expect(statSync(join(llmDir(), `${e.file}.part`)).size).toBe(128 * 1024);
-  }, 8000);
+  });
 
   it('응답 머리조차 오지 않아도 끊는다', async () => {
     const e = entry({ id: 'r57-silent', file: 'r57-silent.gguf', url: `${base}/silent/r57.gguf` });
     await expect(downloadModel(e, signal(), 400)).rejects.toThrow(STALL);
-  }, 8000);
+  });
 
   it('바이트가 계속 오면 끊지 않는다 (느려도 받는 중이면 그대로)', async () => {
     const e = entry({ id: 'r57-cut2', file: 'r57-cut2.gguf' });
     // 끊는 서버라 끊김 문장이 나와야 한다: 멈춤 문장이 아님. 멈춤 시간은 넉넉히: 400ms 면 윈도 CI 러너에서 첫 조각이 오기 전에
     // 멈춤으로 끊었다(66차, "0초 동안 받은 것이 없어"). 서버는 첫 조각을 보낸 뒤 50ms 에 끊는다
     await expect(downloadModel(e, signal(), 3000)).rejects.toThrow(RESUME);
-  }, 8000);
+  });
 
   it('손글씨 모델도 멈추면 끊는다', async () => {
     await expect(downloadHandwritingModel(signal(), { url: `${base}/hang/hw.onnx`, sha256: '0'.repeat(64) }, 400))
       .rejects.toThrow(/^손글씨 모델을 받지 못했습니다\. \d+초 동안 받은 것이 없어 끊었습니다\. 연결을 확인한 뒤 다시 받기를 누르세요\.$/);
-  }, 8000);
+  });
 });
 
 describe('M5 받는 중 조회 · id 로 멈추기 (카드 창에서 시작한 받기를 본창이 보고 멈춘다)', () => {
@@ -167,7 +168,7 @@ describe('M5 받는 중 조회 · id 로 멈추기 (카드 창에서 시작한 �
     } finally {
       CATALOG.splice(CATALOG.indexOf(e), 1);
     }
-  }, 8000);
+  });
 });
 
 /** 받는 중인 받기가 .part 를 만들 때까지 */
@@ -188,7 +189,7 @@ describe('M4 받다 만 조각 알리기·지우기', () => {
     } finally {
       CATALOG.splice(CATALOG.indexOf(e), 1);
     }
-  }, 8000);
+  });
 
   it('받는 중인 모델의 조각은 지우지 않는다 (멈춘 뒤에는 지운다)', async () => {
     const e = entry({ id: 'r57-busy', file: 'r57-busy.gguf', url: `${base}/hang/r57.gguf` });
@@ -206,7 +207,7 @@ describe('M4 받다 만 조각 알리기·지우기', () => {
     } finally {
       CATALOG.splice(CATALOG.indexOf(e), 1);
     }
-  }, 8000);
+  });
 });
 
 describe('L7 손글씨 모델 임시 조각 치우기', () => {

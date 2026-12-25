@@ -17,6 +17,7 @@ import { updateSettings } from '../src/infra/config.js';
 import { lawCheck, lawTest } from '../src/core/law/index.js';
 import { logger } from '../src/infra/logger.js';
 import { runWorkTool, type Dispatch } from '../src/core/agent-tools/index.js';
+import { budget } from './cpu-time.js';
 
 const N = 6;
 const names = Array.from({ length: N }, (_, i) => `가온 육일 시험${i + 1}법`);
@@ -77,7 +78,7 @@ describe('61차 M: 갈래마다 받지 못함을 세어 두 번이면 멈춘다'
     expect(hits.service).toBe(2);
     expect(hits.search).toBe(N);
     // 시간 초과 300ms 두 번 + 요청 간격 150ms·6 = 약 1.5초 (옛 판은 6번 기다려 2.7초 넘게)
-    expect(ms).toBeLessThan(N * 300);
+    expect(ms).toBeLessThan(budget(N * 300));
     expect(r.unchecked).toBe(N);
     expect(r.citations.every((c) => c.status === 'unchecked' && /법령 이름은 현행 법령에 있습니다/.test(c.reason ?? ''))).toBe(true);
     expect(r.note).toMatch(/조문을 받지 못해/);

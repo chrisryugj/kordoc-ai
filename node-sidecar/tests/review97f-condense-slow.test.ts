@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { lastUser, startFakeOpenAi, CUT, type ChatBody, type FakeServer } from './ai-fake-server.js';
 import { tempDir } from './tmp-dirs.js';
+import { budget } from './cpu-time.js';
 
 vi.mock('../src/infra/progress.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/infra/progress.js')>()),
@@ -55,7 +56,7 @@ describe('긴 글 줄여 읽기: 모델이 느릴 때', () => {
     // 상한 없이는 8번(조각마다 0.15초)을 다 읽는다
     expect(calls).toBeGreaterThanOrEqual(2);
     expect(calls).toBeLessThan(8);
-    expect(Date.now() - t).toBeLessThan(400 + 3 * DELAY + 1500);
+    expect(Date.now() - t).toBeLessThan(budget(400 + 3 * DELAY + 1500));
     expect(r.late).toBe(true);
     expect(r.partial?.read).toBe(calls);
     expect(r.partial?.total).toBeGreaterThan(8);

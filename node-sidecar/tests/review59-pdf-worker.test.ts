@@ -7,6 +7,7 @@ import { truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { tempDir } from './tmp-dirs.js';
+import { budget } from './cpu-time.js';
 
 type Handler = (data: unknown, port: unknown) => Promise<unknown>;
 const w = vi.hoisted(() => {
@@ -93,7 +94,7 @@ describe('59차 M3: PDF 작업의 PDFium 일은 쉬면 끝나는 작업자에서
     expect(next.pages).toHaveLength(1);
     await new Promise((r) => setTimeout(r, 100));
     expect(w.rendered, '그린 쪽 수').toBeLessThan(15);
-    expect(Date.now() - t).toBeLessThan(500 * (process.env.CI ? 3 : 1));
+    expect(Date.now() - t).toBeLessThan(budget(500));
   });
 
   it(`${MAX_WORK_BYTES / 1048576}MB 넘는 PDF 는 읽지 않고 나눠 넣으라고 거절`, async () => {

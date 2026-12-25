@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { textBlocks } from '../src/core/converter/text-blocks.js';
 import { call, setupEnv } from './doc-helpers.js';
+import { budget } from './cpu-time.js';
 
 vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof import('../src/infra/progress.js')>()), sendProgress: vi.fn(), sendNotification: vi.fn() }));
 
@@ -45,7 +46,7 @@ describe('글 파일을 구조 자료(JSON)로', () => {
     const gap = ' '.repeat(100_000);
     const from = performance.now();
     const blocks = [`# 가${gap}나`, `a|b\n---${gap}x`, `a|b\n${gap}x`].flatMap((t) => textBlocks(t, true));
-    expect(performance.now() - from).toBeLessThan(2000);
+    expect(performance.now() - from).toBeLessThan(budget(2000));
     expect(blocks).toHaveLength(3);
     expect(textBlocks('# 제목 #1 ##', true)[0].text).toBe('제목 #1');
   });

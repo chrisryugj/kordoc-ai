@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import iconv from 'iconv-lite';
 import JSZip from 'jszip';
 import { tempDir } from './tmp-dirs.js';
+import { budget } from './cpu-time.js';
 
 process.env.KORDOC_AI_DATA_DIR = tempDir('kordoc-ai-r64-csvtab-data-');
 const { muteNotifications } = await import('../src/infra/progress.js');
@@ -87,6 +88,6 @@ describe('표 뽑기: CSV', () => {
     truncateSync(src, MAX_CSV_BYTES + 1);
     const t = Date.now();
     await expect(tablesExtract({ path: src, format: 'xlsx', output_path: join(dir, '너무큼.xlsx') })).rejects.toThrow(/CSV 파일이 너무 큽니다/);
-    expect(Date.now() - t).toBeLessThan(1000);
+    expect(Date.now() - t).toBeLessThan(budget(1000));
   });
 });

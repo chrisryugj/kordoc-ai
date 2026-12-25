@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tempDir } from './tmp-dirs.js';
+import { budget } from './cpu-time.js';
 
 process.env.KORDOC_AI_DATA_DIR = tempDir('kordoc-ai-r65-slow-');
 
@@ -77,7 +78,7 @@ describe('Claude API 가 답 도중에 멈추면', () => {
     local.base = await serve((_q, res) => { res.writeHead(200, SSE); res.write(head); });
     const t0 = Date.now();
     await expect(claude().chat(ask({ signal: AbortSignal.timeout(5000) }))).rejects.toThrow(/Claude가 0초 동안 응답하지 않습니다\. 잠시 뒤 다시/);
-    expect(Date.now() - t0).toBeLessThan(3000);
+    expect(Date.now() - t0).toBeLessThan(budget(3000));
   });
 
   it('생각하는 동안 ping 만 와도 살아 있는 답은 끊지 않는다', async () => {

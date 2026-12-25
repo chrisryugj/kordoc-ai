@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { muteNotifications } from '../src/infra/progress.js';
 import { sample } from './doc-helpers.js';
 import { tempDir } from './tmp-dirs.js';
+import { budget } from './cpu-time.js';
 
 type Handler = (data: unknown, port: unknown) => Promise<unknown>;
 const w = vi.hoisted(() => ({
@@ -49,7 +50,7 @@ describe('표 뽑기(한글·엑셀)는 작업자에서, 멈추면 바로 끝난
     const t = Date.now();
     ac.abort();
     await expect(p).rejects.toThrow(/abort|취소/i);
-    expect(Date.now() - t).toBeLessThan(500);
+    expect(Date.now() - t).toBeLessThan(budget(500));
   });
 
   it('작업자 일(tables)은 문서 바이트만 받아 쪽·분류가 든 표를 돌려준다 (결과는 주 스레드에서 저장)', async () => {

@@ -22,6 +22,7 @@ import { findCitations } from '../src/core/law/cite.js';
 import { documentDate } from '../src/core/law/asof.js';
 // @ts-expect-error 시험용 js
 import { startFakeDrf } from './law-fake-drf.mjs';
+import { budget } from './cpu-time.js';
 
 describe('43차: 문서 비교', () => {
   it('각주만 바뀐 문서도 바뀐 것으로 본다', async () => {
@@ -52,7 +53,7 @@ describe('43차: 문서 비교', () => {
     const arts = (n: number, from: number) => Array.from({ length: n }, (_, i) => P(`제${i + from}조(사업 ${i + 1}) 가온시장은 관내 ${i + 1}번째 사업에 대하여 예산의 범위에서 1000만원 이내의 보조금을 교부할 수 있다.`));
     const t0 = Date.now();
     const r = diffBlockLists(arts(1000, 1), [P('제1조(목적) 이 규정은 가온시 보조금 교부에 필요한 사항을 정한다.'), ...arts(1000, 2)]);
-    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(Date.now() - t0).toBeLessThan(budget(5000));
     expect(r.stats.added + r.stats.modified).toBeGreaterThan(0);
   });
 });

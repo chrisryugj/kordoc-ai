@@ -15,6 +15,7 @@ vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof imp
 import { orgCorpusAdd, orgCorpusList, orgCorpusReference, orgCorpusSet } from '../src/core/org-corpus/index.js';
 import { findSame, indexDoc, newIndex } from '../src/core/org-corpus/text.js';
 import { rhwpConvert } from '../src/core/render/rhwp.js';
+import { budget } from './cpu-time.js';
 
 const report = (title: string) => `# ${title}
 
@@ -135,7 +136,6 @@ describe('L5 줄 지문·표현 후보를 목록 밖으로', () => {
     expect(size / 300).toBeLessThan(2048);
     expect(size).toBeLessThan(before / 10);
 
-    const CI = process.env.CI ? 3 : 1;
     const timeFind = (n: number) => {
       const ix = newIndex();
       for (let i = 0; i < n; i++) indexDoc(ix, `d${i}`, Array.from({ length: 400 }, (_, k) => h(`${i}:${k}`).slice(0, 8)), h(`w${i}`));
@@ -150,6 +150,6 @@ describe('L5 줄 지문·표현 후보를 목록 밖으로', () => {
     const a = timeFind(1000);
     const b = timeFind(2000);
     // 문서마다 견주면 두 배 (4,000건에 한 건 369ms)
-    expect(b).toBeLessThan(a * 1.5 + 20 * CI);
+    expect(b).toBeLessThan(a * 1.5 + budget(20));
   }, 120_000);
 });

@@ -1,0 +1,14 @@
+# 글 파일은 어느 OS 에서 받아도 줄 끝을 \n 으로. Windows 는 받을 때 \r\n 으로 바꿔서, 저장소 글을 읽는 시험이 Windows CI 에서만 실패하고
+# 번들에 실리는 글(편집기 중계 페이지·예제 목록)도 OS 마다 달랐다
+* text=auto eol=lf
+
+# 바이트 그대로 둔다: 줄 끝까지 뜻이 있는 시험 자료와 원문 그대로 싣는 라이선스
+node-sidecar/tests/fixtures/** -text
+scripts/license-texts/** -text
+*.pdf binary
+*.hwp binary
+*.hwpx binary
+*.docx binary
+*.xlsx binary
+*.xls binary
+*.pptx binary

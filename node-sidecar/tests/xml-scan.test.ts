@@ -2,6 +2,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { replaceSpans, xmlSpans } from '../src/core/files/xml-scan.js';
+import { budget } from './cpu-time.js';
 
 const spans = (xml: string, open: string, close: string, accept?: (h: string) => boolean) => [...xmlSpans(xml, open, close, accept)].map((s) => xml.slice(s.start, s.end));
 
@@ -42,7 +43,7 @@ describe('xmlSpans', () => {
     const xml = `<r><a>ok</a>${'<a b="1">'.repeat(100_000)}${'<a <a '.repeat(100_000)}</r>`;
     const t = performance.now();
     expect(spans(xml, '<a', '</a>')).toEqual(['<a>ok</a>']);
-    expect(performance.now() - t).toBeLessThan(500);
+    expect(performance.now() - t).toBeLessThan(budget(500));
   });
 });
 

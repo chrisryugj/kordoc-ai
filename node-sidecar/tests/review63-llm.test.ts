@@ -16,6 +16,7 @@ import { ANSWER_TOO_LONG, ask } from '../src/infra/llm/index.js';
 import { createThinkFilter } from '../src/infra/llm/types.js';
 import { agentStep } from '../src/core/ai/agent-step.js';
 import { tempDir } from './tmp-dirs.js';
+import { budget } from './cpu-time.js';
 
 process.env.KORDOC_AI_DATA_DIR = tempDir('kordoc-ai-r63-llm-');
 const signal = () => new AbortController().signal;
@@ -35,7 +36,7 @@ describe('M4: 사고 글 거름망', () => {
     let out = f.push('앞 글 <think>');
     for (let i = 0; i < 100_000; i++) out += f.push('생각중');
     out += f.flush();
-    expect(performance.now() - t).toBeLessThan(1_000);
+    expect(performance.now() - t).toBeLessThan(budget(1_000));
     expect(out).toBe('앞 글 ');
     expect(f.hidden).toBe('<think>'.length + 300_000);
   });

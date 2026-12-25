@@ -12,6 +12,7 @@ vi.mock('../src/infra/logger.js', () => ({ logger: { info: vi.fn(), warn: vi.fn(
 
 import { concatDocx } from '../src/core/merge/concat-docx.js';
 import { concatXlsx } from '../src/core/merge/concat-xlsx.js';
+import { budget } from './cpu-time.js';
 
 const signal = new AbortController().signal;
 let dir: string;
@@ -113,7 +114,7 @@ describe('엑셀 합치기 — 서식이 많은 파일', () => {
     const out = join(dir, 'same.xlsx');
     await concatXlsx({ files: same, output_path: out, mode: 'native' }, signal);
     // 고치기 전에는 41초(같은 서식)·193초(파일마다 다른 서식) 걸렸다. 넉넉히 잡는다
-    expect(Date.now() - t).toBeLessThan(5000);
+    expect(Date.now() - t).toBeLessThan(budget(5000));
     expect((await read(out, 'xl/styles.xml')).match(/<cellXfs count="(\d+)"/)?.[1]).toBe('3000');
 
     const lastStyle = [{ name: 'Sheet1', xml: '<sheetData><row r="1"><c r="A1" s="2999"><v>1</v></c></row></sheetData>' }];
@@ -121,7 +122,7 @@ describe('엑셀 합치기 — 서식이 많은 파일', () => {
     const t2 = Date.now();
     const out2 = join(dir, 'diff.xlsx');
     await concatXlsx({ files: differ, output_path: out2, mode: 'native' }, signal);
-    expect(Date.now() - t2).toBeLessThan(5000);
+    expect(Date.now() - t2).toBeLessThan(budget(5000));
     const styles = await read(out2, 'xl/styles.xml');
     expect(Number(styles.match(/<cellXfs count="(\d+)"/)?.[1])).toBeGreaterThan(3000);
     // 둘째 파일의 칸 서식 번호는 첫 파일 서식 뒤, 합본 목록 안

@@ -9,10 +9,10 @@ import { join } from 'node:path';
 import JSZip from 'jszip';
 import { call, setupEnv } from './doc-helpers.js';
 import { extractInbox } from '../src/core/inbox/extract.js';
+import { budget } from './cpu-time.js';
 
 vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof import('../src/infra/progress.js')>()), sendProgress: vi.fn(), sendNotification: vi.fn() }));
 
-const CI = process.env.CI ? 3 : 1;
 const HEAD = '가온시\n수신 각 부서장\n제목 실적 제출\n';
 const LINE = '가. 2027. 1. 5.(화)까지 부서별 추진 실적 자료를 서식에 맞추어 제출하여 주시기 바랍니다.\n';
 
@@ -40,7 +40,7 @@ describe('M2 큰 글 파일', () => {
     expect(b.r.items[0]).toMatchObject({ title: '실적 제출' });
     expect(b.r.items[0].requests.length).toBeGreaterThan(0);
     // 통째로 읽으면 두 배 크기에 두 배로 멈춘다 (8MB 1.8초 → 16MB 3.5초 꼴)
-    expect(b.gap).toBeLessThan(a.gap * 1.5 + 300 * CI);
+    expect(b.gap).toBeLessThan(a.gap * 1.5 + budget(300));
   }, 120_000);
   it('앞부분에서 자를 때 글자 가운데서 자르지 않는다 (UTF-8 한글이 깨지지 않음)', async () => {
     const env = setupEnv();
