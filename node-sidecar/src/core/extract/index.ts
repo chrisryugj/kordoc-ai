@@ -53,9 +53,25 @@ export async function extractImages(p: { path: string; output_dir?: string; allo
 const label = (s: string) => s.replace(/\s+/g, ' ').trim();
 const key = (s: string) => s.replace(/\s+/g, '');
 
+/** 그림 칸 글: 문서를 읽으면 칸에 든 그림이 "![image](image_007.wmf)" 글로 온다(표 격자는 링크 풀기를 거쳐 "!image (image_007.wmf)",
+ *  그림 파일을 못 꺼낸 그림은 "[이미지: image_007.wmf]"). 결재란의 서명 그림이 든 칸("07/15⏎![image](image_002.bmp)")·서명 열·로고 칸이
+ *  그 글 그대로 결과 엑셀에 찍혔다(97차 k40: 실제 공문 149개를 하나씩 수합하면 21개). 글이 함께 든 칸은 그림 글만 빼고, 그림뿐인 칸은
+ *  "(그림)" 으로 적는다(비우면 서명한 칸이 안 한 칸으로 보이고, 채운 칸이 서명뿐인 서식이 빈 서식으로 빠진다). 그림 글이 없는 칸은 손대지 않는다 */
+const PICTURE = /!\[image\]\([^)\n]*\)|!image \(image_\d+\.\w+\)|\[이미지: image_\d+\.\w+\]/g;
+export const noPictures = (s: string): string => {
+  if (!/image/.test(s) || s.search(PICTURE) < 0) return s;
+  const rest = s.replace(PICTURE, '').replace(/[ \t]*\n(?=\s*(?:\n|$))/g, '').trim();
+  return rest || (s.trim() ? '(그림)' : '');
+};
+/** 칸 이름·값에서 그림 칸 글을 뺀다. 이름이 그림뿐인 칸은 칸이 아니다 */
+export const withoutPictures = (fields: Array<{ label: string; value: string }>) => fields.flatMap((f) => {
+  const label = noPictures(f.label);
+  return label === '(그림)' ? [] : [{ label, value: noPictures(f.value) }];
+});
+
 /** 한 문서의 칸 이름·값 (누름틀 먼저, 그다음 표 칸) */
 async function docFields(path: string, signal?: AbortSignal): Promise<Array<{ label: string; value: string }>> {
-  return (await readFormDoc(path, signal)).fields;
+  return withoutPictures((await readFormDoc(path, signal)).fields);
 }
 
 /** 칸 이름·값 + 본문 글 (문서 수합이 부서 이름을 본문에서도 찾는다) + 최상위 표 (명단형 표를 줄마다 읽는다) */
