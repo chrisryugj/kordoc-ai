@@ -38,7 +38,7 @@ const EXAMPLES = [
 
 export function AgentChat() {
   const { ai } = useApp();
-  const { call, editorState, docSeq, openSeq, agentTask, takeAgentTask } = useCreate();
+  const { session, call, editorState, docSeq, openSeq, agentTask, takeAgentTask } = useCreate();
   const [chat, setChat] = useState<Entry[]>([]);
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -61,9 +61,12 @@ export function AgentChat() {
       return (await rpc("org_corpus_reference", { kind: id }))?.text ?? null;
     },
   }), []);
+  const unseen = useRef(session?.unseen);
+  unseen.current = session?.unseen;
   const skill = useMemo(() => createHwpSkill({
     bridge,
     org,
+    unseen: () => unseen.current,
     onChange: (change) => {
       runChanges.current += 1;
       // 바뀐 곳으로 화면을 옮긴다 (문서 아래쪽 변경은 안 보이고 지나간다)
@@ -172,6 +175,7 @@ export function AgentChat() {
 
   return (
     <div className="flex flex-col gap-3">
+      {session?.unseen && <Note tone="warn">{session.unseen} AI는 이 글도 읽습니다.</Note>}
       <div ref={listRef} className="flex flex-col gap-2.5" style={{ maxHeight: "52vh", overflowY: "auto" }} aria-live="polite">
         {chat.length === 0 && (
           <div className="flex flex-col gap-1.5">

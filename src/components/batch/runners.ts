@@ -371,14 +371,15 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
       const partial = new Set(r.partial ?? []);
       const masked = new Set(r.masked ?? []);
       const blanked = new Map((r.blanked ?? []).map((b) => [b.path, b.columns.join(", ")]));
+      const unseen = new Set(r.unseen ?? []);
       // 비운 칸이 있어도 ● 남음·일부만 읽음을 덮지 않고 함께 적는다
       const noteOf = (path: string) => {
-        const left = masked.has(path) ? "● 남음: 원문에서 확인" : partial.has(path) ? "일부만 읽음" : "";
+        const left = [masked.has(path) ? "● 남음: 원문에서 확인" : partial.has(path) ? "일부만 읽음" : "", unseen.has(path) ? "화면에 보이지 않는 글이 든 문서: 원문과 견주세요" : ""].filter(Boolean).join(". ");
         if (blanked.has(path)) return { note: `비워 둠: ${blanked.get(path)}. 원문에서 옮기세요${left ? `. ${left}` : ""}`, warn: true };
-        return left ? { note: left } : {};
+        return left ? { note: left, ...(unseen.has(path) ? { warn: true } : {}) } : {};
       };
       files.filter((f) => !r.failed.some((x) => x.path === f.path)).forEach((f) => env.setRow(f.path, { status: "ok", ...noteOf(f.path) }));
-      return { kind: "extract", message: `${r.rows.length}개 문서에서 뽑았습니다${partial.size ? ` (${partial.size}개는 길어서 항목과 가까운 대목만 읽음. 빈칸은 원문에서 확인하세요)` : ""}${masked.size ? ` · ${masked.size}개 문서는 가린 개인정보 일부를 되돌리지 못해 칸에 ● 가 남았습니다. 원문을 보고 고치세요` : ""}${blanked.size ? ` · ${blanked.size}개 문서는 AI가 글이 아닌 값을 줘 일부 칸을 비워 두었습니다. 줄에 적힌 항목을 원문에서 옮기세요` : ""}`, path: r.output_path, columns, rows: r.rows };
+      return { kind: "extract", message: `${r.rows.length}개 문서에서 뽑았습니다${partial.size ? ` (${partial.size}개는 길어서 항목과 가까운 대목만 읽음. 빈칸은 원문에서 확인하세요)` : ""}${masked.size ? ` · ${masked.size}개 문서는 가린 개인정보 일부를 되돌리지 못해 칸에 ● 가 남았습니다. 원문을 보고 고치세요` : ""}${blanked.size ? ` · ${blanked.size}개 문서는 AI가 글이 아닌 값을 줘 일부 칸을 비워 두었습니다. 줄에 적힌 항목을 원문에서 옮기세요` : ""}${unseen.size ? ` · ${unseen.size}개 문서에는 화면에 보이지 않는 글(흰 글자 등)이 있습니다. 뽑은 값을 원문과 견주세요` : ""}`, path: r.output_path, columns, rows: r.rows };
     }
     case "search": {
       const r = await rpc("search_files", { paths, query: opts.query.trim(), max_hits: 20 }, o);

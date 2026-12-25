@@ -7,6 +7,7 @@ import { getSettings } from '../../infra/config.js';
 import { sendProgress } from '../../infra/progress.js';
 import { decodeText, parseBytes } from '../converter/index.js';
 import { MATH } from '../converter/plain.js';
+import { unseenNoteOf } from '../converter/unseen.js';
 import { outOfHit, outOfNumber } from '../redact/cut.js';
 import { headCount } from '../redact/heads.js';
 import { bm25Scores } from './bm25.js';
@@ -31,6 +32,8 @@ export interface LoadedDoc {
   pageCount?: number;
   /** HWP·PDF 등을 파싱한 글 (md·txt 원고가 아님) — 표기법 검사 모드가 다르다 */
   parsed: boolean;
+  /** 화면에 보이지 않는 글(흰 글자 등)이 든 문서의 알림 한 줄. 그 글도 AI 에 들어간다 */
+  unseen?: string;
 }
 
 const TEXT_EXT = new Set(['.md', '.markdown', '.txt', '.csv']);
@@ -181,8 +184,9 @@ async function readDoc(path: string, signal: AbortSignal): Promise<LoadedDoc> {
     throw new Error(`문서를 읽지 못했습니다: ${name} (${r.error})`);
   }
   const chunks = blocksToChunks(r.blocks, { granularity: 'block', tableFormat: 'gfm' });
+  const unseen = await unseenNoteOf(r, () => buf);
   const pieces = chunks.map((c) => ({ text: c.text, page: c.page, heading: shortHeading(c.type === 'heading' ? c.breadcrumb.concat(c.text.replace(/^#+\s*/, '')) : c.breadcrumb) }));
-  return { path, name, markdown: r.markdown, text: unescapeMd(r.markdown), passages: mergePieces(pieces, path, name), pageCount: r.pageCount, parsed: true };
+  return { path, name, markdown: r.markdown, text: unescapeMd(r.markdown), passages: mergePieces(pieces, path, name), pageCount: r.pageCount, parsed: true, ...(unseen ? { unseen } : {}) };
 }
 
 /** 문서 하나 — 같은 파일(경로·수정시각·크기)이면 다시 파싱하지 않는다 */
@@ -214,6 +218,11 @@ export async function loadDocs(paths: string[], signal: AbortSignal): Promise<Lo
   }
   return docs;
 }
+
+/** AI 가 읽은 문서들의 보이지 않는 글 알림 (문서가 둘 이상이면 이름을 앞에). 없으면 빈 글.
+ *  받은 문서에 AI 만 읽는 지시를 흰 글자로 넣어도 답·초안만 보고는 알 수 없다 */
+export const unseenIn = (docs: LoadedDoc[]): string =>
+  docs.filter((d) => d.unseen).map((d) => (docs.length > 1 ? `${d.name}: ${d.unseen}` : d.unseen)).join(' ');
 
 /** 예산 안에 다 들어가면 전부, 넘치면 질의와 가까운 조각부터 채운다. 돌려줄 때는 원래 순서대로 */
 export function selectPassages(passages: Passage[], query: string, budgetChars: number): { selected: Passage[]; whole: boolean } {

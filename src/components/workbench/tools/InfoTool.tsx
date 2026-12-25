@@ -95,6 +95,7 @@ export function InfoTool({ doc, info }: ToolProps) {
       <div className="flex flex-col gap-2">
         {info.encrypted && <Note tone="info">암호 문서는 보기·글자 수·글 내보내기만 됩니다. 다른 도구는 암호를 푼 사본으로 여세요.</Note>}
         {info.needs_ocr && <Note tone="info">스캔한 쪽이 있습니다. 미리보기 위 글자 읽기로 글을 뽑습니다.</Note>}
+        {info.unseen && <Note tone="warn">{info.unseen}</Note>}
         {info.warnings.map((w) => <Note key={w} tone="warn">{w}</Note>)}
       </div>
 

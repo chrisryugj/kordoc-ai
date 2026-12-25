@@ -202,6 +202,8 @@ export interface DocInfo {
   mtime_ms?: number;
   /** 서식 보존 편집·채우기 가능 (HWPX) */
   editable: boolean;
+  /** 화면에 보이지 않는 글(흰 글자·아주 작은 글자, 한글이 열지 않는 구역)이 든 문서의 알림 한 줄 */
+  unseen?: string;
   warnings: string[];
 }
 

@@ -12,7 +12,7 @@ import { outOfNumber } from '../redact/cut.js';
 import { overlapRatio } from './bm25.js';
 import { condense, hasLeftMasks } from './condense.js';
 import { asksToMaskText } from './agent-step.js';
-import { loadDocs, selectPassages, type LoadedDoc } from './docs.js';
+import { loadDocs, selectPassages, unseenIn, type LoadedDoc } from './docs.js';
 import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 import {
   KIND_GUIDE, KIND_PRESET, LENGTH_GUIDE, LENGTH_TOKENS, MARKDOWN_RULES, PRESET_GUIDE, PRESET_LABEL, type DraftKind,
@@ -287,6 +287,7 @@ export async function draftDocument(params: DraftParams, signal: AbortSignal): P
       : refs.partial ? `참고 문서가 길어 ${refs.partial.total}부분으로 나눈 뒤 처음부터 끝까지 고르게 ${refs.partial.read}부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.` : '',
     // 골라 읽은 초안도 알린다 (칸 채우기와 같다): 알림이 없어 문서 전체를 읽고 쓴 초안처럼 보였다
     refs.picked ? '참고 문서가 길어 지시와 가까운 부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.' : '',
+    unseenIn(docs),
   ].filter(Boolean);
   return {
     markdown: escapeLineDates(markdown), redacted,

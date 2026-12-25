@@ -46,6 +46,7 @@ const Turn = memo(function Turn({ it, onCite }: { it: ChatItem; onCite: (c: Cita
         {it.error && <div className="mt-2"><Note tone={it.error === "답을 멈췄습니다" ? "info" : "err"}>{it.error}</Note></div>}
         {!!it.redacted && <p className="kd-small kd-muted mt-1.5">보내기 전에 개인정보 {it.redacted}건을 가렸습니다.</p>}
         {it.partial && <div className="mt-2"><Note tone="info">문서가 길어 질문과 가까운 부분만 읽고 답했습니다. 빠진 내용이 없는지 원문과 견주세요.</Note></div>}
+        {it.unseen && <div className="mt-2"><Note tone="warn">{it.unseen}</Note></div>}
         {!!it.unsupported?.length && (
           <div className="mt-2">
             <Note tone="warn">

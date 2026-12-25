@@ -46,6 +46,8 @@ export interface DocSession {
   diskMtime?: number;
   /** 복구 사본과 엔진 재시작에 쓸 원본 판의 지문 */
   diskSha?: string;
+  /** 화면에 보이지 않는 글이 든 문서의 알림 (열 때 doc_info). 편집기 AI 도 그 글을 읽는다 */
+  unseen?: string;
 }
 
 /** 새로 쓰기 초안을 둘 작업 사본 경로 (앱 데이터 폴더, 문서 폴더에 쌓이지 않게) */
@@ -562,10 +564,11 @@ export function CreateProvider({ children }: { children: ReactNode }) {
     entering.current = true;
     let recover = !!opts?.recover;
     let discardAfterOpen = false;
+    let unseen: string | undefined;
     try {
       // 쪽이 아주 많은 문서는 열기 전에 묻는다 (rhwp 는 쪽 수에 따라 여는 시간이 가파르게 는다)
       // 쪽 수로 판단하니 어림(줄 배치 정보가 없는 한글 문서)이 아니라 조판으로 센 값을 받는다
-      const pages = await rpc("doc_info", { path, exact_pages: true }).then((d) => d.page_count ?? 0, () => 0);
+      const pages = await rpc("doc_info", { path, exact_pages: true }).then((d) => { unseen = d.unseen; return d.page_count ?? 0; }, () => 0);
       if (pages > RHWP_MAX_PAGES && (await askUser({
         title: "쪽이 아주 많은 문서",
         body: <p className="kd-text">이 문서는 {pages.toLocaleString("ko-KR")}쪽입니다. 한글 편집기로 열면 오래 걸릴 수 있고, 2분 안에 열리지 않으면 멈춥니다. 내용만 보려면 문서 보기에서 여세요.</p>,
@@ -606,7 +609,7 @@ export function CreateProvider({ children }: { children: ReactNode }) {
     // PDF 가져오기를 취소하면 되돌아갈 곳 (편집기에는 앞 문서가 그대로 남는다).
     // 묻기에서 앞 문서를 저장했으면 저장한 뒤의 세션이다 (이 함수를 만들 때의 세션은 저장 전 경로·고침 표시라 되살리면 어긋난다)
     const back = { session: sessionRef.current, step };
-    setSession({ path, name: baseName(path), format, title: opts?.title ?? stem(path), dirty: false, ...(fields ? { withFields: true } : {}), ...(opts?.working ? { working: true } : {}), ...(opts?.existing ? { existing: true } : {}) });
+    setSession({ path, name: baseName(path), format, title: opts?.title ?? stem(path), dirty: false, ...(fields ? { withFields: true } : {}), ...(opts?.working ? { working: true } : {}), ...(opts?.existing ? { existing: true } : {}), ...(unseen ? { unseen } : {}) });
     setStep("edit");
     setBusyText("한글 편집기를 여는 중");
     // 멈추기 (cancelOpen): 엔진 읽기는 끊고 편집기는 내린다

@@ -12,6 +12,8 @@ export interface ChatItem {
   redacted?: number;
   /** 문서가 길어 질문과 가까운 부분만 읽고 답했다 */
   partial?: boolean;
+  /** 문서에 화면에 보이지 않는 글이 있다는 알림 (한 대화에 처음 한 번) */
+  unseen?: string;
   error?: string;
   pending?: boolean;
 }
@@ -60,7 +62,7 @@ export function useChat(paths: string[]) {
         signal: ac.signal,
         onToken: (t) => { if (mine()) patchLast((it) => ({ ...it, content: it.content + t })); },
       });
-      if (mine()) patchLast(() => ({ role: "assistant", content: res.answer, citations: res.citations, unsupported: res.unsupported, redacted: res.redacted, partial: res.partial }));
+      if (mine()) patchLast(() => ({ role: "assistant", content: res.answer, citations: res.citations, unsupported: res.unsupported, redacted: res.redacted, partial: res.partial, unseen: itemsRef.current.some((i) => i.unseen === res.unseen) ? undefined : res.unseen }));
     } catch (e) {
       if (mine()) patchLast((it) => ({ ...it, pending: false, error: isAbort(e) ? "답을 멈췄습니다" : errorText(e) }));
     } finally {

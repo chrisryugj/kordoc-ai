@@ -8,7 +8,7 @@
 import { ask, contextCharBudget, maskTable, parseJsonLoose, restoreWith, UNRESOLVED_NOTE, type JsonSchema } from '../../infra/llm/index.js';
 import { sendProgress } from '../../infra/progress.js';
 import { asksToMaskText } from './agent-step.js';
-import { loadDocs, selectPassages, unescapeAnswer } from './docs.js';
+import { loadDocs, selectPassages, unescapeAnswer, unseenIn } from './docs.js';
 import { GREETING_RULE } from './draft-guides.js';
 import { DOC_NO, dropGreeting, FIDELITY_RULES, fixRelatedLine, orgContext, receivedDocRef, todayText } from './prompts.js';
 
@@ -173,6 +173,7 @@ export async function suggestFill(params: FillParams, signal: AbortSignal): Prom
     unsure ? UNRESOLVED_NOTE : '',
     shapeOff ? 'AI 답이 칸 이름별 값의 꼴이 아니라 모든 칸을 비워 두었습니다. 다시 시도하거나 더 큰 모델을 고르세요.' : '',
     odd.length ? `AI가 글자가 아닌 값을 준 칸은 비워 두었습니다: ${odd.join(', ')}. 다시 시도하거나 직접 채우세요.` : '',
+    unseenIn(docs),
   ].filter(Boolean);
   return { values, redacted: r.redacted, ...(notes.length ? { note: notes.join(' ') } : {}) };
 }

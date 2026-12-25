@@ -11,10 +11,11 @@ import { gongmunGate, parse, patchHwpx, type GongmunGateFinding } from 'kordoc';
 import { atomicWriteFile } from '../files/io.js';
 import { ask, contextCharBudget } from '../../infra/llm/index.js';
 import { sendProgress } from '../../infra/progress.js';
+import { unseenNoteOf } from '../converter/unseen.js';
 import { rhwpConvert } from '../render/rhwp.js';
 import { outputFile, stemOf } from '../output/index.js';
 import { skipReason } from '../skip-reason.js';
-import { loadDocs } from './docs.js';
+import { loadDocs, unseenIn } from './docs.js';
 import { fixLines, referenceText } from './draft.js';
 import { asksToMaskText } from './agent-step.js';
 import { cleanOutput, FIDELITY_RULES, orgContext, todayText, tokensFor, unwrapDraft } from './prompts.js';
@@ -92,6 +93,8 @@ export async function writeFromTemplate(p: TemplateWriteParams, signal: AbortSig
   const parsed = await parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, { layoutTables: 'keep', reflowPages: false });
   const skeleton = parsed.success ? parsed.markdown : '';
   if (!skeleton.trim()) throw new Error('견본에서 글을 읽지 못했습니다. 글이 든 한글 서식인지 확인하세요.');
+  // 견본의 글도 그대로 AI 에 들어간다
+  const hidden = parsed.success ? await unseenNoteOf(parsed, () => bytes) : undefined;
 
   const maxTokens = Math.min(16_000, Math.max(2048, tokensFor(skeleton.length) * 2));
   const org = orgContext();
@@ -144,9 +147,10 @@ export async function writeFromTemplate(p: TemplateWriteParams, signal: AbortSig
   const out = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_새로쓰기.hwpx`, claim: true });
   await atomicWriteFile(out, patched.data).catch(async (err) => { await rm(out, { force: true }).catch(() => undefined); throw err; });
   // 참고 문서가 길어 일부만 읽었으면 알린다 (초안과 같은 문장: 전체를 읽고 쓴 문서처럼 보였다)
-  const note = refs.partial && refs.late ? `AI 답이 느려 ${refs.partial.total}부분으로 나눈 참고 문서를 앞에서부터 ${refs.partial.read}부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.`
+  const read = refs.partial && refs.late ? `AI 답이 느려 ${refs.partial.total}부분으로 나눈 참고 문서를 앞에서부터 ${refs.partial.read}부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.`
     : refs.partial ? `참고 문서가 길어 ${refs.partial.total}부분으로 나눈 뒤 처음부터 끝까지 고르게 ${refs.partial.read}부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.`
     : refs.picked ? '참고 문서가 길어 지시와 가까운 부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.' : '';
+  const note = [read, hidden ? `견본: ${hidden}` : '', unseenIn(docs)].filter(Boolean).join(' ');
   return {
     output_path: out,
     applied: patched.applied,

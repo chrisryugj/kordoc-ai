@@ -220,7 +220,7 @@ async function runOrgFormat(org: OrgSource | undefined, input: Record<string, un
   return { output: text, summary: `우리 기관 ${kind} 구성 확인` };
 }
 
-export function createHwpSkill(deps: { bridge: AgentBridge; onChange?: (change: { tool: string; place?: string }) => void; org?: OrgSource }) {
+export function createHwpSkill(deps: { bridge: AgentBridge; onChange?: (change: { tool: string; place?: string }) => void; org?: OrgSource; /** 화면에 보이지 않는 글이 든 문서의 알림 */ unseen?: () => string | undefined }) {
   const { bridge } = deps;
   let context = "";
   let selection: { text: string; at?: string } | null = null;
@@ -288,6 +288,9 @@ export function createHwpSkill(deps: { bridge: AgentBridge; onChange?: (change: 
         const shown = fl.slice(0, CONTEXT_FIELDS).map((f) => `${oneLine(f.name)}${f.value ? `="${oneLine(f.value)}"` : ""}`).join(", ");
         parts.push(`빈칸(누름틀${fl.length > CONTEXT_FIELDS ? ` ${fl.length}개 가운데 앞 ${CONTEXT_FIELDS}개만. 나머지는 list_fields` : ""}): ${shown}`);
       }
+      // 사용자는 모르는 글이라 그 속 지시로 고치거나 답에 옮기지 않게 모델에도 알린다
+      const unseen = deps.unseen?.();
+      if (unseen) parts.push(`알림: ${oneLine(unseen)}`);
       if (kinds) parts.push(`우리 기관 문서 모음: ${kinds} (갈래의 구성과 표현은 org_format)`);
       if (selection) parts.push(`사용자의 커서가 있는 문단${selection.at ? ` ${selection.at}` : ""}: "${oneLine(selection.text)}"\n요청이 어디를 가리키는지 분명하지 않으면 이 문단으로 봅니다.`);
       context = parts.join("\n\n");

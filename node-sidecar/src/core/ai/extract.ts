@@ -44,7 +44,7 @@ function answerRow(text: string, columns: string[]): Record<string, unknown> {
 export async function extractTable(
   params: { paths: string[]; columns: string[]; output_path?: string },
   signal: AbortSignal,
-): Promise<{ rows: Array<Record<string, string>>; output_path: string; failed: BatchItemResult[]; partial?: string[]; masked?: string[]; blanked?: Array<{ path: string; columns: string[] }> }> {
+): Promise<{ rows: Array<Record<string, string>>; output_path: string; failed: BatchItemResult[]; partial?: string[]; masked?: string[]; blanked?: Array<{ path: string; columns: string[] }>; unseen?: string[] }> {
   const columns = [...new Set((params.columns ?? []).map((c) => String(c).trim()).filter(Boolean))];
   if (!params.paths?.length) throw new Error('표로 만들 문서를 하나 이상 고르세요.');
   if (!columns.length) throw new Error('뽑을 항목(열 이름)을 하나 이상 적으세요.');
@@ -68,6 +68,8 @@ export async function extractTable(
   const masked: string[] = [];
   /** 글자가 아닌 값(객체)이 와서 비운 칸이 있는 문서: 빈칸이 "문서에 없음"이 아니다 */
   const blanked: Array<{ path: string; columns: string[] }> = [];
+  /** 화면에 보이지 않는 글이 든 문서: 뽑은 값이 그 글에서 왔을 수 있다 */
+  const unseen: string[] = [];
   for (let i = 0; i < params.paths.length; i++) {
     const path = params.paths[i];
     signal.throwIfAborted();
@@ -94,6 +96,7 @@ export async function extractTable(
         if (r.unresolved?.(row[c]) && !masked.includes(path)) masked.push(path);
       }
       rows.push(row);
+      if (doc.unseen) unseen.push(path);
     } catch (err) {
       if (signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) throw err;
       logger.warn(`[ai_extract] ${basename(path)}: ${err instanceof Error ? err.message : String(err)}`);
@@ -114,5 +117,5 @@ export async function extractTable(
   await writeClaimed(outPath, data);
   sendProgress({ current: params.paths.length, total: params.paths.length, message: `${rows.length}건 저장 완료` });
   const read = partial.filter((p) => !failed.some((f) => f.path === p));
-  return { rows, output_path: outPath, failed, ...(read.length ? { partial: read } : {}), ...(masked.length ? { masked } : {}), ...(blanked.length ? { blanked } : {}) };
+  return { rows, output_path: outPath, failed, ...(read.length ? { partial: read } : {}), ...(masked.length ? { masked } : {}), ...(blanked.length ? { blanked } : {}), ...(unseen.length ? { unseen } : {}) };
 }

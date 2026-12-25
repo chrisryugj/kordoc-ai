@@ -232,5 +232,5 @@ export async function reviewDocument(params: { path: string }, signal: AbortSign
       : ` ${pieces.length}부분 가운데 ${[...broken.keys()].join('·')}번째는 AI 답이 끊겨 지적을 다 싣지 못했습니다.`;
   const tail = all.length > pieces.length ? ` 문서가 길어 앞 ${pieces.length}/${all.length} 부분만 검토했습니다.` : '';
   sendProgress({ current: 3, total: 3, message: unread ? '검토하지 못했습니다' : `검토 완료: ${merged.length}건` });
-  return { summary: `${head}${cut}${tail}`, issues: merged, lint, redacted };
+  return { summary: `${head}${cut}${tail}${doc.unseen ? ` ${doc.unseen}` : ''}`, issues: merged, lint, redacted };
 }

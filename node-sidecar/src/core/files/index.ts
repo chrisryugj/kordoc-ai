@@ -5,6 +5,7 @@ import { basename, join } from 'node:path';
 import type { DocInfo, DocWeight, FileEntry } from '../../types/rpc-contract.js';
 import { DAMAGED, parseFailure } from '../errors.js';
 import { parseBytes, parseWarnings } from '../converter/index.js';
+import { unseenNoteOf } from '../converter/unseen.js';
 import { pdfPageCount } from '../pdf-pages/work.js';
 import { estimatePages, knowsPages } from '../render/rhwp.js';
 import { kordocPageCount } from '../render/kordoc-preview.js';
@@ -149,6 +150,7 @@ export async function docInfo(path: string, password?: string, exactPages = fals
     if (r.code === 'UNSUPPORTED_FORMAT' || r.code === 'NO_SECTIONS' || (r.code === 'PARSE_ERROR' && /^(문서 처리 중 오류가 발생했습니다|PDF 파일을 읽을 수 없습니다)/.test(r.error ?? ''))) throw new Error(DAMAGED);
     throw parseFailure(r, !!password);
   }
+  const unseen = await unseenNoteOf(r, () => buf);
   const m = r.metadata;
   const quality = r.pageQuality ?? [];
   const counted = m?.pageCount ?? r.pageCount;
@@ -174,6 +176,7 @@ export async function docInfo(path: string, password?: string, exactPages = fals
     modified: m?.modifiedAt,
     encrypted: !!password,
     editable: info.editable && !password,
+    ...(unseen ? { unseen } : {}),
     needs_ocr: format === 'pdf' && quality.length > 0 && quality.filter((q) => q.needsOcr).length * 2 >= quality.length,
     // 안내 글은 글 양으로 쪽 수를 바꿨을 때만 (앱이 만든 짧은 문서마다 붙이지 않는다)
     warnings: [...(est && !laid ? ['쪽 수는 글 양으로 어림잡은 값입니다(한글에서 저장하지 않은 문서).'] : []), ...parseWarnings(r)].slice(0, 10),

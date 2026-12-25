@@ -10,7 +10,7 @@ import type { ChatMessage, Citation } from '../../types/rpc-contract.js';
 import { ask, contextCharBudget, UNRESOLVED_NOTE } from '../../infra/llm/index.js';
 import { sendProgress } from '../../infra/progress.js';
 import { bm25Scores, tokenize } from './bm25.js';
-import { loadDocs, passageLabel, selectPassages, type Passage } from './docs.js';
+import { loadDocs, passageLabel, selectPassages, unseenIn, type Passage } from './docs.js';
 import { escapeLineDates, FIDELITY_RULES } from './prompts.js';
 import { verifyCitations } from './verify.js';
 import { headOf } from '../../../studio-plugin/whole-cut.mjs';
@@ -84,7 +84,7 @@ export function extractCitations(answer: string, shown: Passage[]): { answer: st
   return { answer: clean.replace(/[ \t]+\n/g, '\n').trim(), citations };
 }
 
-export async function chatWithDocs(params: ChatParams, signal: AbortSignal): Promise<{ answer: string; citations: Citation[]; redacted: number; unsupported?: string[]; partial?: boolean }> {
+export async function chatWithDocs(params: ChatParams, signal: AbortSignal): Promise<{ answer: string; citations: Citation[]; redacted: number; unsupported?: string[]; partial?: boolean; unseen?: string }> {
   const question = params.question?.trim();
   if (!question) throw new Error('질문을 입력하세요.');
   if (!params.paths?.length) throw new Error('대화할 문서를 하나 이상 고르세요.');
@@ -149,6 +149,7 @@ export async function chatWithDocs(params: ChatParams, signal: AbortSignal): Pro
   const cut = r.truncated ? '\n\n※ 답이 길이 한도에서 끊겼습니다. 질문을 좁혀 다시 물어 보세요.' : '';
   // 되돌리지 못한 가림 꼴이 남았으면 답 끝에 알린다
   const unsure = !keepMasks && r.redacted > 0 && r.unresolved?.(shown) ? `\n\n※ ${UNRESOLVED_NOTE}` : '';
+  const unseen = unseenIn(docs);
   // 문서가 길어 질문과 가까운 조각만 읽었으면 표시한다 (초안·칸 채우기와 같다): 읽지 않은 곳에 답이 있어도 "문서에서 찾지 못했습니다" 만 떴다
-  return { answer: escapeLineDates(answer) + cut + unsure, citations: checked.citations, redacted: r.redacted, ...(checked.unsupported.length ? { unsupported: checked.unsupported } : {}), ...(whole ? {} : { partial: true }) };
+  return { answer: escapeLineDates(answer) + cut + unsure, citations: checked.citations, redacted: r.redacted, ...(checked.unsupported.length ? { unsupported: checked.unsupported } : {}), ...(whole ? {} : { partial: true }), ...(unseen ? { unseen } : {}) };
 }

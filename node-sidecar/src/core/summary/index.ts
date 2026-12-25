@@ -119,9 +119,10 @@ function buildPrompt(text: string, style: SummarizeStyle, length: string, conden
 
 export async function summarize(params: SummarizeParams, signal: AbortSignal): Promise<{ summary: string; redacted: number }> {
   let text = params.text ?? '';
+  let unseen: string | undefined;
   if (!text.trim() && params.path) {
     sendProgress({ current: 0, total: 3, message: '문서 읽는 중' });
-    text = (await loadDoc(params.path, signal)).text;
+    ({ text, unseen } = await loadDoc(params.path, signal));
   }
   if (!text.trim()) throw new Error('요약할 내용이 없습니다. 글을 넣거나 문서를 고르세요.');
 
@@ -150,7 +151,8 @@ export async function summarize(params: SummarizeParams, signal: AbortSignal): P
     + (c.cut ? '\n\n※ 줄인 요점도 이 AI 모델이 한 번에 읽는 길이를 넘어 끝부분을 잘라 요약했습니다. 쪽 범위를 나눠 요약하거나 더 긴 글을 읽는 모델을 고르세요.' : '')
     + (r.truncated ? '\n\n※ AI 답이 길이 한도에서 끊겨 요약의 끝부분이 빠졌습니다. 길이를 줄이거나 다시 요약해 보세요.' : '')
     // 되돌리지 못한 가림 꼴: 이번 답의 것과, 줄여 읽은 요점에 남아 이번 질문에선 사용자 글로 보인 것
-    + (r.unresolved?.(summary) || hasLeftMasks(summary, c.unresolved) ? `\n\n※ ${UNRESOLVED_NOTE}` : '');
+    + (r.unresolved?.(summary) || hasLeftMasks(summary, c.unresolved) ? `\n\n※ ${UNRESOLVED_NOTE}` : '')
+    + (unseen ? `\n\n※ ${unseen}` : '');
   // 줄인 요점은 나눠 읽을 때 가린 값을 되돌려 두었다가 마지막 질문에서 다시 가린다 — 더하면 같은 값을 두 번 세어 건수가 두 배로 나왔다
   return { summary: escapeLineDates(summary) + note, redacted: c.text !== text ? Math.max(c.redacted, r.redacted) : r.redacted };
 }
