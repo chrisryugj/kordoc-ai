@@ -151,12 +151,12 @@ function insideLonger(answer: string, start: number, end: number, leads: readonl
   return [1, 2, 3].some((n) => leads.includes(digitsOf(near.slice(-n).join(''))));
 }
 
-/** 가린 모양마다 원래 값들: 보낸 글과 같은 가리기로 (칸에 나눠 적은 번호·끊긴 번호까지), 자리는 끊긴 곳을 붙인 글(r.source) 기준.
- *  모두 ● 인 꼴은 보낸 글에서 그 꼴 바로 앞에 있던 낱말(시·구 이름, 표의 앞 칸 글)과 함께 묶는다: 앞 낱말이 다르면 다른 값이다
- *  (명부의 칸에 나눠 적은 전화 가운데 칸 "●●●●" 는 사람마다 같은 모양이라 모양만 보면 되돌릴 수 없었다. 칸 단위 대응표) */
 /** 구·군 이름 앞의 시·도 이름 */
 const CITY = /^[가-힣]+(?:시|도)[ \t]+(?=[가-힣]+(?:시|군|구)[ \t])/;
 type Entry = { masked: string; originals: Set<string>; before: Set<string>; after?: string; flat?: true; leads?: string[] };
+/** 가린 모양마다 원래 값들: 보낸 글과 같은 가리기로 (칸에 나눠 적은 번호·끊긴 번호까지), 자리는 끊긴 곳을 붙인 글(r.source) 기준.
+ *  모두 ● 인 꼴은 보낸 글에서 그 꼴 바로 앞에 있던 낱말(시·구 이름, 표의 앞 칸 글)과 함께 묶는다: 앞 낱말이 다르면 다른 값이다
+ *  (명부의 칸에 나눠 적은 전화 가운데 칸 "●●●●" 는 사람마다 같은 모양이라 모양만 보면 되돌릴 수 없었다. 칸 단위 대응표) */
 function masksOf(source: string): { entries: Entry[]; sent: { text: string; source: string } } {
   const r = redactForCloud(source, { rules: CLOUD_RULES });
   const byMask = new Map<string, Entry>();
