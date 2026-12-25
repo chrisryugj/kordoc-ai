@@ -1,7 +1,8 @@
 /** 44차 리뷰 남은 것: 외부 AI 가림 대응표·되돌리기 속도 (명부 1만 줄에서 대응표 2.3초·되돌리기 3.5초 동안 엔진이 멈췄다) */
 
 import { describe, it, expect } from 'vitest';
-import { maskForCloud, maskTable, restoreWith } from '../src/infra/llm/index.js';
+import { maskForCloud, maskTable, restoreWith, type MaskTable } from '../src/infra/llm/index.js';
+import { cpuMs } from './cpu-time.js';
 
 const pad = (n: number, w: number) => String(n).padStart(w, '0');
 function roster(n: number): string {
@@ -14,16 +15,13 @@ describe('44차 남은 것: 가림 대응표·되돌리기', () => {
   it('명부 1만 줄: 대응표·답 되돌리기·칸 500개 되돌리기가 엔진을 오래 멈추지 않고, 되돌린 값이 맞다', () => {
     const doc = roster(10_000);
     const masked = maskForCloud(doc);
-    let t = performance.now();
-    const table = maskTable(doc);
-    const tTable = performance.now() - t;
-    t = performance.now();
-    const back = restoreWith(table, masked);
-    const tBack = performance.now() - t;
+    let table: MaskTable = [];
+    const tTable = cpuMs(() => { table = maskTable(doc); });
+    let back = '';
+    const tBack = cpuMs(() => { back = restoreWith(table, masked); });
     const cells = masked.split('\n').slice(2, 502).map((l) => l.split('|')[3].trim());
-    t = performance.now();
-    const restored = cells.map((c) => restoreWith(table, c));
-    const tCells = performance.now() - t;
+    let restored: string[] = [];
+    const tCells = cpuMs(() => { restored = cells.map((c) => restoreWith(table, c)); });
     expect(tTable).toBeLessThan(1_000);
     expect(tBack).toBeLessThan(300);
     expect(tCells).toBeLessThan(300);

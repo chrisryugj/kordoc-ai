@@ -3,17 +3,15 @@
 
 import { describe, it, expect } from 'vitest';
 import { holidaysBetween, MAX_HOLIDAY_LINE, parseExtraHoliday } from '../src/core/inbox/holidays.js';
+import { cpuMs } from './cpu-time.js';
 
 describe('더 쉬는 날 한 줄 읽기', () => {
   it('이름 뒤 긴 빈칸도 곧바로', () => {
     const line = `2026-06-03 a${' '.repeat(32_000)}b`;
-    let t = performance.now();
     expect(parseExtraHoliday(line)).toBeUndefined(); // 상한을 넘는 줄은 날로 보지 않는다
     const big = `2026-06-03 a${' '.repeat(150)}b`;
     expect(parseExtraHoliday(big)?.name).toBe(`a${' '.repeat(150)}b`);
-    t = performance.now();
-    holidaysBetween(2025, 2028, Array.from({ length: 100 }, () => `2026-06-03 x${' '.repeat(4000)}y`));
-    expect(performance.now() - t).toBeLessThan(150);
+    expect(cpuMs(() => holidaysBetween(2025, 2028, Array.from({ length: 100 }, () => `2026-06-03 x${' '.repeat(4000)}y`)))).toBeLessThan(150);
   });
 
   it('상한 안 줄은 그대로 읽는다', () => {
@@ -27,8 +25,6 @@ describe('더 쉬는 날 한 줄 읽기', () => {
   });
 
   it('빈칸이 많은 줄 하나도 상한 안에서 곧바로', () => {
-    const t = performance.now();
-    for (let i = 0; i < 1000; i++) parseExtraHoliday(`2026-06-03 a${' '.repeat(180)}b`);
-    expect(performance.now() - t).toBeLessThan(100);
+    expect(cpuMs(() => { for (let i = 0; i < 1000; i++) parseExtraHoliday(`2026-06-03 a${' '.repeat(180)}b`); })).toBeLessThan(100);
   });
 });

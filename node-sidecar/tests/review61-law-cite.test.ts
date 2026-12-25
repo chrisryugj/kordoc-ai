@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { findCitations, normalizeText } from '../src/core/law/cite.js';
 import { citingSentence } from '../src/core/law/match.js';
+import { cpuMs } from './cpu-time.js';
 
 describe('61차: 인용 문장 찾기는 인용 수에 글 길이를 곱하지 않는다', () => {
   it('143만 자·인용 200개: 인용 문장 찾기 전부가 글 한 번 줄로 쪼개는 시간의 3배 안', () => {
@@ -15,12 +16,9 @@ describe('61차: 인용 문장 찾기는 인용 수에 글 길이를 곱하지 �
     const text = normalizeText(raw);
     const cites = [...new Set(found.flatMap((f) => [...f.texts, ...f.names]))];
     expect(found.length).toBeGreaterThanOrEqual(150);
-    let t0 = performance.now();
-    for (let k = 0; k < 3; k++) text.split('\n').map((l) => l.trim());
-    const oneSplit = (performance.now() - t0) / 3;
-    t0 = performance.now();
-    const sentences = found.map((f) => citingSentence(text, f.start, f.end, cites));
-    const all = performance.now() - t0;
+    const oneSplit = cpuMs(() => { for (let k = 0; k < 3; k++) text.split('\n').map((l) => l.trim()); }) / 3;
+    let sentences: string[] = [];
+    const all = cpuMs(() => { sentences = found.map((f) => citingSentence(text, f.start, f.end, cites)); });
     expect(all, `인용 ${found.length}개 ${all.toFixed(0)}ms, 글 한 번 쪼개기 ${oneSplit.toFixed(1)}ms`).toBeLessThan(Math.max(3 * oneSplit, 30) * (process.env.CI ? 3 : 1));
     // 내용이 모자란 표 칸 인용은 다음 줄까지 붙는다
     expect(sentences[0]).toMatch(/지방자치법/);

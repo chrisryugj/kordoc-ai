@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import JSZip from 'jszip';
 import { setupEnv } from './doc-helpers.js';
 
 const where = new AsyncLocalStorage<string>();
@@ -36,6 +37,8 @@ const env = setupEnv();
 const REAL = { ...FILL_TUNING };
 /** 이 문서를 큰 표 서식으로 보게 문턱을 낮춘다 (작업자는 바로 놓는다) */
 const lower = () => Object.assign(FILL_TUNING, { cells: 0, minXml: 0, holdMs: 5 });
+/** ZIP 에 든 파일들의 이름과 내용. 두 번 만든 결과는 이것으로 견준다: ZIP 에는 만든 시각이 찍혀, 느린 CI 에서 초가 넘어가면 바이트가 다르다 */
+const inside = async (zip: Uint8Array) => Promise.all(Object.values((await JSZip.loadAsync(zip)).files).map(async (f) => [f.name, await f.async('base64')]));
 const offEngine = () => events.filter((e) => e.startsWith('fill@') && e.endsWith('@엔진'));
 let roster = '';
 let grid = '';
@@ -69,7 +72,7 @@ describe('kordoc 채우기를 바로 부르던 길도 큰 표 서식은 작업�
     expect(events.length).toBeGreaterThan(0);
     expect(offEngine()).toEqual([]);
     expect(big.warnings).toEqual(normal.warnings);
-    expect(readFileSync(big.output_path!).equals(readFileSync(normal.output_path!))).toBe(true);
+    expect(await inside(readFileSync(big.output_path!))).toEqual(await inside(readFileSync(normal.output_path!)));
   }, 60_000);
 
   it('PDF 만들기의 빈 누름틀 비우기도 작업자에서 (결과는 같다)', async () => {
@@ -80,6 +83,6 @@ describe('kordoc 채우기를 바로 부르던 길도 큰 표 서식은 작업�
     lower();
     const big = await blankGuides(new Uint8Array(buf));
     expect(events).toEqual(['fill@hwpx-fill']);
-    expect(Buffer.from(big).equals(Buffer.from(normal))).toBe(true);
+    expect(await inside(big)).toEqual(await inside(normal));
   }, 60_000);
 });
