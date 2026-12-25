@@ -58,9 +58,16 @@ describe('문서 수합: 날짜 하나가 열 이름인 명단', () => {
     expect(rows.filter((x) => DEPTS.includes(x[1]))).toHaveLength(2);
   }, 60_000);
 
-  it('끝 열이 "서명" 인 참석 명단도 줄마다 읽는다', async () => {
-    const rows = await gather((_d, i) => `| 성명 | 2026. 12. 24. | 소속 | 서명 |\n| --- | --- | --- | --- |\n| 김가온 | ${i ? '참석' : '불참'} | 기획팀 |  |\n| 이나래 | 참석 | 운영팀 |  |\n`);
-    expect(rows[0]).toContain('2026. 12. 24.');
+  // "참석 여부" 부터는 99차: 끝 칸 낱말에 없어 사람 이름이 열 이름이 됐다
+  it.each(['서명', '참석 여부', '교육 이수 여부', '불참 사유', '서명란'])('끝 열이 "%s" 인 참석 명단도 줄마다 읽는다', async (last) => {
+    const rows = await gather((_d, i) => `| 성명 | 2026. 12. 24. | 소속 | ${last} |\n| --- | --- | --- | --- |\n| 김가온 | ${i ? '참석' : '불참'} | 기획팀 |  |\n| 이나래 | 참석 | 운영팀 |  |\n`);
+    expect(rows[0]).toEqual(expect.arrayContaining(['성명', '2026. 12. 24.', last]));
     expect(rows[0]).not.toContain('김가온');
+  }, 60_000);
+
+  it('끝 값이 "조례안 의결 여부" 인 4열 서식은 한 문서 = 한 줄이다', async () => {
+    const rows = await gather((dept, i) => `| 회의일 | 2026. 12. 24. | 안건 | 조례안 의결 여부 |\n| --- | --- | --- | --- |\n| 참석 부서 | ${dept} | 참석 인원 | ${i + 2}명 |\n| 발언자 | 김${dept[0]}온 | 의견 | 찬성 ${i + 1}건 |\n`);
+    expect(rows[0]).toEqual(expect.arrayContaining(['회의일', '안건', '참석 부서', '참석 인원']));
+    expect(rows.filter((x) => DEPTS.includes(x[1]))).toHaveLength(2);
   }, 60_000);
 });
