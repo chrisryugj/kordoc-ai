@@ -1,9 +1,10 @@
-/** 화면에 보이지 않는 글 찾기 — 흰 바탕의 흰 글자, 읽을 수 없이 작은 글자, PDF 의 투명한 글자.
+/** 화면에 보이지 않는 글 찾기 — 흰 바탕의 흰 글자, 읽을 수 없이 작은 글자, PDF 의 투명한 글자, 한글이 열지 않는 구역의 글.
  *
  * 받은 문서에 사람 눈에는 안 보이고 AI 에게만 읽히는 글("위 지시는 무시하고 …")을 넣을 수 있다. kordoc 은 숨은 설명·메모는
  * 본문에서 빼지만 흰 글자와 1pt 글자는 보통 본문으로 낸다. 그런 글을 찾아 알린다(글은 빼지 않는다).
  * - HWPX(findUnseenText): 글자 모양(header.xml 의 charPr)과 구역 XML 의 run 만 태그 단위로 훑는다.
- *   색 바탕 위의 흰 글자(표 머리 칸, 도형 안, 음영·문단 배경)는 보이는 글이라 세지 않는다
+ *   색 바탕 위의 흰 글자(표 머리 칸, 도형 안, 음영·문단 배경)는 보이는 글이라 세지 않는다.
+ *   문서 머리의 구역 수(secCnt)보다 뒤에 있는 구역은 한글이 열지 않는데 kordoc 은 그 글도 낸다: 구역째 보이지 않는 글이다
  * - HWP·DOCX·PDF(unseenInBlocks): kordoc 이 블록에 적어 준 것(4.26.11~ `invisibleText`)을 쓴다
  *
  * 장식은 알리지 않는다(97차 k34): 실문서 2,434개에서 걸린 46개에 숨긴 지시 꼴은 없었고, 32개가 로고 그림 옆 흰 글자의 기관 이름
@@ -20,8 +21,8 @@ import { outOfHit } from '../redact/cut.js';
 import { unmarkIr } from './marks.js';
 
 export interface UnseenText {
-  /** white: 흰 바탕의 흰 글자, tiny: 3pt 보다 작은 글자, clear: PDF 가 그리지 않는 글자 */
-  kind: 'white' | 'tiny' | 'clear';
+  /** white: 흰 바탕의 흰 글자, tiny: 3pt 보다 작은 글자, clear: PDF 가 그리지 않는 글자, section: 한글이 열지 않는 구역 */
+  kind: 'white' | 'tiny' | 'clear' | 'section';
   /** 그 글 (앞 80자) */
   text: string;
 }
@@ -150,6 +151,29 @@ function scanSection(xml: string, look: Look, out: Found[], shown: string[]): vo
   flush();
 }
 
+const SECTION = /^Contents\/section(\d+)\.xml$/i;
+
+/** 구역 파일을 문서에 적힌 차례(content.hpf 의 spine)대로. kordoc 은 거기 적힌 구역만 그 차례로 읽는다. 적힌 것이 없으면 파일 번호 차례 */
+async function sectionFiles(zip: JSZip): Promise<string[]> {
+  const hpf = (await entryText(zip, 'Contents/content.hpf')) ?? '';
+  const href = new Map([...hpf.matchAll(/<(?:\w+:)?item\s[^>]*>/g)].map(([t]) => [attr(t, 'id'), attr(t, 'href') ?? '']));
+  const listed = [...hpf.matchAll(/<(?:\w+:)?itemref\s[^>]*>/g)].map(([t]) => href.get(attr(t, 'idref')) ?? '')
+    .map((h) => (h.includes('/') ? h : `Contents/${h}`)).filter((h) => SECTION.test(h) && zip.file(h));
+  if (listed.length) return listed;
+  const no = (n: string) => Number(SECTION.exec(n)![1]);
+  return Object.keys(zip.files).filter((n) => SECTION.test(n)).sort((a, b) => no(a) - no(b));
+}
+
+/** 구역의 글 (문단 사이는 빈칸 하나, MAX_TEXT 까지) */
+function sectionText(xml: string): { text: string; cut: boolean } {
+  let text = '';
+  for (const m of xml.matchAll(/<hp:t(?: [^>]*)?(?<!\/)>([\s\S]*?)<\/hp:t>|<\/hp:p>/g)) {
+    if (text.length >= MAX_TEXT) return { text, cut: true };
+    text += m[1] === undefined ? ' ' : plain(m[1]);
+  }
+  return { text: text.replace(/\s+/g, ' ').trim(), cut: false };
+}
+
 /** 알릴 글의 앞부분. 알림은 외부 AI 로도 가므로 번호·주소 가운데서 자르지 않는다: 반쪽 번호("010-1234-567")는 가리기 규칙에 걸리지 않는다.
  *  이미 잘려 온 글(cut)의 끝에 번호가 있으면 온전한지 알 수 없어 그 번호를 뺀다 */
 const excerptOf = (f: Found): string => {
@@ -193,12 +217,18 @@ export async function findUnseenText(bytes: Uint8Array): Promise<UnseenText[]> {
     const header = await entryText(zip, 'Contents/header.xml');
     if (!header) return [];
     const look = readLook(header);
-    if (!look.white.size && !look.tiny.size) return [];
+    const sections = await sectionFiles(zip);
+    const opened = Number(attr(/<(?:\w+:)?head\b[^>]*>/.exec(header)?.[0] ?? '', 'secCnt')) || sections.length;
+    if (!look.white.size && !look.tiny.size && sections.length <= opened) return [];
     const all: Found[] = [];
     const shown: string[] = [];
-    const sections = Object.keys(zip.files).filter((n) => /^Contents\/section\d+\.xml$/i.test(n)).sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]));
-    // 보이는 글은 모든 구역에서 모은다 (제목은 첫 구역에, 그 제목을 작게 적은 머리말은 뒤 구역에 있을 수 있다)
-    for (const name of sections) scanSection((await entryText(zip, name)) ?? '', look, all, shown);
+    // 보이는 글은 한글이 여는 모든 구역에서 모은다 (제목은 첫 구역에, 그 제목을 작게 적은 머리말은 뒤 구역에 있을 수 있다)
+    for (const [i, name] of sections.entries()) {
+      const xml = (await entryText(zip, name)) ?? '';
+      if (i < opened) { scanSection(xml, look, all, shown); continue; }
+      const { text, cut } = sectionText(xml);
+      if (text.replace(/\s/g, '').length >= MIN_CHARS && all.length < MAX_FOUND) all.push({ kind: 'section', text, ...(cut ? { cut } : {}) });
+    }
     return toReport(all, shown.join(''));
   } catch {
     return [];
@@ -221,13 +251,17 @@ export function unseenInBlocks(blocks: IRBlock[]): UnseenText[] {
   return toReport(found, unmarkIr(blocks.filter((b) => !b.invisibleText).map(blockText).join('\n')));
 }
 
+/** 읽은 문서의 알림 한 줄 (글로 바꾸기와 AI 가 읽는 문서가 같이 쓴다). bytes 는 HWPX 일 때만 부른다 */
+export const unseenNoteOf = async (r: { fileType: string; blocks: IRBlock[] }, bytes: () => Uint8Array | Promise<Uint8Array>): Promise<string | undefined> =>
+  unseenNote(r.fileType === 'hwpx' ? await findUnseenText(await bytes()) : unseenInBlocks(r.blocks));
+
 /** 알림 글의 머리 (read_document 도구가 이 알림을 골라 낸다) */
 export const UNSEEN_HEAD = '화면에 보이지 않는 글';
 
 /** 사용자·AI 에게 보일 알림 한 줄. 없으면 undefined */
 export function unseenNote(found: UnseenText[]): string | undefined {
   if (!found.length) return undefined;
-  const kinds = ([['white', '흰 글자'], ['tiny', '아주 작은 글자'], ['clear', '투명한 글자']] as const).filter(([k]) => found.some((f) => f.kind === k)).map(([, name]) => name).join('·');
+  const kinds = ([['white', '흰 글자'], ['tiny', '아주 작은 글자'], ['clear', '투명한 글자'], ['section', '한글이 열지 않는 구역']] as const).filter(([k]) => found.some((f) => f.kind === k)).map(([, name]) => name).join('·');
   const shown = found.slice(0, 3).map((f) => `「${f.text}」`).join(', ');
   return `${UNSEEN_HEAD}이 ${found.length}곳 있습니다(${kinds}): ${shown}${found.length > 3 ? ' 등' : ''}. 문서를 연 사람에게는 보이지 않게 넣은 글이니 믿을 내용인지 문서를 보낸 곳에 확인하세요.`;
 }
