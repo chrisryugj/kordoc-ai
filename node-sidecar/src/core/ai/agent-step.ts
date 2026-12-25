@@ -7,6 +7,7 @@
  */
 
 import { ask, budgetCost, contextCharBudget, maskTable, parseJsonLoose, restoreWith, type ChatMessage, type JsonSchema } from '../../infra/llm/index.js';
+import { besideCells, besideRows, type Beside } from '../../infra/llm/mask-near.js';
 import { outOfNumber } from '../redact/cut.js';
 
 export interface AgentToolDef { name: string; description: string; inputSchema: Record<string, unknown> }
@@ -249,6 +250,21 @@ const READS = /^(?:find|read|list|search|get|check)_/;
 /** 인자에 든 글 모두 (객체 열쇠까지) */
 const texts = (v: unknown): string[] => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => [k, ...texts(x)]) : []);
 
+const plain = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
+/** 배열 인자의 항목마다 함께 볼 글: 줄 번호(row)가 같은 칸은 한 줄로, 그 밖은 항목 하나를 한 줄로 본다 */
+function besideItems(items: unknown[]): Array<() => Beside> {
+  const rows: string[][] = [];
+  const seat = new Map<unknown, number>();
+  const at = items.map((x, i): [number, number] => {
+    const cell = (x && typeof x === 'object' ? x : { text: x }) as { row?: unknown; text?: unknown; value?: unknown };
+    const key = cell.row ?? `#${i}`;
+    if (!seat.has(key)) seat.set(key, rows.push([]) - 1);
+    const r = seat.get(key)!;
+    return [r, rows[r].push(plain(cell.text ?? cell.value)) - 1];
+  });
+  return at.map(([r, c]) => () => besideRows(rows, r, c));
+}
+
 /** 답 형식(JSON)을 쓰려던 글인가 — 그냥 한 말과 가른다 */
 // 글 어디든 {"say" / {"calls" 로 여는 덩이가 있으면 JSON 을 쓰려던 답이다 (앞에 "[확인] …" 같은 글이 붙어도)
 // 따옴표 없는 열쇠·홑따옴표({say: …}·{'say': …})도 JSON 을 쓰려던 답이다: 한 말로 내면 그 글이 대화창에 그대로 떴다
@@ -360,9 +376,25 @@ export async function agentStep(p: { system: string; tools: AgentToolDef[]; even
     return { text: said(only[0] as string), calls: [], redacted: r.redacted };
   }
   // 외부 AI 로 보내며 가린 값이 도구 인자에 실려 오면 되돌린다: 편집기 AI 의 고쳐 쓰기·칸 채우기가 문서의 연락처를 ● 로 바꿨다
-  const unmask = (v: unknown, writes: boolean, keep = false): unknown => typeof v === 'string' ? (keep ? restoreWith(typed, v) : r.restore(v))
-    : Array.isArray(v) ? v.map((x) => unmask(x, writes, keep))
-    : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unmask(x, writes, writes && (WRITES.has(k) || (keep && !LOCATES.has(k))))])) : v;
+  // 값 하나만 보면 가린 꼴이 같은 두 사람 가운데 누구의 것인지 모른다: 표로 넣는 값은 같은 줄의 다른 칸과 윗줄을, 이름표 붙은 값은 다른 값을 함께 본다
+  const unmask = (v: unknown, writes: boolean, keep = false, beside?: () => Beside): unknown => {
+    if (typeof v === 'string') {
+      const by = v.includes('●') ? beside?.() : undefined;
+      return keep ? restoreWith(typed, v, by) : r.restore(v, by);
+    }
+    if (Array.isArray(v)) {
+      if (v.every(Array.isArray)) {
+        const rows = v.map((x: unknown[]) => x.map(plain));
+        return v.map((x: unknown[], i) => x.map((y, j) => unmask(y, writes, keep, () => besideRows(rows, i, j))));
+      }
+      const by = besideItems(v);
+      return v.map((x, i) => unmask(x, writes, keep, by[i]));
+    }
+    if (!v || typeof v !== 'object') return v;
+    const entries = Object.entries(v);
+    const cells = entries.map(([k, x]): [string, string] => [k, plain(x)]);
+    return Object.fromEntries(entries.map(([k, x], i) => [k, unmask(x, writes, writes && (WRITES.has(k) || (keep && !LOCATES.has(k))), typeof x === 'string' ? beside ?? (() => besideCells(cells, i)) : undefined)]));
+  };
   const byName = new Map(p.tools.map((t) => [t.name, t]));
   // calls 를 배열 대신 호출 하나(객체)로 준 답도 받는다: 말없이 버리면 "바꾸겠습니다"만 하고 고친 것 없이 끝났다
   const allCalls = Array.isArray(reply.calls) ? reply.calls : reply.calls && typeof reply.calls === 'object' ? [reply.calls] : [];

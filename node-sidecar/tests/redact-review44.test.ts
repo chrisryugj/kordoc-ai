@@ -57,7 +57,14 @@ describe('44차: 되돌리기', () => {
   });
   it('끝 네 자리가 같은 전화 둘처럼 되돌리지 못한 ● 가 남으면 고쳐 쓰기가 알린다', async () => {
     reply = (b) => { const u = sent(b); const i = u.indexOf('[원문]\n'); return i >= 0 ? u.slice(i + 5) : u; };
-    const r = await rewriteText({ text: '담당 연락처는 010-2345-6789 이고, 신청인 연락처는 010-9876-6789 입니다.', mode: 'polish' }, sig());
+    const text = '담당 연락처는 010-2345-6789 이고, 신청인 연락처는 010-9876-6789 입니다.';
+    // 앞 낱말(담당·신청인)이 그대로 남은 답은 둘 다 제 번호로 되돌아간다
+    const kept = await rewriteText({ text, mode: 'polish' }, sig());
+    expect(kept.text).toBe(text);
+    expect(kept.note ?? '').not.toMatch(/되돌리지 못했습니다/);
+    // 누구의 번호인지 알 수 없게 고쳐 쓴 답은 ● 로 두고 알린다
+    reply = () => '연락처는 010-●●●●-6789 입니다.';
+    const r = await rewriteText({ text, mode: 'polish' }, sig());
     expect(r.text).toContain('●');
     expect(r.note).toMatch(/되돌리지 못했습니다/);
   });

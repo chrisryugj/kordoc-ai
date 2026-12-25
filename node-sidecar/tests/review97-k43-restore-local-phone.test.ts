@@ -11,7 +11,9 @@ describe('되돌리기: 끝 네 자리가 같은 지역번호 없는 전화와 �
   it('되돌릴 수 없는 휴대전화의 뒷부분을 다른 번호로 채우지 않는다', () => {
     expect(maskForCloud(three)).toBe('김가온 010-●●●●-5678\n이가람 010-●●●●-5678\n총무과 ☎●●●●-5678');
     const table = maskTable(three);
-    for (const a of ['김가온 010-●●●●-5678', '| 이가람 | 010-●●●●-5678 |', '연락처: 010-●●●●-5678 (휴대전화)']) expect(restoreWith(table, a), a).toBe(a);
+    for (const a of ['연락처: 010-●●●●-5678 (휴대전화)', '박다온 010-●●●●-5678', '총무과 010-●●●●-5678']) expect(restoreWith(table, a), a).toBe(a);
+    // 이름이 옆에 있으면 그 사람의 번호다 (100차 k01)
+    expect(restoreWith(table, '김가온 010-●●●●-5678\n| 이가람 | 010-●●●●-5678 |')).toBe('김가온 010-1234-5678\n| 이가람 | 010-4321-5678 |');
     // 답에 ● 가 남으므로 되돌리지 못했다고 알린다 (ask 의 unresolved 가 이 꼴을 본다)
     expect(ambiguousMasks(three)).toEqual(['010-●●●●-5678']);
     // 앞자리 없이 적힌 자리는 사무실 번호다
@@ -64,6 +66,6 @@ describe('되돌리기: 끝 네 자리가 같은 지역번호 없는 전화와 �
   it('보낸 글을 그대로 실어 온 답은 모두 되돌린다(되돌릴 수 없는 것만 남는다)', () => {
     const src = '과장 ☎2345-7240 / 팀장 ☎450-7114, 대표 02-3456-7240, 휴대전화 010-2222-7114';
     expect(restoreWith(maskTable(src), maskForCloud(src))).toBe(src);
-    expect(restoreWith(maskTable(three), maskForCloud(three))).toBe('김가온 010-●●●●-5678\n이가람 010-●●●●-5678\n총무과 ☎2345-5678');
+    expect(restoreWith(maskTable(three), maskForCloud(three))).toBe(three);
   });
 });

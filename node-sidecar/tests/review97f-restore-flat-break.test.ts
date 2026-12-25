@@ -36,14 +36,13 @@ describe('줄바꿈을 넘어 걸린 주소를 답이 한 줄로 옮겨 적어�
     expect(restoreWith(table, maskForCloud(src))).toBe(src);
   });
 
-  it('한 줄로 옮긴 꼴이 다른 주소의 가린 꼴 뒷부분과 같으면 넣지 않는다 (그 주소 자리에 이 주소가 들어간다)', () => {
+  it('한 줄로 옮긴 꼴이 다른 주소의 가린 꼴 뒷부분과 같아도 그 주소 자리에 이 주소를 넣지 않는다', () => {
     const src = `| 성명 | 주소 |\n| --- | --- |\n| 김가온 | ${F}<br>101동 1004호 |\n| 이나래 | 서울특별시 광진구 구의로 118 102동 1005호 |\n| 박하늘 | 서울특별시 광진구 능동로 120 301동 1202호 |`;
     const table = maskTable(src);
     const back = restoreWith(table, maskForCloud(src));
-    expect(back).toContain(`${F}<br>101동 1004호`);
-    expect(back).not.toMatch(/광진구 한빛로/);
-    // 꼴이 같은 광진구 두 주소는 전처럼 되돌리지 못한 채로
-    expect(back).toContain('| 이나래 | 서울특별시 광진구 ●●● ●●● ●●●● ●●●●● |');
+    // 꼴이 같은 광진구 두 주소도 같은 줄의 이름으로 제 주소를 찾는다 (100차 k01)
+    expect(back).toBe(src);
+    expect(restoreWith(table, '한 분은 서울특별시 광진구 ●●● ●●● ●●●● ●●●●● 에 삽니다')).not.toMatch(/한빛로|구의로|능동로/);
     const one = `| 성명 | 주소 |\n| --- | --- |\n| 김가온 | ${F}<br>101동 1004호 |\n| 이나래 | 서울특별시 광진구 구의로 118 102동 1005호 |`;
     expect(restoreWith(maskTable(one), '이나래: 서울 광진구 ●●● ●●● ●●●● ●●●●●')).not.toMatch(/한빛로/);
   });

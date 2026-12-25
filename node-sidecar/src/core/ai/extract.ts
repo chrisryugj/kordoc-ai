@@ -7,6 +7,7 @@ import { writeClaimed } from '../files/io.js';
 import { basename, extname } from 'node:path';
 import type { BatchItemResult } from '../../types/rpc-contract.js';
 import { ask, contextCharBudget, parseJsonLoose, type JsonSchema } from '../../infra/llm/index.js';
+import { besideCells } from '../../infra/llm/mask-near.js';
 import { sendProgress } from '../../infra/progress.js';
 import { logger } from '../../infra/logger.js';
 import { aiErrorText } from '../errors.js';
@@ -91,8 +92,10 @@ export async function extractTable(
       const row: Record<string, string> = columns.includes(FILE_COL) ? {} : { [FILE_COL]: doc.name };
       const odd = columns.filter((c) => cellText(raw[c]) === undefined);
       if (odd.length) blanked.push({ path, columns: odd });
-      for (const c of columns) {
-        row[c] = r.restore(unescapeAnswer(cellText(raw[c], ', ') ?? '')).trim();
+      const cells = columns.map((c): [string, string] => [c, unescapeAnswer(cellText(raw[c], ', ') ?? '')]);
+      for (const [i, c] of columns.entries()) {
+        // 가린 꼴이 같은 두 사람의 값은 다른 항목(성명)까지 보아야 안다
+        row[c] = r.restore(cells[i][1], cells[i][1].includes('●') ? besideCells(cells, i) : undefined).trim();
         if (r.unresolved?.(row[c]) && !masked.includes(path)) masked.push(path);
       }
       rows.push(row);

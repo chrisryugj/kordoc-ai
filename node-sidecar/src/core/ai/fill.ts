@@ -6,6 +6,7 @@
  */
 
 import { ask, contextCharBudget, maskTable, parseJsonLoose, restoreWith, UNRESOLVED_NOTE, type JsonSchema } from '../../infra/llm/index.js';
+import { besideCells } from '../../infra/llm/mask-near.js';
 import { sendProgress } from '../../infra/progress.js';
 import { asksToMaskText } from './agent-step.js';
 import { loadDocs, selectPassages, unescapeAnswer, unseenIn } from './docs.js';
@@ -155,11 +156,12 @@ export async function suggestFill(params: FillParams, signal: AbortSignal): Prom
   // 내 기관 정보의 연락처는 가릴 개인정보가 아니다: 가리라는 차례에도 되돌린다("공개용 공고문" 의 문의처가 02-●●●-1234 로 들어갔다)
   const table = r.redacted ? maskTable(content).filter(([, value]) => !keepMasks || org.includes(value)) : [];
   let unsure = false;
-  for (const f of fields) {
+  const cells = fields.map((f): [string, string] => [f, cellText(raw[f]) ?? '']);
+  for (const [i, f] of fields.entries()) {
     const s = cellText(raw[f]);
     if (s === undefined) { odd.push(f); values[f] = ''; continue; }
-    // 보내기 전에 가린 값(기관 전화·전자우편)은 답에서 원래 값으로 되돌린 뒤 본다
-    const got = restoreWith(table, s);
+    // 보내기 전에 가린 값(기관 전화·전자우편)은 답에서 원래 값으로 되돌린 뒤 본다. 가린 꼴이 같은 두 사람의 값은 다른 칸(성명)까지 보아야 안다
+    const got = s.includes('●') ? restoreWith(table, s, besideCells(cells, i)) : s;
     if (r.redacted && !keepMasks && r.unresolved?.(got)) unsure = true;
     // 모른다는 말만 든 값은 빈칸: "null"·"(알 수 없음)" 이 서식 칸에 그대로 들어갔다
     let value = NOT_A_VALUE.test(got) ? '' : groundNumbers(unescapeAnswer(got.replace(/\r\n/g, '\n')).trim(), known);

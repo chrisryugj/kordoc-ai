@@ -14,8 +14,8 @@ describe('이미 가려 둔 주소를 답이 한 줄로 옮겨 적어도 다른 
     const src = `${HEAD}| 김가온 | ${PRE} |\n| 이나래 | 서울특별시 광진구 구의로 118<br>102동 1005호 |`;
     const table = maskTable(src);
     expect(restoreWith(table, `김가온 님의 주소는 ${FLAT}입니다.`)).toBe(`김가온 님의 주소는 ${FLAT}입니다.`);
-    // 가린 글을 그대로 실어 온 답은 전과 같다: 가려 둔 꼴과 글자까지 같아 어느 줄인지 알 수 없으니 둘 다 그대로 둔다
-    expect(restoreWith(table, maskForCloud(src))).toBe(maskForCloud(src));
+    // 가린 글을 그대로 실어 온 답: 가려 둔 김가온의 자리는 그대로 두고 이나래의 주소는 되돌린다 (100차 k01)
+    expect(restoreWith(table, maskForCloud(src))).toBe(src);
   });
 
   it('가릴 주소가 처음부터 한 줄이면 전처럼 되돌린다 (가린 글을 그대로 실어 온 답의 그 줄이 ● 로 남지 않게)', () => {
