@@ -5,7 +5,7 @@
  * - HWPX(findUnseenText): 글자 모양(header.xml 의 charPr)과 구역 XML 의 run 만 태그 단위로 훑는다.
  *   색 바탕 위의 흰 글자(표 머리 칸, 도형 안, 음영·문단 배경)는 보이는 글이라 세지 않는다.
  *   문서 머리의 구역 수(secCnt)보다 뒤에 있는 구역은 한글이 열지 않는데 kordoc 은 그 글도 낸다: 구역째 보이지 않는 글이다
- * - HWP·DOCX·PDF(unseenInBlocks): kordoc 이 블록에 적어 준 것(4.26.11~ `invisibleText`)을 쓴다
+ * - HWP·DOCX·PDF·엑셀(unseenInBlocks): kordoc 이 블록에 적어 준 것(4.26.11~ `invisibleText`, PDF 의 흰 글자는 4.26.14~, 엑셀은 4.26.15~)을 쓴다
  *
  * 장식은 알리지 않는다(97차 k34): 실문서 2,434개에서 걸린 46개에 숨긴 지시 꼴은 없었고, 32개가 로고 그림 옆 흰 글자의 기관 이름
  * ("고용노동부")이었다. 알림이 흔하면 사용자가 무시하게 된다.
@@ -21,8 +21,8 @@ import { outOfHit } from '../redact/cut.js';
 import { unmarkIr } from './marks.js';
 
 export interface UnseenText {
-  /** white: 흰 바탕의 흰 글자, tiny: 3pt 보다 작은 글자, clear: PDF 가 그리지 않는 글자, section: 한글이 열지 않는 구역 */
-  kind: 'white' | 'tiny' | 'clear' | 'section';
+  /** white: 흰 바탕의 흰 글자, tiny: 3pt 보다 작은 글자, clear: PDF·엑셀이 그리지 않는 글자, section: 한글이 열지 않는 구역, hidden: 엑셀의 숨긴 시트·행·열 */
+  kind: 'white' | 'tiny' | 'clear' | 'section' | 'hidden';
   /** 그 글 (앞 80자) */
   text: string;
 }
@@ -236,12 +236,12 @@ export async function findUnseenText(bytes: Uint8Array): Promise<UnseenText[]> {
 }
 
 type EngineMark = NonNullable<IRBlock['invisibleText']>[number];
-const KIND_OF: Record<EngineMark['reason'], UnseenText['kind']> = { color: 'white', size: 'tiny', mode: 'clear' };
+const KIND_OF: Record<EngineMark['reason'], UnseenText['kind']> = { color: 'white', size: 'tiny', mode: 'clear', hidden: 'hidden' };
 
 /** 블록의 글 (표는 칸 글, 목록은 딸린 항목까지) */
 const blockText = (b: IRBlock): string => [b.text, b.table?.caption, ...(b.table?.cells.flat().map((c) => c.text) ?? []), ...(b.children?.map(blockText) ?? [])].filter(Boolean).join('\n');
 
-/** kordoc 이 블록에 적어 준 보이지 않는 글에서 알릴 것을 고른다 (HWP·DOCX·PDF).
+/** kordoc 이 블록에 적어 준 보이지 않는 글에서 알릴 것을 고른다 (HWP·DOCX·PDF·엑셀).
  *  그런 글이 든 블록은 어느 줄이 보이는지 몰라 보이는 글로 치지 않는다: 같은 표 안에 보이게도 적은 글은 거르지 않고 알린다 */
 export function unseenInBlocks(blocks: IRBlock[]): UnseenText[] {
   const marks = blocks.flatMap((b) => b.invisibleText ?? []).filter((m) => m.chars >= MIN_CHARS);
@@ -261,7 +261,13 @@ export const UNSEEN_HEAD = '화면에 보이지 않는 글';
 /** 사용자·AI 에게 보일 알림 한 줄. 없으면 undefined */
 export function unseenNote(found: UnseenText[]): string | undefined {
   if (!found.length) return undefined;
-  const kinds = ([['white', '흰 글자'], ['tiny', '아주 작은 글자'], ['clear', '투명한 글자'], ['section', '한글이 열지 않는 구역']] as const).filter(([k]) => found.some((f) => f.kind === k)).map(([, name]) => name).join('·');
-  const shown = found.slice(0, 3).map((f) => `「${f.text}」`).join(', ');
-  return `${UNSEEN_HEAD}이 ${found.length}곳 있습니다(${kinds}): ${shown}${found.length > 3 ? ' 등' : ''}. 문서를 연 사람에게는 보이지 않게 넣은 글이니 믿을 내용인지 문서를 보낸 곳에 확인하세요.`;
+  const kinds = ([['white', '흰 글자'], ['tiny', '아주 작은 글자'], ['clear', '투명한 글자'], ['section', '한글이 열지 않는 구역'], ['hidden', '숨긴 시트·행·열']] as const).filter(([k]) => found.some((f) => f.kind === k)).map(([, name]) => name).join('·');
+  // 숨긴 열마다 같은 단위 글이 든 통계표에서 「(만명)」 만 세 번 보이지 않게 서로 다른 글로 고른다
+  const texts = [...new Set(found.map((f) => f.text))];
+  const shown = texts.slice(0, 3).map((t) => `「${t}」`).join(', ');
+  // 엑셀에서 숨긴 시트·행·열은 흔히 쓰는 기능이라 속인 글처럼 말하지 않고, 직접 볼 수 있는 길을 적는다
+  const todo = found.every((f) => f.kind === 'hidden')
+    ? '이 글도 함께 읽으니 엑셀에서 숨기기나 필터를 풀고 내용을 확인하세요.'
+    : '문서를 연 사람에게는 보이지 않게 넣은 글이니 믿을 내용인지 문서를 보낸 곳에 확인하세요.';
+  return `${UNSEEN_HEAD}이 ${found.length}곳 있습니다(${kinds}): ${shown}${texts.length > 3 ? ' 등' : ''}. ${todo}`;
 }

@@ -41,6 +41,11 @@ console.log = console.info = console.debug = (...a: unknown[]) => console.error(
 // V8 은 이 값을 청소할 때마다 읽고, 프로세스 전체 값이라 뒤에 띄우는 작업자에도 걸린다
 if (isMainThread) setFlagsFromString('--no-concurrent-array-buffer-sweeping');
 
+// 글자 읽기 실행기(onnxruntime)의 맥판은 기본으로 사용 통계를 Microsoft 로 보내고, 프로세스의 실제 환경 변수로만 끌 수 있다. kordoc 이 글자를 읽기
+// 전에 넣는 값은 작업자 스레드에서는 사본에만 적혀 네이티브 모듈에는 효과가 없다: 큰 스캔 PDF 를 먼저 읽으면 통계 저장소와 기기 번호 파일이 생겼다.
+// 그래서 엔진이 켜질 때 넣는다 (Windows 판은 스스로 보내지 않는다)
+if (isMainThread) process.env.ORT_DISABLE_TELEMETRY = '1';
+
 /** 짝 없는 서로게이트(글을 글자 중간에서 자른 확장 한자·이모지)를 U+FFFD 로 — Rust(serde_json)가 그 응답을 버려 호출이 시간 초과까지 멈춘다 */
 type Wf = string & { toWellFormed(): string; isWellFormed(): boolean };
 const wellFormed = (_k: string, v: unknown): unknown => {

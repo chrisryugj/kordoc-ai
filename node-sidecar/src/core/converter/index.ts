@@ -90,15 +90,19 @@ function csvBlocks(text: string): IRBlock[] {
   return [{ type: 'table', table: { rows: grid.length, cols, cells, hasHeader: grid.length > 1 } }];
 }
 
-registerJob('parse', ({ buf, opts }: { buf: Uint8Array; opts: ParseOptions }, port) =>
-  parse(Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength), { ...opts, onProgress: (current, total) => port.send({ current, total }) }));
+registerJob('parse', ({ buf, opts }: { buf: Uint8Array; opts: ParseOptions }, port) => {
+  const stop = new AbortController();
+  void port.next().then(() => stop.abort());
+  return parse(Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength), { ...opts, signal: stop.signal, onProgress: (current, total) => port.send({ current, total }) });
+});
 
 type Progress = (current: number, total: number) => void;
 
-/** 작업자 스레드에서 kordoc 으로 읽기 (취소하면 작업자를 끝낸다) */
+/** 작업자 스레드에서 kordoc 으로 읽기 (취소하면 작업자를 끝낸다. 글자를 읽을 수 있는 PDF·그림은 읽던 쪽을 마친 뒤에) */
 export async function parseInWorker(buf: Uint8Array, opts: Omit<ParseOptions, 'onProgress'>, onProgress?: Progress, signal?: AbortSignal): Promise<ParseResult> {
   const o = await gatedOcr(opts);
-  return runJob<ParseResult>('parse', { buf, opts: o }, { signal, onMessage: (m: { current: number; total: number }) => onProgress?.(m.current, m.total) }).result;
+  const zipOrOle = (buf[0] === 0x50 && buf[1] === 0x4b) || (buf[0] === 0xd0 && buf[1] === 0xcf);
+  return runJob<ParseResult>('parse', { buf, opts: o }, { signal, windDown: o.ocr !== false && !zipOrOle, onMessage: (m: { current: number; total: number }) => onProgress?.(m.current, m.total) }).result;
 }
 
 /** kordoc 으로 읽기. 큰 PDF(3MB~)·아주 큰 파일(30MB~)은 작업자 스레드에서 (infra/worker: 800쪽 PDF 를 읽는 20초 동안 엔진이 멈추고 취소도 못 받았다).

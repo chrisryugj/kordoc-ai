@@ -31,6 +31,9 @@ type Handler = (data: any, port: JobPort) => Promise<unknown>;
 const jobs = new Map<string, Handler>();
 let entry: URL | undefined;
 
+/** 멈춘 작업자가 하던 계산을 마칠 때까지 기다리는 시간(windDown). 글자 읽기는 쪽 사이에서만 멈춘다: 느린 PC 는 한 쪽에 십수 초 */
+const WIND_DOWN_MS = 30_000;
+
 export function registerJob(kind: string, handler: Handler): void {
   jobs.set(kind, handler);
 }
@@ -40,7 +43,9 @@ export function setWorkerEntry(url: URL): void {
   entry = url;
 }
 
-export function runJob<R>(kind: string, data: unknown, opts: { signal?: AbortSignal; onMessage?: (value: never) => void } = {}): JobHandle<R> {
+/** windDown: 멈추면 기다리던 쪽에는 바로 알리고, 작업자에는 'stop' 을 보내 하던 계산을 마친 뒤 끝낸다.
+ *  글자 읽기(onnxruntime)의 계산 도중에 작업자를 끝내면 엔진 프로세스가 통째로 죽기도 한다 */
+export function runJob<R>(kind: string, data: unknown, opts: { signal?: AbortSignal; onMessage?: (value: never) => void; windDown?: boolean } = {}): JobHandle<R> {
   const handler = jobs.get(kind)!;
   if (!entry) {
     const box = inbox();
@@ -52,22 +57,24 @@ export function runJob<R>(kind: string, data: unknown, opts: { signal?: AbortSig
   const worker = new Worker(entry, { workerData: { job: kind, data }, stdout: true, stderr: true });
   worker.stdout.pipe(process.stderr);
   worker.stderr.pipe(process.stderr);
-  let settle: ((fn: () => void) => void) | undefined;
+  let settle: ((fn: () => void, later?: boolean) => void) | undefined;
   const result = new Promise<R>((resolve, reject) => {
     let settled = false;
-    const onAbort = () => settle!(() => reject(opts.signal!.reason ?? new DOMException('작업을 취소했습니다', 'AbortError')));
-    settle = (fn) => {
+    const onAbort = () => settle!(() => reject(opts.signal!.reason ?? new DOMException('작업을 취소했습니다', 'AbortError')), opts.windDown);
+    settle = (fn, later) => {
       if (!settled) {
         settled = true;
         opts.signal?.removeEventListener('abort', onAbort);
         fn();
       }
-      void worker.terminate();
+      if (!later) return void worker.terminate();
+      worker.postMessage('stop');
+      setTimeout(() => void worker.terminate(), WIND_DOWN_MS).unref();
     };
     worker.on('message', (m: { type: string; value?: unknown; message?: string; code?: string }) => {
       if (m.type === 'done') settle!(() => resolve(m.value as R));
       else if (m.type === 'fail') settle!(() => reject(Object.assign(new Error(m.message), m.code ? { code: m.code } : {})));
-      else opts.onMessage?.(m.value as never);
+      else if (!settled) opts.onMessage?.(m.value as never);
     });
     const STOPPED = '문서 처리 작업이 도중에 멈췄습니다. 메모리가 부족했을 수 있습니다. 다른 프로그램을 닫거나 문서를 나눠 다시 시도하세요.';
     // 작업자 힙이 바닥나면 exit 보다 error 가 먼저 온다: 그대로 넘기면 화면에 "Worker terminated due to reaching memory limit: JS heap out of memory" 가 나갔다
