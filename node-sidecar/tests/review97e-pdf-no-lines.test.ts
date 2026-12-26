@@ -3,9 +3,9 @@
  *  쪽 글에서 이미 같은 주소를 찾아 가렸는데도 "문서 글에서 찾은 1곳은 쪽에서 자리를 찾지 못해 가리지 못했습니다" 와 남은 곳 1 을 알렸다 (r97 5회차) */
 
 import { describe, it, expect, beforeAll, vi } from 'vitest';
-import { parse } from 'kordoc';
 import { setupEnv } from './doc-helpers.js';
 import { redactPdf } from '../src/core/redact/pdf.js';
+import { redactMarkdown } from '../src/core/redact/rules.js';
 
 vi.mock('../src/infra/progress.js', async (orig) => ({ ...(await orig<typeof import('../src/infra/progress.js')>()), sendProgress: vi.fn(), sendNotification: vi.fn() }));
 
@@ -53,12 +53,15 @@ describe('선 없는 표 PDF: 가린 곳을 가리지 못했다고 알리지 않
 
   it.each([true, false])('표 선 %s', async (lined) => {
     const bytes = await hangulPdf(ROWS, lined);
-    const read = await parse(Buffer.from(bytes));
-    if (!read.success) throw new Error(read.error);
-    // 시험 전제: 선이 없으면 문서 글에서 둘째 줄이 옆 칸 글 뒤로 간다
-    if (!lined) expect(read.markdown).toContain('자양로 117, 세대원\n102동 1005호');
     const r = await redactPdf(bytes, { rules: ['address'], keep: () => false, dryRun: true });
     expect(r.hits.filter((h) => h.rule === 'address')).toHaveLength(3);
     expect([r.residual, r.notes]).toEqual([0, []]);
   }, 120_000);
+
+  // 선 없는 표의 글 차례는 엔진 판마다 다르다(4.26.16 부터 열마다 읽는다). 헛알림이 나던 차례의 글은 규칙에 바로 넣어 본다
+  it('다음 줄의 동·호와 옆 칸 글을 한 주소로 묶지 않는다', () => {
+    const r = redactMarkdown('김가온 서울특별시 광진구 자양로 117, 세대원\n102동 1005호 회의실', { rules: ['address'] });
+    expect(r.hits.length).toBeGreaterThan(0);
+    expect(r.text).toContain('세대원');
+  });
 });
