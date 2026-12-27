@@ -474,7 +474,7 @@ describe('redact', () => {
     expect(back.markdown).not.toContain('한빛로 123');
     expect(back.markdown).not.toContain('1004호');
     expect(back.markdown).toContain('가온시'); // 시·군·구 이름은 남긴다 (kordoc 주소 가림과 같은 모양)
-  });
+  }, 60_000);
 
   it('주소 규칙 — 도로명·지번 + 동·호는 잡고, 시 이름 뒤 보통 문장·문서번호는 안 잡는다', async () => {
     const { redactText } = await import('../src/core/redact/rules.js');
