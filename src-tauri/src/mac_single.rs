@@ -92,10 +92,33 @@ fn forward(mut s: UnixStream, cwd: &str, args: &[String]) -> std::io::Result<()>
     s.set_write_timeout(Some(FORWARD_WAIT))?;
     s.set_read_timeout(Some(FORWARD_WAIT))?;
     s.write_all(format!("{HEAD}{} {}\n{body}", now_ms(), body.len()).as_bytes())?;
-    s.shutdown(Shutdown::Write)?;
+    // 앞 실행은 길이만큼 받으면 바로 답하고 닫는다: 그 뒤라 못 닫아도 받았음은 와 있다
+    let _ = s.shutdown(Shutdown::Write);
     let mut ack = [0u8; 1];
     s.read_exact(&mut ack)?;
     if ack[0] == b'k' { Ok(()) } else { Err(ErrorKind::InvalidData.into()) }
+}
+
+/// 머리에 적힌 길이만큼 다 왔는가
+fn is_whole(buf: &[u8]) -> bool {
+    let Some(at) = buf.iter().position(|&b| b == b'\n') else { return false };
+    let len = std::str::from_utf8(&buf[..at]).ok().and_then(|h| h.strip_prefix(HEAD)?.split_once(' ')?.1.parse::<usize>().ok());
+    len.is_some_and(|len| buf.len() - at - 1 >= len)
+}
+
+/// 뒤 실행이 넘긴 글을 받는다. 길이만큼 오면 끝 신호를 기다리지 않는다: 맥은 글이 다 온 뒤의 끝 신호로 받는 쪽을 깨우지 않을 때가 있어
+/// (4,000번에 2~4번) 5초 상한에 걸려 버렸고, 뒤 실행은 다음 자리에서 처음 실행으로 켜졌다(앱 둘). 머리 없는 옛 글은 끝까지 읽는다
+fn read_payload(s: &mut UnixStream) -> Option<String> {
+    let (mut buf, mut chunk) = (Vec::new(), [0u8; 8192]);
+    while !is_whole(&buf) {
+        match s.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+    String::from_utf8(buf).ok()
 }
 
 /// 받은 글 → (작업 폴더, 인자). 머리가 있으면 길이가 맞고 오래되지 않은 것만(반쪽·포기한 넘김은 버린다), 받았으면 ack 를 돌려준다
@@ -208,8 +231,7 @@ pub fn listen(lock: Lock, on_args: impl Fn(Vec<String>, String) + Send + 'static
         for stream in listener.incoming() {
             let Ok(mut s) = stream else { continue };
             let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
-            let mut buf = String::new();
-            if s.read_to_string(&mut buf).is_ok() {
+            if let Some(buf) = read_payload(&mut s) {
                 // 반쪽(뒤 실행이 쓰다 끊김)·뒤 실행이 포기한 오래된 넘김은 버린다. 받았음은 인자를 돌리기 전에 알린다
                 let Some((ack, (cwd, args))) = accept_payload(&buf, now_ms()) else {
                     tracing::warn!("한 번만 켜기: 덜 오거나 오래된 넘김을 버립니다 ({}바이트)", buf.len());
@@ -466,6 +488,23 @@ mod tests {
         assert!(matches!(claim_first(&[a, b.clone()], "/작업", &args), Some(Start::Forwarded)), "앞 실행에 넘기지 못했다");
         assert!(!b.exists(), "다음 자리에서 처음 실행으로 켜졌다");
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), (args, "/작업".to_string()));
+    }
+
+    #[test]
+    fn a_whole_forward_is_answered_without_waiting_for_its_end() {
+        let path = tmp_dir("whole").join("s.sock");
+        let Some(Start::First(lock)) = claim(&path, "/", &[]) else { panic!() };
+        let (tx, rx) = mpsc::channel();
+        listen(lock, move |args, _| { let _ = tx.send(args); });
+        let args = vec!["kordoc-ai".to_string(), "/문서/보고.hwpx".to_string()];
+        let body = encode("/", &args);
+        let mut s = UnixStream::connect(&path).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        // 끝 신호(shutdown) 없이 글만 보낸다
+        s.write_all(format!("{HEAD}{} {}\n{body}", now_ms(), body.len()).as_bytes()).unwrap();
+        let mut ack = [0u8; 1];
+        s.read_exact(&mut ack).expect("다 받고도 끝 신호를 기다렸다");
+        assert_eq!((ack[0], rx.recv_timeout(Duration::from_secs(5)).unwrap()), (b'k', args));
     }
 
     #[test]
