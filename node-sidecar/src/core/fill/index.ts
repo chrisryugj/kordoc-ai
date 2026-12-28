@@ -224,6 +224,9 @@ async function fillChoices(src: ArrayBuffer, values: Record<string, string>, pla
  *  (명부로 여러 장에도 막이를 넣으면서 송달보고서 "송달일시"·인가대장 "인가번호" 열이 빠지지 않게 넓혔다) */
 export const VALUE_SLOT = /^(?:\d*년\d*월\d*일(?:\d*시\d*분)?|제호|총[명실개건])$/;
 
+/** 옆 칸이 다른 칸의 이름이라 kordoc 이 넣지 않은 값의 경고 (kordoc 4.26.28~ 는 "주민등록번호(법인의 경우 법인등록번호)" 도 스스로 덮지 않는다) */
+const KEPT_LABEL = /^입력 "(.+)" 의 값은 넣지 않았습니다: 칸 ".*" 옆 자리\(target 표 (\d+)·행 (\d+)·열 (\d+), 글 .*는 다른 칸의 이름이라/s;
+
 /** 양식 채우기 자리 막이: fillChecked 로 채운 뒤 값이 들어간 표 칸을 보고, 넣지 않을 이름을 빼고 다시 채운다.
  *  - places(칸 목록의 표·행)를 받은 이름이 다른 줄 칸에 들어갔으면 misplaced: kordoc 은 띄어쓰기를 지운 이름으로 칸을 찾아
  *    신고인 줄의 "성 명" 값이 사망자 줄 "성명" 칸에, 경력 줄 "구 분" 값이 교육 줄 "구분" 칸에 들어갔는데 다시 읽어 확인함으로 나왔다
@@ -241,11 +244,30 @@ export async function fillPlaced(src: ArrayBuffer, values: Record<string, string
   // 값이 든 문서(작년 신청서)를 양식으로 쓴 명부·서식 채우기: "성명 | 이가람"·"직위 | 과장" 의 값도 이름 꼴이라 빈 양식과 같이 보면 그 열이 다 빠진다
   // (앞 사람 값을 넣은 서식 39개에서 91열 중 17열). 사람 값이 있는 문서면 확실한 이름표(isPrintedLabel)만 막는다
   let used = false;
+  const original = async () => {
+    if (before) return before;
+    before = await readBack(src);
+    labels = new Set(before.fields.map((x) => normLabel(x.label)));
+    // 칸 찾기가 옆 칸 이름을 기존 값으로 잡은 글("연락처" 기존 값 "국적": "국적"은 칸 목록에 이름으로 없다)
+    valueLabels = new Set(before.fields.filter((x) => isLabelCell(x.value)).map((x) => normLabel(x.value)));
+    used = !places && before.fields.some((x) => holdsPerson(x.label, x.value));
+    return before;
+  };
+  const atLabel = (key: string, raw: string) => {
+    labelCells.push({ key, label: raw.replace(/\s+/g, ' ').trim() });
+    delete sent[key];
+  };
   let checked = await fillChecked(src, sent, signal);
   for (let round = 0; round < 5; round++) {
     signal?.throwIfAborted();
     let dropped = false;
     let after: string[][][] | null = null;
+    for (const w of checked.fill.warnings ?? []) {
+      const [, key, t, r, c] = KEPT_LABEL.exec(w) ?? [];
+      if (!key || !(key in sent)) continue;
+      atLabel(key, (await original()).tables[+t]?.[+r]?.[+c] ?? '');
+      dropped = true;
+    }
     for (const f of checked.fill.filled) {
       const name = f.key ? byKey.get(f.key) : undefined;
       if (!f.target || !name || !(name in sent)) continue;
@@ -256,13 +278,7 @@ export async function fillPlaced(src: ArrayBuffer, values: Record<string, string
         dropped = true;
         continue;
       }
-      if (!before) {
-        before = await readBack(src);
-        labels = new Set(before.fields.map((x) => normLabel(x.label)));
-        // 칸 찾기가 옆 칸 이름을 기존 값으로 잡은 글("연락처" 기존 값 "국적": "국적"은 칸 목록에 이름으로 없다)
-        valueLabels = new Set(before.fields.filter((x) => isLabelCell(x.value)).map((x) => normLabel(x.value)));
-        used = !places && before.fields.some((x) => holdsPerson(x.label, x.value));
-      }
+      const before = await original();
       const { table: t, row: r, col: c } = f.target;
       const raw = before.tables[t]?.[r]?.[c] ?? '';
       const was = normLabel(raw);
@@ -282,8 +298,7 @@ export async function fillPlaced(src: ArrayBuffer, values: Record<string, string
       after ??= (await readBack(checked.fill.buffer)).tables;
       const now = after[f.target.table]?.[f.target.row]?.[f.target.col] ?? '';
       if (other || !(printed ? keepsLabel(raw, now) : normLabel(now).includes(was))) {
-        labelCells.push({ key: name, label: raw.replace(/\s+/g, ' ').trim() });
-        delete sent[name];
+        atLabel(name, raw);
         dropped = true;
       }
     }
