@@ -70,7 +70,8 @@ async function textToPdf(path: string, signal?: AbortSignal): Promise<Uint8Array
   const r = await parseDoc(path, { images: true, drawableImages: true, imagePlacement: 'flow', signal });
   const images = r.images ?? [];
   // PDF 제목은 문서 이름으로: 제목 태그가 없으면 브라우저가 연 주소(임시 폴더의 page.html)를 제목으로 적는다
-  const html = (md: string) => renderHtml(md, { preset: 'default' }).replace(/<head>/i, `<head><title>${stemOf(path).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}</title>`);
+  // 문단 안 줄바꿈은 원본이 나눈 줄이라 지킨다. MD 원고만 마크다운대로 빈칸 (웹 페이지 변환과 같게)
+  const html = (md: string) => renderHtml(md, { preset: 'default', breaks: fmt !== 'md' }).replace(/<head>/i, `<head><title>${stemOf(path).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}</title>`);
   if (!images.length) return htmlToPdf(html(r.markdown), signal);
   return withAssetDir(async (dir) => {
     // 파일 이름은 차례 번호로 (문서 속 그림 이름은 쓰지 않는다: 경로 글자·겹침)

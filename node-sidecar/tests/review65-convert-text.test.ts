@@ -2,6 +2,7 @@
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { markdownToHwpx } from 'kordoc';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { textBlocks } from '../src/core/converter/text-blocks.js';
 import { call, setupEnv } from './doc-helpers.js';
@@ -69,6 +70,13 @@ describe('글 파일을 웹 페이지(HTML)로', () => {
     expect(html).not.toMatch(/<h1|<ol|<em/);
     expect(html).toMatch(/# 3층 회의실<br/);
     expect(html).toMatch(/재무과 나<br[^>]*>\s*\*중요\* 5 \* 3/);
+  });
+
+  it('문서의 문단 안 줄바꿈은 지키고, MD 원고의 줄바꿈은 빈칸이다', async () => {
+    const p = join(work, '붙임.hwpx');
+    writeFileSync(p, Buffer.from(await markdownToHwpx('붙임 1. 영수증 1부.<br>2. 조서 1부.')));
+    expect(body((await call('convert', { path: p, format: 'html', save: false })).content)).toMatch(/영수증 1부\.<br>\s*2\. 조서 1부\./);
+    expect(body((await call('convert', { path: file('plan3.md', MD), format: 'html', save: false })).content)).toMatch(/첫 문단\n이어진 줄/);
   });
 
   it('마크다운(md) 형식과 MD 원본의 HTML 은 전과 같다', async () => {
