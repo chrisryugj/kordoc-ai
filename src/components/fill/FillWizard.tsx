@@ -797,7 +797,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                   )}
                   {(fillResult.label_cells?.length ?? 0) > 0 && (
                     <p className="kd-small" style={{ color: "var(--color-warning)" }}>
-                      넣을 칸에 다른 칸 이름이 적혀 있어 넣지 않았습니다(넣으면 그 이름이 지워집니다): {fillResult.label_cells!.map((c) => `${c.key} → "${c.label}" 칸`).join(", ")}. 편집기에서 직접 넣으세요.
+                      넣을 칸에 다른 칸 이름이나 고르기 표지가 적혀 있어 넣지 않았습니다(넣으면 그 글이 지워집니다): {fillResult.label_cells!.map((c) => `${c.key} → "${c.label}" 칸`).join(", ")}. 편집기에서 직접 넣으세요.
                     </p>
                   )}
                   {(fillResult.elsewhere?.length ?? 0) > 0 && (

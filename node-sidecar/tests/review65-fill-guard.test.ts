@@ -100,7 +100,7 @@ describe('명부로 여러 장 · AI 칸 채우기도 같은 막이', () => {
     }
     // 그 열뿐인 명부는 만들지 않고 까닭을 알린다
     writeFileSync(csv, '성명(법인명)\n박누리\n');
-    await expect(call('mail_merge', { template_path: p, data_path: csv, output_dir: join(env.out, 'label2') })).rejects.toThrow(/다른 칸 이름이 적혀/);
+    await expect(call('mail_merge', { template_path: p, data_path: csv, output_dir: join(env.out, 'label2') })).rejects.toThrow(/다른 칸 이름이나 고르기 표지가 적혀/);
   }, 60_000);
 
   it('"년 월 일 시 분"·"제 호" 는 값 자리라 명부 열을 그대로 넣는다', async () => {
@@ -120,6 +120,19 @@ describe('명부로 여러 장 · AI 칸 채우기도 같은 막이', () => {
     expect(r.label_cells).toEqual([{ key: '성명(법인명)', label: '주민등록번호(법인의 경우 법인등록번호)' }]);
     expect(r.filled).toEqual(['주소']);
     expect(await text(r.output_path)).toContain('주민등록번호(법인의 경우 법인등록번호)');
-    await expect(call('template_fill', { path: p, values: { '성명(법인명)': '박누리' }, output_path: join(env.out, '축조_채움2.hwpx') })).rejects.toThrow(/다른 칸 이름이 적혀/);
+    await expect(call('template_fill', { path: p, values: { '성명(법인명)': '박누리' }, output_path: join(env.out, '축조_채움2.hwpx') })).rejects.toThrow(/다른 칸 이름이나 고르기 표지가 적혀/);
+  }, 60_000);
+
+  it('칸 안에 이름표나 고르기 표지가 있는 칸은 "서식에 없는 이름"이 아니라 label_cells 로 알린다', async () => {
+    const p = await form('위임장.hwpx', '| 주소 | |\n| --- | --- |\n| 위임인 | 성 명 : (인)<br>주민등록번호 : |\n| 비고 | 성별<br>[ ] 남 [ ] 여 |\n');
+    const values = { 위임인: '박누리', 비고: '없음', 주소: '가온시' };
+    const want = [{ key: '위임인', label: '성 명 : (인) 주민등록번호 :' }, { key: '비고', label: '성별 [ ] 남 [ ] 여' }];
+    const r = await call('template_fill', { path: p, values, output_path: join(env.out, '위임장_채움.hwpx') });
+    expect(r.label_cells).toEqual(want);
+    expect(r.unmatched).toEqual([]);
+    expect(r.filled).toEqual(['주소']);
+    const f = await call('form_fill', { input_path: p, values, output_path: join(env.out, '위임장_채움2.hwpx') });
+    expect(f.label_cells).toEqual(want);
+    expect(f.unmatched).toEqual([]);
   }, 60_000);
 });

@@ -102,7 +102,7 @@ export async function templateFill(p: { template?: string; path?: string; values
   if (!r.filled.length) {
     const names = (await templateFields({ template: p.template, path: p.path }).catch(() => ({ fields: [] }))).fields.map((f) => (t.source ? f.label || f.name : f.name)).filter((n) => n && !checked?.labelCells.some((c) => c.key === n)); // 내장 서식은 누름틀 이름이 채우는 열쇠
     const why = (r.rejected.length ? `같은 이름 칸이 여러 곳이라 넣지 않은 이름: ${r.rejected.join(', ')}. ` : '')
-      + (checked?.labelCells.length ? `넣을 칸에 다른 칸 이름이 적혀 있어 넣지 않은 이름: ${checked.labelCells.map((c) => `${c.key}("${c.label}" 칸)`).join(', ')}. 그 칸은 편집기에서 직접 채우세요. ` : '');
+      + (checked?.labelCells.length ? `넣을 칸에 다른 칸 이름이나 고르기 표지가 적혀 있어 넣지 않은 이름: ${checked.labelCells.map((c) => `${c.key}("${c.label}" 칸)`).join(', ')}. 그 칸은 편집기에서 직접 채우세요. ` : '');
     throw new Error(`서식에서 맞는 칸을 찾지 못해 채우지 않았습니다. ${why}${names.length ? `서식의 칸 이름: ${names.slice(0, 20).join(', ')}${names.length > 20 ? ' 등' : ''}. 이 이름으로 다시 넣으세요.` : '서식의 칸 이름을 확인해 다시 넣으세요.'}`);
   }
   // 멈췄으면 결과를 만들지 않는다: 작업 AI 를 멈춘 뒤에도 끝까지 채워 "_채움" 파일이 저장 폴더에 생겼다
@@ -376,7 +376,7 @@ export async function mailMerge(
   const atLabel = plan.label_cells ?? [];
   const used = usedColumns(plan);
   if (!used.length) {
-    if (atLabel.length) throw new Error(`명부 열을 넣을 칸에 다른 칸 이름이 적혀 있어 넣지 않았습니다: ${atLabel.map((x) => `'${x.key}' 열("${x.label}" 칸)`).join(', ')}. 한글에서 양식의 이름 칸 옆에 빈칸을 만들어 저장한 뒤 다시 하세요.`);
+    if (atLabel.length) throw new Error(`명부 열을 넣을 칸에 다른 칸 이름이나 고르기 표지가 적혀 있어 넣지 않았습니다: ${atLabel.map((x) => `'${x.key}' 열("${x.label}" 칸)`).join(', ')}. 한글에서 양식의 이름 칸 옆에 빈칸을 만들어 저장한 뒤 다시 하세요.`);
     const want = plan.fields.filter((f) => !f.org).slice(0, 5).map((f) => f.name);
     throw new Error(`명부 열 이름이 양식 칸과 하나도 맞지 않습니다. 명부 첫 줄을 양식 칸 이름${want.length ? `(${want.join(', ')})` : ''}으로 고친 뒤 다시 하세요.`);
   }

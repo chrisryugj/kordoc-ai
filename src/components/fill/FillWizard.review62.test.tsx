@@ -85,7 +85,7 @@ describe.skipIf(!hasDom)("62차 M 넣을 칸에 다른 칸 이름", () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 900)); });
     const text = document.body.textContent ?? "";
     expect(text).not.toContain("다시 읽어 확인함");
-    expect(text).toContain("넣을 칸에 다른 칸 이름이 적혀 있어 넣지 않았습니다");
+    expect(text).toContain("넣을 칸에 다른 칸 이름이나 고르기 표지가 적혀 있어 넣지 않았습니다");
     expect(text).toContain("주 소 → \"국적\" 칸");
   });
 });

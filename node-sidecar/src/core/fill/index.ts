@@ -224,8 +224,9 @@ async function fillChoices(src: ArrayBuffer, values: Record<string, string>, pla
  *  (명부로 여러 장에도 막이를 넣으면서 송달보고서 "송달일시"·인가대장 "인가번호" 열이 빠지지 않게 넓혔다) */
 export const VALUE_SLOT = /^(?:\d*년\d*월\d*일(?:\d*시\d*분)?|제호|총[명실개건])$/;
 
-/** 옆 칸이 다른 칸의 이름이라 kordoc 이 넣지 않은 값의 경고 (kordoc 4.26.28~ 는 "주민등록번호(법인의 경우 법인등록번호)" 도 스스로 덮지 않는다) */
-const KEPT_LABEL = /^입력 "(.+)" 의 값은 넣지 않았습니다: 칸 ".*" 옆 자리\(target 표 (\d+)·행 (\d+)·열 (\d+), 글 .*는 다른 칸의 이름이라/s;
+/** 넣을 칸에 양식 글이 있어 kordoc 이 넣지 않은 값의 경고: 다른 칸 이름(4.26.28~ 는 "주민등록번호(법인의 경우 법인등록번호)" 도), 칸 안에 따로 있는
+ *  이름표·서명란("성 명 : (인)"), 고르기 표지("[ ] 남 [ ] 여") (4.26.33~). 알아보지 못하면 "서식에 없는 이름"으로 알리게 된다 */
+const KEPT_LABEL = /^입력 "(.+)" 의 값은 넣지 않았습니다: 칸 ".*" (?:옆|아래) 자리\(target 표 (\d+)·행 (\d+)·열 (\d+), 글 .*는 (?:다른 칸의 이름|이름표나 서명란이 따로 있는 칸|고르기 칸)이라/s;
 
 /** 양식 채우기 자리 막이: fillChecked 로 채운 뒤 값이 들어간 표 칸을 보고, 넣지 않을 이름을 빼고 다시 채운다.
  *  - places(칸 목록의 표·행)를 받은 이름이 다른 줄 칸에 들어갔으면 misplaced: kordoc 은 띄어쓰기를 지운 이름으로 칸을 찾아
@@ -254,7 +255,8 @@ export async function fillPlaced(src: ArrayBuffer, values: Record<string, string
     return before;
   };
   const atLabel = (key: string, raw: string) => {
-    labelCells.push({ key, label: raw.replace(/\s+/g, ' ').trim() });
+    const label = raw.replace(/\s+/g, ' ').trim();
+    labelCells.push({ key, label: label.length > 60 ? `${label.slice(0, 60)}…` : label });
     delete sent[key];
   };
   let checked = await fillChecked(src, sent, signal);
