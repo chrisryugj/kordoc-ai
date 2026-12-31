@@ -264,7 +264,7 @@ export async function convert(p: ConvertParams & { path: string; save?: boolean;
     // 글 파일은 parseDoc 이 글만 준다(CSV 는 표 블록까지): 구조 자료는 여기서 블록을 나누고, 웹 페이지는 CSV 를 표로·TXT 를 줄 모양 그대로 낸다 (PDF 만들기와 같게)
     const blocks = source === 'txt' || source === 'md' ? textBlocks(r.markdown, source === 'md') : r.blocks;
     // 문서에서 읽은 문단의 줄은 원본이 나눈 줄이라 <br> 로 지킨다("붙임 1. … 1부.\n2. … 1부." 가 한 줄이 됐다). MD 원고의 줄바꿈은 마크다운대로 빈칸
-    if (format === 'html') content = renderHtml(source === 'csv' && blocks.length ? blocksToMarkdown(blocks) : source === 'txt' ? plainTextMarkdown(r.markdown) : markdown, { breaks: source !== 'md' });
+    if (format === 'html') content = renderHtml(source === 'csv' && blocks.length ? blocksToMarkdown(blocks) : source === 'txt' ? plainTextMarkdown(r.markdown) : markdown, { breaks: source !== 'md', inlineMath: !TEXT_FORMATS.has(source) });
     else if (format === 'chunks') content = JSON.stringify(blocksToChunks(blocks), null, 2);
     else if (format === 'json') {
       content = JSON.stringify({

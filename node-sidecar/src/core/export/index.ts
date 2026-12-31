@@ -58,32 +58,37 @@ function imageExt(mime: string): string {
   return sub.startsWith('svg') ? '.svg' : sub === 'jpeg' ? '.jpg' : `.${sub.replace(/[^a-z0-9]/g, '')}`;
 }
 
+/** 본문이 가리키는 그림 이름을 파일 이름으로: 마크다운 표기와 병합 표(HTML) 칸의 <img>. 파일 이름은 image_N 꼴이라야 엔진이 칸의 <img> 를 태그로 둔다 */
+export function linkImages(md: string, byName: ReadonlyMap<string, string>): string {
+  return md.replace(/(!\[[^\]]*\]\(|<img src=")([^)"\s]+)(?=[)"])/g, (m, a: string, src: string) => (byName.has(src) ? a + byName.get(src) : m));
+}
+
 /** 글 변환본 PDF: 그림은 임시 폴더 파일로 두고 본문은 그 파일 이름으로 건다 (data URI 로 넣으면 사진 20MB 에 1.9GB) */
 async function textToPdf(path: string, signal?: AbortSignal): Promise<Uint8Array> {
   const fmt = formatOf(path);
   // CSV 는 표로 (쉼표로 이은 한 문단이 됐다), 글자 파일은 줄 모양 그대로
   if (fmt === 'csv' || fmt === 'txt') {
     const r = await parseDoc(path, { signal });
-    return htmlToPdf(renderHtml(fmt === 'csv' && r.blocks.length ? blocksToMarkdown(r.blocks) : plainTextMarkdown(r.markdown), { preset: 'default' }), signal);
+    return htmlToPdf(renderHtml(fmt === 'csv' && r.blocks.length ? blocksToMarkdown(r.blocks) : plainTextMarkdown(r.markdown), { preset: 'default', title: stemOf(path) }), signal);
   }
   // 브라우저 인쇄라 BMP·TIFF 그림은 그려지지 않는다: 그런 그림만 PNG 로. PDF 그림은 읽는 차례 제자리에
   const r = await parseDoc(path, { images: true, drawableImages: true, imagePlacement: 'flow', signal });
   const images = r.images ?? [];
   // PDF 제목은 문서 이름으로: 제목 태그가 없으면 브라우저가 연 주소(임시 폴더의 page.html)를 제목으로 적는다
+  // 글 안의 $…$ 는 문서에서 읽은 수식이다 (원문 글자 $ 는 \$ 로 온다). MD 원고의 $ 는 가격일 수 있어 그대로
   // 문단 안 줄바꿈은 원본이 나눈 줄이라 지킨다. MD 원고만 마크다운대로 빈칸 (웹 페이지 변환과 같게)
-  const html = (md: string) => renderHtml(md, { preset: 'default', breaks: fmt !== 'md' }).replace(/<head>/i, `<head><title>${stemOf(path).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}</title>`);
+  const html = (md: string) => renderHtml(md, { preset: 'default', breaks: fmt !== 'md', inlineMath: fmt !== 'md', title: stemOf(path) });
   if (!images.length) return htmlToPdf(html(r.markdown), signal);
   return withAssetDir(async (dir) => {
     // 파일 이름은 차례 번호로 (문서 속 그림 이름은 쓰지 않는다: 경로 글자·겹침)
     const byName = new Map<string, string>();
     for (const [i, img] of images.entries()) {
       signal?.throwIfAborted();
-      const name = `img${i + 1}${imageExt(img.mimeType)}`;
+      const name = `image_${i + 1}${imageExt(img.mimeType)}`;
       await atomicWriteFile(join(dir, name), img.data);
       byName.set(img.filename, name);
     }
-    const md = r.markdown.replace(/(!\[[^\]]*\]\()([^)\s]+)(\))/g, (m, a: string, src: string, b: string) => (byName.has(src) ? a + byName.get(src) + b : m));
-    return htmlToPdf(html(md), signal, dir);
+    return htmlToPdf(html(linkImages(r.markdown, byName)), signal, dir);
   });
 }
 
