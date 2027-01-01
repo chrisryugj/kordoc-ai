@@ -8,6 +8,7 @@ pub const ALLOWED_METHODS: &[&str] = &[
     "ai_extract",
     "ai_fill_suggest",
     "ai_fit_lines",
+    "ai_fit_pages",
     "ai_list_models",
     "ai_local_servers",
     "ai_review",

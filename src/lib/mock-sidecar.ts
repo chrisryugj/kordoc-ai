@@ -511,6 +511,16 @@ const handlers: Handlers = {
     const after = before.replace(/\s*검토 필요$/, " 검토");
     return { markdown: p.markdown.replace(line, line.replace(before, after)), changes: [{ before, after }], remaining: 0 };
   },
+  ai_fit_pages: async (p) => {
+    // 미리보기: 끝의 하위 항목 두 줄을 뺀 것처럼
+    await wait(900);
+    const lines = p.markdown.split("\n");
+    const gone = lines.flatMap((l, i) => (/^\s+(?:[ㅇ○-]|[가-하]\.)\s/.test(l) ? [i] : [])).slice(-2);
+    return {
+      markdown: lines.filter((_, i) => !gone.includes(i)).join("\n"), pages_before: p.pages + 1, pages: p.pages,
+      changes: gone.map((i) => ({ before: lines[i].trim().replace(/^\S+\s/, ""), after: "" })),
+    };
+  },
   ai_extract: async (p) => {
     await wait(900);
     return { rows: p.paths.map((x, i) => Object.fromEntries([["파일", baseName(x)], ...p.columns.map((c) => [c, `${c} ${i + 1}`])])), output_path: joinPath(DOCS_DIR, "항목 뽑기.xlsx"), failed: [] };

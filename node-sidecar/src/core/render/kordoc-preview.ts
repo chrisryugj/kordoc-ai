@@ -308,6 +308,12 @@ export function kordocPageCount(bytes: Uint8Array, password?: string, signal?: A
   return runJob<number>('kordoc-page-count', { bytes, password }, { signal }).result;
 }
 
+/** 초안처럼 작은 문서의 쪽 수를 여러 번 잴 때: 작업자를 띄우지 않고 바로 조판한다(몇 쪽 초안 한 번에 10ms 안팎). 그림이 든 견본처럼 크면 작업자로 */
+export async function draftPageCount(bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
+  if (bytes.length >= WORKER_BYTES || zipXmlBytes(bytes) >= WORKER_XML_BYTES) return kordocPageCount(bytes, undefined, signal);
+  return (await layout(bytes)).scene.pages.length;
+}
+
 /** 한글 문서 쪽 SVG 를 차례로 (PDF 만들기·나란히 비교). 쪽 크기는 px(96dpi). 큰 문서는 작업자에서, 취소하면 바로 멈춘다 */
 export async function* kordocPages(bytes: Uint8Array, password?: string, signal?: AbortSignal): AsyncGenerator<Page> {
   // 압축된 크기만 보면 190KB HWPX(구역 XML 4.1MB)가 주 스레드에서 1초 짜였다 → 풀린 XML 크기도 본다

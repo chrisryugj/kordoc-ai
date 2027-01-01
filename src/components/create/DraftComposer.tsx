@@ -1,5 +1,6 @@
 /**
  * AI 초안 — 지시·참고 문서로 초안(ai_draft, 토큰 실시간) → 글 편집기에서 손보기 →
+ * (쪽 수를 정했으면 넘친 만큼 덜 중요한 줄부터 줄이고, 그다음)
  * (초안이 끝나면 따로 한 줄 맞춤: 마지막 줄이 몇 글자 넘친 문단만 줄여 씀, 되돌리기·멈추기 가능. 맞추는 사이 고친 글이 우선)
  * 입력을 멈추고 600ms 뒤 실시간 미리보기(generate_hwpx preview_only + preview_hwpx → kordoc 조판 쪽 SVG 로 전 쪽, 안 되면 엔진의 앞쪽 PNG)
  * + 표기법 결과(누르면 그 줄로) →
@@ -31,6 +32,7 @@ import { b64ToBytes } from "../../lib/rhwp";
 import { LintList } from "../workbench/tools/ReviewTool";
 import { FormatOptions, type FormatOpts } from "./FormatOptions";
 import { ActionBar } from "./ActionBar";
+import { PAGE_LIMITS, PageLimit, type PageCut } from "./PageLimit";
 import { AiOffNote } from "./AiOffNote";
 
 export interface DraftSeed { kind?: DraftKind; references?: string[]; levelsFrom?: string; markdown?: string; preset?: string; nonce: number }
@@ -97,6 +99,11 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
   /** 한 줄 맞춤 결과 — before 로 되돌린다 */
   const [fit, setFit] = useState<Fit | null>(null);
   const [fitOpen, setFitOpen] = useState(false);
+  /** 쪽 수 제한 (0 = 없음). 한 장 보고는 1쪽이 기본: 분량 지침만으로는 보고서가 2~3쪽이 됐다 */
+  const [pageGoal, setPageGoal] = useState(0);
+  const [cut, setCut] = useState<PageCut | null>(null);
+  /** 초안 뒤에 도는 일 (오류·진행 글이 어느 일의 것인지) */
+  const [after, setAfter] = useState<"pages" | "lines">("lines");
   /** 쓰던 초안을 덮어쓰기 전에 묻는다 — 고르면 apply 를 부른다 (again: 초안 쓰기를 다시 눌렀다, 아니면 다른 화면이 보낸 시작값) */
   const [seedAsk, setSeedAsk] = useState<{ apply: () => void; again?: boolean } | null>(null);
   const [optsOpen, setOptsOpen] = useState(false);
@@ -105,7 +112,7 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
     approval: (settings?.org.approval_line ?? []).join(", "), toc: false, pageNumbers: true, endMark: true, levelsFrom: "", profileFrom: "",
   }));
   /** rhwp: 만든 HWPX 를 쪽 미리보기(kordoc 조판)로 그림 (pages 는 비어 있음) · 아니면 엔진이 그린 앞쪽 PNG */
-  const [preview, setPreview] = useState<{ pages: PagePreview[]; lint: LintFinding[]; rhwp: boolean } | null>(null);
+  const [preview, setPreview] = useState<{ pages: PagePreview[]; lint: LintFinding[]; rhwp: boolean; /** 이 미리보기를 만든 옵션 (지금 글의 쪽 수인지 견준다) */ of: object } | null>(null);
   const [pngOnly, setPngOnly] = useState(false);
   const rh = usePagePreview();
   const [previewState, setPreviewState] = useState<"idle" | "busy" | "error">("idle");
@@ -163,12 +170,34 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
   const pickKind = (kd: DraftKind | "general") => {
     setKind(kd);
     if (kd !== "general") setPreset(kindPreset(kd));
+    if (kd === "onepage") setPageGoal(1);
+    else if (kind === "onepage") setPageGoal(0);
+  };
+
+  /** 미리보기와 같은 옵션. 갈래를 막 바꾼 자리(시작값 자동 초안)면 우리 기관 견본은 앞 갈래 것이라 서식 옵션만으로 잰다 */
+  const fitParams = (md: string, ps: string) => ({ ...(ps === preset ? genParams : baseParams), preset: ps, markdown: md });
+
+  /** 쪽 수 제한: 넘치면 덜 중요한 줄부터 줄인다. 이어서 쓸 글을 돌려준다 (그사이 글을 고쳤으면 null) */
+  const fitPages = async (md: string, goal: number, signal?: AbortSignal, ps = preset) => {
+    setAfter("pages");
+    const f = await rpc("ai_fit_pages", { ...fitParams(md, ps), pages: goal }, { signal });
+    if (mdRef.current !== md) return null;
+    // 한 번에 다 줄지 않아 다시 줄였으면 처음 글로 되돌리고, 줄인 곳도 처음부터 다 보인다 (글을 손으로 고치면 cut 은 비어 있다)
+    setCut((c) => ({
+      before: c?.before ?? md, pagesBefore: c?.pagesBefore ?? f.pages_before, changes: [...(c?.changes ?? []), ...f.changes],
+      pages: f.pages, goal, stuck: !!f.stuck,
+    }));
+    if (!f.changes.length) return md;
+    setFit(null);
+    setMarkdown(f.markdown);
+    mdRef.current = f.markdown;
+    return f.markdown;
   };
 
   /** 한 줄 맞춤 — 미리보기와 같은 옵션으로 재서 넘친 문단만 줄여 쓴다 */
   const fitLines = async (md: string, signal?: AbortSignal, ps = preset) => {
-    // 갈래를 막 바꾼 자리(시작값 자동 초안)면 우리 기관 견본은 앞 갈래 것이라 서식 옵션만으로 잰다
-    const f = await rpc("ai_fit_lines", { ...(ps === preset ? genParams : baseParams), preset: ps, markdown: md }, { signal });
+    setAfter("lines");
+    const f = await rpc("ai_fit_lines", fitParams(md, ps), { signal });
     if (mdRef.current !== md) return; // 맞추는 사이 글을 고쳤으면 고친 글이 우선 (맞춘 결과는 버린다)
     setFit(f.changes.length || f.remaining ? { before: md, changes: f.changes, remaining: f.remaining } : null);
     setFitOpen(false);
@@ -181,7 +210,9 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
   const runDraft = (instr = instruction, kd = kind, rf = refs) => {
     setMarkdown("");
     setFit(null);
+    setCut(null);
     refit.cancel();
+    const goal = kd === kind ? pageGoal : kd === "onepage" ? 1 : 0;
     // 갈래를 넘겨받은 바로 그 자리(시작값)에서는 상태가 아직 안 바뀌었으니 여기서 맞춘다
     const ps = kd !== kind && kd !== "general" ? kindPreset(kd) : preset;
     setDraftOrg(null);
@@ -190,7 +221,7 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
     void draft.run(async ({ signal }) => {
       const r = await rpc("ai_draft", {
         instruction: instr.trim() || (kd === "reply" ? "받은 공문에 협조하겠다는 회신 공문을 써 줘" : kd === "memo" ? "" : "공문서 초안을 써 줘"),
-        preset: ps, length, references: rf, ...(kd !== "general" ? { kind: kd } : {}), org: orgOn,
+        preset: ps, length, ...(goal ? { pages: goal } : {}), references: rf, ...(kd !== "general" ? { kind: kd } : {}), org: orgOn,
       }, {
         signal, onToken: (t) => setMarkdown((m) => m + t),
         // 표기법 고쳐 쓰기 전에 엔진이 다듬은 첫 초안(가림 되돌림·인사 걷기·날짜 줄)으로 바꿔 둔다: 그때 멈추면 다듬기 전 토큰 글이 남아 한글 문서가 됐다
@@ -201,7 +232,10 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
       setDraftNote(r.note ?? "");
       mdRef.current = r.markdown;
       // 한 줄 맞춤은 초안을 먼저 보여 준 뒤 따로 (멈출 수 있고, 맞추는 동안 한글 문서로 만들어도 된다). 줄 맞춤은 덤: 안 되면 초안 그대로
-      void refit.run(({ signal: s }) => fitLines(r.markdown, s, ps));
+      void refit.run(async ({ signal: s }) => {
+        const md = goal ? await fitPages(r.markdown, goal, s, ps) : r.markdown;
+        if (md !== null) await fitLines(md, s, ps);
+      });
     });
   };
 
@@ -214,10 +248,10 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
       // 다른 일을 시작한다: 앞 초안 때 적은 부탁 글이 남으면 "초안 쓰기"를 다시 누를 때 새 갈래에 옛 부탁이 실려 간다
       if (seed.kind || seed.references || seed.preset) setInstruction("");
       if (seed.kind) pickKind(seed.kind);
-      if (seed.preset) { setKind("general"); setPreset(seed.preset); setOrgOn(true); }
+      if (seed.preset) { pickKind("general"); setPreset(seed.preset); setOrgOn(true); }
       if (seed.references) setRefs(seed.references);
       // 다른 화면이 보낸 글로 바꾸면 앞 초안에 딸린 안내("일부만 읽었습니다"·"우리 기관 … 따라 썼습니다")는 지운다
-      if (seed.markdown) { setMarkdown(seed.markdown); setFit(null); setDraftNote(""); setDraftOrg(null); }
+      if (seed.markdown) { setMarkdown(seed.markdown); setFit(null); setCut(null); setDraftNote(""); setDraftOrg(null); }
       // 직접 고른 견본이 우리 기관 견본 서식보다 앞선다 (구성·표현은 그대로 따른다)
       if (seed.levelsFrom) { setOpts((o) => ({ ...o, levelsFrom: seed.levelsFrom! })); setOptsOpen(true); }
       if (autoDraft) runDraft("", seed.kind, seed.references);
@@ -245,8 +279,8 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
             if (!ac.signal.aborted) setPngOnly(true); // 쪽 미리보기가 안 되면 엔진 PNG 로 다시
             return;
           }
-          setPreview({ pages: [], lint: r.lint, rhwp: true });
-        } else setPreview({ pages: r.preview ?? [], lint: r.lint, rhwp: false });
+          setPreview({ pages: [], lint: r.lint, rhwp: true, of: genParams });
+        } else setPreview({ pages: r.preview ?? [], lint: r.lint, rhwp: false, of: genParams });
         setPreviewState("idle");
       } catch (e) {
         if (isAbort(e)) return;
@@ -334,7 +368,10 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
                 <div className="kd-adv" style={{ minWidth: 150 }}>
                   <SelectField label="문서 갈래" value={preset} onChange={setPreset} options={(meta?.presets ?? [{ id: "official", label: "기안문", description: "" }]).map((p) => ({ value: p.id, label: p.label }))} />
                 </div>
-                <div className="kd-adv"><Field label="분량"><Seg label="분량" value={length} onChange={setLength} options={[{ value: "short", label: "짧게" }, { value: "medium", label: "보통" }, { value: "long", label: "길게" }]} /></Field></div>
+                <div className="kd-adv" style={{ minWidth: 110 }}>
+                  <SelectField label="쪽 수" value={String(pageGoal)} onChange={(v) => setPageGoal(Number(v))} options={PAGE_LIMITS} />
+                </div>
+                {pageGoal === 0 && <div className="kd-adv"><Field label="분량"><Seg label="분량" value={length} onChange={setLength} options={[{ value: "short", label: "짧게" }, { value: "medium", label: "보통" }, { value: "long", label: "길게" }]} /></Field></div>}
                 <div className="flex-1" />
                 {draft.busy
                   ? <Button variant="secondary" onClick={draft.cancel}><Square size={13} /> 멈추기</Button>
@@ -355,6 +392,11 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
           )}
         </section>
 
+        {ai?.configured && (pageGoal > 0 || cut) && markdown.trim() && !draft.busy && (
+          <PageLimit cut={cut} goal={pageGoal} now={preview?.rhwp && preview.of === genParams ? rh.pageCount : 0} busy={refit.busy}
+            onFit={() => void refit.run(async ({ signal }) => { await fitPages(markdown, pageGoal, signal); })}
+            onUndo={() => { refit.cancel(); setMarkdown(cut!.before); setCut(null); setFit(null); }} />
+        )}
         {fit && (
           <div className="kd-inset kd-fit" aria-live="polite">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -370,11 +412,11 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
                 {fit.changes.map((c, i) => <li key={i}><del>{c.before}</del><ins>{c.after}</ins></li>)}
               </ul>
             )}
-            <ErrorLine message={refit.error} />
+            {after === "lines" && <ErrorLine message={refit.error} />}
           </div>
         )}
         {/* 초안 뒤 첫 맞추기가 실패하면 결과 상자(fit)가 없어 오류가 숨었다. 멈춤(만들기·다시 쓰기가 끊음)은 알리지 않는다 */}
-        {!fit && refit.error && refit.error !== "멈췄습니다" && <ErrorLine message={`한 줄 맞춤을 하지 못해 초안은 그대로 두었습니다. ${refit.error}`} />}
+        {(!fit || after === "pages") && refit.error && refit.error !== "멈췄습니다" && <ErrorLine message={`${after === "pages" ? "쪽 수를 줄이지" : "한 줄 맞춤을 하지"} 못해 초안은 그대로 두었습니다. ${refit.error}`} />}
 
         {/* 초안이 있을 때(또는 견본 모양으로 쓸 때)만 글을 고친다. 빈 글에서 직접 쓰기는 '빈 문서로 시작'으로 */}
         {(writing || opts.levelsFrom) && (
@@ -386,7 +428,7 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
           </button>
           <div className="kd-fold-body" hidden={!textOpen}>
             <span className="kd-small kd-muted">{draft.busy ? "AI가 초안을 다 쓰면 고칠 수 있습니다. 바로 고치려면 위에서 멈추기를 누르세요." : "# 표시가 붙은 맨 위 줄이 제목입니다. 항목은 1. 가. 처럼 번호를 붙여 한 줄씩 쓰세요."}</span>
-            <textarea ref={editorRef} className="kd-textarea kd-mdeditor" value={markdown} readOnly={draft.busy} onChange={(e) => { setMarkdown(e.target.value); setFit(null); }}
+            <textarea ref={editorRef} className="kd-textarea kd-mdeditor" value={markdown} readOnly={draft.busy} onChange={(e) => { setMarkdown(e.target.value); setFit(null); setCut(null); }}
               placeholder={"# 직원 안전교육 실시 계획\n\n1. 목적\n  가. 재난 상황에서 직원이 스스로 대피하고 민원인을 안내하도록 교육한다."} aria-label="공문서 글" spellCheck={false} />
           </div>
         </section>
@@ -399,7 +441,7 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
 
         {!deadEnd && <ActionBar error={make.error} busy={make.busy && <Working label="한글 문서로 만드는 중" />}
           status={draft.busy ? <StatusLine tone="busy">AI가 초안을 쓰는 중</StatusLine>
-            : refit.busy ? <StatusLine tone="busy">넘친 줄을 맞추는 중 (기다리지 않고 만들어도 됩니다)</StatusLine>
+            : refit.busy ? <StatusLine tone="busy">{after === "pages" ? `${pageGoal}쪽 안으로 줄이는 중` : "넘친 줄을 맞추는 중"} (기다리지 않고 만들어도 됩니다)</StatusLine>
             : !markdown.trim() ? (ai?.configured ? "초안을 쓰면 미리보기가 나옵니다" : "글을 쓰면 미리보기가 나옵니다")
             : preview ? `초안 미리보기 ${preview.rhwp ? `${rh.pageCount}쪽` : `앞 ${preview.pages.length}쪽`}${preview.lint.length ? ` · 표기법 ${preview.lint.length}건` : ""}`
             : "미리보기를 그리는 중"}>

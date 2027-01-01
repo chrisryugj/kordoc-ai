@@ -15,7 +15,7 @@ import { asksToMaskText } from './agent-step.js';
 import { loadDocs, selectPassages, unseenIn, type LoadedDoc } from './docs.js';
 import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 import {
-  KIND_GUIDE, KIND_PRESET, LENGTH_GUIDE, LENGTH_TOKENS, MARKDOWN_RULES, PRESET_GUIDE, PRESET_LABEL, type DraftKind,
+  KIND_GUIDE, KIND_PRESET, LENGTH_GUIDE, LENGTH_TOKENS, MARKDOWN_RULES, pagesGuide, PRESET_GUIDE, PRESET_LABEL, type DraftKind,
 } from './draft-guides.js';
 import { splitLine } from './fit-lines.js';
 import { numbersNote } from './verify.js';
@@ -29,6 +29,8 @@ export interface DraftParams {
   kind?: DraftKind;
   references?: string[];
   length?: 'short' | 'medium' | 'long';
+  /** 이 쪽 수 안에 들어가게 (정하면 length 대신). 한 장 보고는 분량을 정하지 않으면 1쪽 */
+  pages?: number;
   /** 우리 기관 서식 묶음의 그 갈래 구성·표현을 따른다 (문서가 있을 때) */
   org?: boolean;
 }
@@ -209,9 +211,10 @@ export async function draftDocument(params: DraftParams, signal: AbortSignal): P
   if (instruction.length > INSTRUCTION_MAX) throw new Error(tooLong(instruction.length, INSTRUCTION_MAX));
 
   const preset = normalizeGongmunPreset(params.preset || (kind ? KIND_PRESET[kind] : undefined));
-  const length = params.length ?? (kind === 'onepage' ? 'short' : 'medium');
+  const pages = Number.isInteger(params.pages) && params.pages! > 0 ? Math.min(params.pages!, 10) : kind === 'onepage' && !params.length ? 1 : 0;
+  const length = pages ? (pages > 1 ? 'long' : 'medium') : params.length ?? 'medium';
   const maxTokens = LENGTH_TOKENS[length] ?? LENGTH_TOKENS.medium;
-  const system = [ROLE, FIDELITY_RULES, MARKDOWN_RULES, PRESET_GUIDE[preset], kind ? KIND_GUIDE[kind] : '', LENGTH_GUIDE[length]].filter(Boolean).join('\n\n');
+  const system = [ROLE, FIDELITY_RULES, MARKDOWN_RULES, PRESET_GUIDE[preset], kind ? KIND_GUIDE[kind] : '', pages ? pagesGuide(preset, pages) : LENGTH_GUIDE[length]].filter(Boolean).join('\n\n');
 
   const docs = params.references?.length ? await loadDocs(params.references, signal) : [];
   const org = orgContext();

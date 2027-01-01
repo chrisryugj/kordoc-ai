@@ -1,7 +1,7 @@
 /** RPC 메서드 — AI (계약: types/rpc-contract.ts 의 "AI" 영역) */
 
 import type { RpcRouter } from '../router.js';
-import type { ChatMessage, RpcParams } from '../../types/rpc-contract.js';
+import type { ChatMessage, GenerateParams, RpcParams } from '../../types/rpc-contract.js';
 import { validatePath } from '../../infra/pathGuard.js';
 import { toAiError } from '../../core/errors.js';
 import { registrar } from './params.js';
@@ -15,6 +15,7 @@ import { writeFromTemplate } from '../../core/ai/template-write.js';
 import { agentStep, type AgentEvent, type AgentToolDef } from '../../core/ai/agent-step.js';
 import { extractTable } from '../../core/ai/extract.js';
 import { fitLinesWithAi } from '../../core/ai/fit-lines.js';
+import { fitPagesWithAi } from '../../core/ai/fit-pages.js';
 import { aiStatus, aiTest, aiWarmup, listServerModels } from '../../core/ai/status.js';
 import { primeHost } from '../../infra/llm/index.js';
 import { localServers, subscriptionModels, subscriptionStatus, subscriptionUpdate } from '../../core/ai/connect.js';
@@ -74,7 +75,7 @@ export function registerAi(router: RpcRouter): void {
 
   reg('ai_draft', (p, signal) => {
     const q = p as RpcParams<'ai_draft'>;
-    return draftDocument({ instruction: String(q.instruction ?? ''), preset: str(q.preset), kind: q.kind, references: optPaths(q.references), length: q.length, org: q.org !== false }, signal);
+    return draftDocument({ instruction: String(q.instruction ?? ''), preset: str(q.preset), kind: q.kind, references: optPaths(q.references), length: q.length, pages: typeof q.pages === 'number' ? q.pages : undefined, org: q.org !== false }, signal);
   }, { heavy: true });
 
   reg('ai_rewrite', (p, signal) => rewriteText({
@@ -109,10 +110,10 @@ export function registerAi(router: RpcRouter): void {
     output_path: str(p.output_path),
   }, signal), { heavy: true });
 
-  reg('ai_fit_lines', (p, signal) => {
-    const q = p as Partial<RpcParams<'ai_fit_lines'>>;
+  /** 작성실이 보내는 생성 옵션 (한 줄 맞춤·쪽 수 맞춤) */
+  const genOf = (q: Partial<RpcParams<'ai_fit_lines'>>): GenerateParams => {
     const cover = q.cover && typeof q.cover === 'object' ? q.cover : undefined;
-    return fitLinesWithAi({
+    return {
       markdown: String(q.markdown ?? ''),
       preset: str(q.preset),
       agency: str(q.agency),
@@ -125,8 +126,12 @@ export function registerAi(router: RpcRouter): void {
       end_mark: typeof q.end_mark === 'boolean' ? q.end_mark : undefined,
       template_path: q.template_path ? validatePath(String(q.template_path)) : undefined,
       slogan: str(q.slogan),
-    }, signal);
-  }, { heavy: true });
+    };
+  };
+
+  reg('ai_fit_lines', (p, signal) => fitLinesWithAi(genOf(p as Partial<RpcParams<'ai_fit_lines'>>), signal), { heavy: true });
+
+  reg('ai_fit_pages', (p, signal) => fitPagesWithAi({ ...genOf(p as Partial<RpcParams<'ai_fit_pages'>>), pages: Number(p.pages) }, signal), { heavy: true });
 
   reg('ai_extract', (p, signal) => extractTable({
     paths: paths(p.paths, '표로 만들 문서'),

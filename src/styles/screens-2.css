@@ -183,6 +183,7 @@
 .kd-fit-list li { display: flex; flex-direction: column; gap: 1px; }
 .kd-fit-list del { color: var(--color-text-muted); text-decoration-color: var(--color-error); }
 .kd-fit-list ins { text-decoration: none; color: var(--color-text-primary); }
+.kd-cut-list li { display: grid; grid-template-columns: 2.6em 1fr; gap: 6px; word-break: keep-all; }
 .kd-step button:hover:not(:disabled) .kd-step-label { text-decoration: underline; text-underline-offset: 3px; }
 .kd-preset .kd-row-desc { word-break: keep-all; text-wrap: pretty; }
 

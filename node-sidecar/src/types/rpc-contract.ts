@@ -228,8 +228,9 @@ export interface RpcMethods {
   ai_chat: [{ paths: string[]; question: string; history?: ChatMessage[] }, { answer: string; citations: Citation[]; redacted: number; unsupported?: string[]; partial?: boolean; unseen?: string }];
   /** 공문서 초안 — 결과 markdown 은 generate_hwpx 로 바로 넣을 수 있는 모양.
    *  kind: 'reply'(받은 공문에 회신 — references[0] 이 받은 공문) · 'complaint'(민원 답변) · 'minutes'(메모 → 회의록) · 'onepage'(긴 문서 → 한 장 보고) · 'press'(보도자료). 없으면 preset 을 따른 일반 초안 */
+  /** pages: 이 쪽 수 안에 들어가게 쓰게 한다 (length 대신). 실제로 들어갔는지는 ai_fit_pages 가 재고 줄인다 */
   /** org: 우리 기관 서식 묶음에 그 갈래 문서가 있으면 구성·표현을 따름 (기본 켬, false 면 끔). 결과 org = 따른 갈래·대표 문서 */
-  ai_draft: [{ instruction: string; preset?: string; kind?: 'reply' | 'complaint' | 'minutes' | 'onepage' | 'press' | 'memo'; references?: string[]; length?: 'short' | 'medium' | 'long'; org?: boolean }, { markdown: string; redacted: number; org?: { kind: string; label: string; title: string; count: number }; note?: string }];
+  ai_draft: [{ instruction: string; preset?: string; kind?: 'reply' | 'complaint' | 'minutes' | 'onepage' | 'press' | 'memo'; references?: string[]; length?: 'short' | 'medium' | 'long'; pages?: number; org?: boolean }, { markdown: string; redacted: number; org?: { kind: string; label: string; title: string; count: number }; note?: string }];
   /** gaejosik: 개조식으로 · narrative: 서술문으로 · public: 쉬운 공공언어로(행정 용어 순화) · press: 보도자료 문체 */
   /** note: 되돌리지 못한 가림 꼴(●)이 남았다는 알림 */
   ai_rewrite: [{ text: string; mode: 'polish' | 'concise' | 'formal' | 'plain' | 'expand' | 'english' | 'gaejosik' | 'narrative' | 'public' | 'press' | 'custom'; instruction?: string }, { text: string; redacted: number; note?: string }];
@@ -261,6 +262,9 @@ export interface RpcMethods {
   ai_extract: [{ paths: string[]; columns: string[]; output_path?: string }, { rows: Array<Record<string, string>>; output_path: string; failed: BatchItemResult[]; partial?: string[]; masked?: string[]; blanked?: Array<{ path: string; columns: string[] }>; unseen?: string[] }];
   /** 장평·자간으로도 마지막 줄이 몇 글자 넘치는 문단만 AI 가 줄여 쓴다 — generate_hwpx 와 같은 옵션 */
   ai_fit_lines: [GenerateParams, { markdown: string; changes: Array<{ before: string; after: string }>; remaining: number }];
+  /** 초안이 정한 쪽 수를 넘으면 AI 가 덜 중요한 줄부터 골라 빼거나 줄인다 (들어갈 만큼만). changes 의 after 가 빈 글이면 뺀 줄.
+   *  pages 가 정한 수보다 크면 다 줄이지 못한 것, stuck 이면 표지·목차·표가 쪽을 차지해 줄일 줄이 모자란 것 */
+  ai_fit_pages: [GenerateParams & { pages: number }, { markdown: string; pages_before: number; pages: number; changes: Array<{ before: string; after: string }>; stuck?: true }];
 
   // ── 작업 에이전트 (methods/agent.ts, core/agent-tools) ──
   /** 지시문과 도구 목록. 같은 목록을 MCP(번들 --mcp)도 쓴다 (앱 전용 도구는 빼고) */
