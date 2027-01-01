@@ -1,13 +1,13 @@
 /** 결재 전 한 번에 점검 (precheck) — AI 없이 빠른 검사를 한 목록으로
  *
  * 표기법(kordoc lint + 본문·표 숫자 + 단계 서식) · 날짜와 요일 · 표 합계 · 비율과 증감 · "끝."·붙임 · 채우지 않은 자리 ·
- * 빈칸 안내 글자(HWPX 누름틀) · 남은 개인정보(정보공개 기준 룰, 남길 것 제외) · 쪽 나눔(한글: 넘친 몇 줄·쪽 끝 제목·제목 줄 없이 쪽을 넘는 표,
+ * 빈칸 안내 글자(HWPX 누름틀) · 남은 개인정보(정보공개 기준 룰, 남길 것 제외) · 사진의 촬영 위치 · 쪽 나눔(한글: 넘친 몇 줄·쪽 끝 제목·제목 줄 없이 쪽을 넘는 표,
  * page_fit 으로 고친다). 지적마다 쪽(알 때)과 낱말 단위 발췌.
  * K팀장(ai_review)·법령 근거(law_check)는 화면이 이 결과를 보인 뒤 뒤에서 따로 부른다.
  */
 
 import { readFile } from 'node:fs/promises';
-import { extractClickHereFields } from 'kordoc';
+import { extractClickHereFields, findPhotoLocations } from 'kordoc';
 // 가리기 도구와 같은 규칙으로 본다 (보충 주소 규칙 포함. 점검은 0건인데 가리기에서는 걸리면 안 된다)
 import { applyHits, redactMarkdownCells } from '../redact/rules.js';
 import type { LintFinding, PrecheckResult, RedactRule } from '../../types/rpc-contract.js';
@@ -23,6 +23,8 @@ import { pageFitScan } from '../page-fit/index.js';
 
 /** 남은 개인정보 지적 상한 (명단 문서는 이름이 수백 개라 앞의 것만 하나씩, 나머지는 한 줄로) */
 const PRIVACY_MAX = 15;
+/** 안에 든 사진을 살필 수 있는 형식 */
+const PHOTO_FORMATS = new Set(['hwp', 'hwpx', 'docx', 'pptx', 'xlsx']);
 const SEVERE: RedactRule[] = ['rrn'];
 const NUMBERS: RedactRule[] = ['card', 'account', 'passport', 'driver', 'phone', 'email'];
 
@@ -147,6 +149,19 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
   }
   if (hits.length > PRIVACY_MAX) {
     privacy.push({ rule: 'PRIVACY_MORE', severity: 'info', category: '개인정보', message: `그 밖에 개인정보로 보이는 곳이 ${hits.length - PRIVACY_MAX}곳 더 있습니다. 개인정보 가리기에서 한꺼번에 가릴 수 있습니다.`, needle: '' });
+  }
+  // 휴대전화로 찍은 사진에는 찍은 곳의 위도·경도가 남는다. 화면에는 안 보여 글을 가린 문서도 그대로 나간다
+  if (PHOTO_FORMATS.has(fmt)) {
+    try {
+      const photos = await findPhotoLocations(new Uint8Array(await readFile(p.path)).buffer as ArrayBuffer);
+      checked.push('사진의 촬영 위치');
+      if (photos.length) privacy.push({
+        rule: 'PRIVACY_PHOTO_LOCATION', severity: 'warning', category: '개인정보', needle: '',
+        message: `사진 ${photos.length}장에 찍은 곳의 위치(위도·경도)가 남아 있습니다. 밖으로 보내거나 공개할 문서라면 ${hangul ? '개인정보 가리기에서 주소를 켜고 가리세요. 사진은 그대로 두고 위치만 지웁니다.' : '위치 정보를 지운 사진으로 바꿔 넣으세요.'}`,
+      });
+    } catch {
+      skipped.push('사진의 촬영 위치(문서 속 사진을 읽지 못했습니다)');
+    }
   }
   // 다른 지적의 발췌도 그 줄의 개인정보는 가린 글로 (표기·자리 표시 지적 줄에 든 전화번호가 원문 그대로 화면과 작업 AI 로 갔다).
   // 쪽 찾기는 원문 발췌로 한 뒤에 바꾼다. 고칠 값(fix)은 문서를 고치는 데 쓰여 그대로 둔다
