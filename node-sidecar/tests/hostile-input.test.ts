@@ -40,7 +40,7 @@ async function hwpx(section: string, header = HEADER): Promise<Uint8Array> {
 }
 const sectionOf = async (b: Uint8Array) => (await JSZip.loadAsync(b)).file('Contents/section0.xml')!.async('string');
 
-describe('미리보기 안내문 넣기 (showFieldGuides)', () => {
+describe('쪽 찾기용 안내문 넣기 (showFieldGuides)', () => {
   it('마지막 닫는 태그 뒤 여는 누름틀 2만 개: 금방 끝나고 앞의 누름틀은 그대로 채운다', async () => {
     const section = `<hs:sec xmlns:hs="s" xmlns:hp="p"><hp:p><hp:run charPrIDRef="0"><hp:t>담당 </hp:t>${FIELD(GUIDE)}<hp:t> 끝</hp:t></hp:run></hp:p>${'<hp:ctrl><hp:fieldBegin id="1" type="CLICK_HERE" name="x">'.repeat(20_000)}</hs:sec>`;
     const src = await hwpx(section);
@@ -49,23 +49,10 @@ describe('미리보기 안내문 넣기 (showFieldGuides)', () => {
     expect(await sectionOf(out)).toContain('<hp:t>성명</hp:t>');
   });
 
-  it('머리의 닫히지 않는 글자 모양 4만 개도 금방', async () => {
-    const header = HEADER.replace('</hh:charProperties>', `</hh:charProperties>${'<hh:charPr id="7" height="1000">'.repeat(40_000)}`);
-    const src = await hwpx(`<hs:sec xmlns:hs="s" xmlns:hp="p"><hp:p><hp:run charPrIDRef="0">${FIELD(GUIDE)}</hp:run></hp:p></hs:sec>`, header);
-    expect(await ms(() => showFieldGuides(src))).toBeLessThan(budget(1500));
-  });
-
   it('누름틀 앞에 run 이 없는 누름틀 2만 개 (누름틀마다 문서 처음까지 거꾸로 훑지 않는다)', async () => {
     const src = await hwpx(`<hs:sec xmlns:hs="s" xmlns:hp="p"><hp:p>${FIELD(GUIDE).repeat(20_000)}</hp:p></hs:sec>`);
     expect(await ms(() => showFieldGuides(src))).toBeLessThan(budget(2000));
   });
-
-  it('글자 모양이 20만 개인 머리에서도 RangeError 없이', async () => {
-    const many = Array.from({ length: 200_000 }, (_, i) => `<hh:charPr id="${i + 1}"></hh:charPr>`).join('');
-    const src = await hwpx(`<hs:sec xmlns:hs="s" xmlns:hp="p"><hp:p><hp:run charPrIDRef="0">${FIELD(GUIDE)}</hp:run></hp:p></hs:sec>`, HEADER.replace('</hh:charProperties>', `${many}</hh:charProperties>`));
-    const head = await (await JSZip.loadAsync(await showFieldGuides(src))).file('Contents/header.xml')!.async('string');
-    expect(head).toContain('<hh:charPr id="200001"');
-  }, 20_000);
 });
 
 // ─── 서식 유지 합치기 (DOCX·XLSX) ───

@@ -103,7 +103,6 @@ pub const ALLOWED_METHODS: &[&str] = &[
     "pdf_to_images",
     "ping",
     "precheck",
-    "preview_bytes",
     "preview_close",
     "preview_open",
     "preview_pages",

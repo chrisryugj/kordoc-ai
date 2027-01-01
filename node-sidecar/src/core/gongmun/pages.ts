@@ -35,7 +35,7 @@ async function load(path: string, signal?: AbortSignal, known?: ParseSuccess): P
     const print: PrintSpot[] = [];
     const sizes = new Map<string, [number, number] | undefined>();
     // kordoc 은 빈 누름틀 안내 글자를 그리지 않는다(인쇄와 같다) → 안내 글자를 글로 넣은 사본에서 뽑아 "빈칸 안내 글자" 지적도 쪽을 찾게
-    const shown = fmt === 'hwpx' ? await showFieldGuides(bytes, true) : bytes;
+    const shown = fmt === 'hwpx' ? await showFieldGuides(bytes) : bytes;
     for await (const p of kordocPages(shown, undefined, signal)) {
       out.push(squash(decode([...p.svg.matchAll(/<text\b[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join(''))));
       print.push(...scanPrint(p.svg, out.length, sizes).map((s) => (s.text ? { ...s, text: decode(s.text) } : s)));

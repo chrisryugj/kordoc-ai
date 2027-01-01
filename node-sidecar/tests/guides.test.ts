@@ -1,4 +1,4 @@
-/** 미리보기 사본의 빈 누름틀 안내문 — XML 특수 문자(& < >)가 든 안내문도 글자 수대로 자르고 다시 이스케이프한다 */
+/** 쪽 찾기용 사본의 빈 누름틀 안내문 — XML 특수 문자(& < >)가 든 안내문도 글자 수대로 자르고 다시 이스케이프한다 */
 
 import { describe, it, expect, vi } from 'vitest';
 import JSZip from 'jszip';
@@ -31,11 +31,10 @@ describe('showFieldGuides', () => {
     }
   });
 
-  it('쪽 찾기용 사본은 안내문을 넣은 누름틀을 채운 칸으로 표시하고, 미리보기 사본은 표시를 그대로 둔다', async () => {
+  it('안내문을 넣은 누름틀을 채운 칸으로 표시한다', async () => {
     for (const attrs of ['', ' dirty="0"', ' dirty="0" editable="1"']) {
       const src = await hwpx('Clickhere:set:4:Direction:wstring:2:성명 HelpState:wstring:0: ', attrs);
-      expect(await sectionOf(await showFieldGuides(src))).toContain(`name="담당"${attrs}>`);
-      const xml = await sectionOf(await showFieldGuides(src, true));
+      const xml = await sectionOf(await showFieldGuides(src));
       const head = /<hp:fieldBegin [^>]*>/.exec(xml)![0];
       expect(head.match(/dirty="[^"]*"/g)).toEqual(['dirty="1"']);
       expect(head).toContain('name="담당"');

@@ -8,7 +8,6 @@
 
 import { readFile } from 'node:fs/promises';
 import { openRhwp, tooBigForRhwp } from '../render/rhwp.js';
-import { showFieldGuides } from '../render/guides.js';
 
 export interface RenderPreviewParams {
   /** 둘 중 하나 필수 — doc_b64 우선 (채움 직후 미저장 상태 렌더) */
@@ -35,8 +34,7 @@ export async function renderPreview(params: RenderPreviewParams, signal?: AbortS
 
   const big = await tooBigForRhwp(new Uint8Array(bytes));
   if (big) throw new Error(`문서가 너무 커서(약 ${big.toLocaleString('ko-KR')}쪽) 미리 볼 수 없습니다. 문서 보기에서 쪽 보기로 여세요.`);
-  // 빈 누름틀 안내문이 뒤 글자와 겹치지 않게 (미리보기 사본만)
-  const doc = await openRhwp(await showFieldGuides(new Uint8Array(bytes)));
+  const doc = await openRhwp(new Uint8Array(bytes));
   try {
     const pageCount = doc.pageCount();
     const targets = (pages && pages.length > 0)

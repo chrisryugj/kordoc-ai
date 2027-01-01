@@ -20,7 +20,7 @@ import { collectGather, collectRoster } from '../../core/collect/gather.js';
 import { searchFiles } from '../../core/search/index.js';
 import { valuesReplace, valuesScan } from '../../core/values/index.js';
 import { findVersions } from '../../core/versions/index.js';
-import { previewBytes, readFileB64 } from '../../core/files/io.js';
+import { readFileB64 } from '../../core/files/io.js';
 import { writeFileBacked } from '../../core/files/backup.js';
 import { bool, num, oneOf, optPath, registrar, reqPath, reqPaths, str, strList } from './params.js';
 
@@ -118,8 +118,7 @@ export function registerDocumentWork(router: RpcRouter): void {
     overwrite: bool(p.overwrite),
   }, signal), { heavy: true });
   reg('write_file', (p) => writeFileBacked({ path: reqPath(p.path), data_b64: String(p.data_b64 ?? ''), overwrite: bool(p.overwrite) }));
-  reg('read_file_b64', (p) => readFileB64(reqPath(p.path), bool(p.preview)));
-  reg('preview_bytes', (p) => previewBytes({ data_b64: String(p.data_b64 ?? '') }));
+  reg('read_file_b64', (p) => readFileB64(reqPath(p.path)));
 
   // ── 서식함·내 기관 정보 ──
   reg('template_library', () => templateLibrary());

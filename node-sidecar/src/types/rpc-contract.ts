@@ -319,8 +319,7 @@ export interface RpcMethods {
   /** 사용자가 고른 경로에 바이트 저장 (편집기 내보내기 등). 허용 확장자: hwp·hwpx·hml·pdf·md·txt·html·csv·xlsx·png.
    *  overwrite 로 있는 파일을 덮을 때 앱이 마지막으로 쓴 판이 아니면 앞 판을 백업(.bak)으로 남기고 backup_path 로 알린다 */
   write_file: [{ path: string; data_b64: string; overwrite?: boolean }, { path: string; backup_path?: string }];
-  /** preview: HWPX 의 빈 누름틀 안내문을 글로 넣은 미리보기 사본 (rhwp 가 안내문 폭을 0으로 잡아 뒤 글자가 겹치는 것 우회) */
-  read_file_b64: [{ path: string; preview?: boolean }, { data_b64: string; name: string; size: number }];
+  read_file_b64: [{ path: string }, { data_b64: string; name: string; size: number }];
   /** 내장 편집기로 열 바이트. token 은 editor_write 에 넘겨 HWP 저장 때 rhwp 가 빠뜨린 것을 원본에서 메운다(core/hwp-save).
    *  tracked: 변경 추적 문서 (rhwp 는 검토 기록이 섞인 화면용 본문을 읽는다. 저장하면 보이는 그대로 본문이 되고 추적 기록은 남지 않으며, 저장 보정을 하지 않는다). recover: 그 경로의 복구 사본을 연다 */
   /** expect_mtime_ms: 엔진이 다시 켜져 표를 다시 받을 때, 앱이 마지막으로 본 파일 수정 시각. 그사이 바깥에서 고쳤으면 그 시각을 표에 적어 다음 저장이 묻게 한다 */
@@ -343,8 +342,6 @@ export interface RpcMethods {
   recovery_discard: [{ path: string }, boolean];
   /** 이 PC의 작업 흔적 지우기 — 복구 사본·작업 사본·임시 폴더의 앱 파일. skipped: 쓰는 중이라 남은 것 */
   wipe_traces: [Record<string, never>, { removed: number; skipped: number }];
-  /** 편집기에서 내보낸 HWPX 의 미리보기 사본 (read_file_b64 preview 와 같은 처리) */
-  preview_bytes: [{ data_b64: string }, { data_b64: string }];
 
   // ── 서식함·내 기관 정보 (methods/documents.ts — A) ──
   /** 서식함: 내장(표준 기안문 2종 + 프리셋·기관별 시작 서식) + 사용자 등록(앱 데이터 폴더 templates/) */

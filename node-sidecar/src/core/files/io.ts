@@ -7,7 +7,6 @@ import { access, chmod, copyFile, link, lstat, mkdir, open, readdir, readFile, r
 import { basename, dirname, extname, join } from 'node:path';
 import { renameRetry } from '../../infra/rename.js';
 import { winTool } from '../../infra/win-tools.js';
-import { showFieldGuides } from '../render/guides.js';
 
 const MAX_BYTES = 200 * 1024 * 1024;
 const WRITE_EXT = new Set(['.hwp', '.hwpx', '.hml', '.pdf', '.md', '.txt', '.html', '.csv', '.xlsx', '.png']);
@@ -160,15 +159,7 @@ export async function readFileChecked(path: string): Promise<{ data: Buffer; siz
   return { data: await readFile(path), size: st.size };
 }
 
-export async function readFileB64(path: string, preview = false): Promise<{ data_b64: string; name: string; size: number }> {
+export async function readFileB64(path: string): Promise<{ data_b64: string; name: string; size: number }> {
   const { data, size } = await readFileChecked(path);
-  const out = preview && extname(path).toLowerCase() === '.hwpx' ? Buffer.from(await showFieldGuides(data)) : data;
-  return { data_b64: out.toString('base64'), name: basename(path), size };
-}
-
-/** 편집기에서 내보낸 HWPX 의 미리보기 사본 */
-export async function previewBytes(p: { data_b64: string }): Promise<{ data_b64: string }> {
-  if (typeof p.data_b64 !== 'string' || !p.data_b64) throw new Error('미리 볼 문서가 없습니다.');
-  if (p.data_b64.length > (MAX_BYTES / 3) * 4 + 4) throw new Error('파일이 너무 큽니다 (200MB까지).');
-  return { data_b64: Buffer.from(await showFieldGuides(Buffer.from(p.data_b64, 'base64'))).toString('base64') };
+  return { data_b64: data.toString('base64'), name: basename(path), size };
 }

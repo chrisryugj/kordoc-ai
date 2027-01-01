@@ -10,7 +10,7 @@
 
 import type { DocFormat, PagePreview } from "./contract";
 import { rpc } from "./rpc";
-import { b64ToBytes, bytesToB64 } from "./rhwp";
+import { b64ToBytes } from "./rhwp";
 import { KordocPreview, type PageEngine, type PreviewSource } from "./kordoc-preview";
 
 export const RHWP_OPEN_TIMEOUT_MS = 8000;
@@ -85,14 +85,9 @@ export class RhwpPreview implements PageEngine {
   }
 }
 
-/** 미리보기용 파일 바이트 (암호 문서도 그대로 — rhwp 가 암호로 연다). HWPX 는 빈 누름틀 안내문을 글로 넣은 사본(안내문 겹침 우회) */
+/** 미리보기용 파일 바이트 (암호 문서도 그대로 — rhwp 가 암호로 연다). */
 export async function readBytes(path: string): Promise<Uint8Array> {
-  return b64ToBytes((await rpc("read_file_b64", { path, preview: true })).data_b64);
-}
-
-/** 편집기에서 내보낸 HWPX 를 미리보기 사본으로 (readBytes 와 같은 처리) */
-export async function previewOf(bytes: Uint8Array): Promise<Uint8Array> {
-  return b64ToBytes((await rpc("preview_bytes", { data_b64: bytesToB64(bytes) })).data_b64);
+  return b64ToBytes((await rpc("read_file_b64", { path })).data_b64);
 }
 
 /** 첫 쪽 그림 — 한글 문서는 kordoc 조판(Blob 주소, 다 쓰면 URL.revokeObjectURL), 안 되면 엔진 렌더(PNG) */
