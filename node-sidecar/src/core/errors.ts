@@ -62,9 +62,13 @@ function readDenied(e: NodeJS.ErrnoException): 'file' | 'dir' | null {
   }
 }
 
+/** kordoc 이 공문에서 내부 식별자(통계표 번호·법령 코드)로 보고 뺀 글을 알리는 문장의 끝: 워드 등을 한글로 바꾼 사람은 고칠 원고가 없다 */
+const REMOVED_CODE_HINT = /필요한 글이면 원고에서 백틱\(`\)으로 감싸세요/;
+
 /** 줄표 → 쌍점, 앞뒤 공백 정리 */
 export function cleanMessage(msg: string): string {
-  return msg.replace(/\s*[—–]\s*/g, ': ').replace(/\s+\n/g, '\n').trim();
+  return msg.replace(/\s*[—–]\s*/g, ': ').replace(/\s+\n/g, '\n')
+    .replace(REMOVED_CODE_HINT, '필요한 글이면 그 글의 앞뒤에 ` 표시를 붙여 다시 만들거나, 만든 문서의 그 자리에 다시 넣으세요.').trim();
 }
 
 /** kordoc 이 선택 부품(pdfjs-dist·sharp·puppeteer-core 등)을 못 찾았을 때 — 개발자용 "npm install …" 안내 대신 */
