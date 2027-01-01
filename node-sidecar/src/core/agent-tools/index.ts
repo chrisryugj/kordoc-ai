@@ -398,14 +398,17 @@ export const WORK_TOOLS: WorkTool[] = [
       const odd = given.filter(([, v]) => v === undefined).map(([k]) => `"${k}"`);
       if (odd.length) throw new Error(`빈칸 ${odd.join(', ')}에 넣을 값이 글이 아니라 파일을 만들지 않았습니다. 칸마다 글 하나로({"빈칸 이름": "값"}, 여러 줄이면 글 목록) 다시 부르세요. 네모 칸(□)은 고를 항목 이름에 "☑" 를 주고, 고르지 않을 항목은 빼세요.`);
       const values = Object.fromEntries(given.map(([k, v]) => [k, v ?? '']));
-      const r = await d('template_fill', { path: s(a.path), values });
+      const r = await d('template_fill', { path: s(a.path), values, check: true });
       const notes = [
         r.unmatched.length ? `서식에 없는 이름: ${r.unmatched.join(', ')}` : '',
         r.rejected?.length ? `같은 이름 칸이 여러 곳이라 넣지 않음: ${r.rejected.join(', ')}` : '',
         r.label_cells?.length ? `넣을 칸에 다른 칸 이름이나 고르기 표지가 적혀 있어 넣지 않음(편집기에서 직접 채우라고 알릴 것): ${r.label_cells.map((c) => `${c.key}("${c.label}" 칸)`).join(', ')}` : '',
         r.elsewhere?.length ? `이름이 다른 칸에 넣음(자리가 맞는지 확인): ${r.elsewhere.map((e) => `${e.key} → ${e.label}`).join(', ')}` : '',
+        r.left?.length ? `아직 빈칸(접수번호처럼 담당자가 적는 칸을 빼고 사용자에게 알릴 것, 값은 지어내지 말 것): ${r.left.slice(0, 20).join(', ')}${r.left.length > 20 ? ` 외 ${r.left.length - 20}개` : ''}` : '',
+        r.kept?.length ? `서식에 적혀 있던 개인정보가 그대로 남은 칸(앞 사람 값이면 바꾸라고 알릴 것): ${r.kept.join(', ')}` : '',
+        r.pages ? `쪽 수가 ${r.pages.before}쪽에서 ${r.pages.after}쪽으로 바뀜(긴 값 때문에 서식 모양이 달라졌을 수 있으니 확인하라고 알릴 것)` : '',
       ].filter(Boolean);
-      return saved(r.output_path, `빈칸 ${r.filled.length}개 채움`, notes.join('\n'));
+      return saved(r.output_path, `빈칸 ${r.filled.length}개 채움${r.left?.length ? `, ${r.left.length}개 남음` : ''}${r.pages ? `, ${r.pages.before}쪽 → ${r.pages.after}쪽` : ''}`, notes.join('\n'));
     },
   },
   {
@@ -511,7 +514,7 @@ export const WORK_TOOLS: WorkTool[] = [
   // ── 점검·보안 ──
   {
     name: 'precheck',
-    description: '결재 전 점검: 공문 표기법·날짜와 요일·표 합계·끝 표시·빈칸 안내 글자·남은 개인정보를 AI 없이 검사합니다. 고칠 값이 정해진 지적은 fix_notation 으로 고칩니다.',
+    description: '결재 전 점검: 공문 표기법·날짜와 요일·표 합계·비율과 증감·수신란·끝 표시·띄어쓰기 통일·빈칸 안내 글자·남은 개인정보·사진의 촬영 위치·쪽 나눔·인쇄 상태(작은 글자, 흐린 그림)를 AI 없이 검사합니다. 고칠 값이 정해진 지적은 fix_notation 으로 고칩니다.',
     inputSchema: obj({ path }, ['path']),
     async run(a, d) {
       const r = await d('precheck', { path: s(a.path) });

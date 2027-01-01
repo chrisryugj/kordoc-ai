@@ -96,7 +96,8 @@ export interface RpcMethods {
   template_fields: [{ template?: string; path?: string }, { fields: Array<{ name: string; label?: string; multiline?: boolean; value?: string }>; body_pii?: string[] }];
   /** rejected: 같은 이름 칸이 사용자 서식 여러 곳에 있어 넣지 않은 이름. elsewhere: 보낸 이름(key)과 다른 이름의 칸(label)에 넣은 값 (form_fill 과 같다).
    *  label_cells: 넣을 칸에 다른 칸 이름·고르기 표지(label)가 적혀 있어 넣지 않은 이름(key) */
-  template_fill: [{ template?: string; path?: string; values: Record<string, string>; output_path?: string }, { output_path: string; filled: string[]; unmatched: string[]; rejected?: string[]; elsewhere?: Array<{ key: string; label: string }>; label_cells?: Array<{ key: string; label: string }> }];
+  /** check: 채운 뒤 아직 빈 칸 이름(left), 서식에 적혀 있던 개인정보가 남은 칸 이름(kept), 쪽 수가 달라졌으면 전후 쪽 수(pages)를 함께 준다 (작업 AI·MCP) */
+  template_fill: [{ template?: string; path?: string; values: Record<string, string>; output_path?: string; check?: boolean }, { output_path: string; filled: string[]; unmatched: string[]; rejected?: string[]; left?: string[]; kept?: string[]; pages?: { before: number; after: number }; elsewhere?: Array<{ key: string; label: string }>; label_cells?: Array<{ key: string; label: string }> }];
   /** 명부(xlsx·csv) 한 줄 = 문서 한 장 */
   /** org(기본 true): 명부에 없는 칸은 내 기관 정보로. 날짜·전화 열은 같은 모양으로. output_dir 는 한 장이라도 만들었을 때만(아니면 ''). 파일 번호는 1부터
    *  (이름 열을 고르면 그 열 값, 그 줄이 비면 명부 줄 번호). failed: row 는 명부(엑셀) 줄 번호, seq 는 몇 번째 문서인지(순번 이름의 번호).

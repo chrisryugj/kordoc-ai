@@ -124,7 +124,7 @@ export interface EditStateResult {
 }
 
 /** 고칠 수 없는 까닭도 화면 글로: 편집 화면이 "여기는 고칠 수 없습니다: …" 에 그대로 싣는다
- *  ("문단 내 강제 줄바꿈 포함 — 수정 시 줄바꿈 보존 불가로 미지원 (v1)" 이 떴다) */
+ *  ("강제 줄바꿈 문단의 각주·자동번호 — 수정 미지원" 이 떴다) */
 function shownCapability(cap: BlockCapabilityInfo): BlockCapabilityInfo {
   return {
     ...cap,

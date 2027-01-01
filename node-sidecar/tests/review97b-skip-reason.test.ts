@@ -34,7 +34,7 @@ describe('kordoc 사유 → 화면 글', () => {
     const reasons = kordocReasons();
     // 사유를 못 모으면 이 시험이 아무것도 보지 않는다 (kordoc 이 적는 꼴을 바꾼 때)
     expect(reasons.length).toBeGreaterThan(30);
-    expect(reasons).toContain('문단 내 강제 줄바꿈 포함 — 수정 시 줄바꿈 보존 불가로 미지원 (v1)');
+    expect(reasons).toContain('강제 줄바꿈 문단의 각주·자동번호 — 수정 미지원');
     const left = reasons.map((r) => [r, skipReason(r)]).filter(([, shown]) => INTERNAL.test(shown));
     expect(left).toEqual([]);
   });
@@ -50,17 +50,27 @@ describe('사유가 실리는 길', () => {
   beforeAll(async () => {
     const env = setupEnv();
     doc = join(env.work, '편집.hwpx');
-    writeFileSync(doc, Buffer.from(await markdownToHwpx('# 제목\n\n첫 문단입니다.\n\n주소: 가온시 시청로 1<br>전화: 031-000-0000\n\n| 가 | 나 |\n| --- | --- |\n| 1 | 2 |\n\n끝 문단[^1]\n\n[^1]: 각주 글\n')));
+    writeFileSync(doc, Buffer.from(await markdownToHwpx('# 제목\n\n첫 문단입니다.\n\n주소: 가온시 시청로 1<br>전화: 031-000-0000\n\n| 가 | 나 |\n| --- | --- |\n| 1 | 2 |\n\n끝 문단[^1]\n\n문의<br>총무과[^2]\n\n[^1]: 각주 글\n[^2]: 둘째 각주\n')));
   });
 
-  it('문서 편집: 강제 줄바꿈 문단을 누르면 뜨는 "여기는 고칠 수 없습니다: …" 의 까닭', async () => {
+  it('문서 편집: 각주가 든 강제 줄바꿈 문단을 누르면 뜨는 "여기는 고칠 수 없습니다: …" 의 까닭', async () => {
     const r = await call('edit_open', { input_path: doc });
     const locked = (r.capabilities as Array<{ capability: string; reason?: string }>).filter((c) => c.capability === 'locked');
     expect(locked.length).toBeGreaterThan(0);
-    expect(locked.map((c) => c.reason)).toContain('줄을 강제로 바꾼(Shift+Enter) 문단');
+    expect(locked.map((c) => c.reason)).toContain('강제 줄바꿈(Shift+Enter)과 각주·자동 번호가 함께 든 문단');
     for (const c of r.capabilities as Array<{ reason?: string; cells?: Array<Array<{ reason?: string }>> }>) {
       for (const why of [c.reason, ...(c.cells ?? []).flat().map((x) => x.reason)]) if (why) expect(why).not.toMatch(INTERNAL);
     }
+    await call('edit_close', { session_id: r.session_id });
+  });
+
+  it('문서 편집: 강제 줄바꿈 문단은 줄바꿈을 지키며 고친다', async () => {
+    const r = await call('edit_open', { input_path: doc });
+    const at = (r.blocks as Array<{ text?: string }>).findIndex((b) => b.text?.includes('시청로 1\n전화'));
+    expect(r.capabilities[at].capability).not.toBe('locked');
+    const p = await call('edit_patch', { session_id: r.session_id, edits: [{ blockIndex: at, newText: '주소: 가온시 시청로 2\n전화: 031-000-0001' }] });
+    expect([p.applied, p.skipped]).toEqual([1, []]);
+    expect(p.blocks[at].text).toBe('주소: 가온시 시청로 2\n전화: 031-000-0001');
     await call('edit_close', { session_id: r.session_id });
   });
 
@@ -76,7 +86,7 @@ describe('사유가 실리는 길', () => {
 
   it('블록 고치기(patch_blocks): 표에 글을 넣으면', async () => {
     const r = await call('patch_blocks', { input_path: doc, edits: [{ blockIndex: 3, newText: '표를 글로' }, { blockIndex: 2, newText: '한 줄로' }], include_doc: false });
-    expect(r.skipped.length).toBe(2);
+    expect([r.applied, r.skipped.length]).toEqual([1, 1]);
     for (const s of r.skipped as Array<{ reason: string }>) expect(s.reason).not.toMatch(INTERNAL);
   });
 });

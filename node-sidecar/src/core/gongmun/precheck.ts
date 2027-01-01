@@ -17,6 +17,7 @@ import { HEAVY_XML_BYTES, zipXmlBytes } from '../files/zip-read.js';
 import { ALL_RULES, RULE_LABELS, keepMatcher } from '../redact/index.js';
 import { contextOf, countFindings, lintWithText, plainText, replaceWords, sortFindings } from './lint.js';
 import { endMarkFindings, placeholderFindings, recipientFindings, sumFindings, weekdayFindings } from './consistency.js';
+import { spacingFindings } from './spacing.js';
 import { ratioFindings, tableRatioFindings } from './ratio.js';
 import { findPage, pagePrint, pageTexts } from './pages.js';
 import { printFindings } from './print-check.js';
@@ -135,6 +136,11 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
   };
   // 화면 발췌는 가린 글로 (남길 것은 원문 그대로)
   const maskedLines = applyHits(markdown, hits).split('\n');
+  // 가린 글에서 찾는다 (알림 글에 이름이 실리지 않게). PDF 는 줄 끝 띄어쓰기를 알 수 없어 보지 않는다
+  if (fmt !== 'pdf') {
+    checked.push('띄어쓰기 통일');
+    extra.push(...spacingFindings(maskedLines.join('\n')));
+  }
   for (const h of hits.slice(0, PRIVACY_MAX)) {
     const r = rowOf(h.index);
     const at = h.index - offsets[r];

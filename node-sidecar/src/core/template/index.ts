@@ -22,10 +22,12 @@ import { clearCells, hasBox, type CellAt } from '../fill/cells.js';
 import { fillGuarded, fillPlaced, isHeaderField, normLabel, readBack, VALUE_SLOT } from '../fill/index.js';
 import { fillRaw } from '../fill/worker.js';
 import { holdsPerson, isPrintedLabel } from '../fill/labels.js';
+import { kordocPageCount } from '../render/kordoc-preview.js';
+import { HEAVY_XML_BYTES, zipXmlBytes } from '../files/zip-read.js';
 import { orgAutofill } from './org.js';
 import { hiddenSheetNames, readSheetView } from './xlsx-view.js';
 import { GUIDE_SHEET } from '../collect/gather.js';
-import type { MailMergePlan } from '../../types/rpc-contract.js';
+import type { MailMergePlan, RpcMethods } from '../../types/rpc-contract.js';
 import { redactText } from '../redact/rules.js';
 
 export interface LoadedTemplate {
@@ -86,9 +88,30 @@ export async function templateFields(p: { template?: string; path?: string }): P
   };
 }
 
+/** 채운 서식에서 아직 빈 칸(left), 서식에 적혀 있던 개인정보가 남은 칸(kept: 쓰던 문서를 서식으로 준 때), 달라진 쪽 수(pages).
+ *  작업 AI·MCP 는 채운 문서를 눈으로 보지 못해, 빈칸이나 앞 사람 주소가 남고 긴 값에 쪽이 넘쳐도 "채움"으로만 알렸다.
+ *  칸은 templateFields 와 같은 기준(누름틀이 있으면 누름틀, 없으면 표 칸). 쪽은 둘 다 kordoc 조판으로 세고, 못 세면 뺀다 */
+async function afterFill(src: ArrayBuffer, done: ArrayBuffer, filled: Array<{ label: string; value: string }>, signal?: AbortSignal): Promise<Pick<RpcMethods['template_fill'][1], 'left' | 'kept' | 'pages'>> {
+  const click = await extractClickHereFields(done);
+  const cells = click.length
+    ? click.map((f) => ({ name: f.name, value: f.value ?? '', empty: !(f.value ?? '').trim() }))
+    : (await readBack(done)).fields.filter((f) => !isHeaderField(f.label, f.value)).map((f) => ({ name: f.label.replace(/\s*\n\s*/g, ' ').trim(), value: f.value, empty: f.empty }));
+  const tight = (t: string) => t.replace(/\s+/g, '');
+  /** 이번에 채운 칸인가: 같은 이름의 칸에 넣은 값이 들어 있거나, 칸 글이 넣은 값 그대로 (값만 견주면 다른 칸에 넣은 "1" 이 앞 사람 전화번호 속 글자와 맞는다) */
+  const ours = (c: { name: string; value: string }) => filled.some((f) => tight(f.value) === tight(c.value) || (normLabel(f.label) === normLabel(c.name) && tight(c.value).includes(tight(f.value))));
+  const names = (of: typeof cells) => [...new Set(of.map((c) => c.name).filter(Boolean))];
+  const left = names(cells.filter((c) => c.empty));
+  const kept = names(cells.filter((c) => !c.empty && holdsPerson(c.name, c.value) && !ours(c)));
+  signal?.throwIfAborted();
+  const count = async (b: ArrayBuffer) => (zipXmlBytes(new Uint8Array(b)) < HEAVY_XML_BYTES ? kordocPageCount(new Uint8Array(b), undefined, signal).catch(() => 0) : 0);
+  const [before, after] = await Promise.all([count(src), count(done)]);
+  signal?.throwIfAborted();
+  return { ...(left.length ? { left } : {}), ...(kept.length ? { kept } : {}), ...(before && after && before !== after ? { pages: { before, after } } : {}) };
+}
+
 const nonEmpty = (values: Record<string, string>) => Object.fromEntries(Object.entries(values ?? {}).filter(([, v]) => typeof v === 'string' && v.trim() !== ''));
 
-export async function templateFill(p: { template?: string; path?: string; values: Record<string, string>; output_path?: string }, signal?: AbortSignal): Promise<{ output_path: string; filled: string[]; unmatched: string[]; rejected?: string[]; elsewhere?: Array<{ key: string; label: string }>; label_cells?: Array<{ key: string; label: string }> }> {
+export async function templateFill(p: { template?: string; path?: string; values: Record<string, string>; output_path?: string; check?: boolean }, signal?: AbortSignal): Promise<{ output_path: string; filled: string[]; unmatched: string[]; rejected?: string[]; left?: string[]; kept?: string[]; pages?: { before: number; after: number }; elsewhere?: Array<{ key: string; label: string }>; label_cells?: Array<{ key: string; label: string }> }> {
   const values = nonEmpty(p.values);
   if (!Object.keys(values).length) throw new Error('채울 값이 없습니다. 칸에 내용을 적으세요.');
   const t = await loadTemplate(p.template, p.path);
@@ -105,6 +128,7 @@ export async function templateFill(p: { template?: string; path?: string; values
       + (checked?.labelCells.length ? `넣을 칸에 다른 칸 이름이나 고르기 표지가 적혀 있어 넣지 않은 이름: ${checked.labelCells.map((c) => `${c.key}("${c.label}" 칸)`).join(', ')}. 그 칸은 편집기에서 직접 채우세요. ` : '');
     throw new Error(`서식에서 맞는 칸을 찾지 못해 채우지 않았습니다. ${why}${names.length ? `서식의 칸 이름: ${names.slice(0, 20).join(', ')}${names.length > 20 ? ' 등' : ''}. 이 이름으로 다시 넣으세요.` : '서식의 칸 이름을 확인해 다시 넣으세요.'}`);
   }
+  const state = p.check ? await afterFill(t.buf, r.buffer, r.filled, signal) : {};
   // 멈췄으면 결과를 만들지 않는다: 작업 AI 를 멈춘 뒤에도 끝까지 채워 "_채움" 파일이 저장 폴더에 생겼다
   signal?.throwIfAborted();
   const name = t.source ? `${t.name}_채움.hwpx` : `${safeFileName(values['제목'] ?? '', t.name)}.hwpx`;
@@ -116,6 +140,7 @@ export async function templateFill(p: { template?: string; path?: string; values
     output_path: outPath, filled: [...new Set(r.filled.map((f) => f.label))], unmatched: r.unmatched, ...(r.rejected.length ? { rejected: r.rejected } : {}),
     ...(checked?.elsewhere.length ? { elsewhere: checked.elsewhere } : {}),
     ...(checked?.labelCells.length ? { label_cells: checked.labelCells } : {}),
+    ...state,
   };
 }
 
