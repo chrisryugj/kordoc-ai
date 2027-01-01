@@ -73,7 +73,7 @@ describe('render_pages', () => {
   });
 });
 
-describe('render_preview (rhwp 0.8.6)', () => {
+describe('render_preview (rhwp)', () => {
   it('누름틀 여러 줄 본문 — rhwp 는 줄을 나눠 그린다 (kordoc 렌더 결함 우회 근거)', async () => {
     const t = resolveBuiltinTemplate('gian')!;
     const filled = await fillHwpx(readBuiltinTemplate(t), { 본문: '첫째 줄 내용\n둘째 줄 내용' });
@@ -97,7 +97,8 @@ describe('render_preview (rhwp 0.8.6)', () => {
     expect(Buffer.from(raw.data_b64, 'base64').equals(readFileSync(path))).toBe(true);
     const preview = await call('read_file_b64', { path, preview: true });
     expect(await line(preview.data_b64)).toContain('기안자직위(직급)서명검토자직위(직급)서명결재권자직위(직급)서명');
-    expect(await line(raw.data_b64)).not.toContain('기안자직위(직급)서명검토자');
+    // rhwp 0.9.3 부터는 원본 그대로 그려도 안내문이 제 폭을 차지한다
+    expect(await line(raw.data_b64)).toBe(await line(preview.data_b64));
     // 편집기에서 내보낸 바이트도 같은 처리
     const fromEditor = await call('preview_bytes', { data_b64: raw.data_b64 });
     expect(fromEditor.data_b64).toBe(preview.data_b64);
