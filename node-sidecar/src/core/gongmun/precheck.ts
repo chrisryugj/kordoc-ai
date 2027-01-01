@@ -1,7 +1,7 @@
 /** 결재 전 한 번에 점검 (precheck) — AI 없이 빠른 검사를 한 목록으로
  *
  * 표기법(kordoc lint + 본문·표 숫자 + 단계 서식) · 날짜와 요일 · 표 합계 · 비율과 증감 · "끝."·붙임 · 채우지 않은 자리 ·
- * 빈칸 안내 글자(HWPX 누름틀) · 남은 개인정보(정보공개 기준 룰, 남길 것 제외) · 사진의 촬영 위치 · 쪽 나눔(한글: 넘친 몇 줄·쪽 끝 제목·제목 줄 없이 쪽을 넘는 표,
+ * 빈칸 안내 글자(HWPX 누름틀) · 남은 개인정보(정보공개 기준 룰, 남길 것 제외) · 사진의 촬영 위치 · 인쇄 상태(한글: 흐릴 그림·작은 글자) · 쪽 나눔(한글: 넘친 몇 줄·쪽 끝 제목·제목 줄 없이 쪽을 넘는 표,
  * page_fit 으로 고친다). 지적마다 쪽(알 때)과 낱말 단위 발췌.
  * K팀장(ai_review)·법령 근거(law_check)는 화면이 이 결과를 보인 뒤 뒤에서 따로 부른다.
  */
@@ -18,7 +18,8 @@ import { ALL_RULES, RULE_LABELS, keepMatcher } from '../redact/index.js';
 import { contextOf, countFindings, lintWithText, plainText, replaceWords, sortFindings } from './lint.js';
 import { endMarkFindings, placeholderFindings, recipientFindings, sumFindings, weekdayFindings } from './consistency.js';
 import { ratioFindings, tableRatioFindings } from './ratio.js';
-import { findPage, pageTexts } from './pages.js';
+import { findPage, pagePrint, pageTexts } from './pages.js';
+import { printFindings } from './print-check.js';
 import { pageFitScan } from '../page-fit/index.js';
 
 /** 남은 개인정보 지적 상한 (명단 문서는 이름이 수백 개라 앞의 것만 하나씩, 나머지는 한 줄로) */
@@ -185,6 +186,9 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
     return c === f.context ? f : { ...f, context: c };
   };
 
+  // 줄을 모르는 글(쪽 그림에서 뽑은 작은 글자)은 그 글만 보고 가린다
+  const maskText = (t: string) => applyHits(t, redactMarkdownCells(t, { rules: ALL_RULES.filter((r) => r !== 'crn' && r !== 'ip') }).hits.filter((h) => !keep(t.slice(h.index, h.index + h.length))));
+
   // ── 쪽 나눔 (kordoc 조판: 쪽 다듬기와 같은 기준) ──
   const pageItems: LintFinding[] = [];
   if (hangul) {
@@ -200,6 +204,9 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
   signal?.throwIfAborted();
   const pages = await (pagesP ?? startPages());
   if (!pages && (hangul || fmt === 'pdf')) skipped.push('쪽 번호(쪽을 나누지 못해 지적에 쪽 번호를 달지 못했습니다)');
+  // ── 인쇄 상태 (같은 조판에서: 늘려 넣어 흐릴 그림, 읽기 어려운 작은 글자) ──
+  const print = pages && hangul ? await pagePrint(p.path, signal) : undefined;
+  if (print) checked.push('인쇄 상태');
   // 같은 글의 지적이 여럿이면 문서 차례대로 그 글이 나오는 곳을 하나씩 짚는다
   const used = new Map<string, number>();
   const withPage = <T extends LintFinding>(f: T, needle?: string): T => {
@@ -216,6 +223,7 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
     ...fieldItems.map((f) => withPage(f)),
     ...privacy.map(({ needle, ...f }) => withPage(f, needle || undefined)),
     ...pageItems,
+    ...printFindings(print ?? []).map((f) => (f.context ? { ...f, context: maskText(f.context) } : f)),
   ]);
   return {
     items,

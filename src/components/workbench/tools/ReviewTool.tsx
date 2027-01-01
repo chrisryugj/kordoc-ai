@@ -279,7 +279,7 @@ export function ReviewTool({ doc, info, onGoPage, autoRun = 0 }: ToolProps & { o
       {pre.busy ? <Working label="빠른 검사를 하는 중" onCancel={pre.cancel} /> : (
         // 결과가 나오면 다음 할 일(자동으로 고치기·쪽 다듬기)이 주 단추다 — 다시 점검은 보조로
         <Button className="w-full" variant={done ? "secondary" : "primary"} onClick={() => { fix.reset(); fit.reset(); runAll(doc.path); }}
-          data-tip={`표기법·날짜와 요일·표 합계·끝. 표시·빈칸 안내 글자·남은 개인정보·쪽 나눔을 봅니다.${ai?.configured ? " AI 검토(팀장 눈으로 읽기)와 법령 근거 확인도 이어서 합니다." : ""} 원본은 바꾸지 않습니다.`}>
+          data-tip={`표기법·날짜와 요일·표 합계·끝. 표시·빈칸 안내 글자·남은 개인정보·쪽 나눔·인쇄 상태를 봅니다.${ai?.configured ? " AI 검토(팀장 눈으로 읽기)와 법령 근거 확인도 이어서 합니다." : ""} 원본은 바꾸지 않습니다.`}>
           {/* 고친 사본을 점검한 뒤엔 이 단추가 원본을 다시 보고 사본 카드를 지운다 → 이름으로 알린다 */}
           <ClipboardCheck size={14} /> {done ? (fixedCopy ? "원본 다시 점검" : "다시 점검") : "결재 전 한 번에 점검"}
         </Button>

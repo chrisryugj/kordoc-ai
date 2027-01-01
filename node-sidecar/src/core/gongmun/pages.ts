@@ -10,6 +10,7 @@ import { kordocPages } from '../render/kordoc-preview.js';
 import type { ParseSuccess } from 'kordoc';
 import { tooBigForRhwp, tooBigOf } from '../render/rhwp.js';
 import { showFieldGuides } from '../render/guides.js';
+import { type PrintSpot, scanPrint } from './print-check.js';
 
 /** 쪽 글을 모으는 쪽 수 상한 (글자 찾기용이라 이보다 뒤 쪽은 쪽 번호 없이) */
 const MAX_PAGES = 3000;
@@ -18,9 +19,12 @@ import { pdfPageTexts } from '../pdf-pages/work.js';
 const squash = (s: string) => s.replace(/\\([\\`*_{}[\]()#+\-.!~$>|])/g, '$1').replace(/\*\*/g, '').replace(/[\s 　]+/g, '');
 const decode = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&amp;/g, '&');
 
-const cache = new Map<string, { pages: Promise<string[] | null>; signal?: AbortSignal }>();
+/** 쪽마다의 글과, 같은 조판에서 찾은 인쇄 상태(흐릴 그림·작은 글자. 한글 문서만) */
+interface Loaded { texts: string[]; print?: PrintSpot[] }
 
-async function load(path: string, signal?: AbortSignal, known?: ParseSuccess): Promise<string[] | null> {
+const cache = new Map<string, { pages: Promise<Loaded | null>; signal?: AbortSignal }>();
+
+async function load(path: string, signal?: AbortSignal, known?: ParseSuccess): Promise<Loaded | null> {
   const fmt = formatOf(path);
   const bytes = new Uint8Array(await readFile(path));
   if (fmt === 'hwp' || fmt === 'hwpx') {
@@ -28,22 +32,25 @@ async function load(path: string, signal?: AbortSignal, known?: ParseSuccess): P
     const big = known ? tooBigOf(known) : await tooBigForRhwp(bytes);
     if (big && big > MAX_PAGES) return null;
     const out: string[] = [];
+    const print: PrintSpot[] = [];
+    const sizes = new Map<string, [number, number] | undefined>();
     // kordoc 은 빈 누름틀 안내 글자를 그리지 않는다(인쇄와 같다) → 안내 글자를 글로 넣은 사본에서 뽑아 "빈칸 안내 글자" 지적도 쪽을 찾게
     const shown = fmt === 'hwpx' ? await showFieldGuides(bytes, true) : bytes;
     for await (const p of kordocPages(shown, undefined, signal)) {
       out.push(squash(decode([...p.svg.matchAll(/<text\b[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join(''))));
+      print.push(...scanPrint(p.svg, out.length, sizes).map((s) => (s.text ? { ...s, text: decode(s.text) } : s)));
       if (out.length >= MAX_PAGES) break;
     }
-    return out;
+    return { texts: out, print };
   }
   // 작업자(pdf-work)의 PDFium 으로: 엔진 스레드에서 열면 WASM 힙이 원본을 품고 줄지 않았다
-  if (fmt === 'pdf') return (await pdfPageTexts(path, signal)).map(squash);
+  if (fmt === 'pdf') return { texts: (await pdfPageTexts(path, signal)).map(squash) };
   return null;
 }
 
-/** 쪽마다 띄어쓰기를 뺀 글 (쪽이 없는 형식·너무 큰 문서는 null).
+/** 쪽마다의 글과 인쇄 상태 (쪽이 없는 형식·너무 큰 문서는 null).
  *  known: 부른 쪽이 이 문서를 방금 kordoc 으로 읽었으면 그 결과(쪽 수 어림에 다시 읽지 않는다: 결재 전 점검이 문서를 두 번 읽었다) */
-export async function pageTexts(path: string, signal?: AbortSignal, known?: ParseSuccess): Promise<string[] | null> {
+async function pagesOf(path: string, signal?: AbortSignal, known?: ParseSuccess): Promise<Loaded | null> {
   const st = await stat(path);
   const key = `${path}|${st.mtimeMs}|${st.size}`;
   let hit = cache.get(key);
@@ -61,6 +68,12 @@ export async function pageTexts(path: string, signal?: AbortSignal, known?: Pars
   }
   return hit.pages;
 }
+
+/** 쪽마다 띄어쓰기를 뺀 글 */
+export const pageTexts = async (path: string, signal?: AbortSignal, known?: ParseSuccess): Promise<string[] | null> => (await pagesOf(path, signal, known))?.texts ?? null;
+
+/** 인쇄하면 흐릴 그림·작은 글자 (한글 문서가 아니거나 조판하지 못했으면 undefined). pageTexts 와 같은 조판을 쓴다 */
+export const pagePrint = async (path: string, signal?: AbortSignal): Promise<PrintSpot[] | undefined> => (await pagesOf(path, signal))?.print;
 
 /** 글이 nth 번째(0부터)로 나오는 쪽 (1부터). 긴 글은 앞 40자로, 너무 짧은 글(2자 이하)은 찾지 않는다.
  *  같은 글이 여러 곳이면 차례대로: 종전엔 둘째 지적도 첫 쪽을 가리켰다. 나온 횟수보다 nth 가 크면 마지막 곳 */
