@@ -18,6 +18,7 @@ import { skipReason } from '../skip-reason.js';
 import { loadDocs, unseenIn } from './docs.js';
 import { fixLines, referenceText } from './draft.js';
 import { asksToMaskText } from './agent-step.js';
+import { numbersNote } from './verify.js';
 import { cleanOutput, FIDELITY_RULES, orgContext, todayText, tokensFor, unwrapDraft } from './prompts.js';
 
 export interface TemplateWriteParams {
@@ -150,7 +151,9 @@ export async function writeFromTemplate(p: TemplateWriteParams, signal: AbortSig
   const read = refs.partial && refs.late ? `AI 답이 느려 ${refs.partial.total}부분으로 나눈 참고 문서를 앞에서부터 ${refs.partial.read}부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.`
     : refs.partial ? `참고 문서가 길어 ${refs.partial.total}부분으로 나눈 뒤 처음부터 끝까지 고르게 ${refs.partial.read}부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.`
     : refs.picked ? '참고 문서가 길어 지시와 가까운 부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.' : '';
-  const note = [read, hidden ? `견본: ${hidden}` : '', unseenIn(docs)].filter(Boolean).join(' ');
+  // 견본의 옛 숫자가 새 문서에 남은 것도 여기서 알린다 (견본 글은 견주는 자료에 넣지 않는다)
+  const numbers = numbersNote(markdown, [instruction, todayText(), org, ...docs.map((d) => d.text)]);
+  const note = [read, hidden ? `견본: ${hidden}` : '', unseenIn(docs), numbers].filter(Boolean).join(' ');
   return {
     output_path: out,
     applied: patched.applied,

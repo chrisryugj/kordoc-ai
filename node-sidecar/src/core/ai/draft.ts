@@ -18,6 +18,7 @@ import {
   KIND_GUIDE, KIND_PRESET, LENGTH_GUIDE, LENGTH_TOKENS, MARKDOWN_RULES, PRESET_GUIDE, PRESET_LABEL, type DraftKind,
 } from './draft-guides.js';
 import { splitLine } from './fit-lines.js';
+import { numbersNote } from './verify.js';
 import {
   cleanOutput, DOC_NO, dropGreeting, escapeLineDates, FIDELITY_RULES, fixRecipientLine, fixRelatedLine, orgContext, receivedDocRef, todayText, unwrapDraft,
 } from './prompts.js';
@@ -287,6 +288,8 @@ export async function draftDocument(params: DraftParams, signal: AbortSignal): P
       : refs.partial ? `참고 문서가 길어 ${refs.partial.total}부분으로 나눈 뒤 처음부터 끝까지 고르게 ${refs.partial.read}부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.` : '',
     // 골라 읽은 초안도 알린다 (칸 채우기와 같다): 알림이 없어 문서 전체를 읽고 쓴 초안처럼 보였다
     refs.picked ? '참고 문서가 길어 지시와 가까운 부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.' : '',
+    // 지어낸 숫자를 사람이 바로 찾게 한다. 우리 기관 문서에서 가져온 구성 글은 견주는 자료에 넣지 않는다: 지난 문서의 숫자가 들어와도 알린다
+    numbersNote(markdown, [instruction, todayText(), org, received?.ref ?? '', received?.recipient ?? '', ...docs.map((d) => d.text)]),
     unseenIn(docs),
   ].filter(Boolean);
   return {

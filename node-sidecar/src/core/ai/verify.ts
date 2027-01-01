@@ -109,6 +109,35 @@ function supported(t: NumToken, idx: Set<string>): boolean {
   });
 }
 
+const PHONE = /(?<!\d)0\d{1,2}-\d{3,4}-\d{4}(?!\d)/g;
+
+/** 초안에 적힌 수 가운데 지시·참고 문서에 없는 것. 연도만 적은 것·항목 번호·조문 번호·한 자리 수는 뺀다.
+ *  합계처럼 셈해서 쓴 값도 여기 든다: 틀렸다는 뜻이 아니라 사람이 확인할 자리다 */
+export function numbersNotIn(draft: string, sources: string[]): string[] {
+  const all = sources.join('\n');
+  const idx = indexKeys(all);
+  const out = new Map<string, string>();
+  const bare = draft.replace(/\\(?=[~.*_[\]()#-])/g, '').replace(/제\s?\d+\s?[조항호장절](?:의\s?\d+)?/g, ' ')
+    .replace(PHONE, (tel) => { if (!all.includes(tel)) out.set(tel, tel); return ' '; });
+  for (const line of bare.split('\n')) {
+    for (const t of extractNumbers(line.replace(/^[\s#>*-]*\d{1,2}[.)]\s+/, ''))) {
+      const plain = /^n:(\d+(?:\.\d+)?)$/.exec(t.keys[0]);
+      if (plain && (Number(plain[1]) < 10 || /^(?:19|20)\d{2}년?$/.test(t.raw))) continue;
+      if (supported(t, idx) || out.has(t.keys[0])) continue;
+      out.set(t.keys[0], t.raw);
+    }
+  }
+  return [...out.values()];
+}
+
+/** 초안 알림 한 줄 (없으면 빈 글) */
+export function numbersNote(draft: string, sources: string[]): string {
+  const list = numbersNotIn(draft, sources);
+  if (!list.length) return '';
+  const more = list.length > 8 ? ` 외 ${list.length - 8}개` : '';
+  return `지시나 참고 문서에 없는 숫자가 있습니다(${list.slice(0, 8).join(', ')}${more}). 계산해서 나온 값인지, AI가 잘못 쓴 값인지 확인하세요.`;
+}
+
 /** 문장 나누기 — 문장 끝 온점 뒤에 붙은 [n] 은 앞 문장 것. 날짜의 온점(숫자 뒤)에서는 자르지 않는다 */
 export function splitSentences(text: string): string[] {
   const out: string[] = [];
