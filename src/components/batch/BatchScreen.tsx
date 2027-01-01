@@ -22,10 +22,12 @@ import { OrderList } from "../common/OrderList";
 import { MergeOrderDialog } from "../pipeline/MergeOrderDialog";
 import type { ImportedFile, MergeMode } from "../../types/pipeline";
 import { TASKS, GROUPS, DEFAULT_OPTS, accepts, resultLine, type BatchOpts } from "./tasks";
-import { mergeFailed, mergeNotes, runTask, type Outcome, type RowState } from "./runners";
+import { mergeFailed, mergeNotes, runTask, type Outcome, type RowState, type RunEnv } from "./runners";
 import { TaskOptions } from "./TaskOptions";
 import { keepFromSettings } from "../workbench/tools/ReviewTool";
 import { BatchResults } from "./BatchResults";
+import { changesIssue, filledChanges } from "./ValuesOptions";
+import { leftIn, spotKey } from "./ValuesResult";
 import { WatchPanel } from "./WatchPanel";
 
 const toImported = (f: FileEntry): ImportedFile => ({ path: f.path, name: f.name, size: f.size, type: detectFileType(f.name) });
@@ -95,6 +97,9 @@ export function BatchScreen({ active }: { active: boolean }) {
   const [late, setLate] = useState(0);
   const lateRef = useRef({ task, gatherPrev });
   lateRef.current = { task, gatherPrev };
+  /** 바뀐 값 맞추기: 바꾸지 않을 곳 (ValuesResult 의 spotKey) */
+  const [skips, setSkips] = useState<ReadonlySet<string>>(new Set());
+  const onSkip = useCallback((key: string, skip: boolean) => setSkips((s) => { const n = new Set(s); if (skip) n.add(key); else n.delete(key); return n; }), []);
   // 한 번 더 하기를 멈추거나 실패해도 앞 결과는 남긴다: 사람이 고친 영수증 표, 수합 결과 카드, 만든 묶음의 합치기·인쇄 단추가 여기 달려 있다
   // 끄기 전 물음은 아래 onQuitGuard 가 따로 한다 (공용 물음에 또 적지 않는다)
   const run = useTask<Outcome | null>({ keepOnFail: true, name: false });
@@ -234,7 +239,7 @@ export function BatchScreen({ active }: { active: boolean }) {
 
   /** again: 문서 수합을 앞서 만든 엑셀로 다시 만들기 (overwrite 면 같은 파일을 바꾸고, 아니면 번호 붙은 새 파일).
    *  asked: 부른 쪽이 고친 표를 버릴지 이미 물었다 (넘어온 요청) */
-  const start = useCallback(async (list = usable, t = task, again?: { overwrite: boolean }, asked = false) => {
+  const start = useCallback(async (list = usable, t = task, again?: { overwrite: boolean }, asked = false, values?: RunEnv["values"]) => {
     // 새 결과가 고친 지출조서 표를 덮는다 (한 번 더 하기)
     if (!asked && !(await dropEdits())) return;
     if (t === "merge") { setDialog("merge"); return; }
@@ -250,7 +255,8 @@ export function BatchScreen({ active }: { active: boolean }) {
     }
     const gather = { ai: !!ai?.configured, ...(again && gatherPrev ? { previous: gatherPrev, overwrite: again.overwrite } : {}) };
     const setRow = rowsOfRun();
-    const outcome = await run.run((ctx) => runTask(t, { ...ctx, files: list, opts, gather, keep: keepFromSettings(settings?.org), receiptAi: !!ai?.configured && !ai.is_cloud, defaultDir: settings?.convert.output_dir || undefined, setRow }));
+    const outcome = await run.run((ctx) => runTask(t, { ...ctx, files: list, opts, gather, values, keep: keepFromSettings(settings?.org), receiptAi: !!ai?.configured && !ai.is_cloud, defaultDir: settings?.convert.output_dir || undefined, setRow }));
+    if (outcome?.kind === "values") setSkips(new Set());
     if (outcome?.kind === "gather") { setGatherPrev(outcome.result.output_path); setLate(0); }
     // 결과는 맨 위에 나온다: 작은 화면에서도 보이게 올린다
     if (outcome) mainRef.current?.scrollTo({ top: 0, behavior: "smooth" });
@@ -322,6 +328,7 @@ export function BatchScreen({ active }: { active: boolean }) {
     : usable.length < def.min ? (usable.length ? `파일이 ${def.min}개 이상 있어야 합니다.` : "넣은 파일 중에 이 일에 쓸 수 있는 형식이 없습니다.")
     : task === "extract" && !opts.columns.trim() ? "뽑을 항목을 적으세요."
     : task === "search" && !opts.query.trim() ? "찾을 낱말을 적으세요."
+    : task === "values" && changesIssue(opts.changes) ? changesIssue(opts.changes)
     : task === "mailmerge" && !opts.dataPath ? "명부 파일을 고르세요."
     : task === "redact" && !opts.rules.length ? "가릴 것을 하나 이상 고르세요."
     : task === "print" && !opts.printer && !opts.printDefault ? "프린터를 찾는 중이거나 연결된 프린터가 없습니다."
@@ -340,6 +347,17 @@ export function BatchScreen({ active }: { active: boolean }) {
   };
   const done = Object.values(rows).filter((r) => r.status === "ok").length;
   const failed = Object.values(rows).filter((r) => r.status === "fail").length;
+
+  // 바뀐 값 맞추기: 찾은 바뀔 곳으로 사본을 만들 차례인가. 값을 고쳤으면 다시 찾아야 한다 (앞 값으로 만들면 적은 것과 다르다)
+  const found = run.result?.kind === "values" && !run.result.made && JSON.stringify(run.result.changes) === JSON.stringify(filledChanges(opts.changes)) ? run.result : null;
+  const toFix = found ? found.results.filter((d) => leftIn(d, skips) > 0 && usable.some((f) => f.path === d.path)) : [];
+  const spots = toFix.reduce((n, d) => n + leftIn(d, skips), 0);
+  const fixNow = () => {
+    // 직접 고쳐야 하는 문서(PDF·워드·엑셀)도 같이 넘긴다: 빼면 만든 뒤의 결과에서 남은 일이 사라진다
+    const keep = new Set([...toFix, ...found!.results.filter((d) => !d.found && d.manual.length)].map((d) => d.path));
+    const except = toFix.flatMap((d) => d.hits.filter((h) => skips.has(spotKey(d.path, h.at))).map((h) => ({ path: d.path, at: h.at, before: h.before })));
+    void start(usable.filter((f) => keep.has(f.path)), "values", undefined, true, { changes: found!.changes, except });
+  };
 
   const pickIn = () => void pickFiles().then((p) => add(p));
   const pickDir = () => void pickFolder().then((d) => { if (d) void add([d]); });
@@ -400,7 +418,7 @@ export function BatchScreen({ active }: { active: boolean }) {
                       </Note></div>
                     )}
                     <ErrorLine message={run.error} />
-                    {run.result && <BatchResults outcome={run.result} onAddLate={pickIn} onReceiptEdited={onReceiptEdited} />}
+                    {run.result && <BatchResults outcome={run.result} onAddLate={pickIn} onReceiptEdited={onReceiptEdited} skips={skips} onSkip={onSkip} />}
                   </section>
                 )}
 
@@ -465,7 +483,7 @@ export function BatchScreen({ active }: { active: boolean }) {
                   </div>
                   {plan && <p className="kd-batch-plan" role="status"><ArrowRight size={16} aria-hidden="true" />{plan}</p>}
                   <div onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && (e.target as HTMLElement).dataset.runOnEnter !== undefined && !blocked && !run.busy) void start(); }}>
-                    <TaskOptions task={task} opts={opts} set={(p) => setOpts((o) => ({ ...o, ...p }))} formats={usable.map((f) => f.format)}
+                    <TaskOptions task={task} opts={opts} set={(p) => setOpts((o) => ({ ...o, ...p }))} formats={usable.map((f) => f.format)} paths={orderItems}
                       onPdfWork={usable.length ? () => startPdf({ paths: usable.map((f) => f.path) }) : undefined} />
                   </div>
                 </section>
@@ -489,13 +507,26 @@ export function BatchScreen({ active }: { active: boolean }) {
                       <p className="kd-small kd-num">완료 {num(done)} · 실패 {num(failed)}</p>
                     ) : run.result && run.error ? (
                       <p className="kd-small kd-muted">{run.error === "멈췄습니다" ? "이번에는 멈췄습니다." : "이번에는 끝내지 못했습니다."} 위 결과는 앞서 한 것입니다.</p>
+                    ) : found ? (
+                      <p className="kd-small kd-muted">{spots ? `문서 ${num(toFix.length)}개를 고칩니다. 원본은 그대로 둡니다.` : found.results.some((d) => d.found) ? "바꿀 곳을 하나 이상 체크하세요." : "옛 값을 확인하고 다시 찾으세요."}</p>
+                    ) : run.result?.kind === "values" && !run.result.made ? (
+                      <p className="kd-small kd-muted">값을 고쳤습니다. 바뀔 곳을 다시 찾으세요.</p>
                     ) : run.result ? (
                       <p className="kd-small kd-muted">완료. 결과는 위에 있습니다.</p>
                     ) : (
                       <p className="kd-small kd-muted">{def.title}{usable.length ? ` · 파일 ${num(usable.length)}개` : ""}</p>
                     )}
                   </div>
-                  {run.result?.kind === "gather" && run.result.result.output_path ? (
+                  {found && !run.error && found.results.some((d) => d.found) ? (
+                    <>
+                      <Button size="lg" variant="secondary" disabled={blocked} data-tip="지금 값으로 바뀔 곳을 다시 찾습니다" onClick={() => void start()}><RotateCcw size={15} /> 다시 찾기</Button>
+                      <Button size="lg" disabled={blocked || !spots} data-tip="체크한 곳만 바꾼 새 파일을 만듭니다. 원본은 그대로 둡니다" onClick={fixNow}><Play size={15} /> 고친 사본 만들기 ({num(spots)}곳)</Button>
+                    </>
+                  ) : task === "values" ? (
+                    <Button size="lg" disabled={blocked} data-tip="문서마다 바뀔 곳을 먼저 보여 줍니다. 아직 파일은 만들지 않습니다" onClick={() => void start()} aria-describedby={blocked ? "task-block" : undefined}>
+                      <Play size={15} /> 바뀔 곳 보기{usable.length ? ` (${num(usable.length)}개)` : ""}
+                    </Button>
+                  ) : run.result?.kind === "gather" && run.result.result.output_path ? (
                     // 수합이 끝나면 다음 할 일은 엑셀 보기 — 한 번 더 하기는 보조로
                     <>
                       <Button size="lg" variant="secondary" disabled={blocked} data-tip="같은 파일과 지금 설정으로 한 번 더 합니다" onClick={() => void start()}>

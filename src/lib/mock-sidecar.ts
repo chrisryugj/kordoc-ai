@@ -530,6 +530,24 @@ const handlers: Handlers = {
     await wait(500);
     return { results: p.paths.slice(0, 3).map((x, i) => ({ path: x, hits: [{ page: i + 1, excerpt: `각 부서는 ${p.query} 관련 실적을 매월 말까지 제출한다.` }] })), searched: p.paths.length, failed: 0 };
   },
+  values_scan: async (p) => {
+    await wait(400);
+    const docs = p.paths.length;
+    return { values: [{ value: "2027. 3. 13.(토)", kind: "date", docs, count: docs * 2 }, { value: "14:00", kind: "time", docs, count: docs }, { value: "1,200,000원", kind: "money", docs: Math.min(2, docs), count: 3 }], failed: 0 };
+  },
+  values_replace: async (p) => {
+    await wait(500);
+    const results = p.paths.map((path, i) => {
+      if (/\.(pdf|docx|xlsx)$/i.test(path)) return { path, ok: true, found: 0, hits: [], manual: [{ text: "행사 일시 2027. 3. 13.(토) 14:00", reason: "한글 문서와 글 파일만 고칩니다" }] };
+      const hits = [
+        { at: 0, before: "2027. 3. 13.(토)", after: "2027. 3. 20.(토)", left: "○ 일시:", right: "14:00" },
+        { at: 1, before: "3월 13일", after: "3월 20일", left: "설명회 ·", right: "오후 2시 · 구청 대회의실", ...(i ? {} : { note: "기간의 한쪽입니다. 다른 쪽도 확인하세요." }) },
+      ];
+      const skip = (p.except ?? []).filter((x) => x.path === path).length;
+      return { path, ok: true, found: 2, hits, manual: [], ...(p.dry_run ? {} : { output_path: out(path, path.split(".").pop()!, "_수정"), replaced: 2 - skip }) };
+    });
+    return { results, output_dir: DOCS_DIR };
+  },
   collect_fields: async () => { await wait(400); return { fields: [{ label: "성명", count: 5 }, { label: "소속", count: 5 }, { label: "연락처", count: 4 }, { label: "참가 종목", count: 3 }] }; },
   collect_run: async (p) => { await wait(600); return { output_path: p.output_path ?? joinPath(DOCS_DIR, "취합.xlsx"), rows: p.paths.length, failed: [] }; },
   collect_roster: (p) => ({ names: (p.text ?? "총무과\n기획예산과\n민원봉사과\n복지정책과\n도시계획과\n세무과\n환경위생과\n문화체육과").split(/\n|,/).map((x) => x.trim()).filter(Boolean) }),

@@ -118,11 +118,11 @@ async fn awake_timeout<F: std::future::Future>(limit: Duration, fut: F) -> Resul
 }
 
 /// 넣은 파일 수만큼 오래 걸리는 메서드 (이름이 _batch 로 끝나는 것 말고)
-const BATCH_METHODS: [&str; 19] = [
+const BATCH_METHODS: [&str; 21] = [
     "collect_gather", "collect_run", "search_files", "inbox_add", "style_apply", "mail_merge", "merge_files", "bundle_pdf",
     "pdf_compose", "pdf_to_images", "print_files", "receipt_read", "org_corpus_add", "template_add", "agent_tool_run", "images_to_hwpx",
     // 용량 줄이기: 한도를 주면 그림 줄이기 세 단계·쪽을 그림으로 두 단계를 모든 쪽에 한다 (쪽 수에 비례, 스캔 5,000쪽이면 맥북에서 34분)
-    "ai_extract", "collect_fields", "pdf_shrink",
+    "ai_extract", "collect_fields", "pdf_shrink", "values_scan", "values_replace",
 ];
 
 /// 엔진을 다시 켰을 때 화면에 보내는 이벤트 (화면 src/state/app.tsx 가 듣고 폴더 지켜보기를 다시 건다)
@@ -780,7 +780,7 @@ mod tests {
             assert_eq!(timeout_for(m), 1800, "{m}");
         }
         // 파일 수만큼 늘어나는 묶음 작업은 30분에 끊지 않는다
-        for m in ["to_hwpx_batch", "convert_batch", "redact_batch", "bundle_pdf", "search_files", "collect_fields", "collect_run", "collect_gather", "inbox_add", "template_add", "agent_tool_run"] {
+        for m in ["to_hwpx_batch", "convert_batch", "redact_batch", "bundle_pdf", "search_files", "collect_fields", "collect_run", "collect_gather", "inbox_add", "template_add", "agent_tool_run", "values_scan", "values_replace"] {
             assert_eq!(timeout_for(m), 6 * 3600, "{m}");
         }
         for m in ["ai_summarize", "ai_fit_lines", "engine_selftest"] {

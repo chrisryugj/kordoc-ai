@@ -59,6 +59,7 @@ export function HomeIndex({ onOpen, onCreate, onBatch, onCompare, onAsk, onInbox
         ["문서 수합해서 엑셀로", () => onBatch("collect")],
         ["명부로 여러 장 만들기", () => onBatch("mailmerge")],
         ["신구대조표 만들기", onCompare],
+        ["바뀐 날짜·금액 맞추기", () => onBatch("values"), "여러 문서의 같은 값을 한 번에 고치기"],
         ["여러 문서에서 찾기", () => onBatch("search")],
         ["스캔 문서 글자 읽기(OCR)", () => onBatch("ocr")],
         ["영수증으로 지출조서", () => onBatch("receipt"), "사진·PDF를 읽어 표 복사·한글 파일로"],

@@ -18,6 +18,7 @@ import { collectFields, collectRun, extractImages } from '../../core/extract/ind
 import { imageResizeBatch, imagesToHwpx } from '../../core/images/index.js';
 import { collectGather, collectRoster } from '../../core/collect/gather.js';
 import { searchFiles } from '../../core/search/index.js';
+import { valuesReplace, valuesScan } from '../../core/values/index.js';
 import { findVersions } from '../../core/versions/index.js';
 import { previewBytes, readFileB64 } from '../../core/files/io.js';
 import { writeFileBacked } from '../../core/files/backup.js';
@@ -95,6 +96,14 @@ export function registerDocumentWork(router: RpcRouter): void {
   }, signal), { heavy: true });
   reg('find_versions', (p, signal) => findVersions(reqPath(p.path), signal, optPath(p.root)), { heavy: true });
   reg('search_files', (p, signal) => searchFiles({ paths: reqPaths(p.paths), query: String(p.query ?? ''), max_hits: num(p.max_hits) }, signal), { heavy: true });
+  reg('values_scan', (p, signal) => valuesScan({ paths: reqPaths(p.paths) }, signal), { heavy: true });
+  reg('values_replace', (p, signal) => valuesReplace({
+    paths: reqPaths(p.paths),
+    changes: (Array.isArray(p.changes) ? p.changes : []).filter((c): c is { from: string; to: string } => !!c && typeof c.from === 'string' && typeof c.to === 'string'),
+    dry_run: bool(p.dry_run),
+    except: (Array.isArray(p.except) ? p.except : []).filter((x): x is { path: string; at: number; before: string } => !!x && typeof x.path === 'string' && typeof x.at === 'number' && typeof x.before === 'string'),
+    output_dir: optPath(p.output_dir),
+  }, signal), { heavy: true });
   reg('collect_fields', (p, signal) => collectFields({ paths: reqPaths(p.paths) }, signal), { heavy: true });
   reg('collect_run', (p, signal) => collectRun({ paths: reqPaths(p.paths), fields: strList(p.fields) ?? [], output_path: optPath(p.output_path) }, signal), { heavy: true });
   reg('collect_roster', (p, signal) => collectRoster({ text: typeof p.text === 'string' ? p.text : undefined, path: optPath(p.path) }, signal), { heavy: true });

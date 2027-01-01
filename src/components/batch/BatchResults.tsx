@@ -8,6 +8,7 @@ import type { Outcome } from "./runners";
 import { GatherResult } from "./GatherResult";
 import { MailMergeResult } from "./MailMerge";
 import { ReceiptEditor } from "../receipt/ReceiptEditor";
+import { ValuesResult } from "./ValuesResult";
 
 function mark(excerpt: string, query: string) {
   if (!query) return excerpt;
@@ -21,11 +22,16 @@ let idSeq = 0;
 const idOf = (o: object) => ids.get(o) ?? (ids.set(o, ++idSeq), idSeq);
 
 /** onReceiptEdited: 지출조서 표를 사람이 고쳤고 아직 저장 전인지 (새 요청으로 표를 지우기 전에 묻는다) */
-export function BatchResults({ outcome, onAddLate, onReceiptEdited }: { outcome: Outcome; onAddLate: () => void; onReceiptEdited?: (edited: boolean) => void }) {
+export function BatchResults({ outcome, onAddLate, onReceiptEdited, skips, onSkip }: {
+  outcome: Outcome; onAddLate: () => void; onReceiptEdited?: (edited: boolean) => void;
+  /** 바뀐 값 맞추기: 바꾸지 않을 곳 */
+  skips: ReadonlySet<string>; onSkip: (key: string, skip: boolean) => void;
+}) {
   const { openDocs } = useApp();
   if (outcome.kind === "gather") return <GatherResult result={outcome.result} message={outcome.message} onAddLate={onAddLate} />;
   // 다시 돌린 결과는 새로 그린다: 그대로 두면 앞 묶음으로 만든 합본·PDF·인쇄 결과가 새 묶음 옆에 남는다
   if (outcome.kind === "mailmerge") return <MailMergeResult key={idOf(outcome)} result={outcome.result} message={outcome.message} />;
+  if (outcome.kind === "values") return <ValuesResult key={idOf(outcome)} outcome={outcome} skips={skips} onSkip={onSkip} />;
   if (outcome.kind === "receipt") {
     return (
       <div className="flex flex-col gap-3">

@@ -27,6 +27,7 @@ import type {
   SubscriptionStatus, LlmCatalogItem, ReviewIssue, MailMergePlan, TemplateEntry, TemplateAnalysis,
   UsageReport, SecurityStatus, StyleFormat, StyleEntry, VersionsResult, OrgCorpusView,
   OrgReference, ReceiptRead, ReceiptRow, ReceiptColumn, ReceiptTemplateInfo,
+  CommonValue, ValueDoc,
 } from './rpc-shapes.js';
 
 // 매개변수·결과 모양 타입은 rpc-shapes.ts 에 둔다(이 파일이 1,200줄을 넘어 나눔). 가져다 쓰는 곳은 그대로 이 파일에서 읽는다
@@ -302,6 +303,10 @@ export interface RpcMethods {
   /** 여러 문서에서 낱말 찾기 (파싱 결과 캐시) */
   search_files: [{ paths: string[]; query: string; max_hits?: number }, { results: Array<{ path: string; hits: Array<{ page?: number; excerpt: string }> }>; searched: number; failed: number; truncated?: boolean }];
   /** 취합 — 같은 서식으로 받은 문서 여러 개 → 칸 이름 후보 */
+  /** 바뀐 값 맞추기: 여러 문서에 함께 나오는 날짜·시각·금액 (옛 값 고르기) */
+  values_scan: [{ paths: string[] }, { values: CommonValue[]; failed: number }];
+  /** 옛 값을 새 값으로 고친 사본 (자리마다 표기 그대로). dry_run: 바뀔 자리만. except: 사람이 뺀 자리(dry_run 결과의 at·before) */
+  values_replace: [{ paths: string[]; changes: Array<{ from: string; to: string }>; dry_run?: boolean; except?: Array<{ path: string; at: number; before: string }>; output_dir?: string }, { results: ValueDoc[]; output_dir: string }];
   collect_fields: [{ paths: string[] }, { fields: Array<{ label: string; count: number }> }];
   /** 취합 — 고른 칸들을 문서마다 한 줄로 엑셀 */
   collect_run: [{ paths: string[]; fields: string[]; output_path?: string }, { output_path: string; rows: number; failed: BatchItemResult[] }];

@@ -16,8 +16,10 @@ import { PrintOptions } from "./PrintOptions";
 import { MailMergeOptions } from "./MailMerge";
 import { ShrinkOptions } from "../workbench/tools/ShrinkTool";
 import { ReceiptTaskOptions } from "../receipt/ReceiptTaskOptions";
+import { ValuesOptions } from "./ValuesOptions";
 
 const NO_OUTPUT: BatchTaskId[] = ["search", "watch", "print", "compare"];
+const NO_PATHS: string[] = [];
 type SetOpts = (p: Partial<BatchOpts>) => void;
 
 /** AI에 넘길 글로: 형식마다 쓰임 (그림은 md·json·html 만 images 폴더로 꺼낸다: 엔진 convert 의 keepImages) */
@@ -84,10 +86,12 @@ export function PdfSplit({ opts, set }: { opts: BatchOpts; set: SetOpts }) {
   );
 }
 
-export function TaskOptions({ task, opts, set, formats = [], onPdfWork }: {
+export function TaskOptions({ task, opts, set, formats = [], paths = NO_PATHS, onPdfWork }: {
   task: BatchTaskId; opts: BatchOpts; set: SetOpts;
   /** 넣은 파일 형식 (나누기: 있는 형식의 설정만) */
   formats?: DocFormat[];
+  /** 바뀐 값 맞추기: 넣은 파일 (값 고르기) */
+  paths?: string[];
   /** 나누기: 넣은 파일을 PDF 작업 화면에 놓기 (쪽을 보며 고를 때) */
   onPdfWork?: () => void;
 }) {
@@ -148,6 +152,7 @@ export function TaskOptions({ task, opts, set, formats = [], onPdfWork }: {
           <input className="kd-input" value={opts.query} onChange={(e) => set({ query: e.target.value })} placeholder="예: 안전점검" aria-label="찾을 낱말" data-run-on-enter />
         </Field>
       )}
+      {task === "values" && <ValuesOptions changes={opts.changes} onChange={(changes) => set({ changes })} paths={paths} />}
       {task === "mailmerge" && <MailMergeOptions opts={opts} set={set} />}
       {task === "receipt" && <ReceiptTaskOptions />}
 

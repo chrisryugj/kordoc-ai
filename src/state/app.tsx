@@ -18,7 +18,7 @@ export type ToolId = "info" | "export" | "ai" | "review" | "redact" | "edit" | "
 export type BatchTaskId =
   | "convert" | "hwpx" | "pdf" | "ocr" | "merge" | "hwpsplit" | "bundle" | "pdftools" | "collect" | "extract"
   | "tables" | "images" | "search" | "redact" | "mailmerge" | "watch" | "print" | "compare" | "stylecopy" | "shrink" | "join" | "split" | "receipt"
-  | "imghwpx" | "imgshrink" | "imgresize";
+  | "imghwpx" | "imgshrink" | "imgresize" | "values";
 export type ThemePref = "light" | "dark" | "system";
 /** 화면 방식: 쉬운 화면(처음 쓰는 사람: 메뉴를 줄이고 세부 설정을 접음) · 모든 기능 화면(모든 기능과 설정) */
 export type UiMode = "easy" | "full";

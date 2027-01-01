@@ -49,3 +49,25 @@
 .kd-batch-behind { margin: 10px 0 14px; padding: 10px 12px 2px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); }
 /* 파일 목록 더 보기 (한 번에 100줄) */
 .kd-batch-more-rows { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; padding: 10px 0 4px; }
+
+/* 바뀐 값 맞추기: 옛 값 → 새 값 줄, 바뀔 곳 목록 */
+.kd-values { display: flex; flex-direction: column; gap: 10px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.kd-values > legend { margin-bottom: 4px; }
+.kd-values-row { display: flex; align-items: center; gap: 8px; }
+.kd-values-row > .kd-input { flex: 1; min-width: 0; }
+.kd-values-read { margin-top: 4px; }
+.kd-values-read[data-tone="warn"] { color: var(--color-warning); }
+.kd-values-found { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.kd-values-doc { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.kd-values-doc > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.kd-values-hits { display: flex; flex-direction: column; margin-top: 4px; }
+.kd-values-hits .kd-check { align-items: flex-start; padding: 6px 0; }
+.kd-values-hits del { color: var(--color-text-muted); }
+.kd-values-hits ins { text-decoration: none; font-weight: 600; }
+.kd-values-hits .kd-check:has(input:not(:checked)) ins { background: none; color: var(--color-text-muted); font-weight: 400; }
+.kd-values-manual { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
+@media (max-width: 720px) {
+  .kd-values-row { flex-wrap: wrap; }
+  .kd-values-row > .kd-input { flex-basis: 100%; }
+  .kd-values-row > svg { display: none; }
+}

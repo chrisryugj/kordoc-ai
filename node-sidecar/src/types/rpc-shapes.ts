@@ -880,3 +880,25 @@ export interface ReceiptTemplateInfo {
   template_path?: string;
   warnings: string[];
 }
+
+// ── 바뀐 값 맞추기 ──
+
+/** 여러 문서에 함께 나오는 값 */
+export interface CommonValue { value: string; kind: 'date' | 'time' | 'money'; docs: number; count: number }
+
+/** 바뀔 자리 하나. at: 문서 안의 차례(뺄 자리를 가리킬 때), left·right: 앞뒤 글 */
+export interface ValueHit { at: number; before: string; after: string; left: string; right: string; note?: string }
+
+export interface ValueDoc {
+  path: string;
+  ok: boolean;
+  error?: string;
+  /** 바꿀 수 있는 자리 수 (hits 는 앞 200곳까지) */
+  found: number;
+  hits: ValueHit[];
+  /** 옛 값이 있지만 직접 고쳐야 하는 자리 */
+  manual: Array<{ text: string; reason: string }>;
+  output_path?: string;
+  replaced?: number;
+  warnings?: string[];
+}

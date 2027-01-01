@@ -1,12 +1,13 @@
 /** 서무 도구 — 할 일별 실행 (일괄 메서드가 있으면 한 번에, 없으면 파일마다 차례로) */
 
-import type { BatchItemResult, FileEntry, RpcResult } from "../../lib/contract";
+import type { BatchItemResult, FileEntry, RpcResult, ValueDoc } from "../../lib/contract";
 import type { BatchTaskId } from "../../state/app";
 import type { TaskCtx } from "../../hooks/useTask";
 import { rpc, errorText, isAbort, type Progress } from "../../lib/rpc";
 import { engineBack, EngineGone, engineGone } from "../../lib/engine-back";
 import { baseName, dirName, joinPath, num, stem } from "../../lib/format";
 import { joinTo, mergeOrgOn, type BatchOpts } from "./tasks";
+import { filledChanges, type ValueChange } from "./ValuesOptions";
 import { shrinkParams, shrinkSummary } from "../workbench/tools/ShrinkTool";
 
 export interface RowState {
@@ -23,6 +24,7 @@ export type Outcome =
   | { kind: "single"; message: string; path: string; folder?: boolean; notes?: string[] }
   | { kind: "extract"; message: string; path: string; columns: string[]; rows: Array<Record<string, string>> }
   | { kind: "search"; message: string; query: string; results: RpcResult<"search_files">["results"] }
+  | { kind: "values"; message: string; warn?: boolean; results: ValueDoc[]; changes: ValueChange[]; /** 고친 사본을 만든 뒤 (아니면 바뀔 곳만 찾은 것) */ made?: boolean }
   | { kind: "gather"; message: string; result: RpcResult<"collect_gather"> }
   | { kind: "mailmerge"; message: string; result: RpcResult<"mail_merge"> }
   | { kind: "receipt"; message: string; result: RpcResult<"receipt_read">; outDir?: string };
@@ -37,6 +39,8 @@ export interface RunEnv extends TaskCtx {
   keep?: string[];
   /** 설정의 저장 폴더 (없으면 첫 파일 옆) */
   defaultDir?: string;
+  /** 바뀐 값 맞추기: 바뀔 곳을 본 뒤 고친 사본 만들기 (없으면 바뀔 곳만 찾는다) */
+  values?: { changes: ValueChange[]; except: Array<{ path: string; at: number; before: string }> };
   /** 영수증: 적요를 AI 로 (이 PC·기관 AI 서버일 때만. 외부 AI 는 결과 화면에서 누를 때) */
   receiptAi?: boolean;
 }
@@ -78,6 +82,12 @@ type RedactItem = RpcResult<"redact_batch">["results"][number];
 const redactRow = (it: RedactItem): RowState => (it.ok
   ? { status: "ok", output: it.output_path, note: `${num(it.total ?? 0)}건 가림${it.residual ? `, 남은 의심 ${it.residual}곳 확인 필요` : ""}${it.notes?.length ? ` · ${it.notes.join(" ")}` : ""}`, ...(it.residual || it.notes?.length ? { warn: true } : {}) }
   : { status: "fail", error: it.error });
+
+const valueRow = (made: boolean) => (d: ValueDoc): RowState => {
+  if (!d.ok) return { status: "fail", error: d.error };
+  const notes = [made ? (d.replaced ? `${num(d.replaced)}곳 고침` : "") : d.found ? `${num(d.found)}곳` : "", d.manual.length ? `직접 고칠 곳 ${num(d.manual.length)}곳` : "", ...(d.warnings ?? [])].filter(Boolean);
+  return { status: d.output_path ? "ok" : "wait", output: d.output_path, note: notes.join(" · ") || "없음", ...(d.manual.length || d.warnings?.length ? { warn: true } : {}) };
+};
 
 /** 진행 비율이 줄지 않게 한다: 앞 알림보다 비율이 낮은 알림은 글(과 끝난 파일)만 받고 수는 앞 것을 둔다.
  *  문서 수합의 AI 뽑기가 제 문서 수로 0/n 부터 다시 내어 진행 막대가 99 → 0 → 100 으로 오갔다 (엔진도 고쳤지만 옛 엔진·다른 단계에도) */
@@ -388,6 +398,24 @@ async function runOne(task: BatchTaskId, env: RunEnv): Promise<Outcome | null> {
         env.setRow(f.path, hit && hit.hits.length ? { status: "ok", note: `${hit.hits.length}곳` } : { status: "wait", note: "없음" });
       }
       return { kind: "search", message: `${r.searched}개 문서 중 ${r.results.filter((x) => x.hits.length).length}개에서 찾았습니다${r.failed ? `, ${r.failed}개는 읽지 못함` : ""}`, query: opts.query.trim(), results: r.results };
+    }
+    case "values": {
+      const made = env.values;
+      const changes = made?.changes ?? filledChanges(opts.changes);
+      startRows(env);
+      const r = await rpc("values_replace", { paths, changes, ...(made ? { except: made.except } : { dry_run: true }), ...outDirOf(opts) }, live(env, valueRow(!!made)));
+      for (const d of r.results) env.setRow(d.path, valueRow(!!made)(d));
+      const failed = r.results.filter((d) => !d.ok).length;
+      const manual = r.results.reduce((n, d) => n + d.manual.length, 0);
+      const tail = [failed ? `${num(failed)}개는 ${made ? "만들지" : "읽지"} 못했습니다` : "", manual ? `직접 고칠 곳이 ${num(manual)}곳 있습니다` : ""].filter(Boolean).map((x) => `. ${x}`).join("");
+      if (made) {
+        const ok = r.results.filter((d) => d.output_path);
+        const check = ok.filter((d) => d.warnings?.length).length;
+        return { kind: "values", made: true, changes, results: r.results, warn: !!failed || !!manual || !!check || !ok.length, message: `고친 사본 ${num(ok.length)}개를 만들었습니다. 바꾼 곳은 모두 ${num(ok.reduce((n, d) => n + (d.replaced ?? 0), 0))}곳이고 원본은 그대로입니다${check ? `. ${num(check)}개는 확인할 것이 있습니다` : ""}${tail}.` };
+      }
+      const docs = r.results.filter((d) => d.found);
+      const spots = docs.reduce((n, d) => n + d.found, 0);
+      return { kind: "values", changes, results: r.results, warn: !!failed || !!manual, message: spots ? `문서 ${num(docs.length)}개에서 바뀔 곳 ${num(spots)}곳을 찾았습니다. 바꾸지 않을 곳은 체크를 끄세요${tail}.` : `옛 값이 든 곳${manual ? " 가운데 바로 고칠 수 있는 곳이 없습니다" : "을 찾지 못했습니다"}${tail}.` };
     }
     case "receipt": {
       paths.forEach((p) => env.setRow(p, { status: "run" }));

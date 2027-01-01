@@ -153,17 +153,23 @@ function sealError(err: unknown): null {
   throw err;
 }
 
-export async function patchDocument(p: { path: string; markdown: string; output_path?: string }): Promise<{ output_path: string; applied: number; skipped: Array<{ reason: string; excerpt?: string }> }> {
-  const fmt = formatOf(p.path);
+/** 고친 글을 반영한 문서 (파일로 쓰지 않는다) */
+export async function patchedBytes(path: string, markdown: string): Promise<{ data: Uint8Array; applied: number; skipped: Awaited<ReturnType<typeof patchHwpx>>['skipped'] }> {
+  const fmt = formatOf(path);
   if (fmt !== 'hwpx' && fmt !== 'hwp') throw new Error('서식 그대로 반영은 HWPX·HWP 문서만 됩니다.');
-  if (typeof p.markdown !== 'string' || !p.markdown.trim()) throw new Error('반영할 글이 비어 있습니다.');
-  const original = new Uint8Array(await readFile(p.path));
-  const r = fmt === 'hwpx' ? await patchHwpx(original, p.markdown) : await patchHwp(original, p.markdown);
+  if (typeof markdown !== 'string' || !markdown.trim()) throw new Error('반영할 글이 비어 있습니다.');
+  const original = new Uint8Array(await readFile(path));
+  const r = fmt === 'hwpx' ? await patchHwpx(original, markdown) : await patchHwp(original, markdown);
   if (!r.success || !r.data) throw new Error(r.error || '고친 글을 반영하지 못했습니다.');
   // 예전 판으로 만든 문서에는 version.xml 이 없다 → 고친 사본에는 넣어 둔다 (엄격한 판독기가 거부하지 않게)
-  const patched = fmt === 'hwpx' ? await withVersionXml(new Uint8Array(r.data)) : r.data;
+  return { data: fmt === 'hwpx' ? await withVersionXml(new Uint8Array(r.data)) : r.data, applied: r.applied, skipped: r.skipped };
+}
+
+export async function patchDocument(p: { path: string; markdown: string; output_path?: string }): Promise<{ output_path: string; applied: number; skipped: Array<{ reason: string; excerpt?: string }> }> {
+  const r = await patchedBytes(p.path, p.markdown);
+  const fmt = formatOf(p.path);
   const outPath = outputFile({ output_path: p.output_path, source: p.path, name: `${stemOf(p.path)}_수정.${fmt}`, claim: true });
-  await writeClaimed(outPath, patched);
+  await writeClaimed(outPath, r.data);
   return {
     output_path: outPath,
     applied: r.applied,

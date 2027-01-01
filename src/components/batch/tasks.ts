@@ -5,6 +5,7 @@ import type { BatchTaskId } from "../../state/app";
 import { isBmp } from "../../lib/format";
 import { DISCLOSURE_RULES } from "../workbench/tools/RedactTool";
 import { DEFAULT_SHRINK, type ShrinkChoice } from "../workbench/tools/ShrinkTool";
+import type { ValueChange } from "./ValuesOptions";
 
 export interface TaskDef {
   id: BatchTaskId;
@@ -34,6 +35,7 @@ export const TASKS: TaskDef[] = [
   { id: "extract", group: "모으기", title: "항목 뽑기(AI)", desc: "서식이 제각각인 문서에서 같은 항목을 표로", min: 1, adv: true, ai: true },
   { id: "mailmerge", group: "만들기", title: "명부로 여러 장 만들기", desc: "양식 하나에 명부 한 줄씩", min: 0, adv: true },
   { id: "receipt", group: "만들기", title: "영수증으로 지출조서", desc: "영수증 사진·PDF 여러 장을 읽어 지출조서나 고른 서식(지급조서 등) 한 장으로", min: 1, accepts: ["image", "pdf"] },
+  { id: "values", group: "고치기", title: "바뀐 값 맞추기", desc: "날짜·시각·장소·금액이 바뀌었을 때 여러 문서를 한 번에", min: 1, skips: ["image"], adv: true },
   { id: "redact", group: "가리기", title: "개인정보 가리기", desc: "주민번호·전화번호 등을 가린 사본", min: 1 },
   { id: "shrink", group: "줄이기·인쇄하기", title: "PDF 용량 줄이기", desc: "첨부 한도에 맞게, 글자는 그대로", min: 1, skips: ["md", "txt", "csv", "image"] },
   { id: "imgshrink", group: "줄이기·인쇄하기", title: "그림 용량 줄이기", desc: "사진을 첨부하기 좋게 작은 새 파일로", min: 1, accepts: ["image"], adv: true },
@@ -62,6 +64,8 @@ export interface BatchOpts {
   pageNumbers: boolean;
   columns: string;
   query: string;
+  /** 바뀐 값 맞추기: 옛 값 → 새 값 */
+  changes: ValueChange[];
   template: string;
   templatePath: string;
   dataPath: string;
@@ -104,6 +108,7 @@ export const DEFAULT_OPTS: BatchOpts = {
   pageNumbers: false,
   columns: "",
   query: "",
+  changes: [{ from: "", to: "" }],
   template: "gian",
   templatePath: "",
   dataPath: "",

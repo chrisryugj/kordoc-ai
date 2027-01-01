@@ -154,6 +154,8 @@ pub const ALLOWED_METHODS: &[&str] = &[
     "usage_report",
     "usage_reset",
     "validate_hwpx",
+    "values_replace",
+    "values_scan",
     "watch_list",
     "watch_start",
     "watch_stop",

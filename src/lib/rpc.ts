@@ -74,11 +74,11 @@ export const isEngineDead = (e: unknown): boolean => DEAD.test(String(e));
 const RETRY_SAFE = new Set([
   "ping", "system_info", "get_settings", "list_files", "scan_paths", "read_batch_manifest", "detect_mcp_env", "models_status",
   "doc_info", "render_pages", "preview_open", "preview_close", "read_file_b64", "preview_bytes", "pdf_page_count", "lint", "validate_hwpx", "gongmun_meta",
-  "template_library", "template_fields", "org_autofill", "inbox_list", "watch_list", "list_printers", "search_files", "collect_fields",
+  "template_library", "template_fields", "org_autofill", "inbox_list", "watch_list", "list_printers", "search_files", "values_scan", "collect_fields",
   "ai_status", "llm_catalog", "llm_list", "usage_report", "security_status", "editor_server", "form_schema",
 ]);
 const retrySafe = (method: string, params: Record<string, unknown>) =>
-  RETRY_SAFE.has(method) || (method === "convert" && params.save === false) || (method === "redact" && params.dry_run === true);
+  RETRY_SAFE.has(method) || (method === "convert" && params.save === false) || ((method === "redact" || method === "values_replace") && params.dry_run === true);
 
 async function sidecarInvoke(method: string, params: Record<string, unknown>): Promise<unknown> {
   // 아주 큰 문서로 무거운 일을 시작하면 한 번 알린다 (일은 기다리지 않는다). 엔진 호출(rpc·callRaw)이 모두 여기를 지나므로 알리는 자리는 여기 하나
