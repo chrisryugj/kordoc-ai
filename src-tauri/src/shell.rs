@@ -96,8 +96,9 @@ pub const ACTIONS: &[Action] = &[
     Action { only: IMAGES, ..act(Change, "imgresize", "그림 크기 바꾸기…", false) },
     Action { only: &[".pdf"], ..act(Change, "pagenum", "쪽 번호 넣기", true) },
     Action { only: &[".pdf", ".hwp", ".hwpx"], ..act(Change, "pdfimages", "쪽마다 그림으로 저장", true) },
-    Action { skip: &[".png", ".jpg", ".jpeg", ".webp", ".xls", ".xlsx"], ..act(Change, "tables", "표를 엑셀로 뽑기", true) },
-    Action { ..act(Change, "convert", "글로 바꾸기", true) },
+    Action { skip: &[".png", ".jpg", ".jpeg", ".webp", ".xls", ".xlsx", ".md"], ..act(Change, "tables", "표를 엑셀로 뽑기", true) },
+    // 마크다운은 이미 글이다 (바꾸면 같은 글의 "이름 (2).md" 가 나온다)
+    Action { skip: &[".md"], ..act(Change, "convert", "글로 바꾸기", true) },
     // 문서 카드(작은 창)에서 읽은 값을 고치고 지출조서·클립보드 표로. macOS 빠른 동작은 Finder 메뉴가 길어져 넣지 않는다
     Action { only: RECEIPTS, ..act(Change, "receipt", "영수증으로 지출조서 만들기", false) },
     // 합치기·나누기: 형식은 화면이 고른 파일을 보고 정한다 (src/lib/quick-actions.ts)
@@ -127,11 +128,11 @@ pub const ACTIONS: &[Action] = &[
 
 /// 메뉴 판. 항목을 바꾸면 올린다 → 켤 때 깔려 있으면 다시 깐다 (옛 항목이 남지 않게)
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
-const MENU_VERSION: &str = "12";
+const MENU_VERSION: &str = "13";
 
 #[cfg_attr(not(windows), allow(dead_code))]
 const EXTS: &[&str] = &[
-    ".hwp", ".hwpx", ".hml", ".hwpml", ".pdf", ".docx", ".xls", ".xlsx", ".pptx", ".png", ".jpg", ".jpeg", ".webp",
+    ".hwp", ".hwpx", ".hml", ".hwpml", ".pdf", ".docx", ".xls", ".xlsx", ".pptx", ".md", ".png", ".jpg", ".jpeg", ".webp",
 ];
 
 pub fn is_action(a: &str) -> bool {

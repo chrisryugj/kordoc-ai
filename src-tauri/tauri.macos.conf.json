@@ -51,6 +51,15 @@
         "name": "오피스 문서",
         "role": "Viewer",
         "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "md",
+          "markdown"
+        ],
+        "name": "마크다운 문서",
+        "role": "Viewer",
+        "rank": "Alternate"
       }
     ]
   }

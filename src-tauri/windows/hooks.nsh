@@ -162,6 +162,11 @@
     ${OrIf} $1 == $2
       DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.pptx\shell\KorDoc"
     ${EndIf}
+    ReadRegStr $1 HKCU "Software\Classes\SystemFileAssociations\.md\shell\KorDoc" "KorDocExe"
+    ${If} $1 == ""
+    ${OrIf} $1 == $2
+      DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.md\shell\KorDoc"
+    ${EndIf}
     ReadRegStr $1 HKCU "Software\Classes\SystemFileAssociations\.png\shell\KorDoc" "KorDocExe"
     ${If} $1 == ""
     ${OrIf} $1 == $2

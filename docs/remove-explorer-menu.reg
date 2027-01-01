@@ -18,6 +18,8 @@ Windows Registry Editor Version 5.00
 
 [-HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.pptx\shell\KorDoc]
 
+[-HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.md\shell\KorDoc]
+
 [-HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.png\shell\KorDoc]
 
 [-HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.jpg\shell\KorDoc]

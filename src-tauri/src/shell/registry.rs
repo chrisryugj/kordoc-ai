@@ -254,6 +254,8 @@ mod tests {
         assert!(!ids(".xlsx").contains(&"tables") && !ids(".xls").contains(&"tables"));
         // 접수는 받은 공문 형식(한글·PDF)에만
         assert!(ids(".hwpx").contains(&"inbox") && !ids(".docx").contains(&"inbox") && !ids(".png").contains(&"inbox"));
+        // 마크다운: 보기·한글 문서와 PDF 로 바꾸기·합치기·가리기는 있고, 이미 글이라 글로 바꾸기와 표 뽑기는 없다
+        assert_eq!(ids(".md"), ["ask", "summarize", "open", "pdf", "hwpx", "join", "pdfwork", "redact", "versions"]);
         // 나누기는 한글 문서·PDF 에만, 합치기는 어디나 하나
         assert!(ids(".hwpx").contains(&"split") && ids(".pdf").contains(&"split") && !ids(".docx").contains(&"split") && ids(".docx").contains(&"join"));
         // 옛 판 동작(형식별 합치기·나누기)은 메뉴에 없고 주소로만

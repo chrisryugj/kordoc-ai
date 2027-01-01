@@ -14,7 +14,7 @@ const wxs = readFileSync(join(WIN, 'fragments', 'kordoc-hooks.wxs'), 'utf8');
 
 /** shell.rs exe_mark 와 같은 꼴: 경로(소문자) UTF-8 바이트의 16진수 */
 const mark = (exe: string) => Buffer.from(exe.toLowerCase(), 'utf8').toString('hex');
-const EXTS = ['.hwp', '.hwpx', '.hml', '.hwpml', '.pdf', '.docx', '.xls', '.xlsx', '.pptx', '.png', '.jpg', '.jpeg', '.webp'];
+const EXTS = ['.hwp', '.hwpx', '.hml', '.hwpml', '.pdf', '.docx', '.xls', '.xlsx', '.pptx', '.md', '.png', '.jpg', '.jpeg', '.webp'];
 const MENU = [...EXTS.map((e) => `Software\\Classes\\SystemFileAssociations\\${e}\\shell\\KorDoc`), 'Software\\Classes\\Directory\\shell\\KorDoc', 'Software\\Classes\\Directory\\Background\\shell\\KorDoc'];
 
 const NSIS_DIR = 'C:\\Users\\김가온\\AppData\\Local\\KorDoc AI';
