@@ -58,7 +58,7 @@ export function OutputStep({ active }: { active: boolean }) {
   const save = useTask<string>();
   const pdf = useTask<string>();
   const print = useTask<string>();
-  const seal = useTask<{ output_path: string; placed: number; anchor?: string; reason?: string }>();
+  const seal = useTask<{ output_path: string; placed: number; anchor?: string; reason?: string; note?: string }>();
   const redact = useTask<RedactResult>();
   const bundle = useTask<{ output_path: string; page_count: number; failed?: Array<{ path: string; error?: string }> }>();
   const lastSession = useRef("");
@@ -352,6 +352,7 @@ export function OutputStep({ active }: { active: boolean }) {
               {seal.result && (seal.result.placed > 0
                 ? <SavedFile path={seal.result.output_path} label={`${seal.result.placed}곳에 찍은 사본을 저장했습니다${seal.result.anchor && !sameAnchor(seal.result.anchor, "(인)") ? ` ((인)이 없어 “${seal.result.anchor}” 자리에 찍음)` : ""}`} />
                 : <Note tone="warn">{seal.result.reason ?? "문서에서 (인) 자리를 찾지 못해 찍지 않았습니다. 편집기에서 도장 찍을 곳에 (인)을 넣고 다시 누르세요."}</Note>)}
+              {seal.result?.note && <Note tone="warn">{seal.result.note}</Note>}
             </Row>
 
             <Row mark="마." title="공개용 사본" desc="개인정보를 가린 정보공개·게시용">

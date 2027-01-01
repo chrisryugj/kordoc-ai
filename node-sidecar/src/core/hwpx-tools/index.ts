@@ -101,7 +101,7 @@ function pickAnchor(texts: string[], anchor: string): Pick[] {
   return [{ anchor: last, occurrence: before + countOf(texts[i], last) - 1, mode: 'overlap' }];
 }
 
-export async function seal(p: { path: string; image_path: string; anchor: string; output_path?: string }): Promise<{ output_path: string; placed: number; anchor?: string; reason?: string; others?: number }> {
+export async function seal(p: { path: string; image_path: string; anchor: string; output_path?: string }): Promise<{ output_path: string; placed: number; anchor?: string; reason?: string; others?: number; note?: string }> {
   if (formatOf(p.path) !== 'hwpx') throw new Error('도장은 HWPX 문서에만 찍을 수 있습니다. 한글에서 HWPX로 저장해 넣으세요.');
   const ext = extname(p.image_path).slice(1).toLowerCase();
   if (!SEAL_EXT.has(ext)) throw new Error('도장 그림은 PNG·JPG 파일로 넣으세요. 배경이 투명한 PNG가 좋습니다.');
@@ -140,7 +140,9 @@ export async function seal(p: { path: string; image_path: string; anchor: string
   await writeClaimed(outPath, sealed);
   // 기호로 적은 (인)은 우리 글로 셀 수 없어 남은 자리 수를 알리지 않는다
   const others = viaSymbol ? 0 : Math.max(0, signSpots(texts, anchor) - r.placed.length);
-  return { output_path: outPath, placed: r.placed.length, anchor: picks[0].anchor, ...(others ? { others } : {}) };
+  // kordoc 의 경고(여러 줄 문단·여러 쪽에 걸친 표·용지 끝·조판 못 한 문서)는 개발자용 문장이라 할 일로 바꿔 알린다
+  const note = r.placed.some((s) => s.warnings?.length) ? '도장이 글자에서 조금 벗어났을 수 있습니다. 사본을 열어 자리를 확인하고, 벗어났으면 한글에서 도장을 옮기세요.' : '';
+  return { output_path: outPath, placed: r.placed.length, anchor: picks[0].anchor, ...(others ? { others } : {}), ...(note ? { note } : {}) };
 }
 
 const NOT_PLACED = { output_path: '', placed: 0, reason: '도장 찍을 자리에 그림을 넣지 못해 찍지 않았습니다. 편집기에서 도장 찍을 곳에 (인)을 넣고 다시 하세요.' };
