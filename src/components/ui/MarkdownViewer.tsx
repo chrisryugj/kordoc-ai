@@ -1,5 +1,5 @@
-import { memo, useState, useCallback, useMemo } from "react";
-import ReactMarkdown from "react-markdown";
+import { Children, memo, useState, useCallback, useMemo } from "react";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -11,6 +11,7 @@ import { showMenu } from "./menu";
 import { useAsk } from "./useAsk";
 import { openExternal } from "../../lib/native";
 import { displayHref, hrefHost, isExternalHref, linkMismatch, showsOwnHref } from "../../lib/links";
+import { remarkAlerts } from "../../lib/markdown-alerts";
 import { clipMarkdown } from "../../lib/markdown-clip";
 import { num } from "../../lib/format";
 import { Note } from "../common/Status";
@@ -56,7 +57,10 @@ const sanitizeSchema = {
     // picture·source 는 뺀다(안의 img 는 남는다): source 의 srcset 이 바깥 주소를 그대로 실었다
     ...(defaultSchema.tagNames ?? []).filter((t) => t !== "source" && t !== "picture"),
     "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "colgroup", "col", "br",
+    // 밑줄·형광·가운데: 한글 문서의 밑줄이 <u> 로 나오는데 기본 목록에 없어 꾸밈이 빠졌다
+    "u", "mark", "center",
   ],
+  protocols: { ...defaultSchema.protocols, src: [...(defaultSchema.protocols?.src ?? []), "data"] },
   attributes: {
     ...defaultSchema.attributes,
     th: [...(defaultSchema.attributes?.th ?? []), "colSpan", "rowSpan", "colspan", "rowspan"],
@@ -64,8 +68,30 @@ const sanitizeSchema = {
   },
 };
 // 그릴 때마다 새 배열을 주면 react-markdown 이 처리기를 다시 만든다
-const REMARK = [remarkGfm];
+const REMARK = [remarkGfm, remarkAlerts];
 const REHYPE: React.ComponentProps<typeof ReactMarkdown>["rehypePlugins"] = [rehypeRaw, [rehypeSanitize, sanitizeSchema]];
+// 거르기(sanitize)가 id 앞에 "user-content-" 를 붙인다. 각주 처리기도 같은 말을 붙여 두 번이 되면 각주 번호가 가리키는 곳이 없어 앞말을 비운다
+const FOOTNOTES: React.ComponentProps<typeof ReactMarkdown>["remarkRehypeOptions"] = { clobberPrefix: "", footnoteLabel: "각주", footnoteBackLabel: "본문으로" };
+/** 목록 태그 사이에 낀 줄바꿈을 뺀다. 항목이 pre-line 이라 그대로 두면 번호만 한 줄이 되고 글이 다음 줄로 간다 */
+const noBreaks = (children: React.ReactNode) => Children.toArray(children).filter((c) => c !== "\n");
+/** 글 안의 자리(#…)로: 각주 번호와 되돌아가기 */
+function goInside(from: HTMLElement, href: string) {
+  const want = `user-content-${href.slice(1)}`;
+  const to = [...(from.closest(".markdown-body")?.querySelectorAll("[id]") ?? [])].find((el) => el.id === want || encodeURI(el.id) === want);
+  to?.scrollIntoView({ block: "center" });
+}
+
+/** 글에 직접 넣은 그림(data:)은 이 창 밖으로 나가지 않아 보인다. 그림 형식만 받고 나머지 주소는 기본 거르기 그대로 */
+const INLINE_IMAGE = /^data:image\/(?:png|jpe?g|gif|webp|bmp);base64,/i;
+const urlTransform: React.ComponentProps<typeof ReactMarkdown>["urlTransform"] = (url, key, node) =>
+  (key === "src" && node.tagName === "img" && INLINE_IMAGE.test(url) ? url : defaultUrlTransform(url));
+
+/** 문서 안 그림. 글만 뽑아 보는 창이라 그림 파일이 없을 때가 많다: 못 불러오면 깨진 그림 표시 대신 이름을 글로 */
+function DocImage({ src, alt, ...props }: React.ComponentProps<"img">) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) return <span className="kd-muted">[그림{alt ? `: ${alt}` : ""}]</span>;
+  return <img src={src} alt={alt ?? ""} {...props} onError={() => setFailed(true)} />;
+}
 
 export function MarkdownViewer({ markdown, onSummarize, isSummarizing, maxHeight = 500, fillHeight, plain }: MarkdownViewerProps) {
   const [view, setView] = useState<"rendered" | "source">("rendered");
@@ -198,45 +224,44 @@ const Rendered = memo(function Rendered({ markdown, onLink }: { markdown: string
             <ReactMarkdown
               remarkPlugins={REMARK}
               rehypePlugins={REHYPE}
+              urlTransform={urlTransform}
+              remarkRehypeOptions={FOOTNOTES}
               components={{
                 h1: (props) => <h1 style={{ fontSize: "var(--fs-h2)", fontWeight: 700, marginTop: "0.8em", marginBottom: "0.4em", color: "var(--color-text-primary)" }} {...props} />,
                 h2: (props) => <h2 style={{ fontSize: "var(--fs-h3)", fontWeight: 700, marginTop: "0.7em", marginBottom: "0.3em", color: "var(--color-text-primary)", borderBottom: "1px solid var(--color-border)", paddingBottom: "0.2em" }} {...props} />,
                 h3: (props) => <h3 style={{ fontSize: "var(--fs-body)", fontWeight: 700, marginTop: "0.6em", marginBottom: "0.2em", color: "var(--color-text-primary)" }} {...props} />,
                 p: (props) => <p style={{ marginBottom: "0.75em", lineHeight: "1.7", color: "var(--color-text-secondary)", whiteSpace: "pre-line" }} {...props} />,
-                ul: (props) => <ul style={{ marginLeft: "1.5em", marginBottom: "0.75em", listStyleType: "disc", color: "var(--color-text-secondary)" }} {...props} />,
-                ol: (props) => <ol style={{ marginLeft: "1.5em", marginBottom: "0.75em", listStyleType: "decimal", color: "var(--color-text-secondary)" }} {...props} />,
-                li: (props) => <li style={{ marginBottom: "0.25em", lineHeight: "1.6", whiteSpace: "pre-line" }} {...props} />,
+                // 할 일 목록은 확인란이 표시라 점을 찍지 않는다
+                ul: ({ node: _node, children, ...props }) => <ul style={{ marginLeft: "1.5em", marginBottom: "0.75em", listStyleType: props.className?.includes("contains-task-list") ? "none" : "disc", color: "var(--color-text-secondary)" }} {...props}>{noBreaks(children)}</ul>,
+                ol: ({ node: _node, children, ...props }) => <ol style={{ marginLeft: "1.5em", marginBottom: "0.75em", listStyleType: "decimal", color: "var(--color-text-secondary)" }} {...props}>{noBreaks(children)}</ol>,
+                li: ({ node: _node, children, ...props }) => <li style={{ marginBottom: "0.25em", lineHeight: "1.6", whiteSpace: "pre-line" }} {...props}>{noBreaks(children)}</li>,
                 table: (props) => (
                   <div style={{ overflowX: "auto", marginBottom: "1em" }}>
                     <table style={{ borderCollapse: "collapse", width: "100%", fontSize: "var(--fs-small)" }} {...props} />
                   </div>
                 ),
                 thead: (props) => <thead style={{ backgroundColor: "var(--color-bg-tertiary)" }} {...props} />,
-                th: (props) => <th style={{ border: "1px solid var(--color-border)", padding: "0.5em 0.75em", fontWeight: 600, textAlign: "left", color: "var(--color-text-primary)", whiteSpace: "nowrap" }} {...props} />,
-                td: (props) => <td style={{ border: "1px solid var(--color-border)", padding: "0.5em 0.75em", color: "var(--color-text-secondary)" }} {...props} />,
-                code: ({ className, children, ...props }) => {
-                  const isBlock = className?.includes("language-");
-                  if (isBlock) {
-                    return (
-                      <pre style={{ backgroundColor: "var(--color-bg-tertiary)", padding: "1em", borderRadius: "6px", overflow: "auto", marginBottom: "1em", fontSize: "var(--fs-small)" }}>
-                        <code className={className} style={{ fontFamily: "var(--font-mono)" }} {...props}>{children}</code>
-                      </pre>
-                    );
-                  }
-                  return <code style={{ backgroundColor: "var(--color-bg-tertiary)", padding: "0.15em 0.35em", borderRadius: "3px", fontFamily: "var(--font-mono)", fontSize: "0.9em", color: "var(--color-accent)" }} {...props}>{children}</code>;
-                },
-                pre: (props) => <>{props.children}</>,
+                // 정렬을 적은 칸(:---:)은 style 이 따로 온다. 통째로 바꾸면 테두리와 여백이 빠져 합친다
+                th: ({ node: _node, style, ...props }) => <th style={{ border: "1px solid var(--color-border)", padding: "0.5em 0.75em", fontWeight: 600, textAlign: "left", color: "var(--color-text-primary)", whiteSpace: "nowrap", ...style }} {...props} />,
+                td: ({ node: _node, style, ...props }) => <td style={{ border: "1px solid var(--color-border)", padding: "0.5em 0.75em", color: "var(--color-text-secondary)", ...style }} {...props} />,
+                // 코드 블록은 줄바꿈으로 끝난다. 언어 이름만 보았더니 이름 없는 블록이 글 속 코드로 그려져 줄이 합쳐졌다
+                code: ({ node: _node, className, children, ...props }) => (className?.includes("language-") || String(children).includes("\n")
+                  ? <code className={className} style={{ fontFamily: "var(--font-mono)" }} {...props}>{children}</code>
+                  : <code style={{ backgroundColor: "var(--color-bg-tertiary)", padding: "0.15em 0.35em", borderRadius: "3px", fontFamily: "var(--font-mono)", fontSize: "0.9em", color: "var(--color-accent)" }} {...props}>{children}</code>),
+                pre: ({ node: _node, ...props }) => <pre style={{ backgroundColor: "var(--color-bg-tertiary)", padding: "1em", borderRadius: "6px", overflow: "auto", marginBottom: "1em", fontSize: "var(--fs-small)" }} {...props} />,
+                section: ({ node: _node, ...props }) => <section style={props.className?.includes("footnotes") ? { borderTop: "1px solid var(--color-border)", marginTop: "1.5em", paddingTop: "0.75em", fontSize: "var(--fs-small)" } : undefined} {...props} />,
+                mark: ({ node: _node, ...props }) => <mark style={{ backgroundColor: "#fde68a", color: "#1f2937", padding: "0 0.1em", borderRadius: "2px" }} {...props} />,
                 blockquote: (props) => <blockquote style={{ borderLeft: "3px solid var(--color-accent)", paddingLeft: "1em", margin: "0.75em 0", color: "var(--color-text-muted)", fontStyle: "italic" }} {...props} />,
                 hr: () => <hr style={{ border: "none", borderTop: "1px solid var(--color-border)", margin: "1.5em 0" }} />,
                 // 바깥 주소의 그림은 그리지 않고 글로 보인다: 받은 문서의 글에 든 <img src="https://…"> 를 그리면 보낸 쪽이 문서를 연 때와
                 // 이 PC 의 주소를 안다. 창의 CSP(img-src)가 한 번 더 막지만 그것 하나에 기대지 않는다. 문서 안 그림(상대 경로)은 그대로
                 img: ({ node: _node, src, alt, ...props }) => (isOutsideImage(src)
                   ? <span className="kd-muted" data-outside-image="true" title={displayHref(outsideHref(src))}>[바깥 그림{alt ? ` "${alt}"` : ""}: {hrefHost(outsideHref(src)) || "다른 곳"}에서 불러오는 그림이라 보이지 않게 했습니다]</span>
-                  : <img src={src} alt={alt ?? ""} {...props} />),
+                  : <DocImage src={src} alt={alt} {...props} />),
                 // 말풍선에 실제로 갈 주소 (링크 글만 보고 누르지 않게)
                 a: ({ href, ...props }) => <a style={{ color: "var(--color-accent)", textDecoration: "underline" }} href={href} {...props}
                   data-tip={isExternalHref(href) ? [props.title, displayHref(href)].filter(Boolean).join(" · ") : undefined}
-                  onClick={(e) => { e.preventDefault(); onLink(href, e.currentTarget.textContent ?? ""); }} />,
+                  onClick={(e) => { e.preventDefault(); if (href?.startsWith("#")) goInside(e.currentTarget, href); else onLink(href, e.currentTarget.textContent ?? ""); }} />,
                 strong: (props) => <strong style={{ fontWeight: 600, color: "var(--color-text-primary)" }} {...props} />,
               }}
             >
