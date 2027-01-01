@@ -3,7 +3,7 @@
  * - 기안문 두문(기관 표어·기관명·수신·경유·제목)은 빼고 수신·제목만 건진다. 결문(발신명의·서명 줄·협조자·시행·접수·우편번호·전화)은 버린다.
  * - 항목 기호(□ ○ - · / 1. 가. 1) …)는 떼고 단계(깊이)만 남겨 마크다운 목록으로 → 생성기가 대상 서식의 기호로 다시 붙인다.
  * - 법정 번호는 목록 사이 서술 문단이 있으면 생성기가 1부터 다시 센다 → 목록 중간의 짧은 서술 문단은 앞 항목에 잇는다.
- * - 표·그림은 그대로 둔다.
+ * - 표·그림·코드 블록은 그대로 둔다.
  */
 
 import { DepthStack, LEGAL_ORDER, readMarker } from './markers.js';
@@ -46,16 +46,37 @@ const isSignLine = (t: string) => /^수\s*신\s*자(?:\s|$)/.test(t)
   || (visible(t) <= 60 && !/(?:[다요오음함임]\.?|[.?!。])$/.test(t.replace(/\s*\d{4}\.\s?\d{1,2}\.\s?\d{1,2}\.?$/, '')) && !readMarker(unescapeLead(t)) && !/^(#|붙\s*임|<table|\||!\[)/.test(t));
 /** 끝 표시 — "… 붙임과 같음.  끝." 처럼 마침표가 붙은 것, 또는 "끝" 만 적힌 줄. "14:00에 끝" 같은 문장 끝의 낱말은 아니다 */
 const END_RE = /(?:^|\s|(?<=\.))끝\s*\.\s*$|^\s*끝\s*$/;
-const isRaw = (t: string) => /^(<table|\||!\[|```|<img)/i.test(t);
+const isRaw = (t: string) => /^(<table|\||!\[|```|~~~|<img|<[uo]l\b)/i.test(t);
+/** 닫힌 코드 블록 */
+const CODE_BLOCK = /^ {0,3}(`{3,}|~{3,})[^`\n]*\n(?:[^\n]*\n)*? {0,3}\1[ \t]*$/gm;
+/** 마크다운의 각주 정의 "[^1]: …"·링크 정의 "[1]: https://…" 줄 */
+const DEFINITION = /^ {0,3}(\[[^\]\n]+\]):\s*\S/;
+/** GitHub 알림 상자 "> [!NOTE]" 의 이름 (엔진이 쓰는 말과 같게) */
+const ALERTS: Record<string, string> = { note: '참고', tip: '도움말', important: '중요', warning: '주의', caution: '경고' };
+
+/** 마크다운 제목 글 → 글자만 쓰는 자리(기안문 제목 칸·파일 이름)의 글: 끝의 # 묶음과 서식·정렬 태그를 뗀다 */
+export const headingText = (t: string) => t.replace(/^#+\s*|\s+#+\s*$/g, '').replace(/<\/?(?:u|b|i|s|strong|em|mark|center|right|span|font|small|big)(?:\s[^<>]*)?>/gi, '').trim();
 const visible = (s: string) => s.replace(/\s/g, '').length;
 
-/** 빈 줄로 나눈 덩이 — 단, HTML 표는 안에 빈 줄이 있어도(칸 안의 표 등) 닫힐 때까지 한 덩이 */
+/** 빈 줄로 나눈 덩이 — 단, HTML 표와 코드 블록은 안에 빈 줄이 있어도(칸 안의 표 등) 닫힐 때까지 한 덩이 */
 export function mdChunks(md: string): string[] {
+  const src = md.replace(/\r\n?/g, '\n');
+  const out: string[] = [];
+  let at = 0;
+  // 코드 블록을 빈 줄에서 나누면 닫는 줄이 앞줄에 이어져 그 뒤가 문서 끝까지 코드가 됐다
+  for (const m of src.matchAll(CODE_BLOCK)) {
+    out.push(...textChunks(src.slice(at, m.index)), m[0]);
+    at = m.index + m[0].length;
+  }
+  return [...out, ...textChunks(src.slice(at))];
+}
+
+function textChunks(md: string): string[] {
   const out: string[] = [];
   let open = 0;
   // 글 줄 바로 아래 빈 줄 없이 붙은 표는 따로 떼어 낸다. 마크다운 표(머리 줄 다음 줄이 | --- |)도: 앞 글 줄에 이어져
   // "표 1. … | 구분 | … | --- |" 한 문단이 되고 결과에 표가 없었다(66차)
-  const pieces = md.replace(/\r\n?/g, '\n').split(/\n{2,}/)
+  const pieces = md.split(/\n{2,}/)
     .flatMap((c) => (/^\s*<table\b/i.test(c) ? [c] : c.split(/\n(?=<table\b)/i)))
     .flatMap((c) => (/^\s*<table\b/i.test(c) ? [c] : c.split(/\n(?=\|[^\n]*\n[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*\|)/)));
   for (const chunk of pieces) {
@@ -67,18 +88,22 @@ export function mdChunks(md: string): string[] {
   return out;
 }
 
-/** 마크다운 → 문단 줄 (빈 줄로 나누고, 한 덩어리 안에서는 기호·목록·제목으로 시작하는 줄마다 새 문단) */
-function paragraphs(md: string): string[] {
+/** 마크다운 → 문단 줄 (빈 줄로 나누고, 한 덩어리 안에서는 기호·목록·제목·각주와 링크 정의로 시작하는 줄마다 새 문단).
+ *  textSource: 줄 끝의 "\\" 나 빈칸 둘(강제 줄바꿈)에서도 나눈다 */
+function paragraphs(md: string, textSource = false): string[] {
   const out: string[] = [];
   for (const chunk of mdChunks(md)) {
     const c = chunk.replace(/^\n+|\n+$/g, '');
     if (!c.trim()) continue;
     if (isRaw(c.trim())) { out.push(c.trim()); continue; }
     let cur = '';
+    let broken = false;
     for (const line of c.split('\n')) {
-      const starts = /^\s*(#{1,6}\s|[-*+]\s|\d{1,2}[.)]\s|>)/.test(line) || readMarker(unescapeLead(line)) !== null;
-      if (cur && starts) { out.push(cur); cur = line; }
-      else cur = cur ? `${cur} ${line.trim()}` : line;
+      const starts = broken || /^\s*(#{1,6}\s|[-*+]\s|\d{1,2}[.)]\s|>)/.test(line) || DEFINITION.test(line) || readMarker(unescapeLead(line)) !== null;
+      broken = textSource && /\S(?:\\| {2,})$/.test(line);
+      const text = broken ? line.replace(/\\?\s*$/, '') : line;
+      if (cur && starts) { out.push(cur); cur = text; }
+      else cur = cur ? `${cur} ${text.trim()}` : text;
     }
     if (cur.trim()) out.push(cur);
   }
@@ -121,7 +146,16 @@ export interface NormalizeOptions {
 }
 
 export function normalizeContent(md: string, opts: NormalizeOptions = {}): NormalizedContent {
-  let paras = paragraphs(md);
+  let paras = paragraphs(md, opts.textSource);
+  // 본문이 부르는 각주·링크 정의는 글이 아니다: 항목 사이에 있어도 앞 항목에 잇지 않고 맨 끝에 모은다. 부르지 않은 정의는 본문(출처 목록)이다
+  const labels = new Map<string, number>();
+  for (const m of md.matchAll(/\[[^\]\n]+\]/g)) labels.set(m[0].toLowerCase(), (labels.get(m[0].toLowerCase()) ?? 0) + 1);
+  const labelOf = (p: string) => DEFINITION.exec(p)?.[1].toLowerCase();
+  const defined = new Map<string, number>();
+  for (const l of paras.map(labelOf)) if (l) defined.set(l, (defined.get(l) ?? 0) + 1);
+  const isCalled = (p: string) => { const l = labelOf(p); return !!l && labels.get(l)! > defined.get(l)!; };
+  const definitions = paras.filter(isCalled);
+  if (definitions.length) paras = paras.filter((p) => !isCalled(p));
   let title: string | undefined;
   let to: string | undefined;
 
@@ -170,6 +204,8 @@ export function normalizeContent(md: string, opts: NormalizeOptions = {}): Norma
     if (h) { blocks.push({ kind: 'heading', level: h[1].length, text: h[2].trim() }); continue; }
     if (isRaw(t)) { blocks.push({ kind: 'raw', text: t }); continue; }
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) continue;
+    const alert = /^>\s*\[!(note|tip|important|warning|caution)\]$/i.exec(t);
+    if (alert) { blocks.push({ kind: 'para', text: ALERTS[alert[1].toLowerCase()] }); continue; }
     // 앞 띄어쓰기는 남긴다 (마크다운 목록의 들여쓰기 = 단계)
     blocks.push({ kind: 'para', text: raw.replace(/\s+$/, '').replace(/^(\s*)>\s?/, '$1') });
   }
@@ -190,7 +226,7 @@ export function normalizeContent(md: string, opts: NormalizeOptions = {}): Norma
     }
   }
   // 제목 앞에 붙은 번호 기호("1. 추진 계획") 떼기 (제목은 기호 없이)
-  if (title) title = title.replace(/^#+\s*/, '').replace(/<\/?(u|b|i|strong|em)>/gi, '').trim();
+  if (title) title = headingText(title);
 
   // 항목 단계
   const stack = new DepthStack();
@@ -305,6 +341,7 @@ export function normalizeContent(md: string, opts: NormalizeOptions = {}): Norma
     else lines.push(b.text);
     prevItem = isItem;
   }
+  if (definitions.length) lines.push('', ...definitions.map((d) => d.trim()));
   const body = lines.join('\n');
   return { ...(title ? { title } : {}), ...(to ? { to } : {}), markdown: `${title ? `# ${title}\n\n` : ''}${body}\n`, sourceMarkers, hadEndMark };
 }

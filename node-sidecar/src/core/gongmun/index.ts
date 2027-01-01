@@ -25,6 +25,7 @@ import { lintText } from './lint.js';
 import { KIND_PRESET } from '../ai/draft-guides.js';
 import { dataDir, getSettings } from '../../infra/config.js';
 import { orgDocFoot } from '../template/org.js';
+import { headingText } from '../style/normalize.js';
 
 type GongmunLevelStyle = NonNullable<GongmunOptions['levels']>[string];
 
@@ -128,7 +129,7 @@ export function gongmunMeta(): Promise<GongmunMeta> {
   return metaCache;
 }
 
-const firstHeading = (md: string) => /^#\s+(.+)$/m.exec(md)?.[1].replace(/[*_`\\]/g, '').trim();
+const firstHeading = (md: string) => headingText(/^#\s+(.+)$/m.exec(md)?.[1] ?? '').replace(/[*_`\\]/g, '').trim();
 
 /** 생성 결과 앞쪽을 그림으로 — 조판 캐시 없는 생성본은 kordoc reflow 로 그린다 */
 export async function previewPages(buf: ArrayBuffer | Buffer, pages = 2, maxWidth = 900): Promise<PagePreview[]> {
@@ -165,7 +166,7 @@ export function officialFrame(md: string, org = getSettings().org): { markdown: 
     const t = lines[i].trim();
     if (!t) continue;
     const h = /^#\s+(.+)$/.exec(t);
-    if (h && title === undefined) { title = h[1].trim(); lines[i] = '\u0000'; continue; }
+    if (h && title === undefined) { title = headingText(h[1]); lines[i] = '\u0000'; continue; }
     const r = /^수\s?신(?!자)\s*[:：]?\s*(\S.*)$/.exec(t);
     if (r && to === undefined) { to = r[1].trim(); lines[i] = '\u0000'; continue; }
     break;
@@ -219,7 +220,7 @@ export async function generateHwpx(p: GenerateParams, signal?: AbortSignal): Pro
     if (p.preview_hwpx) return { warnings: clean, lint, preview_hwpx_b64: Buffer.from(await rhwpCompat(buf)).toString('base64') };
     return { warnings: clean, lint, preview: await previewPages(buf, p.preview_pages ?? 2) };
   }
-  const outPath = outputFile({ output_path: p.output_path, name: `${safeFileName(firstHeading(md) ?? '', '공문서')}.hwpx` });
+  const outPath = outputFile({ output_path: p.output_path, name: `${safeFileName(firstHeading(md), '공문서')}.hwpx` });
   // 옆에 다 쓴 뒤 빈 이름에만 붙인다: 제자리로 쓰다 끊기면(공간 부족·드라이브 끊김) 반쪽 HWPX 가 결과로 남았다
   await atomicWriteFile(outPath, Buffer.from(await rhwpCompat(buf)), false);
   return { output_path: outPath, warnings: clean, lint };
