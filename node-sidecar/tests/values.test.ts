@@ -2,11 +2,13 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import * as CFB from 'cfb';
 import { markdownToHwpx, parse } from 'kordoc';
 import { tempDir } from './tmp-dirs.js';
 
 vi.mock('../src/infra/progress.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/infra/progress.js')>()), sendProgress: () => {} }));
 
+import { updateSettings } from '../src/infra/config.js';
 import { valuesReplace, valuesScan } from '../src/core/values/index.js';
 
 const dir = tempDir('kordoc-values-');
@@ -21,6 +23,8 @@ const textOf = async (p: string) => {
 const [plan, notice, budget, memo, sheet] = ['계획.hwpx', '안내문.hwpx', '예산.hwpx', '메모.txt', '명단.csv'].map(at);
 
 beforeAll(async () => {
+  // 사본은 원본 옆(임시 폴더)에
+  await updateSettings({ convert: { output_dir: '' } });
   const make = async (p: string, md: string) => writeFileSync(p, Buffer.from(await markdownToHwpx(md)));
   await make(plan, '# 주민 설명회 계획\n\n일시: 2027. 3. 13.(토) 14:00\n\n장소: 구청 대회의실\n\n| 구분 | 일시 | 장소 |\n| --- | --- | --- |\n| 설명회 | 3. 13.(토) 14:00 | 구청 대회의실 |\n| 접수 | 2027. 3. 2.(화)까지 | 누리집 |\n');
   await make(notice, '# 안내문\n\n오는 2027년 3월 13일(토요일) 오후 2시에 구청 대회의실로 오세요.\n\n지난 설명회는 2026. 3. 13.(금)에 열렸습니다.\n');
@@ -57,6 +61,7 @@ describe('새 값으로 맞추기', () => {
   it('문서마다 그 자리의 표기로 고친 사본을 만들고 원본은 둔다', async () => {
     const before = [plan, notice, memo, sheet].map((p) => readFileSync(p));
     const { results } = await valuesReplace({ paths: [plan, notice, memo, sheet], changes }, signal());
+    expect(results[0].output_path).toBe(at('계획_수정.hwpx'));
     expect(results.map((r) => [r.ok, r.replaced, r.warnings])).toEqual([[true, 6, undefined], [true, 3, undefined], [true, 3, undefined], [true, 1, undefined]]);
     const [a, b] = [await textOf(results[0].output_path!), await textOf(results[1].output_path!)];
     expect(a).toContain('2027. 3. 16.(화) 10:30');
@@ -97,6 +102,20 @@ describe('새 값으로 맞추기', () => {
   it('옛 값이 없으면 사본을 만들지 않는다', async () => {
     const { results } = await valuesReplace({ paths: [budget], changes }, signal());
     expect(results[0]).toEqual({ path: budget, ok: true, found: 0, hits: [], manual: [] });
+  });
+
+  it('배포용 문서는 할 일을 알린다', async () => {
+    const cfb = CFB.utils.cfb_new();
+    const fh = Buffer.alloc(256);
+    fh.write('HWP Document File', 0, 'latin1');
+    fh.writeUInt32LE(0x05000300, 32);
+    fh.writeUInt32LE(0x04, 36);
+    CFB.utils.cfb_add(cfb, '/FileHeader', fh);
+    writeFileSync(at('배포용.hwp'), CFB.write(cfb, { type: 'buffer' }) as Buffer);
+    const { results } = await valuesReplace({ paths: [at('배포용.hwp'), memo], changes }, signal());
+    expect(results[0]).toMatchObject({ ok: false, error: expect.stringMatching(/배포용.*일반 문서로 저장한 뒤/) });
+    // 한 문서가 안 돼도 나머지는 만든다
+    expect(results[1].replaced).toBe(3);
   });
 
   it('종류가 다른 값과 없는 날짜는 시작하지 않는다', async () => {

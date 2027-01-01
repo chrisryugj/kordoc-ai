@@ -18,6 +18,7 @@ import { formatOf } from '../files/format.js';
 import { sumFindings, weekdayFindings } from '../gongmun/consistency.js';
 import { plainText } from '../gongmun/lint.js';
 import { ratioFindings, tableRatioFindings } from '../gongmun/ratio.js';
+import { headerFlags, isHwp5 } from '../hwp-save/hwp5.js';
 import { patchedBytes } from '../hwpx-tools/index.js';
 import { outputDir, outputFile, safeFileName, stemOf } from '../output/index.js';
 import { textOf } from '../search/index.js';
@@ -27,7 +28,12 @@ const TEXT = new Set(['md', 'txt', 'csv']);
 /** 화면에 보일 자리 수 (문서마다). 바꾸기는 모두 한다 */
 const MAX_HITS = 200;
 
-interface Doc { text: string; blocks: IRBlock[]; kind: 'hangul' | 'text' | 'other' }
+/** why: 고치지 못하는 이유 (kind other) */
+interface Doc { text: string; blocks: IRBlock[]; kind: 'hangul' | 'text' | 'other'; why?: string }
+
+const NOT_HANGUL = '한글 문서와 글 파일만 고칩니다';
+const OLD_HWP = '예전 판(HWP 3) 문서는 바로 고치지 못합니다. 한글에서 HWPX로 저장한 뒤 다시 하세요';
+const LOCKED = '암호가 걸렸거나 배포용으로 저장한 문서는 고치지 못합니다. 한글에서 일반 문서로 저장한 뒤 다시 하세요';
 
 async function readHangul(data: Uint8Array): Promise<{ text: string; blocks: IRBlock[] }> {
   // 패치할 글은 keep 출력이어야 한다 (lintFix 와 같다)
@@ -36,11 +42,21 @@ async function readHangul(data: Uint8Array): Promise<{ text: string; blocks: IRB
   return { text: r.markdown, blocks: r.blocks };
 }
 
+/** 암호(0x02)·배포용(0x04)·DRM(0x10) HWP: 읽히더라도 고쳐 쓰지는 못한다. 잘린 파일은 읽기가 이유를 낸다 */
+function isLocked(data: Uint8Array): boolean {
+  try { return isHwp5(data) && (headerFlags(data) & 0x16) !== 0; } catch { return false; }
+}
+
 async function readDoc(path: string, signal?: AbortSignal): Promise<Doc> {
   const fmt = formatOf(path);
-  if (fmt === 'hwpx' || fmt === 'hwp') return { ...(await readHangul(await readFile(path))), kind: 'hangul' };
+  const plain = async () => (await textOf(path, signal)).chunks.map((c) => c.text).join('\n');
+  if (fmt === 'hwpx' || fmt === 'hwp') {
+    const data = await readFile(path);
+    if (isLocked(data)) return { text: await plain().catch((err) => { throw signal?.aborted ? err : new Error(`${LOCKED}.`); }), blocks: [], kind: 'other', why: LOCKED };
+    return { ...(await readHangul(data)), kind: 'hangul' };
+  }
   if (TEXT.has(fmt)) return { text: decodeText(await readFile(path)), blocks: [], kind: 'text' };
-  return { text: (await textOf(path, signal)).chunks.map((c) => c.text).join('\n'), blocks: [], kind: 'other' };
+  return { text: await plain(), blocks: [], kind: 'other', why: fmt === 'hwp3' ? OLD_HWP : NOT_HANGUL };
 }
 
 /** 새 낱말의 문장부호를 그 자리의 표기로: 병합 칸 표는 엔티티, 문단·표 칸은 역슬래시 */
@@ -164,7 +180,7 @@ async function one(path: string, changes: Change[], p: Parameters<typeof valuesR
     return { text: `${left} ${plainText(doc.text.slice(u.start, u.end))} ${right}`.trim(), reason: '이 단위로는 새 금액이 딱 떨어지지 않습니다' };
   });
   if (doc.kind === 'other') {
-    return { path, ok: true, found: 0, hits: [], manual: [...hits.slice(0, MAX_HITS).map((h) => ({ text: `${h.left} ${h.before} ${h.right}`.trim(), reason: '한글 문서와 글 파일만 고칩니다' })), ...manual] };
+    return { path, ok: true, found: 0, hits: [], manual: [...hits.slice(0, MAX_HITS).map((h) => ({ text: `${h.left} ${h.before} ${h.right}`.trim(), reason: doc.why ?? NOT_HANGUL })), ...manual] };
   }
   const base = { path, ok: true, found: hits.length, hits: hits.slice(0, MAX_HITS), manual };
   if (p.dry_run) return base;
