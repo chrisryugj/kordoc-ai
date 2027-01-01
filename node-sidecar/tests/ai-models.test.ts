@@ -46,7 +46,7 @@ beforeAll(async () => {
       });
       if (stall) {
         // 앞부분만 보내고 멈춤 → 테스트가 취소
-        res.write(blob.subarray(start, start + 128 * 1024), () => setTimeout(() => stall?.(), 50));
+        res.write(blob.subarray(start, start + 128 * 1024), () => stall?.());
         return;
       }
       res.end(blob.subarray(start));
@@ -87,7 +87,8 @@ describe('llm_download', () => {
     const e = entry();
     const part = join(llmDir(), `${e.file}.part`);
     const ac = new AbortController();
-    stall = () => ac.abort();
+    // 보낸 뒤 50ms 에 멈추면 바쁜 PC 에서는 아직 한 바이트도 못 써서 이어 받을 조각이 비었다 → 디스크에 쓰인 것을 보고 멈춘다
+    stall = () => void vi.waitFor(() => expect(statSync(part).size).toBeGreaterThan(0), { timeout: 8_000, interval: 10 }).catch(() => {}).finally(() => ac.abort());
     await expect(downloadModel(e, ac.signal)).rejects.toThrow();
     stall = null;
     expect(existsSync(part)).toBe(true);
