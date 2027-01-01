@@ -47,7 +47,7 @@ try {
   await openBatch();
   // ── 할 일 묶음(동사형 이름) · 시작 못 하는 까닭
   const groups = await page.$$eval('.kd-tasklist h2', (hs) => hs.map((h) => h.textContent.trim()));
-  check('할 일 묶음 순서', JSON.stringify(groups) === JSON.stringify(['합치기·나누기', '모으기', '만들기', '가리기', '줄이기·인쇄하기', '비교하기', '찾기·뽑기', '바꾸기', '지켜보기']), groups.join(' / '));
+  check('할 일 묶음 순서', JSON.stringify(groups) === JSON.stringify(['합치기·나누기', '모으기', '만들기', '고치기', '가리기', '줄이기·인쇄하기', '비교하기', '찾기·뽑기', '바꾸기', '지켜보기']), groups.join(' / '));
   const pressed = await page.$eval('.kd-taskitem[aria-pressed="true"]', (e) => e.dataset.task);
   check('처음 고른 일 = 문서 수합', pressed === 'collect', pressed);
   const startOff = await page.evaluate(() => [...document.querySelectorAll('.kd-batch-go button')].find((b) => b.textContent.trim().startsWith('시작'))?.disabled);

@@ -114,7 +114,7 @@ async function run(width, height) {
     const ibadges = await page.evaluate((i) => [...document.querySelectorAll(`#inbox-${i} .kd-inbox-law .kd-badge`)].map((b) => b.textContent), id);
     // 시행일 안내는 단추 말풍선으로 옮김
     const lawTip = await page.evaluate((i) => [...document.querySelectorAll(`#inbox-${i} button`)].find((b) => b.textContent.includes('인용 법령 확인'))?.dataset.tip ?? '', id);
-    check(`[${tag}] 접수함: 공문 시행일 안내`, lawTip.includes('시행일(3. 2.(월)) 당시 조문과 지금 조문도 견줍니다'), lawTip);
+    check(`[${tag}] 접수함: 공문 시행일 안내`, /시행일\((?:2026\. )?3\. 2\.\(월\)\) 당시 조문과 지금 조문도 견줍니다/.test(lawTip), lawTip);
     for (const b of ['맞음', '항 없음', '개정됨', '그 뒤 생김', '이름 바뀜']) check(`[${tag}] 접수함 배지 ${b}`, ibadges.includes(b));
     // 개정된 인용을 펼쳐 공문 문장과 법제처 원문을 나란히 (넓은 자리에서는 두 칸)
     const cols = await page.evaluate((i) => {

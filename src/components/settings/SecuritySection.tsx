@@ -123,7 +123,7 @@ export function SecuritySection({ active }: { active: boolean }) {
       <div className="flex flex-wrap items-center gap-3 mt-5">
         <div className="min-w-0 flex-1">
           <h3 className="kd-label">이 PC의 작업 흔적</h3>
-          <p className="kd-small kd-muted">AI 대화, 최근 문서, 만든 파일의 경로 기록, 복구·작업 사본, 임시 파일, 편집기 자동 저장을 지웁니다. 공용 PC를 쓰거나 PC를 반납하기 전에 씁니다.</p>
+          <p className="kd-small kd-muted">AI 대화, 최근 문서, 만든 파일의 경로 기록, 복구·작업 사본, 임시 파일, 편집기 자동 저장을 지웁니다. 공용 PC나 반납할 PC에서 씁니다.</p>
         </div>
         <Button variant="secondary" size="sm" onClick={() => setWipeAsk(true)}><Eraser size={13} /> 모두 지우기</Button>
       </div>
