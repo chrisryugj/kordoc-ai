@@ -89,7 +89,7 @@ export function weekdayFindings(text: string, now = new Date()): LintFinding[] {
 
 // ── 표 합계 ──
 
-const TOTAL_LABEL = /^(합\s*계|총\s*계|총\s*합\s*계|계|총\s*액|합)$/;
+export const TOTAL_LABEL = /^(합\s*계|총\s*계|총\s*합\s*계|계|총\s*액|합)$/;
 const SUBTOTAL_LABEL = /^(소\s*계)$/;
 /** 표 전체의 합 ("계" 는 합계 줄이 따로 있거나 둘째 칸에서 사업 이름 옆이면 무리의 소계) */
 const GRAND_LABEL = /^(합\s*계|총\s*계|총\s*합\s*계|총\s*액|합)$/;
@@ -128,7 +128,7 @@ const showNum = (v: number, decimals: number, like: string) => {
 };
 
 /** 병합 칸을 펼친 격자 (병합으로 가려진 칸은 null) */
-function grid(t: IRTable): Array<Array<string | null>> {
+export function grid(t: IRTable): Array<Array<string | null>> {
   const g: Array<Array<string | null | undefined>> = Array.from({ length: t.rows }, () => Array(t.cols).fill(undefined));
   let overflow = false;
   t.cells.forEach((row, r) => {
@@ -149,7 +149,7 @@ function grid(t: IRTable): Array<Array<string | null>> {
 }
 
 /** 마크다운 GFM 표 (글 파일·블록 없는 문서) */
-function markdownTables(md: string): Array<Array<Array<string | null>>> {
+export function markdownTables(md: string): Array<Array<Array<string | null>>> {
   const out: Array<Array<Array<string | null>>> = [];
   let cur: string[][] = [];
   const flush = () => { if (cur.length >= 3) out.push(cur); cur = []; };
@@ -164,7 +164,7 @@ function markdownTables(md: string): Array<Array<Array<string | null>>> {
   return out;
 }
 
-function tablesOf(blocks: IRBlock[]): IRTable[] {
+export function tablesOf(blocks: IRBlock[]): IRTable[] {
   const out: IRTable[] = [];
   const walk = (bs: IRBlock[]) => {
     for (const b of bs) {

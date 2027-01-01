@@ -1,6 +1,6 @@
 /** 결재 전 한 번에 점검 (precheck) — AI 없이 빠른 검사를 한 목록으로
  *
- * 표기법(kordoc lint + 본문·표 숫자 + 단계 서식) · 날짜와 요일 · 표 합계 · "끝."·붙임 · 채우지 않은 자리 ·
+ * 표기법(kordoc lint + 본문·표 숫자 + 단계 서식) · 날짜와 요일 · 표 합계 · 비율과 증감 · "끝."·붙임 · 채우지 않은 자리 ·
  * 빈칸 안내 글자(HWPX 누름틀) · 남은 개인정보(정보공개 기준 룰, 남길 것 제외) · 쪽 나눔(한글: 넘친 몇 줄·쪽 끝 제목·제목 줄 없이 쪽을 넘는 표,
  * page_fit 으로 고친다). 지적마다 쪽(알 때)과 낱말 단위 발췌.
  * K팀장(ai_review)·법령 근거(law_check)는 화면이 이 결과를 보인 뒤 뒤에서 따로 부른다.
@@ -17,6 +17,7 @@ import { HEAVY_XML_BYTES, zipXmlBytes } from '../files/zip-read.js';
 import { ALL_RULES, RULE_LABELS, keepMatcher } from '../redact/index.js';
 import { contextOf, countFindings, lintWithText, plainText, replaceWords, sortFindings } from './lint.js';
 import { endMarkFindings, placeholderFindings, recipientFindings, sumFindings, weekdayFindings } from './consistency.js';
+import { ratioFindings, tableRatioFindings } from './ratio.js';
 import { findPage, pageTexts } from './pages.js';
 import { pageFitScan } from '../page-fit/index.js';
 
@@ -72,6 +73,8 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
     extra.push(f);
   }
   checked.push('표 합계');
+  extra.push(...ratioFindings(markdown), ...tableRatioFindings(parsedDoc.blocks ?? [], markdown));
+  checked.push('비율·증감');
   // 글 파일은 kordoc 원고 규칙이 "끝."을 본다. 파싱한 글은 여기서 있고 없음만
   if (parsed) {
     const mine = endMarkFindings(markdown);

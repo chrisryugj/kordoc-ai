@@ -495,7 +495,7 @@ export interface RedactResult {
 }
 
 export interface PrecheckResult {
-  /** 심각한 것부터 (같은 심각도는 문서 순서). rule 이 PRIVACY_* 면 개인정보, EMPTY_FIELD 는 빈 누름틀, SUM_MISMATCH 는 표 합계 */
+  /** 심각한 것부터 (같은 심각도는 문서 순서). rule 이 PRIVACY_* 면 개인정보, EMPTY_FIELD 는 빈 누름틀, SUM_MISMATCH 는 표 합계, RATIO_MISMATCH 는 비율·증감 */
   items: LintFinding[];
   counts: { error: number; warning: number; info: number };
   /** 바꿀 값이 정해져 lint_fix 로 서식 그대로 고칠 수 있는 지적 수 (한글 문서만) */
