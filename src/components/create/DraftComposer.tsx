@@ -41,6 +41,8 @@ const KINDS: Array<{ value: DraftKind | "general"; label: string; hint: string; 
   { value: "general", label: "일반 초안", hint: "예: 10월 24일 14시 3층 대회의실에서 전 직원 안전교육을 한다는 계획 보고서" },
   { value: "reply", label: "회신", hint: "회신할 내용을 짧게 적으세요. 예: 요청한 자료를 10월 20일까지 보내겠다", ref: "받은 공문" },
   { value: "complaint", label: "민원 답변", hint: "민원 내용과 답할 방향을 적으세요", ref: "민원 서류" },
+  { value: "objection", label: "이의신청 결과", hint: "검토 결과(인용·기각 등)와 이유를 적으세요. 처분서나 관련 규정도 함께 붙이면 그 내용으로 답합니다", ref: "이의신청서" },
+  { value: "appeal", label: "행정심판 답변서", hint: "구할 재결(기각·각하)과 처분 경위를 적으세요. 처분서·점검표 같은 증거 서류도 함께 붙이세요", ref: "심판청구서" },
   { value: "minutes", label: "회의록", hint: "회의 메모를 그대로 붙여 넣으세요" },
   { value: "onepage", label: "한 장 보고", hint: "강조할 점을 적으세요. 줄일 문서는 위에서 붙이세요", ref: "줄일 문서" },
   { value: "press", label: "보도자료", hint: "알릴 소식을 적으세요. 예: 청년 창업 지원 공모 시작" },
@@ -142,7 +144,8 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
   const orgRead = useOrgReference(preset);
   const orgRef = orgRead && orgRead.kind === preset ? orgRead : null;
   const [orgOn, setOrgOn] = useState(true);
-  const orgApply = orgOn && orgRef ? orgRef.apply : null;
+  // 답변서는 통지문 서식을 빌려 쓸 뿐이라 우리 기관 통지문을 따르지 않는다
+  const orgApply = orgOn && orgRef && kind !== "appeal" ? orgRef.apply : null;
   /** 견본 모드: 쪽·글꼴·표가 견본 그대로라 서식 옵션은 쓰지 않는다. 서식함에서 고른 견본(글꼴 단계)이 있으면 그쪽이 앞선다 */
   const orgTemplate = opts.levelsFrom ? "" : orgApply?.template_path ?? "";
   /** 마지막 초안이 따른 우리 기관 문서 */
@@ -170,6 +173,8 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
   const pickKind = (kd: DraftKind | "general") => {
     setKind(kd);
     if (kd !== "general") setPreset(kindPreset(kd));
+    // 답변서는 주장마다 답해야 해서 한 쪽으로는 모자란다
+    if (kd === "appeal") setLength("long");
     if (kd === "onepage") setPageGoal(1);
     else if (kind === "onepage") setPageGoal(0);
   };
@@ -220,7 +225,7 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
     setFirstDone(false);
     void draft.run(async ({ signal }) => {
       const r = await rpc("ai_draft", {
-        instruction: instr.trim() || (kd === "reply" ? "받은 공문에 협조하겠다는 회신 공문을 써 줘" : kd === "memo" ? "" : "공문서 초안을 써 줘"),
+        instruction: instr.trim() || (kd === "reply" ? "받은 공문에 협조하겠다는 회신 공문을 써 줘" : kd === "objection" ? "이의신청 결과를 알리는 공문을 써 줘" : kd === "appeal" ? "심판청구에 대한 답변서를 써 줘" : kd === "memo" ? "" : "공문서 초안을 써 줘"),
         preset: ps, length, ...(goal ? { pages: goal } : {}), references: rf, ...(kd !== "general" ? { kind: kd } : {}), org: orgOn,
       }, {
         signal, onToken: (t) => setMarkdown((m) => m + t),
@@ -360,7 +365,7 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
                       ))}
                     </div>
                   )}
-                  <div><Button ref={refAdd} variant="ghost" size="sm" onClick={() => void pickFiles().then((p) => setRefs([...new Set([...refs, ...p])]))}><FileUp size={13} /> {k.ref ? `${k.ref} 붙이기` : "참고 문서 붙이기"}</Button></div>
+                  <div><Button ref={refAdd} variant="ghost" size="sm" onClick={() => void pickFiles().then((p) => setRefs([...new Set([...refs, ...p])]))}><FileUp size={13} /> {!k.ref ? "참고 문서 붙이기" : refs.length ? "다른 문서 더 붙이기" : `${k.ref} 붙이기`}</Button></div>
                 </div>
               )}
               <textarea ref={askBox} className="kd-textarea" rows={kind === "memo" ? 10 : 3} value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder={k.hint} aria-label="AI에게 부탁할 내용" />
@@ -380,7 +385,7 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
               </div>
               {k.ref && !refs.length && <p className="kd-small kd-muted">{k.ref} 필요</p>}
               {!k.ref && nothingToWrite && <p className="kd-small kd-muted">무엇을 쓸지 위 칸에 적거나 참고 문서를 붙이면 켜집니다</p>}
-              <OrgLine kind={meta?.presets.find((p) => p.id === preset)?.label ?? "문서"} refInfo={orgRef} loaded={orgRead !== undefined} on={orgOn} ownSample={!!opts.levelsFrom} onChange={setOrgOn} onManage={() => openSettings("set-orgdocs")} />
+              {kind !== "appeal" && <OrgLine kind={meta?.presets.find((p) => p.id === preset)?.label ?? "문서"} refInfo={orgRef} loaded={orgRead !== undefined} on={orgOn} ownSample={!!opts.levelsFrom} onChange={setOrgOn} onManage={() => openSettings("set-orgdocs")} />}
               {draftOrg && !draft.busy && markdown.trim() && <StatusLine tone="ok">우리 기관 {draftOrg.label} {draftOrg.count}건의 구성을 따라 썼습니다</StatusLine>}
               {draftNote && !draft.busy && markdown.trim() && <StatusLine tone="warn">{draftNote}</StatusLine>}
               <ErrorLine message={draft.error} />

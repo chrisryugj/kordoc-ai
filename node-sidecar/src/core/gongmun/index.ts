@@ -176,6 +176,21 @@ export function officialFrame(md: string, org = getSettings().org): { markdown: 
   return { markdown: body, docHead: head, ...(docFoot ? { docFoot } : {}) };
 }
 
+/** 위원회에 내는 서류("○○행정심판위원회 귀중"으로 끝나는 답변서)의 끝맺음: 날짜는 가운데, 낸 기관은 오른쪽. 그 서류에는 "끝."을 쓰지 않는다 */
+export function submissionTail(md: string): string | null {
+  const lines = md.trimEnd().split('\n');
+  let i = lines.length - 1;
+  if (!/^[^\s|#>].{1,40}\s귀중$/.test(lines[i])) return null;
+  for (i--; i >= 0; i--) {
+    const t = lines[i].trim();
+    // 초안의 날짜 줄은 "2026\\. 1. 5." 로 온다 (escapeLineDates)
+    if (/^\d{4}\\?\. [\d○]+\. [\d○]+\.$/.test(t)) lines[i] = `<center>${t.replace('\\', '')}</center>`;
+    else if (/^피청구인\s/.test(t)) lines[i] = `<right>${t}</right>`;
+    else if (t) break;
+  }
+  return lines.join('\n');
+}
+
 const templateCache = fileCache<Uint8Array>(8);
 
 /** 견본 HWPX 바이트 (HWP 는 rhwp 로 HWPX 로 바꿔 캐시) */
@@ -236,6 +251,8 @@ async function fromPreset(md: string, preset: GongmunPreset, p: GenerateParams, 
     if (frame.docHead) gongmun.docHead = { ...frame.docHead, ...(p.slogan?.trim() ? { slogan: p.slogan.trim() } : {}) };
     if (frame.docFoot) gongmun.docFoot = frame.docFoot;
   }
+  const submission = preset === 'notice' ? submissionTail(body) : null;
+  if (submission) body = submission;
   if (p.agency?.trim()) gongmun.agency = checkAgency(p.agency);
   if (p.levels_from) {
     const levels = await levelsFrom(p.levels_from, signal);
@@ -246,7 +263,8 @@ async function fromPreset(md: string, preset: GongmunPreset, p: GenerateParams, 
   if (p.toc !== undefined) gongmun.toc = p.toc;
   if (p.approval?.length) gongmun.approval = p.approval;
   if (p.page_numbers !== undefined) gongmun.pageNumbers = p.page_numbers;
-  if (p.end_mark !== undefined) gongmun.endMark = p.end_mark;
+  if (submission) gongmun.endMark = false;
+  else if (p.end_mark !== undefined) gongmun.endMark = p.end_mark;
   const profile = p.profile_from ? await profileFrom(p.profile_from) : undefined;
   signal?.throwIfAborted();
 

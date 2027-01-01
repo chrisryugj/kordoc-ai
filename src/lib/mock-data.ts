@@ -123,7 +123,7 @@ export function fakeLint(text: string): LintFinding[] {
 }
 
 export const GONGMUN_META: GongmunMeta = {
-  kind_presets: { reply: "official", complaint: "official", minutes: "minutes", onepage: "report", press: "press", memo: "report" },
+  kind_presets: { reply: "official", complaint: "official", objection: "official", appeal: "notice", minutes: "minutes", onepage: "report", press: "press", memo: "report" },
   presets: [
     { id: "official", label: "기안문", description: "대외 시행문·협조문. 법정 항목부호(1. 가. 1))와 끝 표시" },
     { id: "report", label: "보고서", description: "□ ○ - 개조식 보고서. 장 제목 띠와 쪽번호" },

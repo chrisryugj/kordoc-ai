@@ -47,7 +47,7 @@ export type AutoRunKind = "summarize" | "redact" | "precheck";
 export interface WorkbenchFocus { path: string; page?: number; mark?: string; tool?: ToolId; run?: AutoRunKind; copyOf?: CopyOf }
 /** fallback: 우클릭 빠른 동작이 실패해 연 것 (사용자가 이 화면을 부른 게 아니다: 고친 표가 있으면 바꾸지 않고 알리기만) */
 export interface BatchStart { paths: string[]; task?: BatchTaskId; autoRun?: boolean; fallback?: boolean }
-export type DraftKind = "reply" | "complaint" | "minutes" | "onepage" | "press" | "memo";
+export type DraftKind = "reply" | "complaint" | "objection" | "appeal" | "minutes" | "onepage" | "press" | "memo";
 export interface AgentTask { text: string; label: string }
 export interface CreateStart {
   path?: string; route?: "library" | "blank" | "ai" | "convert"; kind?: DraftKind; markdown?: string; references?: string[]; recover?: { title?: string; working?: boolean };

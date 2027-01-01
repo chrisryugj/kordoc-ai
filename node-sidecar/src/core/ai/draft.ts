@@ -15,7 +15,7 @@ import { asksToMaskText } from './agent-step.js';
 import { loadDocs, selectPassages, unseenIn, type LoadedDoc } from './docs.js';
 import { headOf } from '../../../studio-plugin/whole-cut.mjs';
 import {
-  KIND_GUIDE, KIND_PRESET, LENGTH_GUIDE, LENGTH_TOKENS, MARKDOWN_RULES, pagesGuide, PRESET_GUIDE, PRESET_LABEL, type DraftKind,
+  APPEAL_RIGHTS, type DraftKind, formGuide, KIND_GUIDE, KIND_PRESET, LENGTH_GUIDE, LENGTH_TOKENS, MAIN_DOC, MARKDOWN_RULES, pagesGuide, PRESET_LABEL,
 } from './draft-guides.js';
 import { splitLine } from './fit-lines.js';
 import { numbersNote } from './verify.js';
@@ -51,6 +51,27 @@ function ensureTitle(md: string, instruction: string): string {
   if (bold) return `# ${bold[1].trim()}\n${rest.join('\n')}`;
   if (first && first.length <= 60 && !/^\s*([-*>|□ㅇ○※]|\d+[.)]|[가-하][.)])/.test(first)) return `# ${first.replace(/^#+\s*/, '').trim()}\n${rest.join('\n')}`;
   return `# ${headOf(instruction.split('\n')[0], 40).trim() || '제목'}\n\n${t}`;
+}
+
+/** 불복 안내가 빠진 이의신청 결과 통지에 그 항목을 넣는다: 결과를 알릴 때 꼭 함께 적어야 하는데 모델이 빠뜨린다 */
+export function withAppealRights(md: string): string {
+  if (/행정심판|행정소송/.test(md)) return md;
+  const lines = md.trimEnd().split('\n');
+  const attach = lines.findIndex((l) => /^붙\s*임/.test(l));
+  let at = attach < 0 ? lines.length : attach;
+  while (at > 0 && !lines[at - 1].trim()) at--;
+  const no = lines.slice(0, at).reduce((n, l) => Number(/^(\d{1,2})\.\s/.exec(l)?.[1] ?? n), 0);
+  // 본문 끝의 "끝." 은 새 항목 뒤로 옮긴다
+  const end = /\s*끝\.\s*$/.test(lines[at - 1]) ? '  끝.' : '';
+  lines[at - 1] = lines[at - 1].replace(/\s*끝\.\s*$/, '');
+  lines.splice(at, 0, `${no + 1}. ${APPEAL_RIGHTS}`, `  가. 대상이 되는 처분: ○○${end}`);
+  return lines.join('\n');
+}
+
+/** 답변서 끝의 날짜·낸 기관·받는 위원회. 모델이 빠뜨리면 빈칸으로 넣고, 그 뒤에 붙인 "끝." 은 뗀다 */
+export function withSubmissionTail(md: string): string {
+  const t = md.trimEnd().replace(/\s*끝\.$/, '');
+  return /귀중$/.test(t) ? t : `${t}\n\n${new Date().getFullYear()}. ○. ○.\n\n피청구인 ○○\n\n○○행정심판위원회 귀중`;
 }
 
 /** 고쳐 쓸 error 목록 (표기법 + 개조식 문체) */
@@ -180,9 +201,10 @@ export async function referenceText(docs: LoadedDoc[], kind: DraftKind | undefin
   let late: boolean | undefined;
   let unresolved: string[] | undefined;
   let rest = docs;
-  if (kind === 'reply') {
+  const main = kind && MAIN_DOC[kind];
+  if (main) {
     const share = docs.length > 1 ? Math.floor(room * 0.7) : room;
-    const c = await condense(whole(docs[0], '받은 공문'), share, signal, '보낸 기관·문서번호·시행일·제목·요청 사항·제출 기한·제출 양식');
+    const c = await condense(whole(docs[0], main.label), share, signal, main.focus);
     head = c.text;
     partial = c.partial;
     late = c.late;
@@ -207,18 +229,23 @@ export async function draftDocument(params: DraftParams, signal: AbortSignal): P
   const kind = params.kind && params.kind in KIND_GUIDE ? params.kind : undefined;
   if (kind === 'memo' && !instruction && !params.references?.length) throw new Error('정리할 메모를 붙여 넣거나 메모 파일을 붙이세요.');
   if (!instruction && !params.references?.length) throw new Error('무엇을 쓸지 지시를 입력하거나 참고 문서를 고르세요.');
-  if (kind === 'reply' && !params.references?.length) throw new Error('회신할 공문(받은 공문)을 참고 문서로 넣으세요.');
+  const main = kind && MAIN_DOC[kind];
+  if (main && !params.references?.length) throw new Error(main.missing);
   if (instruction.length > INSTRUCTION_MAX) throw new Error(tooLong(instruction.length, INSTRUCTION_MAX));
 
   const preset = normalizeGongmunPreset(params.preset || (kind ? KIND_PRESET[kind] : undefined));
   const pages = Number.isInteger(params.pages) && params.pages! > 0 ? Math.min(params.pages!, 10) : kind === 'onepage' && !params.length ? 1 : 0;
   const length = pages ? (pages > 1 ? 'long' : 'medium') : params.length ?? 'medium';
   const maxTokens = LENGTH_TOKENS[length] ?? LENGTH_TOKENS.medium;
-  const system = [ROLE, FIDELITY_RULES, MARKDOWN_RULES, PRESET_GUIDE[preset], kind ? KIND_GUIDE[kind] : '', pages ? pagesGuide(preset, pages) : LENGTH_GUIDE[length]].filter(Boolean).join('\n\n');
+  const system = [ROLE, FIDELITY_RULES, MARKDOWN_RULES, formGuide(preset, kind), kind ? KIND_GUIDE[kind] : '', pages ? pagesGuide(preset, pages) : LENGTH_GUIDE[length]].filter(Boolean).join('\n\n');
 
   const docs = params.references?.length ? await loadDocs(params.references, signal) : [];
+  // 처분서·점검표를 먼저 붙였어도 이의신청서·심판청구서를 첫 문서로 읽는다
+  const at = main?.find ? docs.findIndex((d) => main.find!.test(`${d.name}\n${d.text.slice(0, 2000)}`)) : 0;
+  if (at > 0) docs.unshift(...docs.splice(at, 1));
   const org = orgContext();
-  const orgRef = params.org ? await orgCorpusReference(preset, signal) : null;
+  // 답변서는 통지문 서식을 빌려 쓸 뿐이라 우리 기관 통지문의 구성을 따르지 않는다
+  const orgRef = params.org && kind !== 'appeal' ? await orgCorpusReference(preset, signal) : null;
   const orgForm = orgRef?.text ?? '';
   const budget = await contextCharBudget({ reserveTokens: maxTokens, signal });
   // 모델 창에 들지 않는 지시는 보내기 전에 알린다: 보내면 공급자가 영어 오류("context size is too small")를 냈다.
@@ -236,9 +263,12 @@ export async function draftDocument(params: DraftParams, signal: AbortSignal): P
     if (!/인사|기원/.test(instruction)) md = dropGreeting(md);
     if (received && !DOC_NO.test(instruction)) md = fixRelatedLine(md, received);
     if (received && !/수신/.test(instruction)) md = fixRecipientLine(md, received);
+    if (kind === 'objection') md = withAppealRights(md);
+    if (kind === 'appeal') md = withSubmissionTail(md);
     return md;
   };
 
+  const label = kind === 'appeal' ? '행정심판 답변서' : PRESET_LABEL[preset];
   const parts = [
     kind === 'memo'
       ? `[작성 지시]\n아래 메모를 개조식 보고서로 정리하세요.${instruction ? `\n\n[메모]\n${instruction}` : ''}`
@@ -249,10 +279,10 @@ export async function draftDocument(params: DraftParams, signal: AbortSignal): P
     received ? `[받은 공문 번호]\n${received.ref}` : '',
     received?.recipient ? `[회신 받을 곳]\n${received.recipient}` : '',
     refs.text ? `[참고 문서]\n${refs.text}` : '',
-    `위 지시${refs.text ? '와 참고 문서' : ''}로 ${PRESET_LABEL[preset]} 초안을 마크다운으로 쓰세요. 문서 본문만 출력하세요.`,
+    `위 지시${refs.text ? '와 참고 문서' : ''}로 ${label} 초안을 마크다운으로 쓰세요. 문서 본문만 출력하세요.`,
   ].filter(Boolean);
 
-  sendProgress({ current: 1, total: 3, message: `${PRESET_LABEL[preset]} 초안 쓰는 중` });
+  sendProgress({ current: 1, total: 3, message: `${label} 초안 쓰는 중` });
   const first = await ask({ system, messages: [{ role: 'user', content: parts.join('\n\n') }], maxTokens, signal });
   redacted += first.redacted;
   // 가려서 쓰라는 지시면 모델이 쓴 ● 는 일부러 가린 것이라 되돌리지 않는다 (rewrite.ts 와 같다. 되돌리면 가리라던 연락처가 초안에 들어갔다)
@@ -292,8 +322,9 @@ export async function draftDocument(params: DraftParams, signal: AbortSignal): P
     // 골라 읽은 초안도 알린다 (칸 채우기와 같다): 알림이 없어 문서 전체를 읽고 쓴 초안처럼 보였다
     refs.picked ? '참고 문서가 길어 지시와 가까운 부분만 읽고 썼습니다. 빠진 내용이 없는지 원문과 견주세요.' : '',
     // 지어낸 숫자를 사람이 바로 찾게 한다. 우리 기관 문서에서 가져온 구성 글은 견주는 자료에 넣지 않는다: 지난 문서의 숫자가 들어와도 알린다
-    numbersNote(markdown, [instruction, todayText(), org, received?.ref ?? '', received?.recipient ?? '', ...docs.map((d) => d.text)]),
+    numbersNote(markdown, [instruction, todayText(), org, kind === 'objection' ? APPEAL_RIGHTS : '', received?.ref ?? '', received?.recipient ?? '', ...docs.map((d) => d.text)]),
     unseenIn(docs),
+    kind === 'objection' ? '행정심판·행정소송 기간(90일)은 행정기본법 제36조에 따라 적었습니다. 그 처분의 법령에 다른 기간이 있으면 고치세요.' : '',
   ].filter(Boolean);
   return {
     markdown: escapeLineDates(markdown), redacted,

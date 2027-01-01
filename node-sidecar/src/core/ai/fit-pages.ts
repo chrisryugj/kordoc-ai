@@ -54,13 +54,16 @@ function levelOf(line: string): { level: number; ordered: boolean } {
 /** 손대지 않는 줄: 두문·결문·근거·붙임·끝 표시, 결론(⇒) */
 const FIXED = /^(?:(?:수신|\(경유\)|경유|참조|제목|시행|접수|붙임|첨부|문의)(?:[\s:：]|$)|⇒|※\s*문의|(?:\d{1,2}\.\s*)?관련\s*[:：])/;
 
+/** 빠지면 안 되는 줄: 이의신청 결과의 불복 안내와 그 대상, 답변서 끝의 날짜·피청구인·받는 위원회 */
+const KEEP = /행정심판 또는 행정소송|대상이 되는 처분|^피청구인\s|귀중$|^\d{4}\\?\. [\d○]+\. [\d○]+\.$/;
+
 /** AI 가 고를 수 있는 줄 번호 (0부터) */
 export function trimmable(lines: Lines): number[] {
   // 첫 장 제목 앞(보고 날짜·담당 줄)은 머리 표가 된다
   const firstChapter = lines.findIndex((l) => l !== null && /^#{2,6}\s/.test(l));
   return lines.flatMap((l, i) => {
     const t = l?.trim();
-    if (!t || i < firstChapter || isHeading(t) || FIXED.test(t) || /끝\.?$/.test(t)) return [];
+    if (!t || i < firstChapter || isHeading(t) || FIXED.test(t) || KEEP.test(t) || /끝\.?$/.test(t)) return [];
     return levelOf(t).level === ATTACHED && !/^※/.test(t) ? [] : [i];
   });
 }
