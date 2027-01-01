@@ -2,7 +2,7 @@
  * 한글 편집기 표 단축키 (한컴 도움말 "단축키 일람"의 표 내부·셀 블록·표 선택 상태)
  *  - 칸 안: 마지막 칸 Tab 줄 추가 · Ctrl+Enter 줄 추가(표 밖 쪽 나누기 아님) · Ctrl+Backspace 줄 지우기 · Alt+Insert · Ctrl+Tab 탭
  *  - 쉬운 계산식: Ctrl+Shift+H 가로 합계 · Ctrl+Shift+V 세로 합계 (값과 실행 취소)
- *  - 셀 블록: F7 칸 전체 · F8 줄 전체 · M 합치기 · W 너비 같게(실행 취소 한 단계) · H 는 글자가 들어가지 않음
+ *  - 셀 블록: F7 칸 전체 · F8 줄 전체 · M 합치기 · W 너비 같게 · H 높이 같게(고른 셀만, 실행 취소 한 단계, 표 메뉴·우클릭 메뉴에서도)
  *    Enter 는 편집 상태로(문단을 나누지 않음) · Ctrl+E 셀 내용 지우기 · P 표/셀 속성 · Shift+Esc 표 빠져나가기
  *  - 표 선택(Esc): P 개체 속성
  *  - 표 키를 쓰면 안 되는 자리: 머리말 편집 중(본문 커서가 칸에 남아 있음) · 중첩 표 안(스튜디오 명령이 바깥 표를 바꿈)
@@ -75,13 +75,13 @@ try {
     const sv = window.__sv; const w = sv.wasm; const ih = sv.getInputHandler();
     const P = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
     const d = P(w.getTableDimensions(0, 1, 0));
-    const texts = []; const widths = [];
-    for (let i = 0; i < d.cellCount; i++) { texts.push(w.getTextInCell(0, 1, 0, i, 0, 0, 50)); widths.push(P(w.getCellProperties(0, 1, 0, i)).width); }
+    const texts = []; const widths = []; const heights = []; const stored = [];
+    for (let i = 0; i < d.cellCount; i++) { texts.push(w.getTextInCell(0, 1, 0, i, 0, 0, 50)); const size = P(w.getCellProperties(0, 1, 0, i)); widths.push(size.width); stored.push(size.height); heights.push(Math.round(JSON.parse(w.doc.getTableCellBboxes(0, 1, 0)).find((b) => b.cellIdx === i).h * 10) / 10); }
     const r = ih.cursor?.getSelectedCellRange?.();
     const p = ih.getCursorPosition();
     const dialogs = [...document.querySelectorAll('.dialog-title, .modal-title')].filter((e) => e.offsetParent).map((e) => e.textContent.trim());
     return {
-      rows: d.rowCount, cells: d.cellCount, texts, widths, paras: w.getParagraphCount(0),
+      rows: d.rowCount, cells: d.cellCount, texts, widths, heights, stored, paras: w.getParagraphCount(0),
       cellParas: p.cellIndex !== undefined ? w.getCellParagraphCount(0, 1, 0, p.cellIndex) : -1,
       block: ih.isInCellSelectionMode(), object: !!ih.cursor?.isInTableObjectSelection?.(),
       range: r ? `${r.startRow},${r.startCol}-${r.endRow},${r.endCol}` : '', inCell: p.cellIndex !== undefined, cell: p.cellIndex, dialogs,
@@ -154,6 +154,40 @@ try {
   await press('KeyH');
   s = await state();
   check('셀 블록 H 는 글자로 들어가지 않음 (블록 유지)', s.block && !s.texts.some((t) => /h/i.test(t)), s.texts.join('|'));
+  // 줄 높이를 다르게 만든 뒤 H: 고른 두 줄만 같아진다 (칸에 적힌 높이가 아니라 그려진 높이로 본다)
+  const allSame = (v) => Math.max(...v) - Math.min(...v) < 3;
+  await press('Escape Escape'); await toCell(1); await press(`F5 ${'Control+ArrowDown '.repeat(10)}Escape`);
+  const pick = async (from, to) => { await toCell(from); await press('F5'); await studio.evaluate(([r, c]) => { const ih = window.__sv.getInputHandler(); ih.cursor.setCellSelectionAnchor(0, 0); ih.cursor.setCellSelectionFocus(r, c); ih.updateCellSelection(); }, to); };
+  await pick(0, [1, 2]);
+  const tall = await state();
+  await press('KeyH');
+  s = await state();
+  check('셀 블록 H 는 고른 줄의 높이를 같게', !allSame(tall.heights.slice(0, 6)) && allSame(s.heights.slice(0, 6)), `${tall.heights} → ${s.heights}`);
+  check('H 는 고르지 않은 줄을 바꾸지 않고 블록을 유지', s.stored.slice(6).join() === tall.stored.slice(6).join() && s.block && s.range === '0,0-1,2', `${s.range} ${s.stored}`);
+  await undo();
+  s = await state();
+  check('H 는 실행 취소 한 단계', s.heights.join() === tall.heights.join(), `${s.heights}`);
+  // 우클릭 메뉴와 표 메뉴
+  await press('Escape Escape'); await pick(0, [1, 2]);
+  const cellAt = await studio.evaluate(() => { const r = document.querySelector('#scroll-content canvas').getBoundingClientRect(); const b = JSON.parse(window.__sv.wasm.doc.getTableCellBboxes(0, 1, 0))[1]; const k = r.width / window.__sv.wasm.getPageInfo(0).width; return { x: r.left + (b.x + b.w / 2) * k, y: r.top + (b.y + b.h / 2) * k }; });
+  await page.mouse.click(ib.x + cellAt.x, ib.y + cellAt.y, { button: 'right' });
+  await sleep(300);
+  const ctx = await studio.evaluate(() => { const e = document.querySelector('.context-menu .md-item[data-cmd="table:cell-height-equal"]'); const on = !!e && !e.classList.contains('disabled'); if (on) e.click(); return { on, open: !!document.querySelector('.context-menu') }; });
+  await sleep(300);
+  s = await state();
+  check('우클릭 메뉴의 셀 높이를 같게', ctx.on && !ctx.open && allSame(s.heights.slice(0, 6)), `${JSON.stringify(ctx)} ${s.heights}`);
+  await undo(); await press('Escape Escape'); await pick(0, [1, 2]);
+  const menu = await studio.evaluate(() => {
+    const e = document.querySelector('.md-item[data-cmd="ext:kordoc-cell-height-equal"]');
+    e.closest('.menu-item').querySelector('.menu-title').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    const on = !e.classList.contains('disabled');
+    e.click();
+    return { on, label: e.textContent };
+  });
+  await sleep(300);
+  s = await state();
+  check('표 메뉴의 셀 높이를 같게', menu.on && allSame(s.heights.slice(0, 6)), `${JSON.stringify(menu)} ${s.heights}`);
+  await undo(); await press('Escape Escape'); await toCell(4); await press('F5 F8');
   await press('KeyM');
   s = await state();
   check('셀 블록 M 은 셀 합치기', s.cells === 7, `${base.cells} → ${s.cells}`);
@@ -165,7 +199,8 @@ try {
   await press('KeyW');
   s = await state();
   const row1 = (st) => st.widths.slice(3, 6);
-  check('셀 블록 W 는 줄 전체 칸 너비를 같게', new Set(row1(uneven)).size > 1 && new Set(row1(s)).size === 1, `${row1(uneven)} → ${row1(s)}`);
+  check('셀 블록 W 는 고른 셀의 너비를 같게', !allSame(row1(uneven)) && allSame(row1(s)), `${row1(uneven)} → ${row1(s)}`);
+  check('W 는 다른 줄을 바꾸지 않고 블록을 유지', [0, 1, 2, 6, 7, 8].every((i) => s.widths[i] === uneven.widths[i]) && s.block, `${uneven.widths} → ${s.widths}`);
   await undo();
   s = await state();
   check('W 는 실행 취소 한 단계', row1(s).join() === row1(uneven).join(), `${row1(s)}`);

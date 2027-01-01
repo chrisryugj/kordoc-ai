@@ -104,9 +104,7 @@ export const TABLE_KEYS = [
   ['block', true, false, false, 'e', 'ext:kordoc-cell-clear'], // 셀 내용 지우기
   ['block', false, false, false, 'f7', 'ext:kordoc-select-col'], // 칸 전체
   ['block', false, false, false, 'f8', 'ext:kordoc-select-row'], // 줄 전체
-  // 셀 높이를 같게: rhwp 0.8.7 조판은 한 줄 높이를 바꾸면 다른 줄 높이도 따라 변해 맞출 수 없다.
-  // 스튜디오 명령 자리(지금은 꺼짐)로 보내 글자가 칸에 들어가지 않게만 한다
-  ['block', false, false, false, 'h', 'table:cell-height-equal'],
+  ['block', false, false, false, 'h', 'ext:kordoc-cell-height-equal'], // 셀 높이를 같게
   ['block', false, false, false, 'w', 'ext:kordoc-cell-width-equal'], // 셀 너비를 같게
   ['block', false, false, false, 'p', 'table:cell-props'], // 표/셀 속성
   ['block', false, false, false, 'l', 'table:border-each'], // 각 셀마다 적용: 테두리
@@ -261,47 +259,64 @@ function selectLine(s, which) {
 }
 
 /**
- * 셀 너비를 같게(W). HWP 표는 칸(열)마다 너비가 하나라(스튜디오는 그래서 이 명령을 비워 뒀다)
- * 고른 칸들이 걸친 칸(열) 전체를 그 평균 너비로 맞춘다. 범위 경계를 넘는 합친 셀이 있으면 하지 않는다.
- * cells: { i, col, colSpan, width } (HWPUNIT)
+ * 셀 너비·높이를 같게(W·H). 한컴처럼 고른 셀만 맞추고 나머지 셀은 제자리에 둔다.
+ * 스튜디오는 이 두 명령을 비워 두었지만 엔진(rhwp 0.9.2~)에는 함수가 있다: 범위 경계를 넘는 합친 셀이 있으면 오류를 내고
+ * 표를 바꾸지 않으며, 표 격자를 다시 나누면 셀 번호가 바뀌어 cellMap[옛 번호] 로 새 번호를 준다. axis: 'width' | 'height'
  */
-export function equalWidthDeltas(cells, lo, hi) {
-  const widths = [];
-  for (let k = lo; k <= hi; k++) widths.push(cells.find((c) => c.col === k && c.colSpan === 1)?.width);
-  if (hi <= lo || widths.some((v) => !v)) return null;
-  const target = widths.reduce((a, b) => a + b, 0) / widths.length;
-  const out = [];
-  for (const c of cells) {
-    const to = c.col + c.colSpan - 1;
-    if (to < lo || c.col > hi) continue;
-    if (c.col < lo || to > hi) return null; // 경계를 넘는 합친 셀
-    const d = Math.round(target * c.colSpan - c.width);
-    if (d) out.push({ cellIdx: c.i, widthDelta: d });
-  }
-  return out;
-}
-
-function equalWidths(s) {
+export function equalCells(s, axis) {
   const ih = s.getInputHandler();
   const cur = ih?.cursor;
   const ctx = ih?.getCellTableContext?.();
   const r = ih?.getSelectedCellRange?.();
-  // Ctrl+클릭으로 뺀 칸이 있으면 하지 않는다 (스튜디오 블록 계산식과 같게)
-  if (!ctx || !r || ih.hasExcludedCellSelection?.() || !ih.executeOperation) return;
+  // Ctrl+클릭으로 뺀 칸이 있거나(스튜디오 블록 계산식과 같게) 중첩 표면(표 번호가 바깥 표를 가리킨다) 하지 않는다
+  if (!ctx || !r || (ctx.cellPath?.length ?? 1) > 1 || ih.hasExcludedCellSelection?.() || !ih.executeOperation) return;
   const P = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
-  const w = s.wasm;
-  const n = P(w.getTableDimensions(ctx.sec, ctx.ppi, ctx.ci)).cellCount;
-  const cells = [];
-  for (let i = 0; i < n; i++) cells.push({ i, ...P(w.getCellInfo(ctx.sec, ctx.ppi, ctx.ci, i)), width: P(w.getCellProperties(ctx.sec, ctx.ppi, ctx.ci, i)).width });
-  const deltas = equalWidthDeltas(cells, r.startCol, r.endCol);
-  if (!deltas?.length) return;
+  const info = (i) => P(s.wasm.getCellInfo(ctx.sec, ctx.ppi, ctx.ci, i));
+  const { cellCount: count, rowCount } = P(s.wasm.getTableDimensions(ctx.sec, ctx.ppi, ctx.ci));
+  const at = (row, col) => {
+    for (let i = 0; i < count; i++) {
+      const c = info(i);
+      if (c.row <= row && row < c.row + c.rowSpan && c.col <= col && col < c.col + c.colSpan) return i;
+    }
+    return -1;
+  };
+  const [first, last] = [at(r.startRow, r.startCol), at(r.endRow, r.endCol)];
   const pos = ih.getCursorPosition();
+  let map = null;
   ih.executeOperation({
     kind: 'snapshot',
-    operationType: 'cellWidthEqual',
-    // 스튜디오의 엔진 다리는 배열을 받아 스스로 JSON 으로 바꾼다
-    operation: (wasm) => { wasm.resizeTableCells(ctx.sec, ctx.ppi, ctx.ci, deltas); return pos; },
+    operationType: axis === 'width' ? 'cellWidthEqual' : 'cellHeightEqual',
+    operation: (wasm) => {
+      let out;
+      try { out = P(wasm.doc.equalizeTableCellSizes(ctx.sec, ctx.ppi, ctx.ci, r.startRow, r.startCol, r.endRow, r.endCol, axis)); } catch { return null; }
+      if (!out.changed) return null; // 바뀐 것이 없으면 실행 취소 단계도 남기지 않는다
+      map = out.cellMap;
+      if (axis === 'height' && out.rowCount === rowCount) fitToText(wasm, ctx, r);
+      return { ...pos, cellIndex: map[pos.cellIndex] ?? pos.cellIndex };
+    },
   });
+  // 격자가 다시 나뉘면 줄·칸 번호가 달라진다: 고른 셀 블록을 같은 셀에 다시 맞춘다
+  if (!map || first < 0 || last < 0 || !cur.setCellSelectionAnchor) return;
+  const [from, to] = [info(map[first]), info(map[last])];
+  cur.setCellSelectionAnchor(from.row, from.col);
+  cur.setCellSelectionFocus(to.row + to.rowSpan - 1, to.col + to.colSpan - 1);
+  ih.updateCellSelection?.();
+}
+
+/**
+ * 글이 많아 평균 높이까지 줄지 못한 줄은 적힌 높이를 그려진 높이로 올린다: 두면 편집기 조판이 넘친 만큼을
+ * 고르지 않은 줄에서 빼서 그린다(실제 문서 표 약 330개 가운데 64개 → 6개). 쪽을 넘는 표는 조각 높이라 하지 않는다
+ */
+function fitToText(wasm, ctx, r) {
+  const boxes = JSON.parse(wasm.doc.getTableCellBboxes(ctx.sec, ctx.ppi, ctx.ci));
+  if (new Set(boxes.map((b) => b.pageIndex)).size > 1) return;
+  const up = [];
+  for (const b of boxes) {
+    if (b.row < r.startRow || b.row > r.endRow || b.rowSpan > 1) continue;
+    const heightDelta = Math.round(b.h * 75) - JSON.parse(wasm.doc.getCellProperties(ctx.sec, ctx.ppi, ctx.ci, b.cellIdx)).height; // 1px = 75 HWPUNIT
+    if (heightDelta > 75) up.push({ cellIdx: b.cellIdx, heightDelta });
+  }
+  if (up.length) wasm.resizeTableCells(ctx.sec, ctx.ppi, ctx.ci, up);
 }
 
 /** 칸(열) 번호 → 계산식 칸 이름 글자 (0 → A, 26 → AA) */
@@ -382,6 +397,7 @@ function extCommands(doc) {
     },
   ];
   const inCell = (ctx) => editable(ctx);
+  const inBlock = (ctx) => editable(ctx) && !!ctx.hasMultiCellSelection;
   out.push(
     { id: 'ext:kordoc-cell-tab', label: '표 안에서 탭', shortcutLabel: 'Ctrl+Tab', canExecute: inCell, execute: () => typeText(doc, '\t') },
     { id: 'ext:kordoc-cell-edit', label: '셀 편집 상태로', shortcutLabel: 'Enter', canExecute: inCell, execute: () => sendKey(doc, 'Escape') },
@@ -398,7 +414,8 @@ function extCommands(doc) {
     })),
     { id: 'ext:kordoc-bg-each', label: '각 셀마다 적용: 배경', shortcutLabel: 'C', canExecute: inCell, execute: (s) => openBackground(s, doc, 'table:border-each') },
     { id: 'ext:kordoc-bg-one', label: '하나의 셀처럼 적용: 배경', shortcutLabel: 'F', canExecute: inCell, execute: (s) => openBackground(s, doc, 'table:border-one') },
-    { id: 'ext:kordoc-cell-width-equal', label: '셀 너비를 같게', shortcutLabel: 'W', canExecute: inCell, execute: (s) => equalWidths(s) },
+    { id: 'ext:kordoc-cell-height-equal', label: '셀 높이를 같게', shortcutLabel: 'H', canExecute: inBlock, execute: (s) => equalCells(s, 'height') },
+    { id: 'ext:kordoc-cell-width-equal', label: '셀 너비를 같게', shortcutLabel: 'W', canExecute: inBlock, execute: (s) => equalCells(s, 'width') },
   );
   for (const [c, [name, color]] of Object.entries(TEXT_COLORS)) {
     out.push({ id: `ext:kordoc-color-${c}`, label: `${name} 글자 색`, shortcutLabel: `Ctrl+M,${c.toUpperCase()}`, canExecute: editable, execute: (s) => s.eventBus.emit('format-char', { textColor: color }) });
@@ -420,6 +437,22 @@ export function installHangulKeys(win) {
   }
   for (const [id, label] of Object.entries(MENU_LABELS)) {
     for (const s of doc.querySelectorAll(`.md-item[data-cmd="${id}"] .md-shortcut`)) s.textContent = label;
+  }
+  // 표 메뉴의 두 항목은 스튜디오에서 늘 꺼져 있다 → 우리 명령으로 돌린다
+  const equalItems = (root) => ['height', 'width'].flatMap((axis) => [...root.querySelectorAll(`.md-item[data-cmd="table:cell-${axis}-equal"]`)].map((el) => [el, `ext:kordoc-cell-${axis}-equal`]));
+  for (const [el, id] of equalItems(doc)) el.dataset.cmd = id;
+  // 우클릭 메뉴는 열 때마다 새로 그린다: 켜고 우리 명령을 더한다 (원래 처리는 빈 명령을 부르고 메뉴를 닫는다)
+  if (win.MutationObserver) {
+    new win.MutationObserver((list) => {
+      for (const menu of list.flatMap((m) => [...m.addedNodes])) {
+        if (!menu.classList?.contains('context-menu')) continue;
+        for (const [el, id] of equalItems(menu)) {
+          if (!auto.isEnabled(id)) continue;
+          el.classList.remove('disabled');
+          el.addEventListener('click', () => auto.execute(id));
+        }
+      }
+    }).observe(doc.body, { childList: true });
   }
 
   // 커서가 표 칸·셀 블록에 있는지는 편집기 서비스에 묻는다 (자동화 명령이 받는 서비스를 한 번 받아 둔다)

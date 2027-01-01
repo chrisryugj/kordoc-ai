@@ -1,6 +1,10 @@
 /** 한컴 한글 단축키 판정 (editor-host/hangul-keys.js) — 한컴 공식 단축키 일람 기준 */
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import { CHORDS, MENU_LABELS, SINGLES, TABLE_KEYS, dateText, colName, easyFormula, equalWidthDeltas, installHangulKeys, keyName, resolveKey } from '../editor-host/hangul-keys.js';
+import { CHORDS, MENU_LABELS, SINGLES, TABLE_KEYS, dateText, colName, easyFormula, equalCells, installHangulKeys, keyName, resolveKey } from '../editor-host/hangul-keys.js';
 
 type K = { key?: string; code?: string; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean; metaKey?: boolean };
 const ev = (k: K) => ({ key: '', code: '', ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, ...k });
@@ -90,7 +94,7 @@ describe('hangul-keys', () => {
     expect(resolveKey(ev({ key: 'Enter', code: 'Enter', ctrlKey: true }), { chord: null })).toBeNull();
     // 셀 블록 글자는 블록일 때만 (칸 안에서 h 는 글자)
     expect(resolveKey(letter('h'), { chord: null }, false, cell)).toBeNull();
-    expect(resolveKey(ev({ key: 'Process', code: 'KeyH' }), { chord: null }, false, { cell: true, block: true })).toEqual({ commands: ['table:cell-height-equal'] });
+    expect(resolveKey(ev({ key: 'Process', code: 'KeyH' }), { chord: null }, false, { cell: true, block: true })).toEqual({ commands: ['ext:kordoc-cell-height-equal'] });
     expect(resolveKey(ev({ key: 'Escape', code: 'Escape', shiftKey: true }), { chord: null }, false, { cell: true, block: true })).toEqual({ commands: ['ext:kordoc-table-exit'] });
     expect(resolveKey(ev({ key: 'Escape', code: 'Escape' }), { chord: null }, false, { cell: true, block: true })).toBeNull();
     // 중첩 표 칸의 Ctrl+Enter 는 삼킨다 (쪽 나누기로 바깥 문단이 갈리지 않게), 다른 키는 스튜디오 몫
@@ -106,13 +110,60 @@ describe('hangul-keys', () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it('셀 너비 같게: 고른 칸들이 걸친 칸 전체를 평균 너비로, 경계를 넘는 합친 셀이 있으면 하지 않음', () => {
-    // 2줄 3칸, 칸 너비 100·200·300 / 둘째 줄 앞 두 칸은 합친 셀(300)
-    const cell = (i: number, col: number, colSpan: number, width: number) => ({ i, col, colSpan, width });
-    const cells = [cell(0, 0, 1, 100), cell(1, 1, 1, 200), cell(2, 2, 1, 300), cell(3, 0, 2, 300), cell(4, 2, 1, 300)];
-    expect(equalWidthDeltas(cells, 0, 1)).toEqual([{ cellIdx: 0, widthDelta: 50 }, { cellIdx: 1, widthDelta: -50 }]); // 합친 셀은 합이 그대로
-    expect(equalWidthDeltas(cells, 1, 2)).toBeNull(); // 합친 셀이 칸 0~1 에 걸침
-    expect(equalWidthDeltas(cells, 2, 2)).toBeNull(); // 한 칸뿐
+  it('셀 너비·높이 같게: 고른 셀만 맞추고 셀 블록과 커서를 같은 셀에 둔다, 경계를 넘는 합친 셀·중첩 표는 그대로', async () => {
+    const require = createRequire(import.meta.url);
+    const core = await import(pathToFileURL(require.resolve('@rhwp/core')).href);
+    await core.default({ module_or_path: readFileSync(join(dirname(require.resolve('@rhwp/core')), 'rhwp_bg.wasm')) });
+    const doc = core.HwpDocument.createEmpty();
+    doc.createBlankDocument();
+    const { paraIdx, controlIdx } = JSON.parse(doc.createTable(0, 0, 0, 3, 3));
+    const sizes = (key: 'width' | 'height') => Array.from({ length: JSON.parse(doc.getTableDimensions(0, paraIdx, controlIdx)).cellCount }, (_, i) => JSON.parse(doc.getCellProperties(0, paraIdx, controlIdx, i))[key] as number);
+    const grow = (cells: number[], key: string) => doc.resizeTableCells(0, paraIdx, controlIdx, JSON.stringify(cells.map((cellIdx) => ({ cellIdx, [key]: 3000 }))));
+    grow([0, 1, 2], 'heightDelta');
+    grow([0, 3, 6], 'widthDelta');
+    const drawn = () => (JSON.parse(doc.getTableCellBboxes(0, paraIdx, controlIdx)) as { row: number; h: number }[]).map((b) => [b.row, b.h]);
+    let steps = 0;
+    let block: number[] = [];
+    let cellPath: unknown[] = [{}];
+    const run = (range: number[], axis: string) => {
+      const [startRow, startCol, endRow, endCol] = range;
+      const ih = {
+        cursor: { setCellSelectionAnchor: (r: number, c: number) => { block = [r, c]; }, setCellSelectionFocus: (r: number, c: number) => { block.push(r, c); } },
+        getCellTableContext: () => ({ sec: 0, ppi: paraIdx, ci: controlIdx, cellPath }),
+        getSelectedCellRange: () => ({ startRow, startCol, endRow, endCol }),
+        getCursorPosition: () => ({ cellIndex: 4 }),
+        executeOperation: (o: { operation: (w: unknown) => { cellIndex: number } | null }) => { const p = o.operation(wasm); if (p) { steps++; expect(p.cellIndex).toBe(4); } },
+      };
+      const wasm = { doc, getCellInfo: (...a: number[]) => JSON.parse(doc.getCellInfo(...a)), getTableDimensions: (...a: number[]) => JSON.parse(doc.getTableDimensions(...a)), resizeTableCells: (sec: number, para: number, ci: number, up: unknown) => doc.resizeTableCells(sec, para, ci, JSON.stringify(up)) };
+      equalCells({ wasm, getInputHandler: () => ih }, axis);
+    };
+    const h = sizes('height');
+    run([0, 0, 1, 2], 'height');
+    expect(new Set(sizes('height').slice(0, 6)).size).toBe(1);
+    expect(sizes('height').slice(6)).toEqual(h.slice(6));
+    // 글이 많아 못 줄어드는 줄: 그 줄만 글 높이로 남고 고르지 않은 줄은 그려진 높이도 그대로
+    doc.insertTextInCell(0, paraIdx, controlIdx, 0, 0, 0, '여러 줄이 되는 긴 글 '.repeat(12));
+    grow([6, 7, 8], 'heightDelta');
+    const last = drawn().filter(([row]) => row === 2);
+    run([0, 0, 1, 2], 'height');
+    expect(Math.abs(drawn().filter(([row]) => row === 2)[0][1] - last[0][1])).toBeLessThan(1);
+    expect(sizes('height')[0]).toBeGreaterThan(sizes('height')[3]);
+    const w = sizes('width');
+    run([1, 0, 1, 2], 'width');
+    expect(Math.max(...sizes('width').slice(3, 6)) - Math.min(...sizes('width').slice(3, 6))).toBeLessThan(3);
+    expect([...sizes('width').slice(0, 3), ...sizes('width').slice(6)]).toEqual([...w.slice(0, 3), ...w.slice(6)]); // 다른 줄은 그대로
+    expect(block).toEqual([1, 0, 1, JSON.parse(doc.getTableDimensions(0, paraIdx, controlIdx)).colCount - 1]); // 칸이 다시 나뉘어도 같은 셀
+    expect(steps).toBe(3);
+    run([0, 0, 1, 2], 'height'); // 이미 같으면 실행 취소 단계를 남기지 않는다
+    cellPath = [{}, {}];
+    grow([6, 7, 8], 'heightDelta');
+    run([0, 0, 2, 2], 'height'); // 중첩 표
+    cellPath = [{}];
+    const before = sizes('width');
+    run([0, 0, 1, 0], 'width'); // 첫 줄의 첫 셀이 범위 밖까지 걸쳐 있다
+    expect(sizes('width')).toEqual(before);
+    expect(steps).toBe(3);
+    doc.free();
   });
 
   it('쉬운 계산식: 가로는 맨 왼쪽~바로 앞 칸, 세로는 맨 위~바로 위 칸 (도움말 "가로 합계"·"세로 합계")', () => {
