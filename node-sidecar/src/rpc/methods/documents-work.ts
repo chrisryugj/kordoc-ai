@@ -39,7 +39,7 @@ export function registerDocumentWork(router: RpcRouter): void {
       agency: str(p.agency),
       levels_from: optPath(p.levels_from),
       profile_from: optPath(p.profile_from),
-      cover: cover ? { org: str(cover.org), date: str(cover.date) } : undefined,
+      cover: p.cover === false ? false : cover ? { org: str(cover.org), date: str(cover.date) } : undefined,
       toc: bool(p.toc),
       approval: strList(p.approval),
       page_numbers: bool(p.page_numbers),

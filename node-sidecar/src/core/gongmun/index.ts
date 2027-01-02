@@ -16,7 +16,7 @@ import {
   unknownFontWarnings, usesGaejosikMunche,
   type FormatProfile, type GongmunOptions, type GongmunPreset,
 } from 'kordoc';
-import type { GenerateParams, GongmunMeta, LintFinding, PagePreview } from '../../types/rpc-contract.js';
+import type { GenerateParams, GongmunMeta, LintFinding, PagePreview, PresetParts } from '../../types/rpc-contract.js';
 import { cleanMessage } from '../errors.js';
 import { formatOf } from '../files/format.js';
 import { parseCliJson, runKordocCli } from '../kordoc-cli.js';
@@ -32,17 +32,22 @@ type GongmunLevelStyle = NonNullable<GongmunOptions['levels']>[string];
 /** 한 줄 맞춤 여유 — 장평 맞춤이 98%까지 채운 줄은 한컴·rhwp 에서 두 글자가 넘쳤다(생성 보고서 9건 25곳). 96%까지만 채운다 */
 export const AUTO_FIT = { safety: 0.96 } as const;
 
-export const PRESETS: Array<{ id: GongmunPreset; label: string; description: string }> = [
-  { id: 'official', label: '기안문', description: '대외 시행문·협조문. 법정 항목부호(1. 가. 1))와 끝 표시' },
-  { id: 'report', label: '보고서', description: '□ ○ - 개조식 보고서. 장 제목 띠와 쪽번호' },
-  { id: 'plan', label: '계획서', description: '추진 계획·기본계획. 장 제목 띠와 □ ○ - 항목' },
-  { id: 'notice', label: '통지·안내', description: '공고·알림·안내문. ㅇ 항목부호' },
-  { id: 'minutes', label: '회의록', description: '회의 결과 정리. 좁은 줄간격' },
-  { id: 'gaejosik', label: '개조식 보고서', description: '정부 표준 개조식. 표지·목차·로마숫자 장 머리 자동' },
-  { id: 'press', label: '보도자료', description: '보도시점·담당 표·부제가 있는 보도자료' },
-  { id: 'ministry', label: '업무보고', description: '중앙부처 업무보고. 장 띠·절 숫자칸·소제목 상자' },
-  { id: 'bangchim', label: '서울 방침서', description: '서울시 방침서. 제목표·파랑 부제·요약 상자' },
-  { id: 'gwangjin', label: '광진구 보고서', description: '광진구 보고서. 머리 표(제목·날짜·담당)·요지 상자·장 제목·⇒ 결론 상자' },
+/** 표지·목차를 켤 수 있는 보고서 · 처음부터 있는 갈래 · 자리가 없는 갈래 */
+const REPORT: PresetParts = { cover: false, toc: false, approval: true };
+const FRONT: PresetParts = { cover: true, toc: true, approval: true };
+const LETTER: PresetParts = { approval: true };
+
+export const PRESETS: Array<{ id: GongmunPreset; label: string; description: string; parts: PresetParts }> = [
+  { id: 'official', label: '기안문', description: '대외 시행문·협조문. 법정 항목부호(1. 가. 1))와 끝 표시', parts: LETTER },
+  { id: 'report', label: '보고서', description: '□ ○ - 개조식 보고서. 장 제목 띠와 쪽번호', parts: REPORT },
+  { id: 'plan', label: '계획서', description: '추진 계획·기본계획. 장 제목 띠와 □ ○ - 항목', parts: REPORT },
+  { id: 'notice', label: '통지·안내', description: '공고·알림·안내문. ㅇ 항목부호', parts: LETTER },
+  { id: 'minutes', label: '회의록', description: '회의 결과 정리. 좁은 줄간격', parts: LETTER },
+  { id: 'gaejosik', label: '개조식 보고서', description: '정부 표준 개조식. 표지·목차·로마숫자 장 머리 자동', parts: FRONT },
+  { id: 'press', label: '보도자료', description: '보도시점·담당 표·부제가 있는 보도자료', parts: LETTER },
+  { id: 'ministry', label: '업무보고', description: '중앙부처 업무보고. 장 띠·절 숫자칸·소제목 상자', parts: { ...FRONT, approval: false } },
+  { id: 'bangchim', label: '서울 방침서', description: '서울시 방침서. 제목표·파랑 부제·요약 상자', parts: REPORT },
+  { id: 'gwangjin', label: '광진구 보고서', description: '광진구 보고서. 머리 표(제목·날짜·담당)·요지 상자·장 제목·⇒ 결론 상자', parts: REPORT },
 ];
 
 /** 영문 키·한글 별칭 → 프리셋 (모르는 이름은 오류) */
@@ -116,7 +121,7 @@ let metaCache: Promise<GongmunMeta> | null = null;
 
 export function gongmunMeta(): Promise<GongmunMeta> {
   metaCache ??= (async () => ({
-    presets: PRESETS.map(({ id, label, description }) => ({ id, label, description })),
+    presets: PRESETS.map(({ id, label, description, parts }) => ({ id, label, description, parts })),
     agencies: [AGENCY_COMMON_NAME, ...agencyNames()],
     kind_presets: { ...KIND_PRESET },
     templates: await Promise.all(BUILTIN_TEMPLATES.map(async (t) => ({
@@ -259,7 +264,8 @@ async function fromPreset(md: string, preset: GongmunPreset, p: GenerateParams, 
     if (Object.keys(levels).length) gongmun.levels = levels;
     else warnings.push('견본에서 단계별 서식을 정하지 못했습니다(단계마다 같은 서식 문단 3개 이상 필요). 기본 서식으로 만듭니다.');
   }
-  if (p.cover) gongmun.cover = { ...(p.cover.org ? { org: p.cover.org } : {}), ...(p.cover.date ? { date: p.cover.date } : {}) };
+  if (p.cover === false) gongmun.cover = false;
+  else if (p.cover) gongmun.cover = { ...(p.cover.org ? { org: p.cover.org } : {}), ...(p.cover.date ? { date: p.cover.date } : {}) };
   if (p.toc !== undefined) gongmun.toc = p.toc;
   if (p.approval?.length) gongmun.approval = p.approval;
   if (p.page_numbers !== undefined) gongmun.pageNumbers = p.page_numbers;

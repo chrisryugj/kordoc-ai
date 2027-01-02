@@ -434,8 +434,11 @@ export interface TablesResult {
   output_path?: string;
 }
 
+/** 그 갈래의 서식에 자리가 있는 것. 표지·목차는 처음에 켜 두는지(빠졌으면 자리가 없다), 결재란은 자리가 있는지 */
+export interface PresetParts { cover?: boolean; toc?: boolean; approval: boolean }
+
 export interface GongmunMeta {
-  presets: Array<{ id: string; label: string; description: string }>;
+  presets: Array<{ id: string; label: string; description: string; parts: PresetParts }>;
   /** 맨 앞이 '공통'(기관 간 공통값), 그다음 kordoc agencyNames() */
   agencies: string[];
   templates: Array<{ id: string; name: string; description: string; fields: string[] }>;
@@ -454,7 +457,8 @@ export interface GenerateParams {
   levels_from?: string;
   /** 참조 HWPX — 표 서식 프로필 */
   profile_from?: string;
-  cover?: { org?: string; date?: string };
+  /** 안 주면 그 갈래의 처음 값(개조식 보고서·업무보고는 표지가 있다), false 면 표지 없이 */
+  cover?: { org?: string; date?: string } | false;
   toc?: boolean;
   approval?: string[];
   page_numbers?: boolean;

@@ -5,18 +5,37 @@ import { useGongmunMeta } from "../../hooks/useGongmunMeta";
 import { FILTERS, pickFiles } from "../../lib/native";
 import { baseName } from "../../lib/format";
 import { Check, Field, SelectField } from "../common/Field";
+import type { GenerateParams, PresetParts } from "../../../node-sidecar/src/types/rpc-contract";
 
 export interface FormatOpts {
   agency: string;
-  cover: boolean;
+  /** 표지·목차를 아직 고르지 않았으면 비워 두고 그 갈래의 처음 값을 쓴다 */
+  cover?: boolean;
   coverOrg: string;
   coverDate: string;
   approval: string;
-  toc: boolean;
+  toc?: boolean;
   pageNumbers: boolean;
   endMark: boolean;
   levelsFrom: string;
   profileFrom: string;
+}
+
+/** 지금 갈래에서 실제로 쓰는 값: 서식에 자리가 없는 것은 뺀다 (기안문의 표지처럼 켜도 문서에 나오지 않는다) */
+function inUse(v: FormatOpts, parts?: PresetParts) {
+  const on = (k: "cover" | "toc") => (parts && parts[k] === undefined ? undefined : v[k] ?? parts?.[k] ?? false);
+  return { cover: on("cover"), toc: on("toc"), approval: parts?.approval === false ? [] : v.approval.split(",").map((s) => s.trim()).filter(Boolean) };
+}
+
+/** 서식 옵션 → 만들기 요청 값 */
+export function formatParams(v: FormatOpts, parts?: PresetParts): Partial<GenerateParams> {
+  const use = inUse(v, parts);
+  return {
+    ...(v.agency ? { agency: v.agency } : {}),
+    cover: use.cover ? { org: v.coverOrg, date: v.coverDate } : false,
+    toc: !!use.toc, page_numbers: v.pageNumbers, end_mark: v.endMark, approval: use.approval,
+    ...(v.levelsFrom ? { levels_from: v.levelsFrom } : {}), ...(v.profileFrom ? { profile_from: v.profileFrom } : {}),
+  };
 }
 
 function FilePick({ label, hint, value, onChange }: { label: string; hint: string; value: string; onChange: (v: string) => void }) {
@@ -33,10 +52,11 @@ function FilePick({ label, hint, value, onChange }: { label: string; hint: strin
   );
 }
 
-export function FormatOptions({ value, onChange, open, onToggle, locked }: { value: FormatOpts; onChange: (v: FormatOpts) => void; open: boolean; onToggle: () => void; locked?: string }) {
+export function FormatOptions({ value, onChange, open, onToggle, locked, parts }: { value: FormatOpts; onChange: (v: FormatOpts) => void; open: boolean; onToggle: () => void; locked?: string; parts?: PresetParts }) {
   const meta = useGongmunMeta();
+  const use = inUse(value, parts);
   const set = <K extends keyof FormatOpts>(k: K, v: FormatOpts[K]) => onChange({ ...value, [k]: v });
-  const summary = locked ? "우리 기관 견본 서식 그대로" : [value.agency || "공통 서식", value.approval ? `결재 ${value.approval.split(",").filter((s) => s.trim()).length}칸` : "", value.cover ? "표지" : "", value.toc ? "목차" : "", value.levelsFrom ? "견본 학습" : ""].filter(Boolean).join(" · ");
+  const summary = locked ? "우리 기관 견본 서식 그대로" : [value.agency || "공통 서식", use.approval.length ? `결재 ${use.approval.length}칸` : "", use.cover ? "표지" : "", use.toc ? "목차" : "", value.levelsFrom ? "견본 학습" : ""].filter(Boolean).join(" · ");
 
   return (
     <section className="kd-fold" data-open={open}>
@@ -51,17 +71,19 @@ export function FormatOptions({ value, onChange, open, onToggle, locked }: { val
           <div className="kd-form-row">
             <SelectField label="기관 서식" value={value.agency} onChange={(v) => set("agency", v)}
               options={[{ value: "", label: "공통 서식" }, ...(meta?.agencies ?? []).filter((a) => a !== "공통").map((a) => ({ value: a, label: a }))]} />
-            <Field label="결재란" hint="직위를 쉼표로 구분. 비우면 결재란 없음">
-              <input className="kd-input" value={value.approval} onChange={(e) => set("approval", e.target.value)} placeholder="담당, 팀장, 과장" aria-label="결재란 직위" />
-            </Field>
+            {parts?.approval !== false && (
+              <Field label="결재란" hint="직위를 쉼표로 구분. 비우면 결재란 없음">
+                <input className="kd-input" value={value.approval} onChange={(e) => set("approval", e.target.value)} placeholder="담당, 팀장, 과장" aria-label="결재란 직위" />
+              </Field>
+            )}
           </div>
           <div className="kd-checkrow">
-            <Check label="표지" checked={value.cover} onChange={(v) => set("cover", v)} />
-            <Check label="목차" checked={value.toc} onChange={(v) => set("toc", v)} />
+            {use.cover !== undefined && <Check label="표지" checked={use.cover} onChange={(v) => set("cover", v)} />}
+            {use.toc !== undefined && <Check label="목차" checked={use.toc} onChange={(v) => set("toc", v)} />}
             <Check label="쪽 번호" checked={value.pageNumbers} onChange={(v) => set("pageNumbers", v)} />
             <Check label="끝 표시" desc="본문 끝에 “끝.”" checked={value.endMark} onChange={(v) => set("endMark", v)} />
           </div>
-          {value.cover && (
+          {use.cover && (
             <div className="kd-form-row">
               <Field label="표지 기관명"><input className="kd-input" value={value.coverOrg} onChange={(e) => set("coverOrg", e.target.value)} aria-label="표지 기관명" /></Field>
               <Field label="표지 날짜"><input className="kd-input" value={value.coverDate} onChange={(e) => set("coverDate", e.target.value)} aria-label="표지 날짜" /></Field>

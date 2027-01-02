@@ -30,7 +30,7 @@ import { usePagePreview } from "../common/usePagePreview";
 import { useFocusAfterRemove } from "../../lib/focus-after-remove";
 import { b64ToBytes } from "../../lib/rhwp";
 import { LintList } from "../workbench/tools/ReviewTool";
-import { FormatOptions, type FormatOpts } from "./FormatOptions";
+import { FormatOptions, formatParams, type FormatOpts } from "./FormatOptions";
 import { ActionBar } from "./ActionBar";
 import { PAGE_LIMITS, PageLimit, type PageCut } from "./PageLimit";
 import { AiOffNote } from "./AiOffNote";
@@ -110,8 +110,8 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
   const [seedAsk, setSeedAsk] = useState<{ apply: () => void; again?: boolean } | null>(null);
   const [optsOpen, setOptsOpen] = useState(false);
   const [opts, setOpts] = useState<FormatOpts>(() => ({
-    agency: settings?.org.agency ?? "", cover: false, coverOrg: settings?.org.name ?? "", coverDate: gongmunDate(),
-    approval: (settings?.org.approval_line ?? []).join(", "), toc: false, pageNumbers: true, endMark: true, levelsFrom: "", profileFrom: "",
+    agency: settings?.org.agency ?? "", coverOrg: settings?.org.name ?? "", coverDate: gongmunDate(),
+    approval: (settings?.org.approval_line ?? []).join(", "), pageNumbers: true, endMark: true, levelsFrom: "", profileFrom: "",
   }));
   /** rhwp: 만든 HWPX 를 쪽 미리보기(kordoc 조판)로 그림 (pages 는 비어 있음) · 아니면 엔진이 그린 앞쪽 PNG */
   const [preview, setPreview] = useState<{ pages: PagePreview[]; lint: LintFinding[]; rhwp: boolean; /** 이 미리보기를 만든 옵션 (지금 글의 쪽 수인지 견준다) */ of: object } | null>(null);
@@ -156,13 +156,8 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
 
   const k = KINDS.find((x) => x.value === kind)!;
   /** 서식 옵션만 (우리 기관 견본 없이) */
-  const baseParams = useMemo(() => ({
-    markdown, preset, ...(opts.agency ? { agency: opts.agency } : {}),
-    ...(opts.cover ? { cover: { org: opts.coverOrg, date: opts.coverDate } } : {}),
-    toc: opts.toc, page_numbers: opts.pageNumbers, end_mark: opts.endMark,
-    approval: opts.approval.split(",").map((s) => s.trim()).filter(Boolean),
-    ...(opts.levelsFrom ? { levels_from: opts.levelsFrom } : {}), ...(opts.profileFrom ? { profile_from: opts.profileFrom } : {}),
-  }), [markdown, preset, opts]);
+  const parts = meta?.presets.find((p) => p.id === preset)?.parts;
+  const baseParams = useMemo(() => ({ markdown, preset, ...formatParams(opts, parts) }), [markdown, preset, opts, parts]);
   const genParams = useMemo(() => (orgTemplate ? { markdown, preset, template_path: orgTemplate } : {
     ...baseParams,
     // 직접 고른 견본이 우리 기관 견본보다 앞선다
@@ -180,7 +175,7 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
   };
 
   /** 미리보기와 같은 옵션. 갈래를 막 바꾼 자리(시작값 자동 초안)면 우리 기관 견본은 앞 갈래 것이라 서식 옵션만으로 잰다 */
-  const fitParams = (md: string, ps: string) => ({ ...(ps === preset ? genParams : baseParams), preset: ps, markdown: md });
+  const fitParams = (md: string, ps: string) => ({ ...(ps === preset ? genParams : formatParams(opts, meta?.presets.find((p) => p.id === ps)?.parts)), preset: ps, markdown: md });
 
   /** 쪽 수 제한: 넘치면 덜 중요한 줄부터 줄인다. 이어서 쓸 글을 돌려준다 (그사이 글을 고쳤으면 null) */
   const fitPages = async (md: string, goal: number, signal?: AbortSignal, ps = preset) => {
@@ -441,7 +436,7 @@ export function DraftComposer({ seed, onRoute }: { seed: DraftSeed | null; onRou
 
         {/* AI 없이 쓸 때는 우리 기관 서식 줄을 서식 옵션 위에 (AI 쪽 칸이 없어서) */}
         {!deadEnd && !ai?.configured && orgRef && <OrgLine kind={meta?.presets.find((p) => p.id === preset)?.label ?? "문서"} refInfo={orgRef} loaded noAi on={orgOn} ownSample={!!opts.levelsFrom} onChange={setOrgOn} onManage={() => openSettings("set-orgdocs")} />}
-        {!deadEnd && <div className={opts.levelsFrom ? undefined : "kd-adv"}><FormatOptions value={opts} onChange={setOpts} open={optsOpen} onToggle={() => setOptsOpen((o) => !o)}
+        {!deadEnd && <div className={opts.levelsFrom ? undefined : "kd-adv"}><FormatOptions value={opts} onChange={setOpts} parts={parts} open={optsOpen} onToggle={() => setOptsOpen((o) => !o)}
           locked={orgTemplate ? `우리 기관 견본 「${orgRef?.exemplar.title}」 서식 그대로 만들어 이 옵션은 쓰지 않습니다. 옵션을 쓰려면 위에서 '우리 기관 서식으로'를 끄세요.` : undefined} /></div>}
 
         {!deadEnd && <ActionBar error={make.error} busy={make.busy && <Working label="한글 문서로 만드는 중" />}

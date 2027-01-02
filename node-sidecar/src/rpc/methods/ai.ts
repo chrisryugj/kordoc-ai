@@ -119,7 +119,7 @@ export function registerAi(router: RpcRouter): void {
       agency: str(q.agency),
       levels_from: q.levels_from ? validatePath(String(q.levels_from)) : undefined,
       profile_from: q.profile_from ? validatePath(String(q.profile_from)) : undefined,
-      cover: cover ? { org: str(cover.org), date: str(cover.date) } : undefined,
+      cover: q.cover === false ? false : cover ? { org: str(cover.org), date: str(cover.date) } : undefined,
       toc: typeof q.toc === 'boolean' ? q.toc : undefined,
       approval: Array.isArray(q.approval) ? q.approval.map(String) : undefined,
       page_numbers: typeof q.page_numbers === 'boolean' ? q.page_numbers : undefined,
