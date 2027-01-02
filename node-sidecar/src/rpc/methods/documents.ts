@@ -18,6 +18,7 @@ import { tablesExtract } from '../../core/excel/index.js';
 import { lintDoc, lintFix } from '../../core/gongmun/lint.js';
 import { redact, redactBatch } from '../../core/redact/index.js';
 import { patchDocument, seal, validateHwpxFile } from '../../core/hwpx-tools/index.js';
+import { lockDoc, unlockDoc } from '../../core/hwpx-tools/password.js';
 import { watchList, watchStart, watchStop } from '../../core/watch/index.js';
 import { mergeFiles, splitPdf, splitHangul, extractPdfPages, getPdfPageCount } from '../../core/merge/index.js';
 import { pdfCompose, pdfOpen, pdfThumbs, pdfToImages } from '../../core/pdf-pages/index.js';
@@ -107,6 +108,8 @@ export function registerDocuments(router: RpcRouter): void {
 
   // ── 한글 문서 손질 ──
   reg('seal', (p) => seal({ path: reqPath(p.path), image_path: reqPath(p.image_path), anchor: str(p.anchor) ?? '(인)', output_path: optPath(p.output_path) }), { heavy: true });
+  reg('lock_doc', (p, signal) => lockDoc({ path: reqPath(p.path), password: str(p.password) ?? '', output_path: optPath(p.output_path) }, signal), { heavy: true });
+  reg('unlock_doc', (p, signal) => unlockDoc({ path: reqPath(p.path), password: str(p.password) ?? '', output_path: optPath(p.output_path) }, signal), { heavy: true });
   reg('lint_fix', (p) => {
     const fixes = Array.isArray(p.fixes) ? p.fixes.filter((f): f is { from: string; to: string } => !!f && typeof f.from === 'string' && typeof f.to === 'string') : [];
     if (!fixes.length) throw new Error('고칠 지적을 하나 이상 고르세요.');

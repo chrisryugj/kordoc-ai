@@ -124,6 +124,9 @@ export interface RpcMethods {
    *  찍을 자리가 없으면 저장하지 않고 placed: 0, output_path: '', reason(이유와 할 일). anchor: 실제로 찍은 자리 글자 */
   /** 첫 서명 자리 한 곳에만 찍는다. others: 찍지 않고 둔 (인) 자리 수 (남의 서명 자리일 수 있다) */
   seal: [{ path: string; image_path: string; anchor: string; output_path?: string }, { output_path: string; placed: number; anchor?: string; reason?: string; others?: number; /** 도장이 글자에서 벗어났을 수 있을 때의 알림 */ note?: string }];
+  /** 열기 암호를 건 사본(이름_암호.hwpx)·푼 사본(이름_암호해제.hwpx). HWP 는 HWPX 로 바꿔 저장한다. 새 암호는 영문·숫자·기호 5~44자 */
+  lock_doc: [{ path: string; password: string; output_path?: string }, { output_path: string; warnings: string[] }];
+  unlock_doc: [{ path: string; password: string; output_path?: string }, { output_path: string; warnings: string[] }];
   /** 고친 글(md)을 원본 HWPX·HWP 에 서식 그대로 반영. 글은 convert(keep_layout:true) 로 뽑은 것 */
   /** 고른 표기 지적(fix)만 문서에 반영한 사본 — 서식 그대로(kordoc 패치·무결성 검사). HWPX·HWP */
   /** fixes[].count: 점검이 지적한 곳 수. 문서에서 찾은 같은 글이 더 많으면(그 뒤 문서가 바뀜·지적 밖 같은 글) 그 고치기는 건너뛴다 */

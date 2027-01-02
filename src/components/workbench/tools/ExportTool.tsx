@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Download, FolderOpen, FilePen } from "lucide-react";
 import type { ToolProps } from "../ToolPanel";
+import { lockedTodo } from "../locked";
 import { useApp } from "../../../state/app";
 import { rpc } from "../../../lib/rpc";
 import { pickFolder } from "../../../lib/native";
@@ -80,7 +81,7 @@ export function ExportTool({ doc, info }: ToolProps) {
 
   return (
     <div className="flex flex-col gap-4">
-      <Field label="저장 형식" hint={info.encrypted ? `${desc} 암호 문서는 아직 PDF·한글로 저장할 수 없습니다. 암호를 푼 사본을 저장해 여세요.` : desc}>
+      <Field label="저장 형식" hint={info.encrypted ? `${desc} 암호 문서는 PDF·한글로 저장할 수 없습니다. ${lockedTodo(info.format)}.` : desc}>
         <Seg label="저장 형식" value={target} onChange={pick} options={main} cols={main.length} />
       </Field>
       {others.length > 0 && (

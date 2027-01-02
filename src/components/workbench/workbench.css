@@ -3,6 +3,7 @@
 /* 읽는 중·암호·못 연 문서 안내는 미리보기와 도구 칸을 합친 넓이 가운데에 */
 .kd-docws-msg { grid-column: 1 / -1; min-height: 0; overflow: auto; display: flex; flex-direction: column; justify-content: center; }
 .kd-docws-pw-error { color: var(--color-error); }
+.kd-tool-sec .kd-input[aria-invalid="true"] { border-color: var(--color-error); }
 .kd-docws-pw { width: 220px; }
 
 /* 도구 탭 맨 위의 주 행동 한 줄 */

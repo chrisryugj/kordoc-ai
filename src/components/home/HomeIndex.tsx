@@ -40,6 +40,7 @@ export function HomeIndex({ onOpen, onCreate, onBatch, onCompare, onAsk, onInbox
         ["AI 검토", () => onOpen("review"), "결재 전 AI가 팀장 눈으로 고칠 곳 짚기"],
         ["개인정보 가리기", () => onOpen("redact")],
         ["도장 찍기", () => onOpen("seal", true)],
+        ["문서 암호 걸기·풀기", () => onOpen("password")],
       ],
     },
     {

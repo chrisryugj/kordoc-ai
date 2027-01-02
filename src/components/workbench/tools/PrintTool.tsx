@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { ExternalLink, Printer } from "lucide-react";
 import type { ToolProps } from "../ToolPanel";
+import { lockedTodo } from "../locked";
 import { rpc } from "../../../lib/rpc";
 import { isBrowserBlocked, printErrorText } from "../../../lib/print-errors";
 import { useApp } from "../../../state/app";
@@ -40,7 +41,7 @@ export function PrintTool({ doc, info }: ToolProps) {
   });
 
   // 인쇄용 PDF 를 만드는 길(export_pdf 와 같다)이 아직 문서 암호를 받지 못한다
-  if (info.encrypted) return <p className="kd-small kd-muted">암호가 걸린 문서는 아직 인쇄할 수 없습니다. 암호를 푼 사본을 저장해 여세요.</p>;
+  if (info.encrypted) return <p className="kd-small kd-muted">암호가 걸린 문서는 인쇄할 수 없습니다. {lockedTodo(info.format)}.</p>;
 
   return (
     <div className="flex flex-col gap-3">

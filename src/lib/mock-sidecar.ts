@@ -401,6 +401,8 @@ const handlers: Handlers = {
     return { results: p.paths.map((x) => ({ path: x, ok: true, output_path: out(x, "md", "_가림"), total: 4, residual: 0 })), output_dir: DOCS_DIR };
   },
   seal: async (p) => { await wait(400); return { output_path: p.output_path ?? out(p.path, "hwpx", "_날인"), placed: 1 }; },
+  lock_doc: async (p) => { await wait(400); return { output_path: p.output_path ?? out(p.path, "hwpx", "_암호"), warnings: p.path.endsWith(".hwp") ? ["HWP 문서라 서식을 그대로 옮긴 HWPX로 저장했습니다."] : [] }; },
+  unlock_doc: async (p) => { await wait(400); return { output_path: p.output_path ?? out(p.path, "hwpx", "_암호해제"), warnings: [] }; },
   lint_fix: async (p) => ({ output_path: p.output_path ?? out(p.path, "hwpx", "_수정"), replaced: p.fixes.length, applied: p.fixes.length, skipped: [] }),
   patch_document: async (p) => ({ output_path: p.output_path ?? out(p.path, "hwpx", "_수정"), applied: 3, skipped: [] }),
   validate_hwpx: async () => ({ ok: true, issues: [] }),

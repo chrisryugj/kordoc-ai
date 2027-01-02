@@ -1,7 +1,7 @@
 /** 문서(작업대) — 연 문서 목록 · 쪽 미리보기 · 도구 패널(읽기·고치기·검토·내보내기) */
 
-import { useEffect, useRef, useState } from "react";
-import { FileUp, FilePen, FileStack, PanelLeftClose, PanelLeftOpen, X, BookOpenText, Reply } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { FileUp, FilePen, FileStack, PanelLeftClose, LockOpen, PanelLeftOpen, X, BookOpenText, Reply } from "lucide-react";
 import { useApp } from "../../state/app";
 import { ScreenHeader } from "../shell/ScreenHeader";
 import { Button } from "../ui/Button";
@@ -10,6 +10,7 @@ import { Empty } from "../common/Status";
 import { useFileMenu } from "../common/file-menu";
 import { DocWorkspace } from "./DocWorkspace";
 import { useLooksReceived } from "./docText";
+import { canUnlock, useUnlock } from "./locked";
 import { useReply } from "./reply";
 import { pickFiles } from "../../lib/native";
 import { FORMAT_KIND, fileSize, isHangul, pagesLabel, stem } from "../../lib/format";
@@ -59,10 +60,13 @@ export function WorkbenchScreen({ active }: { active: boolean }) {
   const info = current?.info;
   // 머리에는 문서 열기와 이 문서에 맞는 주 행동 하나만. 나머지는 도구 탭 안에
   // (읽기: 최종본 찾기·AI에게 시키기, 고치기: 한글 편집기·PDF 쪽 정리). 다 읽기 전·암호를 묻는 중·못 연 문서는 info 가 없어 숨는다.
-  // 암호 문서는 회신 초안·편집기가 아직 암호를 받지 못해 뺀다 (정보 탭에 안내)
+  // 암호 문서는 회신 초안·편집기가 암호를 받지 못해, 한글 문서면 암호를 푼 사본을 여는 단추를 둔다
+  const { busy: unlocking, unlock } = useUnlock();
   const received = useLooksReceived(current);
   const reply = useReply();
-  const primary = !current || !info ? null
+  const primary: { label: string; icon: ReactNode; run: () => void; tip: string; off?: boolean } | null = !current || !info ? null
+    : canUnlock(info.format) && info.encrypted
+      ? { label: unlocking ? "암호를 푸는 중" : "암호를 푼 사본 열기", icon: <LockOpen size={15} />, run: () => unlock(current), tip: "암호 없이 열리는 사본을 저장하고 바로 엽니다. 원본은 암호가 걸린 채로 둡니다.", off: unlocking }
     : received && !info.encrypted
       ? { label: reply.aiOn ? "이 공문에 회신 쓰기" : "서식으로 회신 쓰기", icon: <Reply size={15} />, run: () => reply.start(current.path), tip: reply.tip }
       : isHangul(current.format) && !info.encrypted
@@ -83,7 +87,7 @@ export function WorkbenchScreen({ active }: { active: boolean }) {
         sub={sub}
         actions={(
           <>
-            {primary && <Button onClick={primary.run} data-tip={primary.tip}>{primary.icon} {primary.label}</Button>}
+            {primary && <Button onClick={primary.run} disabled={primary.off} data-tip={primary.tip}>{primary.icon} {primary.label}</Button>}
             {docs.length > 0 && <Button variant={primary ? "ghost" : "secondary"} onClick={open} data-tip="다른 문서를 더 엽니다. 연 문서끼리는 왼쪽 목록에서 옮겨 다닙니다."><FileUp size={15} /> 문서 열기</Button>}
           </>
         )}

@@ -17,6 +17,8 @@ import { EditTool } from "./tools/EditTool";
 import { TablesTool } from "./tools/TablesTool";
 import { SealTool } from "./tools/SealTool";
 import { ShrinkTool } from "./tools/ShrinkTool";
+import { PasswordTool } from "./tools/PasswordTool";
+import { canUnlock, lockedTodo } from "./locked";
 
 export interface ToolProps {
   doc: OpenDoc;
@@ -24,8 +26,7 @@ export interface ToolProps {
 }
 
 /** 엔진의 이 도구들은 아직 문서 암호를 받지 못한다 (암호 문서는 보기·글자 수·글 내보내기만) */
-const LOCKED = "암호가 걸린 문서에서는 아직 쓸 수 없습니다. 암호를 푼 사본을 저장해 여세요";
-const locked = (i: DocInfo) => i.encrypted && LOCKED;
+const locked = (i: DocInfo) => i.encrypted && `암호가 걸린 문서에서는 쓸 수 없습니다. ${lockedTodo(i.format)}`;
 
 type GroupId = "read" | "fix" | "review" | "export";
 type SectionId = ToolId | "print";
@@ -54,8 +55,9 @@ const GROUPS: Array<{ id: GroupId; label: string; sections: SectionDef[] }> = [
   {
     id: "export", label: "내보내기", sections: [
       { id: "export", title: "다른 형식으로 저장" },
-      { id: "shrink", title: "PDF 용량 줄이기", off: (i) => (i.encrypted && "암호가 걸린 문서에서는 아직 쓸 수 없습니다. 암호를 푼 사본을 저장해 여세요") || ((i.format === "image" || i.format === "txt" || i.format === "md" || i.format === "csv") && "PDF·한글·오피스 문서에서 씁니다") },
+      { id: "shrink", title: "PDF 용량 줄이기", off: (i) => locked(i) || ((i.format === "image" || i.format === "txt" || i.format === "md" || i.format === "csv") && "PDF·한글·오피스 문서에서 씁니다") },
       { id: "print", title: "인쇄" },
+      { id: "password", title: "문서 암호", off: (i) => !canUnlock(i.format) && "한글 문서(HWP·HWPX)에서 씁니다" },
     ],
   },
 ];
@@ -138,6 +140,7 @@ export function ToolPanel({ doc, info, tool, onTool, autoRun, onGoPage }: ToolPr
       case "tables": return <TablesTool doc={doc} info={info} />;
       case "seal": return <SealTool doc={doc} info={info} />;
       case "shrink": return <ShrinkTool doc={doc} info={info} />;
+      case "password": return <PasswordTool doc={doc} info={info} />;
     }
   };
 
