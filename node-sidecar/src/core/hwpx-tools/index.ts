@@ -7,6 +7,7 @@ import JSZip from 'jszip';
 import { patchHwp, patchHwpx, placeSealHwpx, scanSectionXml, validateHwpx, type ScanTable } from 'kordoc';
 import { formatOf } from '../files/format.js';
 import { outputFile, stemOf } from '../output/index.js';
+import { DAMAGED } from '../errors.js';
 import { skipReason } from '../skip-reason.js';
 import { withVersionXml } from '../merge/hwpx-merge.js';
 import { entryText } from '../files/zip-read.js';
@@ -151,6 +152,8 @@ const NOT_PLACED = { output_path: '', placed: 0, reason: '도장 찍을 자리�
 function sealError(err: unknown): null {
   const msg = err instanceof Error ? err.message : String(err);
   if (/매직|형식이 아닙니다/.test(msg)) throw new Error('도장 그림 파일의 내용이 PNG·JPG 그림이 아닙니다. 그림 파일을 다시 골라 넣으세요.');
+  // kordoc 4.26.45~ 는 중간에 끊긴 그림을 거절한다: 아래 줄로 보내면 "(인)을 넣고 다시 하세요" 로 틀린 이유를 알린다
+  if (/끝까지 있지 않/.test(msg)) throw new Error('도장 그림 파일이 중간에 끊겨 있어 찍지 않았습니다. 원본 그림을 다시 받아 넣으세요.');
   if (/^place_seal:/.test(msg)) return null;
   throw err;
 }
@@ -182,5 +185,7 @@ export async function patchDocument(p: { path: string; markdown: string; output_
 export async function validateHwpxFile(path: string): Promise<{ ok: boolean; issues: Array<{ severity: string; message: string; part?: string }> }> {
   if (formatOf(path) !== 'hwpx') throw new Error('구조 검사는 HWPX 문서만 됩니다.');
   const r = await validateHwpx(await readFile(path));
-  return { ok: r.ok, issues: r.issues.map((i) => ({ severity: 'error', message: i.message, ...(i.path ? { part: i.path } : {}) })) };
+  // 열지 못한 파일(entryCount 0)의 엔진 글은 개발자용(형식 이름·명령 이름)이라 할 일로 바꾼다
+  const text = (m: string) => (r.entryCount ? m : /감지된 포맷/.test(m) ? '이름만 .hwpx이고 내용은 HWPX 문서가 아닙니다. 한글에서 열어 HWPX로 저장한 뒤 넣으세요.' : DAMAGED);
+  return { ok: r.ok, issues: r.issues.map((i) => ({ severity: 'error', message: text(i.message), ...(i.path ? { part: i.path } : {}) })) };
 }

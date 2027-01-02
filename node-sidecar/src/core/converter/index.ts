@@ -189,6 +189,10 @@ const OCR_NOT_RUN = '글자 읽기(OCR)를 실행하지 못했습니다. 설정 
 const OCR_UNREAD = '스캔한 쪽의 글자를 읽지 못했습니다. 그림이 흐리거나 글자가 너무 작을 수 있습니다. 더 또렷하게 스캔해 다시 하세요.';
 /** 한글 3.x 문서에서 kordoc 이 모르는 글자를 뺐을 때(4.26.11~): "HWP3 글자 4개는 뜻을 모르는 코드라 글에서 빠졌습니다 (0x21f9)" */
 const HWP3_LOST = /^HWP3 글자 (\d+)개는 뜻을 모르는 코드/;
+/** 글에 넣지 않은 차트·개체(4.26.45~): "문서에 든 차트 3개, 엑셀 개체 1개의 값은 결과에 없습니다. charts 옵션(--charts)을 켜면 …" */
+const SKIPPED_VALUES = /^문서에 든 ((?:(?:, )?(?:차트|SmartArt|엑셀 개체) \d+개)+)의 값/;
+/** "OLE 개체 2개의 내용은 읽지 않았습니다(옛 한글 차트, 다른 프로그램의 그림·수식·표). 원본에서 확인하세요" */
+const SKIPPED_OBJECTS = /^OLE 개체 (\d+)개의 내용은 읽지 않았습니다/;
 
 /** kordoc 경고 → 화면 문장.
  *  ocr: 이 호출이 OCR 을 켰나(ocrAsked). 켜지 않았으면 OCR 필요 경고는 "켜고 다시"로, 켰는데 못 읽었으면(NEEDS_OCR·OCR_FAILED)
@@ -207,6 +211,10 @@ export function parseWarnings(r: ParseSuccess, ocr = false): string[] {
     if (w.code === 'NEEDS_OCR' || /CLI|ocr: true/.test(w.message)) return ['글자 층이 없는 쪽(스캔)이 있습니다. 글자 읽기(OCR)를 켜고 다시 시도하세요.'];
     const lost = HWP3_LOST.exec(w.message);
     if (lost) return [`알아보지 못한 글자 ${lost[1]}개가 글에서 빠졌습니다. 한글에서 원본을 열어 빠진 글자를 확인하세요.`];
+    const values = SKIPPED_VALUES.exec(w.message);
+    if (values) return [`문서에 든 ${values[1]}의 값은 글로 옮기지 않았습니다. 필요한 값은 원본에서 확인하세요.`];
+    const objects = SKIPPED_OBJECTS.exec(w.message);
+    if (objects) return [`다른 프로그램으로 만들어 넣은 개체 ${objects[1]}개(그림·수식·표 등)는 글로 옮기지 못했습니다. 원본에서 확인하세요.`];
     return DEV_TEXT.test(w.message) ? [] : [cleanMessage(w.message)];
   });
   return [...new Set(out)];
