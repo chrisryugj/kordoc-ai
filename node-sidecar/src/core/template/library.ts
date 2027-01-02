@@ -1,6 +1,6 @@
 /** 서식함 — 내장(표준 기안문 2종 + 프리셋별 시작 서식) + 사용자 등록(앱 데이터 폴더 templates/, index.json)
  *
- * template_analyze 로 작성 방식을 고른다: 누름틀 칸 → fill_fields, 라벨-값 빈칸 → fill_labels, 그 밖 → style_sample(견본 서식으로 새로 작성).
+ * template_analyze 로 작성 방식을 고른다: 누름틀 칸·글자로 적은 변수("{{성명}}") → fill_fields, 라벨-값 빈칸 → fill_labels, 그 밖 → style_sample(견본 서식으로 새로 작성).
  * template_starter 는 프리셋·기관 서식 + 내 기관 정보(설정 org)로 머리·끝을 채운 빈 시작 문서를 만든다.
  */
 
@@ -25,6 +25,8 @@ import { atomicWriteFile } from '../files/io.js';
 import { checkAgency, levelsFrom, presetOf, PRESETS } from '../gongmun/index.js';
 import { outputFile, stemOf } from '../output/index.js';
 import { gongmunDate, orgDocFoot } from './org.js';
+import { templateFields } from './index.js';
+import { anyVar, docVars } from '../fill/vars.js';
 
 const libDir = () => join(dataDir(), 'templates');
 const indexPath = () => join(libDir(), 'index.json');
@@ -108,7 +110,7 @@ function builtinEntries(): Promise<TemplateEntry[]> {
 }
 
 const STRATEGY_TEXT: Record<TemplateAnalysis['strategy'], string> = {
-  fill_fields: '누름틀 칸을 채워 완성하는 서식',
+  fill_fields: '정해진 칸을 채워 완성하는 서식',
   fill_labels: '표의 빈칸을 채워 완성하는 서식',
   style_sample: '이 문서의 글꼴·항목 서식으로 새 문서를 쓰는 견본',
 };
@@ -158,18 +160,30 @@ export async function templateAnalyze(path: string, signal?: AbortSignal): Promi
     .filter((f) => f.label && !seen.has(f.label) && !!seen.add(f.label));
   let fields: TemplateAnalysis['fields'] = [];
   let has_levels = false;
+  let vars = false;
+  let lists: TemplateAnalysis['lists'];
   if (format === 'hwpx') {
     const buf = await readFile(path);
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
     const names = new Set<string>();
-    fields = (await extractClickHereFields(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer))
+    fields = (await extractClickHereFields(ab))
       .filter((f) => !names.has(f.name) && !!names.add(f.name))
       .map((f) => ({ name: f.name, ...(f.placeholder?.trim() ? { guide: f.placeholder.trim() } : {}), ...(/본문|내용|요약|설명/.test(f.name) ? { multiline: true } : {}) }));
+    vars = anyVar(await docVars(ab));
+    if (vars) {
+      // 변수 서식은 변수·누름틀·빈칸을 한 번에 채운다 (template_fill)
+      const t = await templateFields({ path });
+      fields = t.fields.map((f) => ({ name: f.name, ...(f.label ? { guide: f.label } : {}), ...(f.multiline ? { multiline: true } : {}), ...(f.check ? { check: true } : {}) }));
+      lists = t.lists;
+    }
     has_levels = Object.keys(await levelsFrom(path, signal).catch(() => ({}))).length > 0;
   }
-  const strategy: TemplateAnalysis['strategy'] = fields.length ? 'fill_fields' : label_fields.filter((f) => f.empty).length >= 2 ? 'fill_labels' : 'style_sample';
+  const strategy: TemplateAnalysis['strategy'] = fields.length || lists?.length ? 'fill_fields' : label_fields.filter((f) => f.empty).length >= 2 ? 'fill_labels' : 'style_sample';
   return {
     format,
     fields,
+    ...(vars ? { vars } : {}),
+    ...(lists?.length ? { lists } : {}),
     label_fields: label_fields.map(({ label, type }) => ({ label, type })),
     has_levels,
     page_count: r.pageCount ?? r.metadata?.pageCount,
@@ -180,7 +194,7 @@ export async function templateAnalyze(path: string, signal?: AbortSignal): Promi
 function entryOf(id: string, path: string, name: string, category: string | undefined, analysis: TemplateAnalysis, added_at?: string): StoredEntry {
   return {
     id: `user:${id}`, name, category: category?.trim() || guessCategory(name), source: 'user', path, format: analysis.format,
-    has_fields: analysis.fields.length > 0, field_count: analysis.fields.length || analysis.label_fields.length,
+    has_fields: analysis.strategy === 'fill_fields', field_count: analysis.fields.length + (analysis.lists?.length ?? 0) || analysis.label_fields.length,
     description: STRATEGY_TEXT[analysis.strategy], ...(added_at ? { added_at } : {}), analysis,
   };
 }

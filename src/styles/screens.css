@@ -123,6 +123,10 @@
 .kd-table td { padding: 8px 10px; border-bottom: 1px solid var(--color-border-subtle); line-height: 1.5; vertical-align: top; }
 .kd-table .text-right { text-align: right; }
 .kd-table-mini { font-size: var(--fs-caption); }
+/* 줄마다 입력 칸이 든 표: 넘치면 옆으로 밀고, 줄 빼기는 늘 보이게 오른쪽에 둔다 */
+.kd-table-rows th, .kd-table-rows td { padding: 4px 6px 4px 0; border-bottom: 0; }
+.kd-table-rows .kd-input { height: 34px; padding: 0 8px; }
+.kd-table-rows td:last-child { position: sticky; right: 0; width: 32px; padding-right: 0; vertical-align: middle; background: var(--color-bg-primary); }
 .kd-table-mini th, .kd-table-mini td { padding: 4px 6px; border: 1px solid var(--color-border-subtle); min-width: 3em; }
 .kd-findings { display: flex; flex-direction: column; gap: 6px; }
 .kd-finding { display: block; width: 100%; text-align: left; padding: 9px 11px; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-md); background: var(--color-bg-secondary); color: var(--color-text-primary); }

@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
 import { basename } from 'node:path';
 import {
-  extractFormSchema, fillHwpx, fillWithUniqueGuard, patchHwpxBlocks, compare, diffBlocks, isLabelCell,
+  extractClickHereFields, extractFormSchema, fillHwpx, fillWithUniqueGuard, inferFieldType, patchHwpxBlocks, compare, diffBlocks, isLabelCell,
   type FormFieldSchema, type BlockEdit, type DiffResult,
   type IRBlock,
 } from 'kordoc';
@@ -29,6 +29,8 @@ import { skipReason } from '../skip-reason.js';
 import { choiceCells, eachTable, hasBox, writeChoiceCells } from './cells.js';
 import { fillRaw } from './worker.js';
 import { asksOther, holdsPerson, isPrintedLabel, keepsLabel } from './labels.js';
+import { anyVar, docVars, fillDocVars, leftVars, lockedLabels, placeVars, splitValues, type DocVars, type VarKind, type VarList, type VarRows } from './vars.js';
+import { unmarkDoc } from '../converter/marks.js';
 import JSZip from 'jszip';
 
 /** HWPX = ZIP 매직 (PK\x03\x04) — fillHwpx/patchBlocks가 지원하는 유일한 컨테이너 */
@@ -58,7 +60,7 @@ export function isHeaderField(label: string, value: string): boolean {
 export interface FillTarget { table: number; row: number; col: number }
 
 /** 칸 목록의 칸. table: 칸이 든 표 번호(채우기 결과 target 과 같은 차례, 표 밖 본문 칸·못 맞춘 칸은 없음) */
-export type SchemaField = FormFieldSchema & { table?: number };
+export type SchemaField = FormFieldSchema & { table?: number; /** 글자로 적은 변수("{{성명}}")의 종류. 표 칸이면 없음 */ var?: VarKind };
 
 // ── form_schema ──
 
@@ -72,6 +74,8 @@ export interface FormSchemaParams {
 export interface FormSchemaRpcResult {
   success: boolean;
   fields: SchemaField[];
+  /** 줄마다 반복하는 목록("{{#명단}} … {{/명단}}")과 항목 이름: form_fill rows 로 채운다 */
+  lists?: VarList[];
   confidence: number;
   /** 채우기 지원 여부 (HWPX만 true) */
   fillable: boolean;
@@ -90,7 +94,7 @@ export const FORM_CHANGED_OUTSIDE = '채우기 창을 연 뒤 다른 프로그�
 
 /** 같은 이름 칸 막이(fillWithUniqueGuard)를 더한 채우기. extra: 어떤 값으로도 채우지 않을 칸 이름(정규화).
  *  kordoc 채우기는 fillRaw 로: 큰 표가 든 서식은 작업자에서 채우고, signal 이 멈추면 그 작업자를 끝낸다 */
-export const fillGuarded = (buf: ArrayBuffer, values: Parameters<typeof fillHwpx>[1], extra?: Set<string>, signal?: AbortSignal) =>
+export const fillGuarded = (buf: ArrayBuffer, values: Parameters<typeof fillWithUniqueGuard>[0], extra?: Set<string>, signal?: AbortSignal) =>
   fillWithUniqueGuard(values, (v, blocked) => fillRaw(buf, v, extra?.size ? new Set([...(blocked ?? []), ...extra]) : blocked, signal));
 
 /** kordoc 과 같은 칸 이름 정규화 (filled[].key · 막을 칸 이름의 열쇠) */
@@ -157,9 +161,10 @@ function erased(f: Filled, before: string[][][], after: string[][][]): boolean {
  *  ("항목 구분" 머리 칸)을, "신고" 값이 "신고인" 칸("주소 (전화번호 )")을 덮었다. 이름이 다른 칸에 넣은 것 가운데 그 칸의 글을 지웠거나
  *  같은 값이 제 이름 칸에도 들어간 것은 그 칸을 막고 다시 채운다(막은 칸 대신 또 다른 칸이 잡힐 수 있어 몇 번까지). 남은 것은 elsewhere 로 알린다.
  *  체크 칸("□신고")·빈 괄호("지하(  )층")는 제자리이고, 보낸 다른 이름과 같은 칸은 막지 않는다(막으면 그 이름의 누름틀까지 막힌다).
- *  blocked: 막은 칸 이름(정규화). 명부로 여러 장 만들기는 미리보기에서 한 번 정해 줄마다 fillGuarded 에 넘긴다(줄마다 다시 읽지 않게) */
-export async function fillChecked(src: ArrayBuffer, values: Record<string, string>, signal?: AbortSignal) {
-  const blocked = new Set<string>();
+ *  blocked: 막은 칸 이름(정규화). 명부로 여러 장 만들기는 미리보기에서 한 번 정해 줄마다 fillGuarded 에 넘긴다(줄마다 다시 읽지 않게).
+ *  locked: 처음부터 채우지 않을 칸 이름(변수가 적힌 칸, vars.ts) */
+export async function fillChecked(src: ArrayBuffer, values: Record<string, string>, signal?: AbortSignal, locked?: Set<string>) {
+  const blocked = new Set<string>(locked);
   let fill = await fillGuarded(src, values, blocked, signal);
   const named = () => fill.filled.filter((f) => f.key && f.source !== 'clickhere' && normLabel(f.label) !== f.key
     && !(f.label.startsWith('□') && normLabel(f.label.slice(1)) === f.key));
@@ -234,7 +239,7 @@ const KEPT_LABEL = /^입력 "(.+)" 의 값은 넣지 않았습니다: 칸 ".*" (
  *  - 넣을 칸에 원래 있던 글이 다른 칸 이름이고 채우면 그 이름이 지워지면 labelCells: 칸 찾기가 옆 칸 이름을 기존 값으로 잡아
  *    ("연락처" 기존 값 "국적") 값이 그 이름 칸을 지웠다(법령 서식 249개에서 134칸).
  *  서식함·AI 칸 채우기(template_fill)와 명부로 여러 장(planMerge)도 places 없이 이것으로 채운다 */
-export async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, places?: FillPlaces, signal?: AbortSignal) {
+export async function fillPlaced(src: ArrayBuffer, values: Record<string, string>, places?: FillPlaces, signal?: AbortSignal, locked?: Set<string>) {
   const byKey = new Map(Object.keys(values).map((l) => [normLabel(l), l]));
   const sent = { ...values };
   const misplaced: string[] = [];
@@ -259,7 +264,7 @@ export async function fillPlaced(src: ArrayBuffer, values: Record<string, string
     labelCells.push({ key, label: label.length > 60 ? `${label.slice(0, 60)}…` : label });
     delete sent[key];
   };
-  let checked = await fillChecked(src, sent, signal);
+  let checked = await fillChecked(src, sent, signal, locked);
   for (let round = 0; round < 5; round++) {
     signal?.throwIfAborted();
     let dropped = false;
@@ -306,9 +311,15 @@ export async function fillPlaced(src: ArrayBuffer, values: Record<string, string
     }
     if (!dropped) break;
     signal?.throwIfAborted();
-    checked = await fillChecked(src, sent, signal);
+    checked = await fillChecked(src, sent, signal, locked);
   }
   return { ...checked, misplaced, labelCells };
+}
+
+/** 서식에 글자로 적은 변수와, 이름표로 채우지 않을 칸 이름 (변수가 없는 서식은 둘 다 비어 있다) */
+export async function varsOf(src: ArrayBuffer): Promise<{ vars: DocVars; locked: Set<string> }> {
+  const vars = await docVars(src);
+  return { vars, locked: anyVar(vars) ? lockedLabels(await readBack(src), vars, normLabel) : new Set() };
 }
 
 /** 칸마다 표 번호(채우기 결과 target 과 같은 차례). 칸 찾기를 표마다 따로 돌려 전체 칸 목록과 차례대로 맞춘다
@@ -354,9 +365,23 @@ export async function formSchema(params: FormSchemaParams, signal?: AbortSignal)
     const broken = await JSZip.loadAsync(buffer).then(() => '', (e: unknown) => errorText(toUserError(e)));
     if (broken) return { success: false, fields: [], confidence: 0, fillable: false, error: broken };
   }
+  let lists: VarList[] = [];
+  if (hwpx) {
+    const src = toArrayBuffer(buffer);
+    const { vars, locked } = await varsOf(src);
+    if (anyVar(vars)) {
+      const bare = (name: string): SchemaField => ({ label: name, value: '', row: -1, col: -1, type: inferFieldType(name, ''), empty: true });
+      // 변수 서식에 누름틀이 섞여 있으면 누름틀도 칸으로 보인다 (이름이 같은 칸·변수가 있으면 그것 하나로)
+      const shown = placeVars(schema.fields, vars, (f) => locked.has(normLabel(f.label)), ({ name, kind }) => ({ ...bare(name), ...(kind === 'check' ? { type: 'checkbox' as const } : {}), var: kind }));
+      const click = (await extractClickHereFields(src)).filter((f, i, all) => all.findIndex((g) => g.name === f.name) === i && !shown.some((s) => normLabel(s.label) === normLabel(f.name)));
+      schema.fields = [...shown, ...click.map((f) => ({ ...bare(f.name), value: f.value ?? '', empty: !(f.value ?? '').trim() }))];
+      lists = vars.lists;
+    }
+  }
   const out: FormSchemaRpcResult = {
     success: true,
     fields: schema.fields,
+    ...(lists.length ? { lists } : {}),
     confidence: schema.confidence,
     fillable: hwpx,
     stamp: stampOf(buffer),
@@ -375,6 +400,8 @@ export interface FormFillParams {
   input_path: string;
   /** 라벨 → 값 */
   values: Record<string, string>;
+  /** 목록 이름 → 줄들 (form_schema lists) */
+  rows?: VarRows;
   /** 미지정 시 설정 출력 폴더 → 원본 폴더, 파일명 `{stem}_채움.hwpx` */
   output_path?: string;
   /** true면 저장 없이 결과 바이트만 반환 (미리보기 갱신용) */
@@ -393,7 +420,13 @@ export interface FormFillParams {
 export interface FormFillRpcResult {
   success: boolean;
   /** target: 값을 쓴 표 칸 (kordoc fillHwpx filled[].target). source 'clickhere' 는 누름틀 */
-  filled: Array<{ label: string; value: string; target?: FillTarget; source?: 'clickhere' }>;
+  filled: Array<{ label: string; value: string; target?: FillTarget; source?: 'clickhere' | 'var' }>;
+  /** 줄을 넣은 목록과 줄 수 */
+  filled_lists?: Array<{ name: string; rows: number }>;
+  /** 값을 받지 못해 "{{이름}}" 글자가 그대로 남은 변수·목록 이름 */
+  left_vars?: string[];
+  /** 서식의 변수 표기를 고쳐야 하는 곳 (짝이 없는 "{{#이름}}" 등) */
+  var_notes?: string[];
   unmatched: string[];
   /** 같은 이름 칸이 여러 곳이라 남의 칸을 덮지 않으려고 넣지 않은 이름 (fillWithUniqueGuard) */
   rejected: string[];
@@ -419,7 +452,8 @@ export interface FormFillRpcResult {
 export async function formFill(params: FormFillParams, signal?: AbortSignal): Promise<FormFillRpcResult> {
   const { input_path, values, output_path, dry_run, include_doc = true, places } = params;
   const labels = Object.keys(values ?? {});
-  if (labels.length === 0) throw new Error('채울 값이 없습니다 ("values" 비어 있음)');
+  const rows = params.rows ?? {};
+  if (labels.length === 0 && !Object.keys(rows).length) throw new Error('채울 값이 없습니다 ("values" 비어 있음)');
 
   logger.info(`[form_fill] 시작: ${basename(input_path)} (${labels.length}개 값)`);
   sendProgress({ current: 0, total: 3, message: '양식을 읽는 중' });
@@ -438,18 +472,24 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   const src = toArrayBuffer(buffer);
   rememberOriginal(src, stamp);
   // 선택지 칸(□·[ ] 상자만 바꾼 칸 글)은 칸 목록 자리 칸의 상자 글자만 바꾸고, 못 바꾼 것과 나머지는 kordoc 채우기로
-  const choices = await fillChoices(src, values, places, signal);
+  // 글자로 적은 변수("{{성명}}")와 목록은 칸을 다 채운 뒤에 (목록이 표 줄을 늘리면 칸 자리가 어긋난다, vars.ts)
+  const { vars, locked } = await varsOf(src);
+  const { mine, rest: cells } = splitValues(vars, values ?? {});
+  const choices = await fillChoices(src, cells, places, signal);
   signal?.throwIfAborted();
-  const rest = Object.fromEntries(Object.entries(values).filter(([k]) => !choices.filled.some((f) => f.label === k)));
-  const placed = await fillPlaced(choices.buffer, rest, places, signal);
+  const rest = Object.fromEntries(Object.entries(cells).filter(([k]) => !choices.filled.some((f) => f.label === k)));
+  const placed = await fillPlaced(choices.buffer, rest, places, signal, locked);
   const { elsewhere, misplaced, labelCells } = placed;
   const fill = { ...placed.fill, filled: [...choices.filled, ...placed.fill.filled] };
+  signal?.throwIfAborted();
+  const own = anyVar(vars) ? await fillDocVars(fill.buffer, vars, mine, rows, signal) : null;
+  const done = own?.buffer ?? fill.buffer;
   // 예전 판으로 만든 양식에는 version.xml 이 없다 → 채운 문서에는 넣어 둔다
-  const filledU8 = new Uint8Array(fill.buffer);
+  const filledU8 = new Uint8Array(done);
   const versioned = await withVersionXml(filledU8);
   const filledBuf = Buffer.from(versioned);
   // version.xml 이 이미 있으면 바이트가 같다: 채우기 중에 읽은 것을 다시 쓴다
-  const filledAb = versioned === filledU8 ? fill.buffer : toArrayBuffer(filledBuf);
+  const filledAb = versioned === filledU8 ? done : toArrayBuffer(filledBuf);
   // 새 값으로 다시 부른 미리보기가 앞 것을 멈춘다: 다시 읽기(두 번 파싱) 전에 본다
   signal?.throwIfAborted();
 
@@ -460,7 +500,8 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   let texts: { before: string; after: string } | null = null;
   try {
     // 칸 찾기와 같은 기준(원본 표 구조)으로 견준다. 원본은 채우기에서 읽은 것을 다시 쓴다
-    const [a, b] = await Promise.all([readBack(src), readBack(filledAb)]);
+    // 변수·목록은 문단과 표 줄을 더하거나 빼므로, 칸만 채운 판까지는 종전대로 견주고 그 뒤는 넣은 글이 다 읽히는지 본다
+    const [a, b] = await Promise.all([readBack(src), readBack(own ? fill.buffer : filledAb)]);
     if (a.ok && b.ok) texts = { before: a.markdown, after: b.markdown };
     const diff: DiffResult = a.ok && b.ok ? diffBlocks(a.blocks, b.blocks) : await compare(toArrayBuffer(buffer), toArrayBuffer(filledBuf));
     // 긴 값(800자 넘게)을 넣은 표는 비슷함이 문턱 아래라 "지웠다·새로 넣었다"로 셈된다: 같은 크기 표 짝은 바뀐 것으로 본다
@@ -476,6 +517,15 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
       reparse_ok: diff.stats.added === paired && diff.stats.removed === paired,
       changed_blocks: diff.stats.modified + paired,
     };
+    if (own) {
+      const last = await readBack(filledAb);
+      const text = squashed(unmarkDoc(last.markdown));
+      const more = last.ok ? diffBlocks(b.blocks, last.blocks).stats : null;
+      verification = {
+        reparse_ok: verification.reparse_ok && last.ok && own.written.every((v) => text.includes(squashed(v))),
+        changed_blocks: verification.changed_blocks + (more ? more.modified + more.added + more.removed : 0),
+      };
+    }
   } catch (e) {
     logger.warn(`[form_fill] 검증 diff 실패: ${e instanceof Error ? e.message : e}`);
   }
@@ -514,12 +564,19 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   }
   const unmatched = fill.unmatched.filter((l) => !overwritten.includes(l));
   const filledKept = fill.filled.filter((f, i) => !at(f) || lastAt.get(at(f)) === i || kept(f));
-  sendProgress({ current: 3, total: 3, message: `칸 ${filledKept.length}개를 채웠습니다${outPath ? ` → ${basename(outPath)}` : ''}` });
+  const left = own ? await leftVars(filledAb) : [];
+  sendProgress({ current: 3, total: 3, message: `칸 ${filledKept.length + (own?.filled.length ?? 0)}개를 채웠습니다${outPath ? ` → ${basename(outPath)}` : ''}` });
   logger.info(`[form_fill] filled=${fill.filled.length} unmatched=${fill.unmatched.length} verify=${JSON.stringify(verification)}`);
 
   return {
     success: true,
-    filled: filledKept.map((f) => ({ label: f.label, value: f.value, ...(f.target ? { target: f.target } : {}), ...(f.source ? { source: f.source } : {}) })),
+    filled: [
+      ...filledKept.map((f) => ({ label: f.label, value: f.value, ...(f.target ? { target: f.target } : {}), ...(f.source ? { source: f.source } : {}) })),
+      ...(own?.filled ?? []).map((f) => ({ ...f, source: 'var' as const })),
+    ],
+    ...(own?.lists.length ? { filled_lists: own.lists } : {}),
+    ...(left.length ? { left_vars: left } : {}),
+    ...(own?.notes.length ? { var_notes: own.notes } : {}),
     unmatched,
     ...(overwritten.length ? { overwritten } : {}),
     ...(elsewhere.length ? { elsewhere } : {}),

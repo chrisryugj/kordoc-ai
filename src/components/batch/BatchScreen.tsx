@@ -245,10 +245,10 @@ export function BatchScreen({ active }: { active: boolean }) {
     if (t === "merge") { setDialog("merge"); return; }
     // 명부 줄마다 한 장: 명부를 잘못 골랐으면 수백 장이 말없이 생겼다 → 장수를 먼저 확인한다
     if (t === "mailmerge") {
-      const n = opts.mergeRows;
+      const n = opts.mergeDocs;
       const a = await ask({
         title: "명부로 여러 장 만들기",
-        body: <p className="kd-text">{n ? `명부 ${num(n)}줄로 문서 ${num(n)}장을 만듭니다.` : "명부의 줄마다 문서를 한 장씩 만듭니다."} 계속할까요?</p>,
+        body: <p className="kd-text">{n ? `명부 ${num(opts.mergeRows)}줄로 문서 ${num(n)}장을 만듭니다.` : "명부의 줄마다 문서를 한 장씩 만듭니다."} 계속할까요?</p>,
         choices: [{ id: "cancel", label: "취소", variant: "secondary" }, { id: "go", label: n ? `${num(n)}장 만들기` : "만들기" }],
       });
       if (a !== "go") return;

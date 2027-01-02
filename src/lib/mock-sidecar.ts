@@ -353,6 +353,7 @@ const handlers: Handlers = {
   ] }),
   template_fill: async (p) => { await wait(400); return { output_path: p.output_path ?? joinPath(DOCS_DIR, "기안문.hwpx"), filled: Object.keys(p.values), unmatched: [] }; },
   mail_merge: async (p) => { await wait(600); return { outputs: ["김민지", "이서준", "박하은"].map((n) => joinPath(p.output_dir ?? DOCS_DIR, `${n}.hwpx`)), failed: [], output_dir: p.output_dir ?? DOCS_DIR }; },
+  roster_read: async () => { await wait(300); return { header: ["성명", "소속", "연락처"], rows: [{ row: 2, cells: ["김민지", "총무과", "02-0000-0001"] }, { row: 3, cells: ["이서준", "기획과", "02-0000-0002"] }, { row: 4, cells: ["박하은", "총무과", "02-0000-0003"] }] }; },
   mail_merge_plan: async () => {
     await wait(300);
     return {

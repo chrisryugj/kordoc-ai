@@ -612,7 +612,10 @@ export interface ReviewIssue {
 
 export interface MailMergePlan {
   rows: number;
-  columns: Array<{ name: string; fields: string[]; sample?: string }>;
+  /** list: 이 열이 들어가는 목록 이름. groups: 서로 다른 값의 수(목록이 있는 서식만: 이 열로 모으면 나올 문서 수) */
+  columns: Array<{ name: string; fields: string[]; sample?: string; list?: string; groups?: number }>;
+  /** 줄마다 반복하는 목록과 항목마다 넣을 명부 열(없으면 비운다). 열이 하나라도 맞으면 명부 여러 줄이 문서 한 장이다 */
+  lists?: Array<{ name: string; fields: Array<{ name: string; column?: string }> }>;
   /** 명부·기관 정보로 채우지 않는 칸: clears 는 양식에 적힌 개인정보로 보이는 값을 빈칸으로 지움, value 는 그대로 남는 양식 값.
    *  열·기관 정보가 있는 칸의 clears·value 는 같은 이름의 다른 칸(보호자 줄) 이야기다: 명부 값은 앞 칸에만 들어간다.
    *  이름이 앞부분만 같은 명부 열이 그 칸의 글을 지워 막은 칸은 열·기관 정보·clears 없이 value 만(만든 문서에서도 그대로 남는다) */
@@ -648,7 +651,11 @@ export interface TemplateEntry {
 export interface TemplateAnalysis {
   format: 'hwp' | 'hwpx';
   /** 누름틀(이름 있는 칸). HWP 는 비어 있을 수 있음 — 프론트가 편집기 GetFieldList 로 보충 */
-  fields: Array<{ name: string; guide?: string; multiline?: boolean }>;
+  fields: Array<{ name: string; guide?: string; multiline?: boolean; check?: boolean }>;
+  /** "{{성명}}" 처럼 글자로 적은 변수가 있는 서식: fields 는 변수와 빈칸을 함께 담고, 채우기는 template_fill 로(편집기는 누름틀만 채운다) */
+  vars?: boolean;
+  /** 줄마다 반복하는 목록과 항목 이름 */
+  lists?: Array<{ name: string; fields: string[] }>;
   /** 라벨-값 표 칸 (누름틀 없는 서식) — FillWizard 방식 */
   label_fields: Array<{ label: string; type?: string }>;
   /** 견본에서 읽은 항목부호 단계 서식 유무 → generate_hwpx levels_from 으로 쓸 수 있음 */

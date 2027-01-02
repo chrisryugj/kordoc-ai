@@ -6,6 +6,7 @@
 import type { RpcRouter } from '../router.js';
 import { generateHwpx, gongmunMeta } from '../../core/gongmun/index.js';
 import { mailMerge, mailMergePlan, rosterRead, templateFields, templateFill } from '../../core/template/index.js';
+import { toRows } from '../../core/fill/vars.js';
 import { workingPath } from '../../core/output/working.js';
 import { templateAdd, templateAnalyze, templateLibrary, templateRemove, templateStarter } from '../../core/template/library.js';
 import { orgAutofill } from '../../core/template/org.js';
@@ -55,6 +56,7 @@ export function registerDocumentWork(router: RpcRouter): void {
     template: str(p.template),
     path: optPath(p.path),
     values: (p.values && typeof p.values === 'object' ? p.values : {}) as Record<string, string>,
+    rows: toRows(p.rows),
     output_path: optPath(p.output_path),
     check: bool(p.check),
   }, signal), { heavy: true });
@@ -63,6 +65,7 @@ export function registerDocumentWork(router: RpcRouter): void {
     template: str(p.template),
     data_path: reqPath(p.data_path),
     name_column: str(p.name_column),
+    group_column: str(p.group_column),
     output_dir: optPath(p.output_dir),
     org: bool(p.org),
   }, signal), { heavy: true });

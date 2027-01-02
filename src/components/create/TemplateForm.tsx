@@ -19,10 +19,14 @@ import { Field } from "../common/Field";
 import { ErrorLine } from "../common/Status";
 import { ActionBar } from "./ActionBar";
 import { useKeepTemplate } from "./keep-template";
+import { ListRows } from "../fill/ListRows";
+import { rowsToSend, type ListRow, type ListSpec, type ListValues } from "../fill/list-rows";
 
 export interface FormField {
   name: string;
   guide?: string;
+  /** 켜야 문서에 들어가는 글 (변수 서식) */
+  check?: boolean;
   multiline?: boolean;
 }
 
@@ -34,13 +38,17 @@ const CORE = new Set(["행정기관명", "기관명", "작성기관", "수신자
 /** 접은 칸이 결재·시행 정보인지 (묶음 이름을 고른다) */
 const APPROVAL = /기안|검토|결재|협조|시행|접수|우편|주소|홈페이지|전화|팩스|전송|메일|공개|등록|생산/;
 
-export function TemplateForm({ name, fields, initial, onFinish, finishLabel, busy, error, compact }: {
+const NO_LISTS: ListSpec[] = [];
+
+export function TemplateForm({ name, fields, lists = NO_LISTS, initial, onFinish, finishLabel, busy, error, compact }: {
   /** 끄기 전 물음에 어느 칸인지 적을 이름 */
   name: string;
   fields: FormField[];
+  /** 줄마다 반복하는 목록 (변수 서식) */
+  lists?: ListSpec[];
   initial?: Record<string, string>;
   /** 편집기로 넘겼으면 true (그 값은 더 묻지 않는다) */
-  onFinish: (values: Record<string, string>) => Promise<boolean | null>;
+  onFinish: (values: Record<string, string>, rows: Record<string, ListRow[]>) => Promise<boolean | null>;
   finishLabel: string;
   busy?: boolean;
   /** 마무리(onFinish) 오류 — 고정 줄에 보인다 */
@@ -88,9 +96,13 @@ export function TemplateForm({ name, fields, initial, onFinish, finishLabel, bus
 
   /** 편집기로 넘긴 값. 이와 같은 칸은 끄더라도 잃는 게 없다 */
   const [handed, setHanded] = useState<Record<string, string>>({});
-  const finish = async () => { if (await onFinish(values)) setHanded(values); };
+  const [listValues, setListValues] = useState<ListValues>({});
+  const [handedLists, setHandedLists] = useState<ListValues>(listValues);
+  const rows = useMemo(() => rowsToSend(lists, listValues), [lists, listValues]);
+  const finish = async () => { if (await onFinish(values, rows)) { setHanded(values); setHandedLists(listValues); } };
   // 트레이 "완전 종료" 전: 직접 적거나 AI 제안을 받은 값은 편집기로 넘기기 전에는 이 화면에만 있다 (기관 정보로 채운 칸은 다시 채우면 된다)
-  const unsent = names.some((n) => (source[n] === "me" || source[n] === "ai") && !!values[n]?.trim() && values[n] !== handed[n]);
+  const unsent = names.some((n) => (source[n] === "me" || source[n] === "ai") && !!values[n]?.trim() && values[n] !== handed[n])
+    || (listValues !== handedLists && Object.keys(rows).length > 0);
   useKeepTemplate(unsent || !!instruction.trim() || refs.length > 0 || suggest.busy);
   const { ask, dialog } = useAsk();
   useEffect(() => onQuitGuard(async () => !unsent || askQuit(ask, "편집기로 넘기지 않은 칸", `${name}에 넣은 값을 아직 편집기로 넘기지 않았습니다. 앱을 끄면 넣은 값은 사라집니다.`)), [unsent, ask, name]);
@@ -107,7 +119,7 @@ export function TemplateForm({ name, fields, initial, onFinish, finishLabel, bus
 
   const filled = (n: string) => !!values[n]?.trim();
   const empty = names.filter((n) => !filled(n));
-  const mainEmpty = main.filter((f) => !filled(f.name)).length;
+  const mainEmpty = main.filter((f) => !f.check && !filled(f.name)).length + lists.filter((l) => !rows[l.name]).length;
   const runSuggest = () => void suggest.run(async () => {
     const guides = Object.fromEntries(fields.filter((f) => f.guide).map((f) => [f.name, f.guide!]));
     const r = await rpc("ai_fill_suggest", { fields: empty, references: refs, instruction: instruction.trim() || undefined, guides });
@@ -117,7 +129,12 @@ export function TemplateForm({ name, fields, initial, onFinish, finishLabel, bus
 
   const field = (f: FormField) => (
     <Field key={f.name} label={<span className="flex items-center gap-1.5">{f.name}{source[f.name] && filled(f.name) ? <span className="kd-badge" data-tone={source[f.name] === "ai" ? "info" : source[f.name] === "org" ? "accent" : undefined}>{SOURCE_LABEL[source[f.name]]}</span> : null}</span>}>
-      {f.multiline ? (
+      {f.check ? (
+        <label className="kd-small flex items-center gap-2 cursor-pointer" style={{ minHeight: 40 }}>
+          <input type="checkbox" checked={filled(f.name)} onChange={(e) => edit(f.name, e.target.checked ? "예" : "")} aria-label={f.name} />
+          이 글을 문서에 넣기
+        </label>
+      ) : f.multiline ? (
         <textarea className="kd-textarea" rows={compact ? 3 : 4} value={values[f.name] ?? ""} placeholder={f.guide ?? ""} aria-label={f.name}
           onChange={(e) => edit(f.name, e.target.value)} />
       ) : (
@@ -130,9 +147,11 @@ export function TemplateForm({ name, fields, initial, onFinish, finishLabel, bus
 
   return (
     <div className={`flex flex-col ${compact ? "gap-3" : "gap-4"}`}>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="secondary" size="sm" onClick={autofill} disabled={org.busy} data-tip="설정의 내 기관 정보(기관명·주소·전화 등)로 비어 있는 칸만 채웁니다"><Building2 size={13} /> 내 기관 정보로 채우기</Button>
-      </div>
+      {names.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" size="sm" onClick={autofill} disabled={org.busy} data-tip="설정의 내 기관 정보(기관명·주소·전화 등)로 비어 있는 칸만 채웁니다"><Building2 size={13} /> 내 기관 정보로 채우기</Button>
+        </div>
+      )}
       <ErrorLine message={org.error} />
 
       <div className={grid}>{main.map(field)}</div>
@@ -147,6 +166,8 @@ export function TemplateForm({ name, fields, initial, onFinish, finishLabel, bus
           {moreOpen && <div className="kd-fold-body"><div className={grid}>{more.map(field)}</div></div>}
         </section>
       )}
+
+      {lists.map((l) => <ListRows key={l.name} list={l} value={listValues[l.name]} onChange={(v) => setListValues((all) => ({ ...all, [l.name]: v }))} />)}
 
       {ai?.configured && empty.length > 0 && (
         <div className="kd-inset flex flex-col gap-2.5 p-3">
@@ -176,7 +197,7 @@ export function TemplateForm({ name, fields, initial, onFinish, finishLabel, bus
           <Button size="lg" onClick={() => void finish()} disabled={busy} data-tip="넣은 값을 편집기의 칸에 넣습니다. 편집기의 되돌리기 한 번이면 넣기 전으로 돌아갑니다">{finishLabel}</Button>
         </div>
       ) : (
-        <ActionBar error={error} status={!empty.length ? "칸을 모두 채웠습니다" : mainEmpty ? "다 채우지 않아도 됩니다. 남은 칸은 편집기에서 채워도 됩니다" : "필요한 칸은 채웠습니다. 나머지는 편집기에서 채워도 됩니다"}>
+        <ActionBar error={error} status={!fields.some((f) => !f.check && !filled(f.name)) && !mainEmpty ? "칸을 모두 채웠습니다" : mainEmpty ? "다 채우지 않아도 됩니다. 남은 칸은 편집기에서 채워도 됩니다" : "필요한 칸은 채웠습니다. 나머지는 편집기에서 채워도 됩니다"}>
           <Button size="lg" onClick={() => void finish()} disabled={busy} data-tip="넣은 값으로 새 문서를 만들어 한글 편집기에서 엽니다. 서식 원본은 그대로입니다">{busy ? "편집기로 넘기는 중" : finishLabel}</Button>
         </ActionBar>
       )}

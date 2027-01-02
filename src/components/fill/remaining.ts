@@ -14,7 +14,7 @@ export interface Remaining {
 }
 
 export function remainingOf(
-  fields: Array<{ label: string; empty: boolean; required?: boolean; type: string }>,
+  fields: Array<{ label: string; empty: boolean; required?: boolean; type: string; var?: string }>,
   values: Record<string, string>,
   skip: (label: string) => boolean = () => false,
 ): Remaining {
@@ -27,8 +27,8 @@ export function remainingOf(
       out.sign.push(f.label);
       continue;
     }
-    // 체크 칸은 비워 두는 것도 답이다("해당 없음")
-    if (!f.empty || f.type === "checkbox" || values[f.label]?.trim()) continue;
+    // 체크 칸은 비워 두는 것도 답이다("해당 없음"). 비우면 빠지는 글(변수 조건)도 같다
+    if (!f.empty || f.type === "checkbox" || f.var === "condition" || values[f.label]?.trim()) continue;
     (f.required ? out.required : out.empty).push(f.label);
   }
   return out;

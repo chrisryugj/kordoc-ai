@@ -30,6 +30,8 @@ import { choicesOf, isChoiceCell, marksOf, pickChoice, toggleChoice } from "./ch
 import { clashGroups, placesByLabel, type Place } from "./places";
 import { usePreviewLabelKeys } from "./preview-keys";
 import { remainingOf } from "./remaining";
+import { ListRows } from "./ListRows";
+import { rowsToSend, type ListSpec, type ListValues } from "./list-rows";
 import { errorText, isAbort } from "../../lib/rpc";
 
 // ── 사이드카 응답 타입 (node-sidecar/src/core/fill과 동기) ──
@@ -46,11 +48,15 @@ interface SchemaField {
   row: number;
   col: number;
   table?: number;
+  /** 글자로 적은 변수("{{성명}}"): value 글 · lines 한 줄에 하나 · condition 비우면 빠지는 글 · check 켜야 들어가는 글 */
+  var?: "value" | "lines" | "condition" | "check";
 }
 
 interface FormSchemaRes {
   success: boolean;
   fields: SchemaField[];
+  /** 줄마다 반복하는 목록("{{#명단}} … {{/명단}}") */
+  lists?: ListSpec[];
   confidence: number;
   fillable: boolean;
   fillable_reason?: string;
@@ -65,8 +71,14 @@ const FORM_CHANGED = /채우기 창을 연 뒤 다른 프로그램에서 고쳐 
 
 interface FormFillRes {
   success: boolean;
-  /** target: 값을 쓴 표 칸(0부터) · source clickhere: 누름틀 */
-  filled: Array<{ label: string; value: string; target?: { table: number; row: number; col: number }; source?: "clickhere" }>;
+  /** target: 값을 쓴 표 칸(0부터) · source clickhere: 누름틀, var: 글자로 적은 변수 자리 */
+  filled: Array<{ label: string; value: string; target?: { table: number; row: number; col: number }; source?: "clickhere" | "var" }>;
+  /** 줄을 넣은 목록 */
+  filled_lists?: Array<{ name: string; rows: number }>;
+  /** 값을 받지 못해 "{{이름}}" 글자가 남은 변수·목록 */
+  left_vars?: string[];
+  /** 서식의 변수 표기를 고쳐야 하는 곳 */
+  var_notes?: string[];
   unmatched: string[];
   /** 같은 이름 칸이 여러 곳이라 넣지 않은 이름 */
   rejected?: string[];
@@ -111,6 +123,15 @@ function isoToKoreanDate(iso: string): string {
   return `${m[1]}. ${parseInt(m[2], 10)}. ${parseInt(m[3], 10)}.`;
 }
 
+/** 변수 종류마다 입력 칸에 보일 쓰는 법 */
+const VAR_HINT: Partial<Record<NonNullable<SchemaField["var"]>, string>> = {
+  lines: "한 줄에 하나씩 적으세요",
+  condition: "비우면 이 글이 문서에서 빠집니다",
+};
+
+/** 결과의 "칸 n개 채움 · 명단 3줄" */
+const filledText = (r: FormFillRes) => [`칸 ${r.filled.length}개 채움`, ...(r.filled_lists ?? []).map((l) => `${l.name} ${l.rows ? `${l.rows}줄` : "줄 없음"}`)].join(" · ");
+
 /** 0-based 열 → 엑셀 열 문자 (0→A) */
 function colLetter(c: number): string {
   let s = "";
@@ -127,8 +148,11 @@ const verified = (r: FormFillRes) => r.verification.reparse_ok && !r.elsewhere?.
 /** 값이 들어간 곳을 사람 말로 — 표 칸은 1부터 */
 function placeText(f: FormFillRes["filled"][number]): string {
   if (f.target) return `${f.target.table + 1}번 표 ${f.target.row + 1}행 ${f.target.col + 1}열 칸`;
-  return f.source === "clickhere" ? "누름틀 칸" : "본문 줄";
+  return f.source === "clickhere" ? "누름틀 칸" : f.source === "var" ? `{{${f.label}}} 자리` : "본문 줄";
 }
+
+/** 미리보기에서 찾을 값 (켜고 끄는 자리의 "☑" 는 문서에 나오지 않는다) */
+const drawn = (r: FormFillRes) => r.filled.filter((f) => !(f.source === "var" && f.value === "☑")).map((f) => ({ label: f.label, value: f.value }));
 
 interface FillWizardProps {
   file: ImportedFile;
@@ -148,6 +172,9 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
   const [fields, setFields] = useState<SchemaField[]>([]);
   /** 칸 이름마다 그 이름 칸들의 자리 (채우기에 같이 넘긴다) */
   const [places, setPlaces] = useState<Record<string, Place[]>>({});
+  /** 줄마다 반복하는 목록과 넣을 줄 */
+  const [lists, setLists] = useState<ListSpec[]>([]);
+  const [listValues, setListValues] = useState<ListValues>({});
   /** 엔진이 같은 이름으로 찾는 칸이 여러 곳인 칸 이름 → 묶음 이름들 (값을 넣지 않는다) */
   const [clash, setClash] = useState<Map<string, string[]>>(() => new Map());
   const [values, setValues] = useState<Record<string, string>>({});
@@ -256,6 +283,8 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     // 같은 이름 칸이 여러 곳이면(위임인·수임인 줄의 "성명") 값 하나를 같이 쓰므로 입력 칸도 하나로 (둘이면 React 열쇠가 겹쳐 입력이 엉켰다)
     setFields(res.fields.filter((f, i) => res.fields.findIndex((g) => g.label === f.label) === i));
     setPlaces(placesByLabel(res.fields));
+    setLists(res.lists ?? []);
+    if (!keep) setListValues({});
     const clashing = clashGroups(res.fields);
     setClash(clashing);
     // 기존 값은 초기값 + 출처 '양식 기존 값'. 같은 이름 칸이 둘이면 입력 칸이 가리키는 앞 칸의 값만 (뒤 칸 값이 앞 칸 입력에 보였다)
@@ -418,6 +447,10 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     }
     return out;
   }, [values, sources, clash, places]);
+  const fillRows = useMemo(() => rowsToSend(lists, listValues), [lists, listValues]);
+  const nothing = Object.keys(fillValues).length === 0 && Object.keys(fillRows).length === 0;
+  /** 채우기에 보낼 목록 (목록이 없는 양식은 보내지 않는다) */
+  const rowsParam = Object.keys(fillRows).length ? { rows: fillRows } : {};
   /** 보낼 값의 칸 자리: 엔진이 칸 목록과 다른 줄 칸에 넣으면 넣지 않고 알린다 */
   const fillPlaces = useMemo(() => Object.fromEntries(Object.keys(fillValues).filter((k) => places[k]).map((k) => [k, places[k]])), [fillValues, places]);
 
@@ -480,7 +513,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     previewCtrl.current?.abort();
     const ac = new AbortController();
     previewCtrl.current = ac;
-    if (Object.keys(fillValues).length === 0) {
+    if (nothing) {
       // 값을 모두 지우면 원본 그대로 보인다
       setFillResult(null);
       shown.current = [];
@@ -492,10 +525,10 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     }
     setBusy((b) => b || "preview");
     try {
-      const res = await sidecarCall("form_fill", { input_path: file.path, values: fillValues, places: fillPlaces, dry_run: true }, { signal: ac.signal }) as FormFillRes;
+      const res = await sidecarCall("form_fill", { input_path: file.path, values: fillValues, ...rowsParam, places: fillPlaces, dry_run: true }, { signal: ac.signal }) as FormFillRes;
       if (seq !== previewSeq.current) return;
       setFillResult(res);
-      shown.current = res.filled.map((f) => ({ label: f.label, value: f.value }));
+      shown.current = drawn(res);
       if (res.doc_b64) {
         await loadPreviewDoc(res.doc_b64);
         if (seq === previewSeq.current) await renderPage(pageRef.current);
@@ -506,7 +539,9 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
       if (previewCtrl.current === ac) previewCtrl.current = null;
       setBusy((b) => (b === "preview" ? "" : b));
     }
-  }, [fillValues, fillPlaces, file.path, sidecarCall, loadPreviewDoc, renderPage]);
+    // rowsParam·nothing 은 fillRows·fillValues 에서 나온다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fillValues, fillRows, fillPlaces, file.path, sidecarCall, loadPreviewDoc, renderPage]);
 
   // 값을 고치고 0.7초 쉬면 미리보기에 반영
   const firstValues = useRef(true);
@@ -517,10 +552,10 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     return () => clearTimeout(t);
     // 값이 바뀔 때만
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fillValues, loading]);
+  }, [fillValues, fillRows, loading]);
 
   const save = useCallback(async () => {
-    if (Object.keys(fillValues).length === 0) {
+    if (nothing) {
       showToast("채울 값을 넣으세요", "info");
       return;
     }
@@ -532,7 +567,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
     previewSeq.current++; // 저장 결과가 미리보기의 주인
     previewCtrl.current?.abort(); // 돌던 미리보기가 엔진을 잡고 있지 않게
     const startedAt = edits.current;
-    const write = (expect?: string) => sidecarCall("form_fill", { input_path: file.path, values: fillValues, places: fillPlaces, output_path: target.path, overwrite: target.overwrite, ...(expect ? { expect_stamp: expect } : {}) }) as Promise<FormFillRes>;
+    const write = (expect?: string) => sidecarCall("form_fill", { input_path: file.path, values: fillValues, ...rowsParam, places: fillPlaces, output_path: target.path, overwrite: target.overwrite, ...(expect ? { expect_stamp: expect } : {}) }) as Promise<FormFillRes>;
     try {
       // 창을 연 사이 한글에서 같은 양식을 고쳐 저장했으면 먼저 묻는다: 신청인·대리인 구분만 맞바꾼 양식에 그대로 저장하면 값이 다른 사람 줄에 들어갔다
       let res: FormFillRes;
@@ -554,7 +589,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         res = await write();
       }
       setFillResult(res);
-      shown.current = res.filled.map((f) => ({ label: f.label, value: f.value }));
+      shown.current = drawn(res);
       if (res.doc_b64) {
         await loadPreviewDoc(res.doc_b64);
         await renderPage(pageRef.current);
@@ -564,14 +599,15 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
         // 저장하는 사이(경로 고른 뒤 채우기·다시 읽기 1~2초) 또 고친 값은 파일에 없다: 저장 전으로 남겨 닫을 때 묻게 한다
         if (edits.current === startedAt) setUnsaved(false);
         setAskClose(false);
-        showToast(`저장했습니다${res.output_path ? ` (${res.output_path.split(/[\\/]/).pop()})` : ""}: 칸 ${res.filled.length}개 채움${verified(res) ? " · 다시 읽어 확인함" : res.elsewhere?.length ? " · 이름이 다른 칸에 넣은 값은 자리를 확인하세요" : res.misplaced?.length || res.label_cells?.length ? " · 넣지 않은 값이 있습니다" : ""}${left.required.length ? ` · 꼭 채울 칸 ${left.required.length}곳이 비었습니다` : ""}`, "success");
+        showToast(`저장했습니다${res.output_path ? ` (${res.output_path.split(/[\\/]/).pop()})` : ""}: ${filledText(res)}${verified(res) ? " · 다시 읽어 확인함" : res.elsewhere?.length ? " · 이름이 다른 칸에 넣은 값은 자리를 확인하세요" : res.misplaced?.length || res.label_cells?.length ? " · 넣지 않은 값이 있습니다" : ""}${left.required.length ? ` · 꼭 채울 칸 ${left.required.length}곳이 비었습니다` : ""}${res.left_vars?.length ? ` · {{ }} 글자가 남은 곳 ${res.left_vars.length}개` : ""}`, "success");
       }
     } catch (e) {
       showToast(`저장하지 못했습니다: ${errorText(e)}`, "error");
     } finally {
       setBusy("");
     }
-  }, [fillValues, fillPlaces, file, outputDir, saveDir, sidecarCall, showToast, loadPreviewDoc, renderPage, left.required.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fillValues, fillRows, fillPlaces, file, outputDir, saveDir, sidecarCall, showToast, loadPreviewDoc, renderPage, left.required.length]);
 
   /** 칸 이름 → 값이 들어간 곳 */
   const placeOf = useMemo(() => new Map((fillResult?.filled ?? []).map((f) => [norm(f.label), f])), [fillResult]);
@@ -632,15 +668,17 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
           <div className="flex flex-col overflow-hidden" style={{ width: 380, borderRight: "1px solid var(--color-border)" }}>
             <div className="flex items-center justify-between px-4 py-2.5 shrink-0">
               <span className="kd-label kd-num">
-                입력 항목 {shownFields.length}개
+                입력 항목 {shownFields.length}개{lists.length > 0 && ` · 목록 ${lists.length}개`}
               </span>
-              <Button variant="secondary" size="sm" onClick={handleRosterImport} data-tip="엑셀·CSV 명부에서 칸 이름과 같은 열의 값을 가져옵니다">
-                <span className="flex items-center gap-1.5"><Table2 size={13} /> 명부에서 가져오기</span>
-              </Button>
+              {(shownFields.length > 0 || !lists.length) && (
+                <Button variant="secondary" size="sm" onClick={handleRosterImport} data-tip="엑셀·CSV 명부에서 칸 이름과 같은 열의 값을 가져옵니다">
+                  <span className="flex items-center gap-1.5"><Table2 size={13} /> 명부에서 가져오기</span>
+                </Button>
+              )}
             </div>
 
             <div className="flex-1 overflow-y-auto px-4 pb-4 space-y-3">
-              {fields.length === 0 && (
+              {fields.length === 0 && lists.length === 0 && (
                 <p className="kd-small px-3 py-2 rounded-md" style={{ backgroundColor: "var(--color-warning-subtle)", color: "var(--color-warning)" }}>
                   채울 칸을 찾지 못했습니다. 표에 이름 칸과 값 칸이 있거나 "성명:"처럼 쓴 양식인지 확인하세요.
                 </p>
@@ -710,8 +748,19 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                           onFocus={() => setFocusedLabel(f.label)}
                           onChange={(e) => setValue(f.label, e.target.checked ? "☑" : "")}
                         />
-                        체크 표시
+                        {f.var === "check" ? "이 글을 문서에 넣기" : "체크 표시"}
                       </label>
+                    ) : f.var === "lines" ? (
+                      <textarea
+                        data-kd-field={f.label}
+                        rows={3}
+                        placeholder={VAR_HINT.lines}
+                        value={values[f.label] ?? ""}
+                        className="kd-textarea w-full"
+                        aria-label={f.label}
+                        onFocus={() => setFocusedLabel(f.label)}
+                        onChange={(e) => setValue(f.label, e.target.value)}
+                      />
                     ) : f.type === "date" ? (
                       // 들어갈 값을 글자 칸에 그대로 보인다(명부에서 온 날짜·양식에 있던 날짜가 안 보이고 지울 수도 없던 것).
                       // 달력은 고르는 보조 수단: 고르면 글자 칸에 "2026. 11. 20." 꼴로 들어간다. 시각·기간은 글자 칸에 직접 적는다
@@ -741,7 +790,7 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                       <input
                         type="text"
                         data-kd-field={f.label}
-                        placeholder={f.value.trim() || meta.hint}
+                        placeholder={f.value.trim() || (f.var && VAR_HINT[f.var]) || meta.hint}
                         value={values[f.label] ?? ""}
                         className="kd-input w-full"
                         onFocus={() => setFocusedLabel(f.label)}
@@ -773,6 +822,10 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                 );
               })}
 
+              {lists.map((l) => (
+                <ListRows key={l.name} list={l} value={listValues[l.name]} onChange={(v) => { setListValues((all) => ({ ...all, [l.name]: v })); setUnsaved(true); edits.current++; }} />
+              ))}
+
               {/* 채움 결과가 아직 없을 때의 남은 칸 줄 (결과가 있으면 그 상자 안에). 꼭 채울 칸이 있는 양식만: 없으면 모든 칸이 빈칸이라 알릴 것이 없다 */}
               {!fillResult && left.required.length > 0 && (
                 <div className="rounded-md px-3 py-2.5 space-y-1.5" style={{ backgroundColor: "var(--color-bg-secondary)", border: "1px solid var(--color-border)" }}>{leftNotes}</div>
@@ -783,13 +836,23 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                   <div className="kd-label flex items-center gap-1.5" style={{ color: verified(fillResult) ? "var(--color-success)" : "var(--color-warning)" }}>
                     <ShieldCheck size={13} />
                     {verified(fillResult)
-                      ? `다시 읽어 확인함 · 칸 ${fillResult.filled.length}개 채움 · 바뀐 곳 ${fillResult.verification.changed_blocks}곳`
+                      ? `다시 읽어 확인함 · ${filledText(fillResult)} · 바뀐 곳 ${fillResult.verification.changed_blocks}곳`
                       : !fillResult.verification.reparse_ok
                         ? "다시 읽어 확인하지 못했습니다. 저장한 파일을 열어 확인하세요"
                         : fillResult.elsewhere?.length
                           ? `칸 ${fillResult.filled.length}개 채움 · 이름이 다른 칸에 넣은 값이 있어 아래 자리를 미리보기에서 확인하세요`
                           : `칸 ${fillResult.filled.length}개 채움 · 넣지 않은 값이 있어 아래를 확인하세요`}
                   </div>
+                  {(fillResult.left_vars?.length ?? 0) > 0 && (
+                    <p className="kd-small" style={{ color: "var(--color-warning)" }}>
+                      값을 넣지 않아 문서에 글자 그대로 남는 자리: {fillResult.left_vars!.map((v) => `{{${v}}}`).join(", ")}. 값을 넣거나, 저장한 문서를 편집기에서 열어 지우세요.
+                    </p>
+                  )}
+                  {(fillResult.var_notes?.length ?? 0) > 0 && (
+                    <p className="kd-small" style={{ color: "var(--color-warning)" }}>
+                      서식에서 고칠 곳: {fillResult.var_notes!.join(" ")}
+                    </p>
+                  )}
                   {(fillResult.misplaced?.length ?? 0) > 0 && (
                     <p className="kd-small" style={{ color: "var(--color-warning)" }}>
                       칸 목록과 다른 줄의 칸에 들어가려 해 넣지 않았습니다: {fillResult.misplaced!.join(", ")}. 편집기에서 직접 넣으세요.

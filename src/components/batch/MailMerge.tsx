@@ -15,7 +15,7 @@ import { useTask } from "../../hooks/useTask";
 import { Button } from "../ui/Button";
 import { Check, Field, Seg, SelectField } from "../common/Field";
 import { ErrorLine, Note, SavedFile, StatusLine, Working } from "../common/Status";
-import { mergeOrgOn, type BatchOpts } from "./tasks";
+import { mergeByList, mergeDocsOf, mergeOrgOn, type BatchOpts } from "./tasks";
 import { mergeFailed } from "./runners";
 
 const BUILTIN: Record<string, string> = { gian: "일반 기안문", "gian-simple": "간이 기안문" };
@@ -31,7 +31,7 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
   useEffect(() => {
     setPlan(null);
     setPlanError("");
-    if (opts.mergeRows) set({ mergeRows: 0 });
+    if (opts.mergeRows) set({ mergeRows: 0, mergeDocs: 0 });
     if (!opts.dataPath) return;
     let stop = false;
     // 바뀌면(기관 정보 켜기를 두 번 바꿈 등) 앞 짝 맞추기를 엔진에서 멈춘다: 큰 양식이면 한 번에 수십 초라 그대로 쌓였다
@@ -42,7 +42,8 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
         if (stop) return;
         setPlan(p);
         // 다른 명부로 바꿔서 없는 열이 된 파일 이름 열은 비운다 (순번). 만들 장수는 시작 전 확인에 쓴다
-        set({ mergeRows: p.rows, ...(opts.nameColumn && !p.columns.some((c) => c.name === opts.nameColumn) ? { nameColumn: "" } : {}) });
+        const group = mergeByList(p) && p.columns.some((c) => c.name === opts.groupColumn) ? opts.groupColumn : "";
+        set({ mergeRows: p.rows, mergeDocs: mergeDocsOf(p, group), ...(group !== opts.groupColumn ? { groupColumn: group } : {}), ...(opts.nameColumn && !p.columns.some((c) => c.name === opts.nameColumn) ? { nameColumn: "" } : {}) });
       }, (e) => { if (!stop) setPlanError(errorText(e)); })
       .finally(() => { if (!stop) setPlanBusy(false); });
     return () => { stop = true; ac.abort(); };
@@ -56,7 +57,10 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
     else if (!opts.templatePath) setCancelled(true);
   };
 
+  const byList = !!plan && mergeByList(plan);
+  const docs = plan ? mergeDocsOf(plan, opts.groupColumn) : 0;
   const used = plan?.fields.filter((f) => f.column) ?? [];
+  const items = byList ? plan.lists!.flatMap((l) => l.fields.map((f) => ({ list: l.name, ...f }))) : [];
   const fromOrg = plan?.fields.filter((f) => !f.column && f.org) ?? [];
   // 양식에 값이 적힌 칸: 개인정보로 보이면 엔진이 비우고(clears), 아니면 그대로 남는다(value)
   const blank = plan?.fields.filter((f) => !f.column && !f.org && !f.value) ?? [];
@@ -67,7 +71,8 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
   const againCleared = again.filter((f) => f.clears);
   const againKept = again.filter((f) => f.value);
   const short = (v: string) => (v.length > 20 ? `${v.slice(0, 20)}…` : v);
-  const extra = plan?.columns.filter((c) => !c.fields.length) ?? [];
+  const extra = plan?.columns.filter((c) => !c.fields.length && !c.list) ?? [];
+  const wanted = [...(plan?.fields ?? []), ...(plan?.lists ?? []).flatMap((l) => l.fields)];
   const sampleOf = (col: string) => plan?.columns.find((c) => c.name === col)?.sample;
 
   return (
@@ -82,7 +87,7 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
       {cancelled && !opts.templatePath && (
         <Note tone="info">양식 파일을 고르지 않아 {BUILTIN[opts.template] ?? "내장 기안문"}을 그대로 씁니다. 우리 기관 양식을 쓰려면 내 양식을 다시 누르고 HWPX 파일을 고르세요.</Note>
       )}
-      <Field label="명부" hint="엑셀·CSV 첫 줄이 칸 이름, 그 아래 한 줄이 문서 한 장">
+      <Field label="명부" hint="엑셀·CSV 첫 줄이 칸 이름, 그 아래 한 줄이 문서 한 장(목록이 있는 양식은 여러 줄이 한 장)">
         <div className="kd-inset flex items-center gap-2 px-3 py-2">
           <span className="kd-path flex-1">{opts.dataPath ? baseName(opts.dataPath) : "아직 고르지 않았습니다"}</span>
           <Button variant="secondary" size="sm" onClick={() => void pickFiles({ multiple: false, filters: FILTERS.roster }).then((p) => p[0] && set({ dataPath: p[0] }))}><FileUp size={13} /> 명부 고르기</Button>
@@ -100,11 +105,11 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
         <section className="kd-inset flex flex-col gap-2.5 p-3" aria-label="명부 열과 양식 칸 짝">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="kd-label">어느 열이 어느 칸에 들어가나</h3>
-            <span className="kd-small kd-muted kd-num">명부 {plan.rows}줄 → 문서 {plan.rows}장</span>
+            <span className="kd-small kd-muted kd-num">명부 {num(plan.rows)}줄 → 문서 {num(docs)}장</span>
           </div>
           {(plan.hidden_rows ?? 0) > 0 && <Note tone="info">엑셀에서 숨긴 행 {plan.hidden_rows}줄은 문서로 만들지 않습니다. 넣으려면 엑셀에서 숨기기를 취소하고 명부를 다시 고르세요.</Note>}
-          {!used.length ? (
-            <Note tone="err">명부 열 이름이 양식 칸과 하나도 맞지 않습니다. 명부 첫 줄을 양식 칸 이름({plan.fields.slice(0, 4).map((f) => f.name).join(", ")} 등)으로 고친 뒤 명부를 다시 고르세요.</Note>
+          {!used.length && !byList ? (
+            <Note tone="err">명부 열 이름이 양식 칸과 하나도 맞지 않습니다. 명부 첫 줄을 양식 칸 이름({wanted.slice(0, 4).map((f) => f.name).join(", ")} 등)으로 고친 뒤 명부를 다시 고르세요.</Note>
           ) : (
             <table className="kd-table">
               <caption className="sr-only">명부 열과 양식 칸 짝: 양식 칸마다 채울 값</caption>
@@ -113,6 +118,9 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
                 {used.map((f) => (
                   <tr key={f.name}><td>{f.name}</td><td>명부 &apos;{f.column}&apos; 열{sampleOf(f.column!) ? <span className="kd-muted"> (예: {sampleOf(f.column!)})</span> : null}</td></tr>
                 ))}
+                {items.map((f) => (
+                  <tr key={`${f.list}/${f.name}`}><td>{f.name} <span className="kd-muted">({f.list} 목록)</span></td><td>{f.column ? <>명부 &apos;{f.column}&apos; 열, 줄마다{sampleOf(f.column) ? <span className="kd-muted"> (예: {sampleOf(f.column)})</span> : null}</> : <span className="kd-muted">명부에 없어 비워 둡니다</span>}</td></tr>
+                ))}
                 {/* 기관 정보 칸은 많아서 접어 둔다 */}
                 {(orgOpen ? fromOrg : []).map((f) => (
                   <tr key={f.name}><td>{f.name}</td><td>내 기관 정보 <span className="kd-muted">({f.org})</span></td></tr>
@@ -120,7 +128,13 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
               </tbody>
             </table>
           )}
-          {used.length > 0 && fromOrg.length > 0 && (
+          {byList && (
+            <div style={{ maxWidth: 320 }}>
+              <SelectField label="한 장에 모을 기준" hint="양식에 여러 줄이 들어가는 목록이 있어 명부 여러 줄을 한 장에 모읍니다" value={opts.groupColumn} onChange={(v) => set({ groupColumn: v, mergeDocs: mergeDocsOf(plan, v) })}
+                options={[{ value: "", label: "명부 전체를 한 장에" }, ...plan.columns.map((c) => ({ value: c.name, label: `${c.name}마다 한 장${c.groups ? ` (${num(c.groups)}장)` : ""}` }))]} />
+            </div>
+          )}
+          {(used.length > 0 || byList) && fromOrg.length > 0 && (
             <button type="button" className="kd-link kd-small self-start" aria-expanded={orgOpen} onClick={() => setOrgOpen((o) => !o)}>
               {orgOpen ? "내 기관 정보로 채우는 칸 접기" : `내 기관 정보로 채우는 칸 ${fromOrg.length}개 보기 (${fromOrg.slice(0, 3).map((f) => f.name).join(", ")} 등)`}
             </button>
@@ -139,7 +153,7 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
       <div style={{ maxWidth: 260 }}>
         {plan ? (
           <SelectField label="파일 이름에 쓸 열" value={plan.columns.some((c) => c.name === opts.nameColumn) ? opts.nameColumn : ""} onChange={(v) => set({ nameColumn: v })}
-            options={[{ value: "", label: "순번 (1, 2, 3)" }, ...plan.columns.map((c) => ({ value: c.name, label: c.name }))]} />
+            options={[{ value: "", label: byList && opts.groupColumn ? `${opts.groupColumn} (모은 기준)` : "순번 (1, 2, 3)" }, ...plan.columns.map((c) => ({ value: c.name, label: c.name }))]} />
         ) : (
           <Field label="파일 이름에 쓸 열" hint="예: 성명. 비우면 1, 2, 3 순번"><input className="kd-input" value={opts.nameColumn} onChange={(e) => set({ nameColumn: e.target.value })} aria-label="파일 이름에 쓸 열" /></Field>
         )}
@@ -150,7 +164,7 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
 
 /** 결과 — 만든 폴더, 줄마다 실패 이유, 이어서 할 일 (한 파일로 합치기·합본 PDF·한꺼번에 인쇄) */
 export function MailMergeResult({ message, result }: { message: string; result: RpcResult<"mail_merge"> }) {
-  const { outputs, failed, output_dir: dir, rejected, label_cells: atLabel } = result;
+  const { outputs, failed, output_dir: dir, rejected, label_cells: atLabel, mixed } = result;
   const merge = useTask<{ path: string; missed: number }>({ name: "명부 여러 장 만들기" });
   const pdf = useTask<{ output_path: string; page_count: number; failed?: Array<{ path: string }>; warnings?: string[] }>({ name: "명부 여러 장 PDF 합본" });
   const print = useTask<string>({ name: "명부 여러 장 인쇄" });
@@ -181,6 +195,7 @@ export function MailMergeResult({ message, result }: { message: string; result: 
         </div>
       )}
       {(rejected?.length ?? 0) > 0 && <Note tone="warn">양식 여러 곳에 같은 이름 칸이 있어 넣지 않은 열: {rejected!.map((c) => `'${c}'`).join(", ")}. 그 칸은 문서를 열어 직접 채우세요.</Note>}
+      {(mixed?.length ?? 0) > 0 && <Note tone="warn">한 장에 모은 줄마다 값이 달라 목록 밖의 칸에는 넣지 않은 열: {mixed!.map((c) => `'${c}'`).join(", ")}. 그 칸은 문서를 열어 직접 채우세요.</Note>}
       {(atLabel?.length ?? 0) > 0 && <Note tone="warn">넣을 칸에 다른 칸 이름이나 고르기 표지가 적혀 있어 넣지 않은 열: {atLabel!.map((c) => `'${c.key}'("${c.label}" 칸)`).join(", ")}. 그 칸은 문서를 열어 직접 채우세요.</Note>}
 
       {outputs.length > 1 && (

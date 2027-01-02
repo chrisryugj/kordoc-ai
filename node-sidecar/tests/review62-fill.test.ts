@@ -102,10 +102,11 @@ describe('H1 띄어쓰기만 다른 칸 이름: 칸 목록 자리와 다른 표�
 });
 
 describe('M 넣을 칸에 다른 칸 이름이 있으면 넣지 않는다', () => {
-  it('합성 서식: "연락처"(기존 값 "국적") 값이 "국적" 이름 칸을 지우지 않고 label_cells 로 알린다', async () => {
+  it('합성 서식: "연락처" 옆이 "국적" 이름 칸이면 지우지 않고 label_cells 로 알린다', async () => {
     const p = await form('연락처.hwpx', '| 성명 | | 생년월일 | |\n| --- | --- | --- | --- |\n| 연락처 | 국적 | | |\n');
     const fields = (await call('form_schema', { input_path: p })).fields as Array<Field & { value: string }>;
-    expect(fields.find((f) => f.label === '연락처')?.value).toBe('국적');
+    // kordoc 4.26.43 부터 "국적" 은 연락처의 값이 아니라 빈 칸의 이름이다
+    expect(fields.map((f) => [f.label, f.value])).toEqual([['성명', ''], ['생년월일', ''], ['국적', '']]);
     const r = await call('form_fill', { input_path: p, values: { 연락처: '010-1234-5678' }, places: placesOf(fields, '연락처'), dry_run: true });
     // 옛 코드: "국적" 칸이 "010-1234-5678" 로 바뀌고 다시 읽어 확인함
     expect(r.label_cells).toEqual([{ key: '연락처', label: '국적' }]);

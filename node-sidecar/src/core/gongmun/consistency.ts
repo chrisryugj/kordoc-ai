@@ -435,6 +435,14 @@ function inUsageHint(line: string, at: number): boolean {
 export function placeholderFindings(text: string): LintFinding[] {
   const out: LintFinding[] = [];
   text.split('\n').forEach((line, i) => {
+    // 서식의 변수 표기("{{성명}}"·"{{#명단}}"): 값을 받지 못하면 글자 그대로 나간다
+    for (const m of line.matchAll(/\{\{\s*[#^/]?\s*[^{}\n]{1,100}\}\}/g)) {
+      out.push({
+        rule: 'PLACEHOLDER', severity: 'warning', category: '채우지 않은 자리',
+        message: `채우지 않은 서식 변수 '${m[0]}' 가 남아 있습니다. 실제 내용으로 바꾸거나 지우세요.`,
+        line: i + 1, excerpt: m[0], context: contextOf(line, m.index!, m.index! + m[0].length),
+      });
+    }
     for (const s of SAMPLES) {
       for (const m of line.matchAll(s.re)) {
         if (inUsageHint(line, m.index!)) continue;

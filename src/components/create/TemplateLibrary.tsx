@@ -17,6 +17,7 @@ import { ConfirmRemove } from "../ui/ConfirmRemove";
 import { Empty, ErrorLine, Note, Working } from "../common/Status";
 import { FormatBadge } from "../common/FormatBadge";
 import { TemplateForm, type FormField } from "./TemplateForm";
+import type { ListRow } from "../fill/list-rows";
 import { FillWizard } from "../fill/FillWizard";
 import { baseName } from "../../lib/format";
 import { ActionBar, ActionBarSlot } from "./ActionBar";
@@ -90,7 +91,19 @@ function Detail({ entry, onStyleSample }: { entry: TemplateEntry; onStyleSample:
     const r = await rpc("template_fill", { template: entry.template ?? entry.id, values, output_path: await workingFile(`${values["제목"] || entry.name}.hwpx`) });
     return openInEditor(r.output_path, { title: values["제목"] || entry.name, working: true });
   });
-  const finishUser = (values: Record<string, string>) => start.run(() => openInEditor(entry.path!, { title: values["제목"] || entry.name, fields: values }));
+  // 편집기는 누름틀만 채운다: 글자로 적은 변수("{{성명}}")와 목록이 있는 서식은 엔진이 채운 새 문서를 연다
+  const finishUser = (values: Record<string, string>, rows: Record<string, ListRow[]>) => start.run(async () => {
+    const title = values["제목"] || entry.name;
+    if (!analysis?.vars) return openInEditor(entry.path!, { title, fields: values });
+    const r = await rpc("template_fill", { path: entry.path, values, rows, output_path: await workingFile(`${title}.hwpx`) });
+    const ok = await openInEditor(r.output_path, { title, working: true });
+    const notes = [
+      r.left?.length ? `값을 넣지 않은 자리에 ${r.left.slice(0, 5).map((n) => `{{${n}}}`).join(", ")}${r.left.length > 5 ? ` 등 ${r.left.length}곳의` : ""} 글자가 남아 있습니다. 편집기에서 내용으로 바꾸거나 지우세요` : "",
+      r.var_notes?.length ? `서식에서 고칠 곳: ${r.var_notes.join(" ")}` : "",
+    ].filter(Boolean);
+    if (ok && notes.length) toast(notes.join(". "), "info");
+    return ok;
+  });
   const startStarter = () => void start.run(async () => {
     const r = await rpc("template_starter", { preset: entry.template ?? entry.id, ...(agency ? { agency } : {}), output_path: await workingFile(`${entry.category}.hwpx`) });
     return openInEditor(r.output_path, { title: entry.category, working: true });
@@ -124,8 +137,8 @@ function Detail({ entry, onStyleSample }: { entry: TemplateEntry; onStyleSample:
 
       {entry.source === "user" && analysis && (
         analysis.strategy === "fill_fields" ? (
-          fields && fields.length > 0
-            ? <TemplateForm name={`「${entry.name}」 서식`} fields={fields} onFinish={finishUser} finishLabel="채워서 편집기로" busy={start.busy} error={start.error} />
+          fields && (fields.length > 0 || analysis.lists?.length)
+            ? <TemplateForm name={`「${entry.name}」 서식`} fields={fields} lists={analysis.lists} onFinish={finishUser} finishLabel="채워서 편집기로" busy={start.busy} error={start.error} />
             : (
               <>
                 <Note tone="info">칸은 편집기 오른쪽 칸 채우기에서 채웁니다.</Note>

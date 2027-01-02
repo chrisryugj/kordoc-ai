@@ -1,6 +1,6 @@
 /** 서무 도구 — 업무별 할 일 목록과 옵션 기본값 (GROUPS 는 TASKS 의 group 순서) */
 
-import type { DocFormat, RedactRule } from "../../lib/contract";
+import type { DocFormat, RedactRule, RpcResult } from "../../lib/contract";
 import type { BatchTaskId } from "../../state/app";
 import { isBmp } from "../../lib/format";
 import { DISCLOSURE_RULES } from "../workbench/tools/RedactTool";
@@ -33,7 +33,7 @@ export const TASKS: TaskDef[] = [
   // 한글 나누기(hwpsplit)·PDF 쪽 다루기(pdftools)는 나누기와 겹쳐 목록에서 뺐다. 옛 주소는 startBatch 가 나누기·PDF 작업으로 보낸다
   { id: "collect", group: "모으기", title: "문서 수합", desc: "제출물을 엑셀 한 장으로, 미제출 부서·독촉 글까지", min: 1 },
   { id: "extract", group: "모으기", title: "항목 뽑기(AI)", desc: "서식이 제각각인 문서에서 같은 항목을 표로", min: 1, adv: true, ai: true },
-  { id: "mailmerge", group: "만들기", title: "명부로 여러 장 만들기", desc: "양식 하나에 명부 한 줄씩", min: 0, adv: true },
+  { id: "mailmerge", group: "만들기", title: "명부로 여러 장 만들기", desc: "명부 줄마다 문서 한 장, 목록이 있는 양식은 여러 줄을 모아서", min: 0, adv: true },
   { id: "receipt", group: "만들기", title: "영수증으로 지출조서", desc: "영수증 사진·PDF 여러 장을 읽어 지출조서나 고른 서식(지급조서 등) 한 장으로", min: 1, accepts: ["image", "pdf"] },
   { id: "values", group: "고치기", title: "바뀐 값 맞추기", desc: "날짜·시각·장소·금액이 바뀌었을 때 여러 문서를 한 번에", min: 1, skips: ["image"], adv: true },
   { id: "redact", group: "가리기", title: "개인정보 가리기", desc: "주민번호·전화번호 등을 가린 사본", min: 1 },
@@ -70,10 +70,14 @@ export interface BatchOpts {
   templatePath: string;
   dataPath: string;
   nameColumn: string;
+  /** 명부로 여러 장, 목록이 있는 양식: 이 열의 값이 같은 줄끼리 한 장에 모은다. 빈 글이면 명부 전체가 한 장 */
+  groupColumn: string;
   /** 명부로 여러 장: 명부에 없는 칸을 내 기관 정보로 채우기. null 이면 기본값(mergeOrgOn) */
   mergeOrg: boolean | null;
-  /** 명부로 여러 장: 짝 맞추기가 센 명부 줄 수(만들 장수, 시작 전 확인에 쓴다). 0 이면 아직 모름 */
+  /** 명부로 여러 장: 짝 맞추기가 센 명부 줄 수(시작 전 확인에 쓴다). 0 이면 아직 모름 */
   mergeRows: number;
+  /** 만들 장수 (목록이 있는 양식은 명부 여러 줄이 한 장이다) */
+  mergeDocs: number;
   /** 문서 수합: 부서 명단 (한 줄에 하나) */
   roster: string;
   /** 문서 수합: 독촉 글에 넣을 제출 기한 */
@@ -113,8 +117,10 @@ export const DEFAULT_OPTS: BatchOpts = {
   templatePath: "",
   dataPath: "",
   nameColumn: "",
+  groupColumn: "",
   mergeOrg: null,
   mergeRows: 0,
+  mergeDocs: 0,
   roster: "",
   deadline: "",
   gatherAi: true,
@@ -132,6 +138,12 @@ export const DEFAULT_OPTS: BatchOpts = {
 
 /** 명부로 여러 장의 기관 정보 채우기: 고른 값, 아니면 내장 서식(기안문 결문 = 보내는 쪽)은 켬, 내 양식(받는 사람마다 다른 문서)은 끔 */
 export const mergeOrgOn = (o: Pick<BatchOpts, "mergeOrg" | "templatePath">): boolean => o.mergeOrg ?? !o.templatePath;
+
+/** 명부의 여러 줄이 문서 한 장인가: 양식의 목록 항목과 이름이 같은 명부 열이 있다 (엔진 rowsInList 와 같다) */
+export const mergeByList = (plan: Pick<RpcResult<"mail_merge_plan">, "lists">): boolean => !!plan.lists?.some((l) => l.fields.some((f) => f.column));
+/** 만들 장수: 한 줄에 한 장, 목록 양식은 기준 열의 값마다 한 장(기준이 없으면 한 장) */
+export const mergeDocsOf = (plan: RpcResult<"mail_merge_plan">, groupColumn: string): number =>
+  !mergeByList(plan) ? plan.rows : groupColumn ? plan.columns.find((c) => c.name === groupColumn)?.groups ?? 1 : 1;
 
 /** BMP 를 받는 그림 도구. 엔진이 BMP 를 문서로는 읽지 못해(글·PDF·가리기·영수증) 다른 일에 넣으면 늘 실패한다 */
 const BMP_TASKS = new Set<BatchTaskId>(["imghwpx", "imgshrink", "imgresize"]);

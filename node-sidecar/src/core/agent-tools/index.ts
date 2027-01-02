@@ -381,55 +381,72 @@ export const WORK_TOOLS: WorkTool[] = [
   },
   {
     name: 'form_fields',
-    description: '서식 파일(HWPX·HWP)의 빈칸(누름틀) 이름과 안내를 읽습니다. fill_form 전에 봅니다.',
+    description: '서식 파일(HWPX·HWP)의 빈칸(누름틀·표 칸·{{변수}}) 이름과 안내, 줄마다 반복하는 목록의 이름과 항목을 읽습니다. fill_form 전에 봅니다.',
     inputSchema: obj({ path }, ['path']),
     async run(a, d) {
       const r = await d('template_fields', { path: s(a.path) });
-      return { output: r.fields.map((f) => `- ${f.name}${f.label ? ` (${f.label})` : ''}${f.multiline ? ' [여러 줄]' : ''}`).join('\n') || '빈칸(누름틀)이 없는 서식입니다.', summary: `빈칸 ${r.fields.length}개 확인` };
+      const lines = [
+        ...r.fields.map((f) => `- ${f.name}${f.label ? ` (${f.label})` : ''}${f.multiline ? ' [여러 줄]' : ''}`),
+        ...(r.lists ?? []).map((l) => `- ${l.name} [목록: fill_form 의 rows 로. 항목: ${l.fields.join(', ')}]`),
+      ];
+      return { output: lines.join('\n') || '빈칸(누름틀)이 없는 서식입니다.', summary: `빈칸 ${r.fields.length}개${r.lists?.length ? `, 목록 ${r.lists.length}개` : ''} 확인` };
     },
   },
   {
     name: 'fill_form',
-    description: '서식의 빈칸을 채운 새 파일을 만듭니다(서식 그대로). values 는 {빈칸 이름: 값}.',
-    inputSchema: obj({ path, values: { type: 'object', description: '{ "빈칸 이름": "값" }' } }, ['path', 'values']),
+    description: '서식의 빈칸을 채운 새 파일을 만듭니다(서식 그대로). values 는 {빈칸 이름: 값}, 목록은 rows 에 {목록 이름: [{항목: 값}]}.',
+    inputSchema: obj({ path, values: { type: 'object', description: '{ "빈칸 이름": "값" }' }, rows: { type: 'object', description: 'form_fields 에 [목록] 이 있을 때만. { "목록 이름": [{ "항목": "값" }] }, 한 줄에 객체 하나' } }, ['path', 'values']),
     async run(a, d) {
       // 값이 객체면 "[object Object]" 가 서식에 들어간 파일이 "채움"으로 저장됐다 → 만들지 않고 어느 칸인지 알려 다시 부르게 한다
       const given = Object.entries((a.values ?? {}) as Record<string, unknown>).map(([k, v]) => [k, cellText(v)] as const);
       const odd = given.filter(([, v]) => v === undefined).map(([k]) => `"${k}"`);
       if (odd.length) throw new Error(`빈칸 ${odd.join(', ')}에 넣을 값이 글이 아니라 파일을 만들지 않았습니다. 칸마다 글 하나로({"빈칸 이름": "값"}, 여러 줄이면 글 목록) 다시 부르세요. 네모 칸(□)은 고를 항목 이름에 "☑" 를 주고, 고르지 않을 항목은 빼세요.`);
       const values = Object.fromEntries(given.map(([k, v]) => [k, v ?? '']));
-      const r = await d('template_fill', { path: s(a.path), values, check: true });
+      const rows: Record<string, Array<Record<string, string>>> = {};
+      for (const [name, lines] of Object.entries((a.rows ?? {}) as Record<string, unknown>)) {
+        const items = (Array.isArray(lines) ? lines : [undefined]).map((x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.entries(x).map(([k, v]) => [k, cellText(v)] as const) : undefined));
+        if (items.some((x) => !x || x.some(([, v]) => v === undefined))) throw new Error(`목록 "${name}" 의 꼴이 달라 파일을 만들지 않았습니다. 한 줄에 객체 하나, 항목마다 글 하나로({"${name}": [{"항목": "값"}]}) 다시 부르세요.`);
+        // 빈 목록은 그 줄을 지우라는 뜻이 된다(vars.ts): 모델이 습관처럼 붙인 빈 목록은 안 준 것으로 본다
+        if (items.length) rows[name] = items.map((x) => Object.fromEntries(x!.map(([k, v]) => [k, v ?? ''])));
+      }
+      const r = await d('template_fill', { path: s(a.path), values, ...(Object.keys(rows).length ? { rows } : {}), check: true });
       const notes = [
+        r.filled_lists?.length ? `목록: ${r.filled_lists.map((l) => `${l.name} ${l.rows}줄`).join(', ')}` : '',
         r.unmatched.length ? `서식에 없는 이름: ${r.unmatched.join(', ')}` : '',
         r.rejected?.length ? `같은 이름 칸이 여러 곳이라 넣지 않음: ${r.rejected.join(', ')}` : '',
         r.label_cells?.length ? `넣을 칸에 다른 칸 이름이나 고르기 표지가 적혀 있어 넣지 않음(편집기에서 직접 채우라고 알릴 것): ${r.label_cells.map((c) => `${c.key}("${c.label}" 칸)`).join(', ')}` : '',
         r.elsewhere?.length ? `이름이 다른 칸에 넣음(자리가 맞는지 확인): ${r.elsewhere.map((e) => `${e.key} → ${e.label}`).join(', ')}` : '',
         r.left?.length ? `아직 빈칸(접수번호처럼 담당자가 적는 칸을 빼고 사용자에게 알릴 것, 값은 지어내지 말 것): ${r.left.slice(0, 20).join(', ')}${r.left.length > 20 ? ` 외 ${r.left.length - 20}개` : ''}` : '',
         r.kept?.length ? `서식에 적혀 있던 개인정보가 그대로 남은 칸(앞 사람 값이면 바꾸라고 알릴 것): ${r.kept.join(', ')}` : '',
+        r.var_notes?.length ? `서식의 {{변수}} 표기를 고쳐야 하는 곳(사용자에게 알릴 것): ${r.var_notes.join(' / ')}` : '',
         r.pages ? `쪽 수가 ${r.pages.before}쪽에서 ${r.pages.after}쪽으로 바뀜(긴 값 때문에 서식 모양이 달라졌을 수 있으니 확인하라고 알릴 것)` : '',
       ].filter(Boolean);
-      return saved(r.output_path, `빈칸 ${r.filled.length}개 채움${r.left?.length ? `, ${r.left.length}개 남음` : ''}${r.pages ? `, ${r.pages.before}쪽 → ${r.pages.after}쪽` : ''}`, notes.join('\n'));
+      return saved(r.output_path, `빈칸 ${r.filled.length}개 채움${r.filled_lists?.length ? `, 목록 ${r.filled_lists.reduce((n, l) => n + l.rows, 0)}줄` : ''}${r.left?.length ? `, ${r.left.length}개 남음` : ''}${r.pages ? `, ${r.pages.before}쪽 → ${r.pages.after}쪽` : ''}`, notes.join('\n'));
     },
   },
   {
     name: 'mail_merge',
-    description: '명부(엑셀·CSV) 한 줄마다 서식 한 장씩 채운 문서를 만듭니다. 명부에 없는 칸은 내 기관 정보로.',
+    description: '명부(엑셀·CSV) 한 줄마다 서식 한 장씩 채운 문서를 만듭니다. 명부에 없는 칸은 내 기관 정보로. 줄마다 반복하는 목록({{#명단}})이 있는 서식은 명부 전체를 한 장의 목록에 넣습니다(group_column 을 주면 그 열의 값마다 한 장).',
     inputSchema: obj({
       template_path: path, data_path: path, name_column: { type: 'string', description: '파일 이름에 쓸 열 (선택)' },
+      group_column: { type: 'string', description: '목록이 있는 서식에서 한 장에 모을 기준 열 (선택, 예: 부서)' },
       count: { type: 'number', description: `만들 장수(명부 줄 수). ${MERGE_ASK}장을 넘으면 먼저 사용자에게 장수를 확인받고 그 수를 넣습니다` },
     }, ['template_path', 'data_path']),
     async run(a, d, ctx) {
       // 장수를 묻지 않고 명부 수천 줄을 그대로 수천 장으로 만들었다(64차): 많으면 장수를 확인받은 뒤에만
       const plan = await d('mail_merge_plan', { template_path: s(a.template_path), data_path: s(a.data_path) });
+      // 목록이 있는 서식은 명부 여러 줄이 한 장이다: 기준 열의 서로 다른 값 수가 장수
+      const by = s(a.group_column);
+      const docs = plan.lists?.some((l) => l.fields.some((f) => f.column)) ? (by ? plan.columns.find((c) => c.name === by.trim())?.groups ?? plan.rows : 1) : plan.rows;
       // 앱 안 대화: count 는 모델이 스스로 채울 수 있어 사용자의 말로 확인한다 (97차 k34).
       // 20장 아래 명부도 한 요청에서 만든 장수의 합이 20장을 넘으면 묻는다 (97차 k42)
       const said = ctx.scope?.said;
       const turn = said ? `${said[0] ?? ''}\0${said.length}` : '';
       const before = said ? mergeMade.get(turn) ?? 0 : 0;
-      if (plan.rows > MERGE_ASK || before + plan.rows > MERGE_ASK) {
-        const n = plan.rows.toLocaleString('en-US');
-        const key = said ? [said[0] ?? '', s(a.template_path), s(a.data_path), plan.rows].join('\0') : '';
-        if (said && !userConfirmedCount(plan.rows, said, mergeAsked.get(key), [...(ctx.scope?.files ?? []), ...(ctx.scope?.made ?? [])])) {
+      if (docs > MERGE_ASK || before + docs > MERGE_ASK) {
+        const n = docs.toLocaleString('en-US');
+        const key = said ? [said[0] ?? '', s(a.template_path), s(a.data_path), docs].join('\0') : '';
+        if (said && !userConfirmedCount(docs, said, mergeAsked.get(key), [...(ctx.scope?.files ?? []), ...(ctx.scope?.made ?? [])])) {
           const asked = mergeAsked.get(key);
           if (asked === undefined) {
             if (mergeAsked.size >= 200) mergeAsked.delete(mergeAsked.keys().next().value!);
@@ -439,19 +456,19 @@ export const WORK_TOOLS: WorkTool[] = [
           // 물은 뒤의 답을 알아보지 못했으면 무엇을 치면 되는지 적게 한다: 같은 물음만 돌려주어, 사용자가 무엇을 쳐야 하는지 모른 채 같은 물음이 되풀이됐다 (97차 k43)
           const unread = asked !== undefined && said.length > asked ? `사용자의 답을 이 장수로 만들라는 말로 알아보지 못했습니다. 같은 물음만 되풀이하지 말고, 이대로 만들려면 "네" 라고만 답하고 아니면 무엇을 바꿀지 알려 달라고 적으세요. ` : '';
           return {
-            output: `${unread}${already}명부에 ${n}줄이 있어 문서 ${n}장을 ${before ? '더 ' : ''}만들게 됩니다. 사용자가 이 장수를 아직 확인하지 않았습니다. 지금은 만들지 말고 사용자에게 ${n}장을 만들지 물어보세요. 만들려면 "네" 라고 답하면 된다고 물음에 함께 적으세요. 사용자가 다음 요청에서 그러라고 답하면(또는 요청에 ${n}장이나 "명부 전부 만들어 줘"라고 적으면) count 에 ${plan.rows} 를 넣어 다시 부르세요. count 를 스스로 채워 다시 부르지 마세요. 일부만 만들려면 명부를 나눠 달라고 하세요.`,
+            output: `${unread}${already}명부에 ${plan.rows.toLocaleString('en-US')}줄이 있어 문서 ${n}장을 ${before ? '더 ' : ''}만들게 됩니다. 사용자가 이 장수를 아직 확인하지 않았습니다. 지금은 만들지 말고 사용자에게 ${n}장을 만들지 물어보세요. 만들려면 "네" 라고 답하면 된다고 물음에 함께 적으세요. 사용자가 다음 요청에서 그러라고 답하면(또는 요청에 ${n}장이나 "명부 전부 만들어 줘"라고 적으면) count 에 ${docs} 를 넣어 다시 부르세요. count 를 스스로 채워 다시 부르지 마세요. 일부만 만들려면 명부를 나눠 달라고 하세요.`,
             // 활동 줄은 모델을 거치지 않고 사용자에게 보인다
-            summary: `장수 확인 필요(${plan.rows}장, "네"라고 답하면 만듭니다)`,
+            summary: `장수 확인 필요(${docs}장, "네"라고 답하면 만듭니다)`,
           };
         }
-        if (!said && a.count !== plan.rows) {
+        if (!said && a.count !== docs) {
           return {
-            output: `명부에 ${n}줄이 있어 문서 ${n}장을 만들게 됩니다. 사용자에게 이 장수로 만들지 확인받은 뒤 count 에 ${plan.rows} 를 넣어 다시 부르세요. 일부만 만들려면 명부를 나눠 주세요.`,
-            summary: `장수 확인 필요(${plan.rows}장)`,
+            output: `명부에 ${plan.rows.toLocaleString('en-US')}줄이 있어 문서 ${n}장을 만들게 됩니다. 사용자에게 이 장수로 만들지 확인받은 뒤 count 에 ${docs} 를 넣어 다시 부르세요. 일부만 만들려면 명부를 나눠 주세요.`,
+            summary: `장수 확인 필요(${docs}장)`,
           };
         }
       }
-      const r = await d('mail_merge', { template_path: s(a.template_path), data_path: s(a.data_path), ...(s(a.name_column) ? { name_column: s(a.name_column) } : {}) });
+      const r = await d('mail_merge', { template_path: s(a.template_path), data_path: s(a.data_path), ...(s(a.name_column) ? { name_column: s(a.name_column) } : {}), ...(by ? { group_column: by } : {}) });
       if (said) {
         if (!mergeMade.has(turn) && mergeMade.size >= 200) mergeMade.delete(mergeMade.keys().next().value!);
         mergeMade.set(turn, (mergeMade.get(turn) ?? 0) + r.outputs.length);
@@ -460,7 +477,7 @@ export const WORK_TOOLS: WorkTool[] = [
       const stay = plan.fields.filter((f) => f.column && f.value).map((f) => f.name);
       const kept = [stay.length ? `같은 이름의 다른 칸에 양식에 적힌 값이 모든 문서에 남음(앞 사람 값인지 확인하라고 알릴 것): ${stay.join(', ')}` : '', plan.body_pii?.length ? `양식 본문에 개인정보로 보이는 글 ${plan.body_pii.length}곳이 모든 문서에 남음(양식에서 지우라고 알릴 것)` : ''].filter(Boolean).map((x) => `\n${x}`).join('');
       const fail = r.failed.map((f) => `- ${f.seq}번째(명부 ${f.row}행) 실패: ${f.error}`).join('\n');
-      return { output: `만든 문서 ${r.outputs.length}개 (폴더 ${r.output_dir})${fail ? `\n${fail}` : ''}${r.rejected?.length ? `\n넣지 않은 열: ${r.rejected.join(', ')}` : ''}${r.label_cells?.length ? `\n넣을 칸에 다른 칸 이름이나 고르기 표지가 적혀 있어 넣지 않은 열: ${r.label_cells.map((c) => `${c.key}("${c.label}" 칸)`).join(', ')}` : ''}${kept}`, summary: `문서 ${r.outputs.length}장 만듦`, files: r.outputs };
+      return { output: `만든 문서 ${r.outputs.length}개 (폴더 ${r.output_dir})${fail ? `\n${fail}` : ''}${r.rejected?.length ? `\n넣지 않은 열: ${r.rejected.join(', ')}` : ''}${r.mixed?.length ? `\n한 장에 모은 줄마다 값이 달라 목록 밖의 칸에 넣지 않은 열: ${r.mixed.join(', ')}` : ''}${r.label_cells?.length ? `\n넣을 칸에 다른 칸 이름이나 고르기 표지가 적혀 있어 넣지 않은 열: ${r.label_cells.map((c) => `${c.key}("${c.label}" 칸)`).join(', ')}` : ''}${kept}`, summary: `문서 ${r.outputs.length}장 만듦`, files: r.outputs };
     },
   },
   {

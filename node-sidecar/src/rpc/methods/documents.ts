@@ -23,6 +23,7 @@ import { mergeFiles, splitPdf, splitHangul, extractPdfPages, getPdfPageCount } f
 import { pdfCompose, pdfOpen, pdfThumbs, pdfToImages } from '../../core/pdf-pages/index.js';
 import { printFiles, listPrinters } from '../../core/print/index.js';
 import { formSchema, formFill, patchBlocks, toPlaces } from '../../core/fill/index.js';
+import { toRows } from '../../core/fill/vars.js';
 import { renderPreview } from '../../core/preview/index.js';
 import { editOpen, editPatch, editUndo, editRedo, editSave, editClose } from '../../core/edit/index.js';
 import { outputFile, splitDirOf, stemOf } from '../../core/output/index.js';
@@ -181,6 +182,7 @@ export function registerDocuments(router: RpcRouter): void {
   reg('form_fill', (p, signal) => formFill({
     input_path: reqPath(p.input_path),
     values: p.values as Record<string, string>,
+    rows: toRows(p.rows),
     output_path: optPath(p.output_path),
     dry_run: bool(p.dry_run),
     include_doc: bool(p.include_doc),

@@ -93,16 +93,19 @@ export interface RpcMethods {
   /** 공문서 작성 메타 — 프리셋·기관·내장 서식 */
   gongmun_meta: [Record<string, never>, GongmunMeta];
   generate_hwpx: [GenerateParams, { output_path?: string; warnings: string[]; lint: LintFinding[]; preview?: PagePreview[]; preview_hwpx_b64?: string }];
-  template_fields: [{ template?: string; path?: string }, { fields: Array<{ name: string; label?: string; multiline?: boolean; value?: string }>; body_pii?: string[] }];
+  /** lists: 서식에 "{{#명단}} … {{/명단}}" 으로 적은, 줄마다 반복하는 목록과 항목 이름 (template_fill rows 로 채운다) */
+  template_fields: [{ template?: string; path?: string }, { fields: Array<{ name: string; label?: string; multiline?: boolean; /** 켜야 들어가는 글: 값은 "예" 나 빈 글 */ check?: boolean; value?: string }>; lists?: Array<{ name: string; fields: string[] }>; body_pii?: string[] }];
   /** rejected: 같은 이름 칸이 사용자 서식 여러 곳에 있어 넣지 않은 이름. elsewhere: 보낸 이름(key)과 다른 이름의 칸(label)에 넣은 값 (form_fill 과 같다).
    *  label_cells: 넣을 칸에 다른 칸 이름·고르기 표지(label)가 적혀 있어 넣지 않은 이름(key) */
-  /** check: 채운 뒤 아직 빈 칸 이름(left), 서식에 적혀 있던 개인정보가 남은 칸 이름(kept), 쪽 수가 달라졌으면 전후 쪽 수(pages)를 함께 준다 (작업 AI·MCP) */
-  template_fill: [{ template?: string; path?: string; values: Record<string, string>; output_path?: string; check?: boolean }, { output_path: string; filled: string[]; unmatched: string[]; rejected?: string[]; left?: string[]; kept?: string[]; pages?: { before: number; after: number }; elsewhere?: Array<{ key: string; label: string }>; label_cells?: Array<{ key: string; label: string }> }];
-  /** 명부(xlsx·csv) 한 줄 = 문서 한 장 */
+  /** check: 채운 뒤 아직 빈 칸 이름(left), 서식에 적혀 있던 개인정보가 남은 칸 이름(kept), 쪽 수가 달라졌으면 전후 쪽 수(pages)를 함께 준다 (작업 AI·MCP).
+   *  rows: 목록 이름 → 줄들. filled_lists: 넣은 목록과 줄 수. 값을 받지 못해 "{{이름}}" 글자가 남은 변수는 check 없이도 left 로. var_notes: 서식의 변수 표기를 고쳐야 하는 곳 */
+  template_fill: [{ template?: string; path?: string; values: Record<string, string>; rows?: Record<string, Array<Record<string, string>>>; output_path?: string; check?: boolean }, { output_path: string; filled: string[]; unmatched: string[]; rejected?: string[]; left?: string[]; kept?: string[]; pages?: { before: number; after: number }; elsewhere?: Array<{ key: string; label: string }>; label_cells?: Array<{ key: string; label: string }>; filled_lists?: Array<{ name: string; rows: number }>; var_notes?: string[] }];
+  /** 명부(xlsx·csv) 한 줄 = 문서 한 장. 줄마다 반복하는 목록이 있는 서식은 명부 여러 줄이 한 장이다: group_column 의 값이 같은 줄끼리, 없으면 명부 전체.
+   *  mixed: 그때 줄마다 값이 달라 목록 밖의 칸에 넣지 않은 열 */
   /** org(기본 true): 명부에 없는 칸은 내 기관 정보로. 날짜·전화 열은 같은 모양으로. output_dir 는 한 장이라도 만들었을 때만(아니면 ''). 파일 번호는 1부터
    *  (이름 열을 고르면 그 열 값, 그 줄이 비면 명부 줄 번호). failed: row 는 명부(엑셀) 줄 번호, seq 는 몇 번째 문서인지(순번 이름의 번호).
    *  rejected: 같은 이름 칸이 양식 여러 곳에 있어 넣지 않은 열. label_cells: 넣을 칸에 다른 칸 이름·고르기 표지(label)가 적혀 있어 넣지 않은 열(key) */
-  mail_merge: [{ template_path?: string; template?: string; data_path: string; name_column?: string; output_dir?: string; org?: boolean }, { outputs: string[]; failed: Array<{ row: number; seq: number; error: string }>; output_dir: string; rejected?: string[]; label_cells?: Array<{ key: string; label: string }> }];
+  mail_merge: [{ template_path?: string; template?: string; data_path: string; name_column?: string; group_column?: string; output_dir?: string; org?: boolean }, { outputs: string[]; failed: Array<{ row: number; seq: number; error: string }>; output_dir: string; rejected?: string[]; label_cells?: Array<{ key: string; label: string }>; mixed?: string[] }];
   /** 명부를 돌리기 전에 짝 보기 — 명부 열마다 들어갈 양식 칸, 양식 칸마다 채울 열(없으면 내 기관 정보 값) */
   mail_merge_plan: [{ template_path?: string; template?: string; data_path: string; org?: boolean }, MailMergePlan];
   /** 명부(엑셀·CSV) 읽기: 머리 줄과 값 줄(엑셀 줄 번호, 보이는 글·날짜·전화 모양 맞춤) */
