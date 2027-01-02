@@ -9,12 +9,12 @@ vi.mock("../../lib/rpc", () => ({
   rpc: vi.fn(async (m: string) => (m === "mail_merge_plan" ? {
     rows: 2, columns: [{ name: "성명", fields: ["성명"] }, { name: "휴대전화", fields: ["휴대전화"] }, { name: "성명(법인명)", fields: ["성명(법인명)"] }],
     fields: [{ name: "성명", column: "성명", value: "이한결" }, { name: "휴대전화", column: "휴대전화", clears: true }, { name: "비고" }],
-    rejected: [], label_cells: [{ key: "성명(법인명)", label: "생년월일" }],
-  } : null)),
+    rejected: [], label_cells: [{ key: "성명(법인명)", label: "생년월일" }], same_left: ["휴대전화"],
+  } : m === "list_printers" ? [] : null)),
   errorText: (e: unknown) => String(e), isAbort: () => false,
 }));
 vi.mock("../../lib/native", () => ({ FILTERS: {}, pickFiles: async () => [] }));
-const { MailMergeOptions } = await import("./MailMerge");
+const { MailMergeOptions, MailMergeResult } = await import("./MailMerge");
 const { DEFAULT_OPTS } = await import("./tasks");
 
 let root: Root | null = null;
@@ -29,5 +29,12 @@ describe.skipIf(!hasDom)("명부 미리보기 알림", () => {
     expect(t).toContain("적혀 있던 개인정보는 지웁니다: 휴대전화");
     expect(t).toContain("'성명(법인명)'(\"생년월일\" 칸)");
     expect(t).toContain("비워 두는 칸 1개: 비고");
+    expect(t).toContain("같은 이름의 빈칸이 더 있어 앞 칸에만 넣는 열: '휴대전화'.");
+  });
+
+  it("만든 뒤에도 앞 칸에만 넣은 열을 알린다", async () => {
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root!.render(<MailMergeResult message="" result={{ outputs: ["/가온/1.hwpx"], failed: [], output_dir: "/가온", same_left: ["성명"] }} />));
+    expect(document.body.textContent).toContain("같은 이름의 빈칸이 더 있어 앞 칸에만 넣은 열: '성명'.");
   });
 });

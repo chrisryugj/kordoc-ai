@@ -1,8 +1,7 @@
 /** 외부 AI 로 갈 수 있는 글을 글자 수로 자를 자리: 가릴 것 가운데를 자르지 않는다 (자른 뒤 가리면 반쪽은 규칙에 안 걸린다) */
 
-import { DEFAULT_REDACT_RULES } from 'kordoc';
 import { outOfNumber } from '../../../studio-plugin/whole-cut.mjs';
-import { redactForCloud } from './rules.js';
+import { CLOUD_RULES, redactForCloud } from './rules.js';
 
 export { outOfNumber };
 
@@ -14,7 +13,7 @@ const LABEL = 60;
 const MAYBE = /[\p{N}@＠]|골뱅이|\bat\b|[공영일이삼사오육칠팔구]{3}/iu;
 const hitsOf = (text: string) => {
   if (!MAYBE.test(text)) return [];
-  const r = redactForCloud(text, { rules: [...DEFAULT_REDACT_RULES, 'address'] });
+  const r = redactForCloud(text, { rules: CLOUD_RULES });
   // 줄바꿈으로 갈린 곳을 붙였거나 폭 없는 글자를 뺐으면 자리가 다르다: 번호 덩이 판정만 쓴다
   return r.source === text ? r.hits : [];
 };

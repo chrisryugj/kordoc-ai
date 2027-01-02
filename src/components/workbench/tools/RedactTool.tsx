@@ -31,10 +31,15 @@ export const RULES: Array<{ id: RedactRule; label: string; on: boolean }> = [
   { id: "ip", label: "IP 주소", on: false },
   { id: "name", label: "사람 이름", on: false },
   { id: "address", label: "주소", on: false },
+  { id: "birth", label: "생년월일", on: false },
+  { id: "vehicle", label: "차량번호", on: false },
 ];
 
-/** 정보공개 공개본 기준 — 번호형 기본 + 사람 이름·주소 */
-export const DISCLOSURE_RULES: RedactRule[] = [...RULES.filter((r) => r.on).map((r) => r.id), "name", "address"];
+/** 번호만 가릴 때는 보지 않는 항목 */
+const PEOPLE_RULES: RedactRule[] = ["name", "address", "birth", "vehicle"];
+
+/** 정보공개 공개본 기준: 번호형 기본 + 사람 이름·주소·생년월일·차량번호 */
+export const DISCLOSURE_RULES: RedactRule[] = [...RULES.filter((r) => r.on).map((r) => r.id), ...PEOPLE_RULES];
 
 export const RULE_LABEL = Object.fromEntries(RULES.map((r) => [r.id, r.label])) as Record<RedactRule, string>;
 
@@ -49,11 +54,13 @@ export function RuleChecks({ rules, onChange }: { rules: Set<RedactRule>; onChan
   );
 }
 
+/** 항목 이름을 이어 적은 글 ("이름·주소") */
+const listed = (ids: readonly RedactRule[]) => ids.map((id) => (id === "name" ? "이름" : RULE_LABEL[id])).join("·");
+/** 문장의 주어로 ("이름·주소는") */
+const topic = (ids: readonly RedactRule[]) => `${listed(ids)}${hasBatchim(listed(ids)) ? "은" : "는"}`;
 /** 이번에 보지 않은 개인정보 항목 문장 ("이름·주소는 검사하지 않았습니다.") */
 function uncheckedLine(r: RedactResult): string {
-  const left = (r.unchecked_rules ?? []).map((id) => (id === "name" ? "이름" : RULE_LABEL[id]));
-  const last = left[left.length - 1];
-  return last ? ` ${left.join("·")}${hasBatchim(last) ? "은" : "는"} 검사하지 않았습니다.` : "";
+  return r.unchecked_rules?.length ? ` ${topic(r.unchecked_rules)} 검사하지 않았습니다.` : "";
 }
 function hasBatchim(word: string): boolean {
   const c = word.charCodeAt(word.length - 1) - 0xac00;
@@ -73,7 +80,7 @@ export function RedactTool({ doc, info, autoPreview }: ToolProps & { autoPreview
     return () => { mounted.current = false; };
   }, []);
   const easy = uiMode === "easy";
-  // 검토 탭의 가리기는 정보공개 공개본이 기본 (이름·주소까지). 번호만 가릴 때는 아래에서 고른다
+  // 검토 탭의 가리기는 정보공개 공개본이 기본 (이름·주소·생년월일·차량번호까지). 번호만 가릴 때는 아래에서 고른다
   const [rules, setRules] = useState<Set<RedactRule>>(() => new Set(DISCLOSURE_RULES));
   const [mask, setMask] = useState("●");
   /** 가린 사본을 문서 화면에 열었는가 (다른 화면에 가 있었으면 열지 않았다 → 열었다고 적지 않는다) */
@@ -125,7 +132,7 @@ export function RedactTool({ doc, info, autoPreview }: ToolProps & { autoPreview
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoPreview]);
 
-  const people = rules.has("name") && rules.has("address");
+  const left = PEOPLE_RULES.filter((id) => !rules.has(id));
   const r = preview.result;
   const s = save.result;
 
@@ -133,17 +140,20 @@ export function RedactTool({ doc, info, autoPreview }: ToolProps & { autoPreview
     <div className="flex flex-col gap-4">
       <Field label="쓰임">
         <div className="flex flex-wrap gap-1.5 pb-1">
-          <button type="button" className="kd-chip kd-chip-lg" aria-pressed={people}
+          <button type="button" className="kd-chip kd-chip-lg" aria-pressed={!left.length}
             onClick={() => { setRules(new Set(DISCLOSURE_RULES)); changed(); }}>
             정보공개 공개본 (이름·주소까지)
           </button>
-          <button type="button" className="kd-chip kd-chip-lg" aria-pressed={!people && !rules.has("name") && !rules.has("address")}
+          <button type="button" className="kd-chip kd-chip-lg" aria-pressed={left.length === PEOPLE_RULES.length}
             onClick={() => { setRules(new Set(RULES.filter((x) => x.on).map((x) => x.id))); changed(); }}>
             번호만 가리기
           </button>
         </div>
         <span className="kd-small kd-muted text-pretty">
-          {people ? "이름·주소는 다 찾지 못하거나 엉뚱한 곳을 가릴 수 있습니다. 가린 사본을 사람이 한 번 더 읽어 확인하세요." : "사람 이름과 주소는 가리지 않습니다. 정보공개 청구 문서라면 정보공개 공개본을 고르세요."}
+          {left.length > 0
+            ? `${topic(left)} 가리지 않습니다. 정보공개 청구 문서라면 정보공개 공개본을 고르세요. `
+            : `번호와 함께 ${listed(PEOPLE_RULES)}도 가립니다. `}
+          {(rules.has("name") || rules.has("address")) && "이름·주소는 다 찾지 못하거나 엉뚱한 곳을 가릴 수 있습니다. 가린 사본을 사람이 한 번 더 읽어 확인하세요."}
         </span>
       </Field>
       <div className="kd-adv flex flex-col gap-4">

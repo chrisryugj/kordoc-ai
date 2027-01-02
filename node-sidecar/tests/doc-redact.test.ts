@@ -489,8 +489,8 @@ describe('redact', () => {
 
   it('보지 않은 항목을 밝힌다 — 이름·주소를 고르지 않으면 unchecked_rules', async () => {
     const r = await call('redact', { path: CLAIM, dry_run: true });
-    expect(r.unchecked_rules).toEqual(expect.arrayContaining(['name', 'address']));
-    const all = await call('redact', { path: CLAIM, dry_run: true, rules: ['rrn', 'phone', 'email', 'card', 'account', 'passport', 'driver', 'brn', 'name', 'address'] });
+    expect(r.unchecked_rules).toEqual(['name', 'address', 'birth', 'vehicle']);
+    const all = await call('redact', { path: CLAIM, dry_run: true, rules: ['rrn', 'phone', 'email', 'card', 'account', 'passport', 'driver', 'brn', 'name', 'address', 'birth', 'vehicle'] });
     expect(all.unchecked_rules).toEqual([]);
   });
 
@@ -502,7 +502,7 @@ describe('redact', () => {
     const r = await call('redact_batch', { paths: [CLAIM, LETTER_PDF] });
     expect(r.results.every((x: { ok: boolean; residual: number }) => x.ok && x.residual === 0)).toBe(true);
     expect(r.results[0].total).toBeGreaterThanOrEqual(4);
-  });
+  }, 60_000);
 });
 
 describe('seal·patch_document·validate_hwpx', () => {

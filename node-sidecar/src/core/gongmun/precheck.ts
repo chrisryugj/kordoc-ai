@@ -28,7 +28,7 @@ const PRIVACY_MAX = 15;
 /** 안에 든 사진을 살필 수 있는 형식 */
 const PHOTO_FORMATS = new Set(['hwp', 'hwpx', 'docx', 'pptx', 'xlsx']);
 const SEVERE: RedactRule[] = ['rrn'];
-const NUMBERS: RedactRule[] = ['card', 'account', 'passport', 'driver', 'phone', 'email'];
+const NUMBERS: RedactRule[] = ['card', 'account', 'passport', 'driver', 'phone', 'email', 'birth', 'vehicle'];
 
 /** 받침 있으면 "으로", 없거나 ㄹ 받침이면 "로" */
 function withRo(word: string): string {
@@ -112,13 +112,17 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
     }
   } else if (fmt === 'hwp') skipped.push('빈칸 안내 글자(HWP는 아직 보지 못합니다. HWPX로 저장하면 봅니다)');
 
-  // ── 남은 개인정보 (정보공개 기준: 이름·주소까지) ──
+  // ── 남은 개인정보 (정보공개 기준: 이름·주소·생년월일·차량번호까지) ──
   checked.push('개인정보');
   // 법인등록번호는 개인정보가 아니고, IP 는 "1.2.3.4" 절 번호와 겹쳐 뺀다
   // 표 칸에 나눠 적은 번호(| 900101 | - | 1234567 |)까지: 가리기는 잡는데 점검이 0건이면 안 된다
   const masked = redactMarkdownCells(markdown, { rules: ALL_RULES.filter((r) => r !== 'crn' && r !== 'ip') });
   const keep = keepMatcher(p.keep);
-  const hits = masked.hits.filter((h) => !keep(markdown.slice(h.index, h.index + h.length)));
+  // 주민등록번호는 앞자리를 보인다: 생년월일과 함께 찾으면 앞자리까지 가려져, 명부에서 어느 줄의 번호인지 알 수 없다
+  const hits = masked.hits.filter((h) => !keep(markdown.slice(h.index, h.index + h.length))).map((h) => {
+    const front = h.rule === 'rrn' && h.masked.length === h.length ? /^(?:\D*\d){6}/.exec(markdown.slice(h.index, h.index + h.length))?.[0] ?? '' : '';
+    return front ? { ...h, masked: front + h.masked.slice(front.length) } : h;
+  });
   const privacy: Array<LintFinding & { needle: string }> = [];
   const offsets: number[] = [];
   let acc = 0;
@@ -148,7 +152,7 @@ export async function precheck(p: { path: string; munche?: boolean; keep?: strin
       rule: `PRIVACY_${h.rule.toUpperCase()}`,
       severity: SEVERE.includes(h.rule) ? 'error' : NUMBERS.includes(h.rule) ? 'warning' : 'info',
       category: '개인정보',
-      message: `${withRo(RULE_LABELS[h.rule])} 보이는 글이 있습니다: ${h.masked.replace(/\s*\|\s*/g, '')}. 밖으로 보내거나 공개할 문서라면 가리세요.`,
+      message: `${withRo(RULE_LABELS[h.rule])} 보이는 글이 있습니다: ${h.masked.replace(/\s*(?:\||<[^>]*>)\s*/g, '')}. 밖으로 보내거나 공개할 문서라면 가리세요.`,
       line: r + 1,
       context: contextOf(maskedLines[r] ?? '', at, at + h.length),
       needle: contextOf(lines[r] ?? '', at, at + h.length),

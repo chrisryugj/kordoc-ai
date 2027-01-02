@@ -92,6 +92,8 @@ interface FormFillRes {
   same_elsewhere?: string[];
   /** 넣을 칸에 다른 칸 이름(label)이 적혀 있어 넣지 않은 이름(key) */
   label_cells?: Array<{ key: string; label: string }>;
+  /** 같은 이름의 빈칸이 더 있어 앞 칸에만 넣은 이름 */
+  same_left?: string[];
   output_path: string;
   /** 저장 창에서 고른 있는 파일을 덮으며 남긴 앞 판 백업 */
   backup_path?: string;
@@ -886,6 +888,11 @@ export function FillWizard({ file, sidecarCall, outputDir, saveDir, showToast, o
                   {(fillResult.same_elsewhere?.length ?? 0) > 0 && (
                     <p className="kd-small" style={{ color: "var(--color-warning)" }}>
                       같은 이름 칸이 여러 곳에 있어 고른 칸에만 넣었습니다: {fillResult.same_elsewhere!.join(", ")}. 다른 칸(다른 사람 줄 등)도 고르려면 편집기에서 직접 고르세요.
+                    </p>
+                  )}
+                  {(fillResult.same_left?.length ?? 0) > 0 && (
+                    <p className="kd-small" style={{ color: "var(--color-warning)" }}>
+                      같은 이름의 빈칸이 더 있어 앞 칸에만 넣었습니다: {fillResult.same_left!.join(", ")}. 다른 사람의 칸일 수 있어 비워 뒀으니, 필요하면 편집기에서 직접 넣으세요.
                     </p>
                   )}
                   {leftNotes}

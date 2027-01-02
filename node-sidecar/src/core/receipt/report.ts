@@ -9,13 +9,13 @@ import { atomicWriteFile } from '../files/io.js';
 import { existsSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { fillWithUniqueGuard, markdownToHwpx } from 'kordoc';
+import { markdownToHwpx } from 'kordoc';
 import type { ReceiptRow } from '../../types/rpc-contract.js';
 import { getSettings } from '../../infra/config.js';
 import { outputFile, safeFileName, stemOf } from '../output/index.js';
 import { formatOf } from '../files/format.js';
 import { sampleBytes } from '../style/extract.js';
-import { fillRaw } from '../fill/worker.js';
+import { fillGuarded, sameLeft } from '../fill/index.js';
 import { fillTemplate, formColumns, headerKey, receiptTableLabels, templateTotalAt, thousandsHeads } from './template.js';
 import { dateIn } from './parse.js';
 import { neutral } from '../excel/csv.js';
@@ -199,8 +199,8 @@ async function fillOutside(bytes: Uint8Array, values: Record<string, string>, ta
   if (!Object.keys(values).length) return { bytes, filled: [] };
   const mine = new Set([...SIGN_TITLES, ...tableLabels].map(labelKey).filter(Boolean));
   const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-  // kordoc 채우기는 fillRaw 로: 큰 표가 든 서식은 작업자에서 채운다(엔진 스레드에서 바로 불러 5천 행 표 서식에 호출마다 2초씩 멈췄다)
-  const fill = (v: Record<string, string>) => fillWithUniqueGuard(v, (x, blocked) => fillRaw(buf, x, new Set([...(blocked ?? []), ...mine]), signal));
+  // 큰 표가 든 서식은 작업자에서 채운다(엔진 스레드에서 바로 불러 5천 행 표 서식에 호출마다 2초씩 멈췄다)
+  const fill = (v: Record<string, string>) => fillGuarded(buf, v, mine, signal);
   let r = await fill(values);
   // 들어간 칸 이름이 천원 단위("지급총액(천원)")면 그 금액을 1,000 으로 나눠 다시 채운다: 표는 96.8 인데 표 밖 칸은 96,800 이었다
   const unitKeys = new Set<string>();
@@ -213,6 +213,9 @@ async function fillOutside(bytes: Uint8Array, values: Record<string, string>, ta
     r = await fill({ ...values, ...Object.fromEntries([...unitKeys].map((k) => [k, money(toNumber(values[k]), '천원')])) });
     warnings?.push(`${[...unitLabels].join('·')} 칸은 천원 단위라 금액을 1,000으로 나눠 넣었습니다. 서식의 반올림 규칙에 맞게 고치세요.`);
   }
+  const again = sameLeft(r, Object.keys(values));
+  if (again.length) warnings?.push(`같은 이름의 빈칸이 더 있어 앞 칸에만 넣었습니다: ${again.join('·')}. 나머지 칸은 문서를 열어 직접 채우세요.`);
+  if (r.rejected.length) warnings?.push(`같은 이름 칸이 여러 곳이라 넣지 않았습니다: ${r.rejected.join('·')}. 그 칸은 문서를 열어 직접 채우세요.`);
   return { bytes: new Uint8Array(r.buffer), filled: [...new Set(r.filled.map((x) => x.label.replace(/\s+/g, ' ').trim()).filter(Boolean))] };
 }
 

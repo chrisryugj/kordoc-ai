@@ -13,6 +13,10 @@ import { headTracker, type HeadCell } from './heads.js';
  *  실제 줄바꿈(쪽 글에서 갈린 칸 안 두 줄, 강제 줄바꿈)은 늘 빈칸으로 본다 */
 interface Opts { rules?: readonly RedactRule[]; maskChar?: string; breaks?: boolean }
 
+/** 외부 AI 로 나가는 글: kordoc 기본 규칙(주민·전화·전자우편·카드·계좌·외국인·여권·운전면허)에 주소와 차량번호까지. 이름과 생년월일은 가리면 문서 뜻이 흐려져 넣지 않는다.
+ *  보낼 글을 가리는 곳(infra/llm)과 자를 자리를 정하는 곳(cut.ts)이 같이 쓴다: 목록이 다르면 번호 가운데서 잘린 반쪽이 가려지지 않는다 */
+export const CLOUD_RULES: readonly RedactRule[] = [...DEFAULT_REDACT_RULES, 'address', 'vehicle'];
+
 // 평범한 행정 문장을 주소로 잡지 않게 좁힌다. 넓게 잡으면 "2026년도 추가 3명"·"광진구 평가 2회"·"필요시 추가로 10일" 같은 글의
 // 낱말과 숫자가 가려져, 외부 AI 로 보내는 글과 가린 사본의 뜻이 달라진다 (그런데도 결과는 정상처럼 보인다):
 //  - 맨 앞 행정구역 이름은 앞이 글자·숫자가 아니고 두 글자 이상 (…년도·…명도 같은 꼴을 뺀다). 둘째부터는 한 글자도(중구·동구)
@@ -583,7 +587,7 @@ const ROW_SEP = '\n가\n';
 const ROWS_PER_CHECK = 50;
 const rowRules = (opts: Opts) => (opts.rules ?? DEFAULT_REDACT_RULES).filter((r) => r !== 'address' && r !== 'email' && r !== 'name');
 
-/** 표 줄의 칸을 이어 본 글에서만 걸리는 곳: 칸에 나눠 적은 주민번호·전화번호(| 900101 | - | 1234567 |). kordoc 은 칸마다 보아 못 잡는다.
+/** 표 줄의 칸을 이어 본 글에서만 걸리는 곳: 칸에 나눠 적은 주민번호·전화번호(| 900101 | - | 1234567 |)·생년월일(| 생년월일 | 1990 | 1 | 1 |). kordoc 은 칸마다 보아 못 잡는다.
  *  index·length 는 마크다운 자리, masked 는 칸 사이 | 와 빈칸은 그대로 두고 번호 글자만 가린 모양(같은 길이) */
 export function splitCellHits(markdown: string, opts: Opts = {}): RedactHit[] {
   const maskChar = opts.maskChar || '●';
@@ -619,11 +623,11 @@ export function splitCellHits(markdown: string, opts: Opts = {}): RedactHit[] {
   for (let s = 0; s < rows.length; s += ROWS_PER_CHECK) {
     const chunk = rows.slice(s, s + ROWS_PER_CHECK);
     const joined = chunk.map((r) => r.tight.text).join(ROW_SEP);
-    // 주민번호·전화번호만: 통계 표의 "-"(빈 값) 칸을 이어 보면 숫자 칸이 계좌번호 꼴(110-3456-7890)이 되어 가려졌다
+    // 주민번호·전화번호와 이름표가 있는 생년월일만: 통계 표의 "-"(빈 값) 칸을 이어 보면 숫자 칸이 계좌번호 꼴(110-3456-7890)이 되어 가려졌다
     // 엔진 규칙만 걸고, 그 가운데 국번부터 적은 전화(가림 글자로 시작하는 꼴)는 뺀다: 지역번호 없는 전화는 칸을 이어 보면 통계 표의 빈 값 칸을 사이에 둔
     // 두 수("| 전화 | 3210 | - | 2984 |")가 전화로 가려진다. 엔진이 그런 번호를 스스로 가리게 되어도 같게
     for (const g of kordocText(joined, { ...opts, rules: rowRules(opts), maskChar }).hits) {
-      if (g.rule === 'rrn' || (g.rule === 'phone' && !g.masked.startsWith(maskChar))) hits.push({ ...g, index: g.index + chunk[0].off });
+      if (g.rule === 'rrn' || g.rule === 'birth' || (g.rule === 'phone' && !g.masked.startsWith(maskChar))) hits.push({ ...g, index: g.index + chunk[0].off });
     }
   }
   for (const g of hits) {
@@ -668,7 +672,11 @@ function widen(source: string, probe: string, hits: RedactHit[]): RedactHit[] {
 export function redactMarkdownCells(markdown: string, opts: Opts = {}): ReturnType<typeof kordocMarkdown> {
   const base = redactMarkdown(markdown, opts);
   const probe = narrow(markdown);
-  const more = notOverlapping(widen(markdown, probe, splitCellHits(probe, opts)), base.hits);
+  // 칸에 나눠 적은 번호는 마크다운 표 줄과 HTML 표 줄에서 모두 찾는다: 칸을 합친 표는 HTML 로 와서, 마크다운 표만 보았더니 워드·엑셀의
+  // 가린 사본에 "주민등록번호 | 900101 | - | 1234567" 이 그대로 남고 남은 곳 0 으로 나갔다
+  const split = splitCellHits(probe, opts);
+  const rows = split.concat(notOverlapping(htmlRowHits(probe, opts), split));
+  const more = notOverlapping(widen(markdown, probe, rows), base.hits);
   if (!more.length) return base;
   return { ...base, text: applyHits(base.text, more), hits: [...base.hits, ...more].sort((a, b) => a.index - b.index) };
 }
@@ -823,6 +831,7 @@ function readHtmlRows(text: string): HtmlCell[][] {
  *  주민번호는 칸 사이에 줄표가 있거나 그 줄·머리에 "주민"이 있을 때만, 전화는 0·+ 로 시작할 때만 */
 function htmlRowHits(text: string, opts: Opts): RedactHit[] {
   return htmlRows(text).filter((r) => r.length > 1).flatMap((r) => {
+    const born = opts.rules?.includes('birth') ? htmlBirthHits(text, r, opts) : [];
     const labelled = r.some((c) => RRN_LABEL.test(c.text) || RRN_LABEL.test(c.head));
     // 아래 받는 조건(주민: 이름표·줄표, 전화: 0·+ 로 시작)에 들 수 없는 줄은 규칙 검사를 하지 않는다: 엑셀 통계 표는 줄마다 숫자 칸이라
     // 줄마다 kordoc 를 불러 63차 HTML 표 규칙이 실문서 가림 시간을 16.2초에서 22.9초로 늘렸다
@@ -830,9 +839,18 @@ function htmlRowHits(text: string, opts: Opts): RedactHit[] {
     const plain = r.map((c) => c.text.replace(/<[^>]*>/g, ' ').trim());
     const rrnPair = plain.some((t) => /\d{6}[\s-]*$/.test(t)) && plain.some((t) => /^[\s-]*\d{7}/.test(t));
     const phoneHead = plain.some((t) => /(?<!\d)(?:\+\d|0\d)[\d\s-]*$/.test(t));
-    if (!(rrnPair && (labelled || plain.some((t) => t.includes('-')))) && !phoneHead) return [];
-    return rowHits(text, r, opts, (rule, raw) => (rule === 'rrn' ? labelled || raw.includes('-') : rule !== 'phone' || /^[0+]/.test(raw)));
+    if (!(rrnPair && (labelled || plain.some((t) => t.includes('-')))) && !phoneHead) return born;
+    return [...born, ...rowHits(text, r, opts, (rule, raw) => (rule === 'rrn' ? labelled || raw.includes('-') : rule === 'phone' && /^[0+]/.test(raw)))];
   });
+}
+
+const BIRTH_LABEL = /생\s*년\s*월\s*일|출\s*생/;
+/** 연·월·일 칸에 나눠 적은 생년월일. 이름표가 그 줄에 없고 열 머리에만 있으면(합친 머리 칸 아래) 이름표를 앞에 둔 줄로 본다. 한글 사본은 엔진이 같은 자리를 가린다 */
+function htmlBirthHits(text: string, row: HtmlCell[], opts: Opts): RedactHit[] {
+  const said = row.some((c) => BIRTH_LABEL.test(c.text));
+  const cells = said ? row : row.filter((c) => BIRTH_LABEL.test(c.head));
+  if (cells.length < 2) return [];
+  return rowHits(text, said ? cells : [{ index: 0, text: '생년월일' }, ...cells], { ...opts, rules: ['birth'] });
 }
 
 /** 마크다운 표(머리 줄 + 나눔 줄 + 칸 줄)와 HTML 표의 칸마다 자리(글 안)·칸 글·그 열의 머리 칸 글 (자리 순) */
@@ -885,13 +903,6 @@ const CARD16 = /(?<![\w-])(\d{4})(\d{8})(\d{4})(?![\w-])/g;
 const CARD_LABEL = /카\s*드/;
 // 글로 풀어 쓴 전자우편 "hong [at] korea [dot] kr" (kordoc 은 @·(at) 꼴만 본다). 아이디 첫 글자만 남기고 가린다
 const EMAIL_SPELLED = /(?<![\w.%+-])([A-Za-z0-9][\w.%+-]*)(\s*[[({]\s*(?:at|골뱅이)\s*[\])}]\s*)([A-Za-z0-9-]+(?:\s*(?:[[({]\s*(?:dot|점)\s*[\])}]|\.)\s*[A-Za-z0-9-]+)+)/gi;
-// 차량번호 "12가3456"·"123가 4567" (kordoc 규칙에 없어 운전면허 규칙으로 센다). 법원 사건번호("96다1234")와 꼴이 같아
-// 같은 줄 앞 40자나 열 머리에 차량 이름표가 있을 때만, 뒤 4자리를 가린다
-const PLATE = /(?<!\d)(\d{2,3}\s?[가나다라마거너더러머버서어저고노도로모보소오조구누두루무부수우주아바사자배하허호]\s?)(\d{4})(?!\d)/g;
-// "주차"는 주차장·주차 위반의 주차만: 숫자·첫 뒤의 "4주차"(몇째 주)와 "주차권"은 차량 이름표가 아니다
-// (64차: "1주차 오리엔테이션, 주차권 100부 2026년" 의 "100부 2026" 을 차량번호로 가렸다)
-const PLATE_LABEL = /차\s*량|차\s*번|자\s*동\s*차|번\s*호\s*판|(?<![\d첫]\s?)주\s*차(?!\s*권)|승\s*용\s*차|화\s*물\s*차/;
-const COURT = /법원|고법|지법|대법|선고|판결|사건/;
 // 주민등록번호 13자리를 붙여 쓰거나 빈칸으로 띄운 꼴. kordoc 은 이 꼴을 바로 앞(같은 칸·40자)에 "주민번호·주민등록·생년월일" 이름표가
 // 있을 때만 가려 "주민 9001011234567"·이름표 없는 명부 칸이 그대로 나갔다. 외부 AI 로 보낼 글만:
 //  - 같은 줄이나 그 열 머리 칸에 "주민"이 있으면 줄표·점으로 띄운 꼴까지 날짜를 보지 않고 가린다
@@ -913,7 +924,7 @@ function birthOk(front: string, gender: string): boolean {
 }
 
 /** kordoc·주소 규칙 밖에서 외부 AI 로 보낼 글만 더 가리는 곳: 전화 열의 앞 0 빠진 숫자, 이름표 달린 카드번호, 붙여 쓴 주민번호,
- *  글로 풀어 쓴 전자우편, 이름표 달린 차량번호 */
+ *  글로 풀어 쓴 전자우편 */
 function cloudExtraHits(text: string, opts: Opts): RedactHit[] {
   const rules = opts.rules ?? DEFAULT_REDACT_RULES;
   const maskChar = opts.maskChar || '●';
@@ -922,8 +933,7 @@ function cloudExtraHits(text: string, opts: Opts): RedactHit[] {
   const card = rules.includes('card');
   const rrn = rules.includes('rrn');
   const email = rules.includes('email');
-  const plate = rules.includes('driver');
-  if (!phone && !card && !rrn && !email && !plate) return out;
+  if (!phone && !card && !rrn && !email) return out;
   const cells = tableCells(text);
   // 칸은 자리 순: 이분 찾기 (명부 1만 줄에서 칸마다 다 훑지 않게)
   const cellAt = (at: number) => {
@@ -979,16 +989,6 @@ function cloudExtraHits(text: string, opts: Opts): RedactHit[] {
     for (const m of text.matchAll(EMAIL_SPELLED)) {
       if (m[1].length < 2) continue;
       out.push({ rule: 'email', index: m.index, length: m[1].length, masked: m[1][0] + maskChar.repeat(m[1].length - 1) });
-    }
-  }
-  if (plate) {
-    for (const m of text.matchAll(PLATE)) {
-      const at = m.index;
-      const line = text.slice(Math.max(0, at - 40), at);
-      if (!PLATE_LABEL.test(line.slice(line.lastIndexOf('\n') + 1)) && !PLATE_LABEL.test(cellAt(at)?.head ?? '')) continue;
-      // 판결 인용 (실문서: "유세차량을 손괴한 행위(서울고법 … 선고 98노 1925 판결)")
-      if (COURT.test(line.slice(-20)) || /^\s*(?:판결|결정|선고)/.test(text.slice(at + m[0].length, at + m[0].length + 8))) continue;
-      out.push({ rule: 'driver', index: at + m[1].length, length: 4, masked: maskChar.repeat(4) });
     }
   }
   return out;
@@ -1077,8 +1077,9 @@ function oddLineHits(source: string, opts: Opts): RedactHit[] {
 
 /** 번호 규칙의 앞뒤 조건(\w)에 밑줄과 영문이 들어, 밑줄로 이은 파일 이름("신청서_홍길동_900101-1234567.hwpx")과 "Tel010-1234-5678" 이
  *  통째로 나갔다. 파일 이름은 늘 함께 보낸다 → 밑줄과 번호 앞 영문 한 글자를 빈칸으로 바꾼 글에서 더 걸리는 곳(사본 이름의 maskName 과
- *  같은 방법, 자리가 그대로다). 바꾼 글자에 닿은 곳만 받고, 보낼 글에는 원래 글자를 둔다 */
-const GLUED_LETTER = /(?<=(?<![A-Za-z0-9-])[A-Za-z]{0,9})[A-Za-z](?=0\d{1,2}[-. )]\d{3,4}[-. ]\d{4}(?!\d)|\d{6}-\d{7}(?!\d))/g;
+ *  같은 방법, 자리가 그대로다). 바꾼 글자에 닿은 곳만 받고, 보낼 글에는 원래 글자를 둔다. 띄어 쓴 차량번호도 본다: JSON 칸의 줄바꿈 뒤
+ *  "차량 목록\n12가 3456" 을 엔진은 앞 글자에 붙은 수로 본다 */
+const GLUED_LETTER = /(?<=(?<![A-Za-z0-9-])[A-Za-z]{0,9})[A-Za-z](?=0\d{1,2}[-. )]\d{3,4}[-. ]\d{4}(?!\d)|\d{6}-\d{7}(?!\d)|\d{2,3}\s?[가-힣]\s\d{4}(?!\d))/g;
 function gluedHits(source: string, opts: Opts): RedactHit[] {
   // 밑줄이나 영문에 닿은 숫자가 든 줄만
   const starts: number[] = [];
@@ -1212,8 +1213,8 @@ export function redactForCloud(text: string, opts: Opts = {}): ReturnType<typeof
   // 전각 숫자로 쓴 번호: 아래 우리 규칙은 반각으로 바꾼 글(probe, 자리 그대로)에서 찾고 가린 꼴만 원래 글자로 되돌린다(widen)
   const probe = narrow(source);
   const base = redactMarkdownCells(source, o);
-  // 칸에 나눠 적은 번호: JSON 칸 배열과 HTML 표 줄 (마크다운 표 줄은 redactMarkdownCells 가 본다)
-  const rows = notOverlapping([...jsonRowHits(probe, o), ...htmlRowHits(probe, o)], base.hits);
+  // 칸에 나눠 적은 번호: JSON 칸 배열 (표 줄은 redactMarkdownCells 가 본다)
+  const rows = notOverlapping(jsonRowHits(probe, o), base.hits);
   const more = [...rows, ...notOverlapping(cloudExtraHits(probe, o), [...base.hits, ...rows])];
   // 다른 모양 숫자로 쓴 번호 (아라비아·수학·동그라미 숫자, 숫자 옆 키릴 О)
   // 펼쳐 넘기지 않는다: 걸린 곳이 12만 곳쯤을 넘으면 인자 한도로 영어 스택 넘침이었다(64차, CSV 글 보기와 같은 꼴)

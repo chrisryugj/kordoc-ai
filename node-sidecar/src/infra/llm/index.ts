@@ -1,11 +1,7 @@
 /** AI 진입점 — 설정에 맞는 공급자를 고르고, 클라우드로 나가기 전 마스킹·토큰 스트림을 붙인다 */
 
 // 외부 AI 로 보내기 전 가림: kordoc 규칙 + kordoc 이 놓치는 도로명·동·호 주소까지 (문서 가리기와 같은 규칙)
-import { DEFAULT_REDACT_RULES } from 'kordoc';
-import { redactForCloud } from '../../core/redact/rules.js';
-
-/** 외부 AI 로 나가는 글: kordoc 기본 규칙(주민·전화·전자우편·카드·계좌·외국인·여권·운전면허)에 주소까지. 이름은 문서 뜻을 망가뜨려 두지 않는다 */
-const CLOUD_RULES = [...DEFAULT_REDACT_RULES, 'address' as const];
+import { CLOUD_RULES, redactForCloud } from '../../core/redact/rules.js';
 import { getSettings } from '../config.js';
 import { sendToken } from '../progress.js';
 import { createAnthropicProvider } from './anthropic.js';

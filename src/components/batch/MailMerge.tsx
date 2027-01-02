@@ -143,6 +143,7 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
           {kept.length > 0 && <Note tone="warn">양식에 적힌 값이 모든 문서에 그대로 남는 칸: {kept.map((f) => `${f.name}(${short(f.value!)})`).join(", ")}. 사람마다 다른 값이면 명부에 그 칸 이름의 열을 더하세요.</Note>}
           {againCleared.length > 0 && <p className="kd-small kd-muted">같은 이름 칸이 여러 곳이라 앞 칸에만 넣고, 나머지 칸에 적혀 있던 개인정보는 지웁니다: {againCleared.map((f) => f.name).join(", ")}</p>}
           {againKept.length > 0 && <Note tone="warn">같은 이름 칸이 여러 곳이라 앞 칸에만 넣고, 나머지 칸에는 양식에 적힌 값이 모든 문서에 그대로 남습니다: {againKept.map((f) => `${f.name}(${short(f.value!)})`).join(", ")}. 사람마다 다른 값이면 양식에서 칸 이름을 서로 다르게(예: 보호자 성명) 고쳐 저장한 뒤 다시 고르세요.</Note>}
+          {(plan.same_left?.length ?? 0) > 0 && <Note tone="warn">같은 이름의 빈칸이 더 있어 앞 칸에만 넣는 열: {plan.same_left!.map((c) => `'${c}'`).join(", ")}. 나머지 칸은 다른 사람의 칸일 수 있어 비워 둡니다. 거기에도 넣으려면 양식에서 칸 이름을 서로 다르게(예: 보호자 성명) 고쳐 저장한 뒤 다시 고르세요.</Note>}
           {(plan.body_pii?.length ?? 0) > 0 && <Note tone="warn">양식 본문 문장에 개인정보로 보이는 글이 있어 모든 문서에 그대로 들어갑니다: {plan.body_pii!.map(short).join(", ")}. 양식에서 지운 뒤 다시 고르세요.</Note>}
           {extra.length > 0 && <Note tone="warn">양식에 같은 이름 칸이 없어 쓰지 않는 명부 열: {extra.map((c) => `'${c.name}'`).join(", ")}. 넣으려면 명부 첫 줄을 양식 칸 이름으로 고치세요.</Note>}
           {plan.rejected.length > 0 && <Note tone="warn">양식 여러 곳에 같은 이름 칸이 있어 다른 칸을 덮지 않으려고 넣지 않는 열: {plan.rejected.map((c) => `'${c}'`).join(", ")}</Note>}
@@ -164,7 +165,7 @@ export function MailMergeOptions({ opts, set }: { opts: BatchOpts; set: (p: Part
 
 /** 결과 — 만든 폴더, 줄마다 실패 이유, 이어서 할 일 (한 파일로 합치기·합본 PDF·한꺼번에 인쇄) */
 export function MailMergeResult({ message, result }: { message: string; result: RpcResult<"mail_merge"> }) {
-  const { outputs, failed, output_dir: dir, rejected, label_cells: atLabel, mixed } = result;
+  const { outputs, failed, output_dir: dir, rejected, label_cells: atLabel, same_left: again, mixed } = result;
   const merge = useTask<{ path: string; missed: number }>({ name: "명부 여러 장 만들기" });
   const pdf = useTask<{ output_path: string; page_count: number; failed?: Array<{ path: string }>; warnings?: string[] }>({ name: "명부 여러 장 PDF 합본" });
   const print = useTask<string>({ name: "명부 여러 장 인쇄" });
@@ -197,6 +198,7 @@ export function MailMergeResult({ message, result }: { message: string; result: 
       {(rejected?.length ?? 0) > 0 && <Note tone="warn">양식 여러 곳에 같은 이름 칸이 있어 넣지 않은 열: {rejected!.map((c) => `'${c}'`).join(", ")}. 그 칸은 문서를 열어 직접 채우세요.</Note>}
       {(mixed?.length ?? 0) > 0 && <Note tone="warn">한 장에 모은 줄마다 값이 달라 목록 밖의 칸에는 넣지 않은 열: {mixed!.map((c) => `'${c}'`).join(", ")}. 그 칸은 문서를 열어 직접 채우세요.</Note>}
       {(atLabel?.length ?? 0) > 0 && <Note tone="warn">넣을 칸에 다른 칸 이름이나 고르기 표지가 적혀 있어 넣지 않은 열: {atLabel!.map((c) => `'${c.key}'("${c.label}" 칸)`).join(", ")}. 그 칸은 문서를 열어 직접 채우세요.</Note>}
+      {(again?.length ?? 0) > 0 && <Note tone="warn">같은 이름의 빈칸이 더 있어 앞 칸에만 넣은 열: {again!.map((c) => `'${c}'`).join(", ")}. 나머지 칸은 다른 사람의 칸일 수 있어 비워 뒀습니다. 필요하면 문서를 열어 직접 채우세요.</Note>}
 
       {outputs.length > 1 && (
         <section className="flex flex-col gap-2" aria-label="이어서 할 일">

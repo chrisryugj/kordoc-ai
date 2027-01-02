@@ -33,7 +33,7 @@ import { registerDocumentWork } from './documents-work.js';
 import { rm } from 'node:fs/promises';
 import { extname } from 'node:path';
 
-const REDACT_RULES: readonly RedactRule[] = ['rrn', 'phone', 'email', 'card', 'account', 'passport', 'driver', 'brn', 'crn', 'ip', 'name', 'address'];
+const REDACT_RULES: readonly RedactRule[] = ['rrn', 'phone', 'email', 'card', 'account', 'passport', 'driver', 'brn', 'crn', 'ip', 'name', 'address', 'birth', 'vehicle'];
 
 /** 계약 ConvertParams 꺼내기 (convert·convert_batch 공용) */
 function convertParams(p: Record<string, unknown>): ConvertParams {

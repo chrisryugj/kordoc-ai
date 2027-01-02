@@ -19,7 +19,7 @@ import { headerNames, headerRow, cellPlain, isPhoneColumn, onlySerial, tableGrid
 import { formatOf } from '../files/format.js';
 import { claimDir, dropPartial, outputDir, outputFile, safeFileName, stemOf } from '../output/index.js';
 import { clearCells, hasBox, type CellAt } from '../fill/cells.js';
-import { fillGuarded, fillPlaced, isHeaderField, normLabel, readBack, VALUE_SLOT, varsOf } from '../fill/index.js';
+import { fillGuarded, fillPlaced, isHeaderField, normLabel, readBack, sameLeft, VALUE_SLOT, varsOf } from '../fill/index.js';
 import { anyVar, fillDocVars, hasVar, leftVars, placeVars, splitValues, varKey, type DocVars, type VarList, type VarRows } from '../fill/vars.js';
 import { fillRaw } from '../fill/worker.js';
 import { holdsPerson, isPrintedLabel } from '../fill/labels.js';
@@ -152,6 +152,7 @@ export async function templateFill(p: RpcMethods['template_fill'][0], signal?: A
       + (checked?.labelCells.length ? `넣을 칸에 다른 칸 이름이나 고르기 표지가 적혀 있어 넣지 않은 이름: ${checked.labelCells.map((c) => `${c.key}("${c.label}" 칸)`).join(', ')}. 그 칸은 편집기에서 직접 채우세요. ` : '');
     throw new Error(`서식에서 맞는 칸을 찾지 못해 채우지 않았습니다. ${why}${names.length ? `서식의 칸 이름: ${names.slice(0, 20).join(', ')}${names.length > 20 ? ' 등' : ''}. 이 이름으로 다시 넣으세요.` : '서식의 칸 이름을 확인해 다시 넣으세요.'}`);
   }
+  const again = checked ? sameLeft(checked.fill, Object.keys(rest)) : [];
   const state = p.check ? await afterFill(t.buf, r.buffer, r.filled, signal, own ? { buffer: own.buffer, locked } : undefined) : {};
   // 값을 받지 못해 "{{이름}}" 글자가 남은 변수는 확인을 켜지 않아도 알린다: 그 글자가 든 문서가 그대로 나간다
   const left = [...new Set([...(state.left ?? []), ...(own ? await leftVars(own.buffer) : [])])];
@@ -166,6 +167,7 @@ export async function templateFill(p: RpcMethods['template_fill'][0], signal?: A
     output_path: outPath, filled: [...new Set([...r.filled, ...(own?.filled ?? [])].map((f) => f.label))], unmatched: [...r.unmatched, ...noList], ...(r.rejected.length ? { rejected: r.rejected } : {}),
     ...(checked?.elsewhere.length ? { elsewhere: checked.elsewhere } : {}),
     ...(checked?.labelCells.length ? { label_cells: checked.labelCells } : {}),
+    ...(again.length ? { same_left: again } : {}),
     ...state,
     ...(left.length ? { left } : {}),
     ...(own?.lists.length ? { filled_lists: own.lists } : {}),
@@ -314,6 +316,7 @@ async function planMerge(p: MergeParams, t: LoadedTemplate, header: string[], ro
   const inList = (name: string) => lists.find((l) => l.fields.some((f) => f.column === name))?.name;
   const rejected = all.rejected;
   const dropped = (name: string) => rejected.includes(name) || labelCells.some((x) => x.key === name);
+  const again = sameLeft(all, header);
   const columns: MailMergePlan['columns'] = [];
   for (const [c, name] of header.entries()) {
     // 열마다 양식을 채워 본다(열 60개·큰 양식이면 수십 초): 화면이 다시 부르며 앞 것을 멈추면 여기서 끝낸다
@@ -355,6 +358,7 @@ async function planMerge(p: MergeParams, t: LoadedTemplate, header: string[], ro
     rejected,
     ...(lists.length ? { lists } : {}),
     ...(labelCells.length ? { label_cells: labelCells } : {}),
+    ...(again.length ? { same_left: again } : {}),
     ...(hidden ? { hidden_rows: hidden } : {}),
     ...(tf.body_pii?.length ? { body_pii: tf.body_pii } : {}),
   };
@@ -546,5 +550,5 @@ export async function mailMerge(
     await dropPartial([], dir);
     if (!parentExisted) await dropPartial([], parent);
   }
-  return { outputs, failed, output_dir: outputs.length ? dir : '', rejected: [...rejected], ...(atLabel.length ? { label_cells: atLabel } : {}), ...(mixed.size ? { mixed: [...mixed] } : {}) };
+  return { outputs, failed, output_dir: outputs.length ? dir : '', rejected: [...rejected], ...(atLabel.length ? { label_cells: atLabel } : {}), ...(plan.same_left ? { same_left: plan.same_left } : {}), ...(mixed.size ? { mixed: [...mixed] } : {}) };
 }

@@ -2,10 +2,7 @@
  *  갈린 줄 붙이기·두 칸짜리 글자가 섞여도 보낸 글(text)·대응표 원문(source)·걸린 자리(hits)가 서로 맞아야 한다 (r97 2회차 검증) */
 
 import { describe, it, expect } from 'vitest';
-import { redactForCloud } from '../src/core/redact/rules.js';
-import { DEFAULT_REDACT_RULES } from 'kordoc';
-
-const RULES = [...DEFAULT_REDACT_RULES, 'address' as const];
+import { CLOUD_RULES as RULES, redactForCloud } from '../src/core/redact/rules.js';
 
 describe('전각 숫자 가림: 보낸 글·원문·걸린 자리가 서로 맞는다', () => {
   const cases: Array<[string, string[]]> = [

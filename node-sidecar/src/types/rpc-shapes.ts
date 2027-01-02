@@ -46,7 +46,7 @@ export interface LintFinding {
   page?: number;
 }
 
-export type RedactRule = 'rrn' | 'phone' | 'email' | 'card' | 'account' | 'passport' | 'driver' | 'brn' | 'crn' | 'ip' | 'name' | 'address';
+export type RedactRule = 'rrn' | 'phone' | 'email' | 'card' | 'account' | 'passport' | 'driver' | 'brn' | 'crn' | 'ip' | 'name' | 'address' | 'birth' | 'vehicle';
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
@@ -627,6 +627,8 @@ export interface MailMergePlan {
   rejected: string[];
   /** 넣을 칸에 다른 칸 이름(label)이 적혀 있어 넣지 않는 명부 열(key). form_fill 의 label_cells 와 같다 */
   label_cells?: Array<{ key: string; label: string }>;
+  /** 같은 이름의 빈칸이 더 있어 앞 칸에만 넣는 명부 열. form_fill 의 same_left 와 같다 */
+  same_left?: string[];
   /** 엑셀에서 숨긴 행이라 건너뛴 줄 수 (없으면 빠짐) */
   hidden_rows?: number;
   /** 만든 문서에 남는, 칸 값이 아닌 개인정보로 보이는 글(본문 문단·한 칸 틀 안 문장. 지우지 않는다: 양식에서 고치라고 알린다) */

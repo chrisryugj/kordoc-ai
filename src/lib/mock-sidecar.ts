@@ -394,7 +394,7 @@ const handlers: Handlers = {
     const hits = [{ rule: "rrn" as const, count: 3, samples: ["900101-1******"] }, { rule: "phone" as const, count: 5, samples: ["010-****-5678"] }, { rule: "email" as const, count: 2, samples: ["m****@gwangjin.go.kr"] }];
     const fmt = formatOf(p.path);
     const ext = fmt === "hwpx" || fmt === "hwp" ? fmt : fmt === "pdf" || fmt === "image" ? "pdf" : "md";
-    return { hits, total: 10, residual: p.dry_run ? 0 : 1, preserved: fmt === "hwpx" || fmt === "hwp", unchecked_rules: (["name", "address"] as const).filter((r) => !p.rules?.includes(r)), ...(p.dry_run ? {} : { output_path: out(p.path, ext, "_가림") }) };
+    return { hits, total: 10, residual: p.dry_run ? 0 : 1, preserved: fmt === "hwpx" || fmt === "hwp", unchecked_rules: (["name", "address", "birth", "vehicle"] as const).filter((r) => !p.rules?.includes(r)), ...(p.dry_run ? {} : { output_path: out(p.path, ext, "_가림") }) };
   },
   redact_batch: async (p, emit) => {
     for (let i = 0; i < p.paths.length; i++) { emit.progress(i + 1, p.paths.length, `${baseName(p.paths[i])} 가리는 중`); await wait(300); }

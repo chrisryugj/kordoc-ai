@@ -93,9 +93,20 @@ const stampOf = (bytes: Buffer) => createHash('sha1').update(bytes).digest('hex'
 export const FORM_CHANGED_OUTSIDE = '채우기 창을 연 뒤 다른 프로그램에서 고쳐 저장한 양식입니다. 칸을 다시 확인한 뒤 저장하세요.';
 
 /** 같은 이름 칸 막이(fillWithUniqueGuard)를 더한 채우기. extra: 어떤 값으로도 채우지 않을 칸 이름(정규화).
- *  kordoc 채우기는 fillRaw 로: 큰 표가 든 서식은 작업자에서 채우고, signal 이 멈추면 그 작업자를 끝낸다 */
-export const fillGuarded = (buf: ArrayBuffer, values: Parameters<typeof fillWithUniqueGuard>[0], extra?: Set<string>, signal?: AbortSignal) =>
-  fillWithUniqueGuard(values, (v, blocked) => fillRaw(buf, v, extra?.size ? new Set([...(blocked ?? []), ...extra]) : blocked, signal));
+ *  kordoc 채우기는 fillRaw 로: 큰 표가 든 서식은 작업자에서 채우고, signal 이 멈추면 그 작업자를 끝낸다.
+ *  left: 값을 앞 칸에만 넣고 비워 둔 같은 이름의 빈칸. kordoc 4.26.45~ 의 막이는 이것도 세어 그 이름을 통째로 빼므로(신청인·대리인 칸 이름이
+ *  같은 서식에서 앞 칸에 들어가던 값까지 빠진다) 막이에는 주지 않고 따로 돌려준다. 화면은 sameLeft 로 알린다 */
+export async function fillGuarded(buf: ArrayBuffer, values: Parameters<typeof fillWithUniqueGuard>[0], extra?: Set<string>, signal?: AbortSignal) {
+  let left: Awaited<ReturnType<typeof fillRaw>>['left'];
+  const r = await fillWithUniqueGuard(values, async (v, blocked) => {
+    const { left: blank, ...fill } = await fillRaw(buf, v, extra?.size ? new Set([...(blocked ?? []), ...extra]) : blocked, signal);
+    left = blank;
+    return fill;
+  });
+  return { ...r, left };
+}
+/** 값을 앞 칸에만 넣고 같은 이름의 빈칸을 비워 둔 이름 */
+export const sameLeft = (fill: { left?: Array<{ key?: string }> }, names: string[]): string[] => names.filter((n) => fill.left?.some((f) => f.key === normLabel(n)));
 
 /** kordoc 과 같은 칸 이름 정규화 (filled[].key · 막을 칸 이름의 열쇠) */
 export const normLabel = (l: string) => l.trim().replace(/<\/?su[bp]>/g, '').replace(/[:：\s()（）·]/g, '');
@@ -440,6 +451,8 @@ export interface FormFillRpcResult {
   label_cells?: Array<{ key: string; label: string }>;
   /** 선택지 칸을 칸 목록 자리(places) 칸에만 넣고, 같은 이름·같은 선택지 글의 다른 칸(다른 사람 줄)은 그대로 둔 이름 */
   same_elsewhere?: string[];
+  /** 같은 이름의 빈칸이 더 있어 앞 칸에만 넣은 이름: 다른 사람의 칸일 수 있어 비워 두고 알린다 */
+  same_left?: string[];
   output_path: string;
   /** 저장 창에서 고른 있는 파일을 덮으며 남긴 앞 판 백업 */
   backup_path?: string;
@@ -481,6 +494,7 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
   const placed = await fillPlaced(choices.buffer, rest, places, signal, locked);
   const { elsewhere, misplaced, labelCells } = placed;
   const fill = { ...placed.fill, filled: [...choices.filled, ...placed.fill.filled] };
+  const again = sameLeft(fill, Object.keys(rest));
   signal?.throwIfAborted();
   const own = anyVar(vars) ? await fillDocVars(fill.buffer, vars, mine, rows, signal) : null;
   const done = own?.buffer ?? fill.buffer;
@@ -583,6 +597,7 @@ export async function formFill(params: FormFillParams, signal?: AbortSignal): Pr
     ...(misplaced.length ? { misplaced } : {}),
     ...(labelCells.length ? { label_cells: labelCells } : {}),
     ...(choices.elsewhere.length ? { same_elsewhere: choices.elsewhere } : {}),
+    ...(again.length ? { same_left: again } : {}),
     rejected: fill.rejected,
     output_path: outPath,
     ...(backup ? { backup_path: backup } : {}),

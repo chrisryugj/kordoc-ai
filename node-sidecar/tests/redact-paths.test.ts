@@ -55,11 +55,12 @@ function summaryProps(path: string): Record<number, string> {
   return out;
 }
 
-async function docx(path: string, rows: string[][]): Promise<void> {
+/** 칸이 [글, n] 이면 가로로 n칸 합친 칸 */
+async function docx(path: string, rows: Array<Array<string | [string, number]>>): Promise<void> {
   const zip = new JSZip();
   zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
   zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
-  const cell = (t: string) => `<w:tc><w:p><w:r><w:t xml:space="preserve">${t}</w:t></w:r></w:p></w:tc>`;
+  const cell = (c: string | [string, number]) => `<w:tc>${Array.isArray(c) ? `<w:tcPr><w:gridSpan w:val="${c[1]}"/></w:tcPr>` : ''}<w:p><w:r><w:t xml:space="preserve">${Array.isArray(c) ? c[0] : c}</w:t></w:r></w:p></w:tc>`;
   const table = `<w:tbl>${rows.map((r) => `<w:tr>${r.map(cell).join('')}</w:tr>`).join('')}</w:tbl>`;
   zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>개인정보 수집 동의서</w:t></w:r></w:p>${table}<w:sectPr/></w:body></w:document>`);
   writeFileSync(path, await zip.generateAsync({ type: 'nodebuffer' }));
@@ -104,6 +105,20 @@ describe('redact: 다른 길', () => {
     expect(out).toMatch(/900101 \| - \| ●{7}/);
     expect(r.hits.find((h: { rule: string }) => h.rule === 'rrn')?.count).toBe(1);
     expect(r.residual).toBe(0);
+  }, 60_000);
+
+  it('칸을 합친 워드 표(HTML 표로 읽힌다)에 나눠 적은 번호도 가린 사본에서 가린다', async () => {
+    const dir = join(env.base, 'split-merged');
+    mkdirSync(dir, { recursive: true });
+    const src = join(dir, '신청서.docx');
+    await docx(src, [['성명', ['홍길동', 3]], ['주민등록번호', '900101', '-', '1234567'], ['연락처', '010', '2345', '5678'], ['참석 인원', '120', '2345', '5678'], ['예산 과목 012', '증감', '1572', '-2064']]);
+    const r = await call('redact', { path: src, output_dir: join(dir, 'out'), rules: ['rrn', 'phone'] });
+    const out = readFileSync(r.output_path, 'utf8');
+    expect(out).toContain('<td>900101</td><td>-</td><td>●●●●●●●</td>');
+    expect(out).toContain('<td>010</td><td>●●●●</td><td>5678</td>');
+    expect(out).toContain('<td>120</td><td>2345</td><td>5678</td>');
+    expect(out).toContain('<td>1572</td><td>-2064</td>');
+    expect([r.total, r.residual]).toEqual([2, 0]);
   }, 60_000);
 
   it('글 문서: 문서에서 가린 이름이 파일 이름에 있으면 사본 이름에서도 가린다', async () => {

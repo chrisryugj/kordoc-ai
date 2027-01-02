@@ -31,13 +31,13 @@ import { pictureNotes, scanPictures, type PictureScan } from './pictures.js';
 import { clearAuthors, clearHwpAuthors, leftInHwpx, sealPreview } from './preview.js';
 import { joinBroken, missedHits, redactMarkdown, redactMarkdownCells, redactText, STYLE_MARK } from './rules.js';
 
-export const ALL_RULES: readonly RedactRule[] = ['rrn', 'phone', 'email', 'card', 'account', 'passport', 'driver', 'brn', 'crn', 'ip', 'name', 'address'];
+export const ALL_RULES: readonly RedactRule[] = ['rrn', 'phone', 'email', 'card', 'account', 'passport', 'driver', 'brn', 'crn', 'ip', 'name', 'address', 'birth', 'vehicle'];
 export const RULE_LABELS: Record<RedactRule, string> = {
   rrn: '주민등록번호', phone: '전화번호', email: '전자우편', card: '카드번호', account: '계좌번호', passport: '여권번호',
-  driver: '운전면허번호', brn: '사업자등록번호', crn: '법인등록번호', ip: 'IP 주소', name: '사람 이름', address: '주소',
+  driver: '운전면허번호', brn: '사업자등록번호', crn: '법인등록번호', ip: 'IP 주소', name: '사람 이름', address: '주소', birth: '생년월일', vehicle: '차량번호',
 };
 /** "가린 뒤 남은 곳 없음"이라 말할 때 함께 밝힐, 이번에 보지 않은 항목 (개인정보 갈래만 — 법인번호·IP 는 개인정보가 아니라 뺀다) */
-const PERSONAL: readonly RedactRule[] = ['rrn', 'phone', 'email', 'card', 'account', 'passport', 'driver', 'name', 'address'];
+const PERSONAL: readonly RedactRule[] = ['rrn', 'phone', 'email', 'card', 'account', 'passport', 'driver', 'name', 'address', 'birth', 'vehicle'];
 
 export interface RedactParams {
   path: string;

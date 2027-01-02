@@ -81,7 +81,7 @@ describe('63차 남은 것: 한글 가리기 손질의 읽기 수', () => {
     const copy = expect.stringMatching(/work\.hwpx$/);
     expect(seen.cli.map((a) => a[0])).toEqual(['redact', path, copy, 'patch', copy]);
     expect(r.kept).toBe(1);
-    expect(r.total).toBe(80);
+    expect(r.total).toBe(120); // 전화 40·주소 40·이름 40 (kordoc 4.26.45 부터 "김가온0" 처럼 번호를 단 이름도)
     const back = await (await import('kordoc')).parse(readFileSync(r.output_path!));
     expect(back.success && back.markdown).toContain('02-450-1234');
     expect(back.success && back.markdown).not.toContain('010-1234-1000');
@@ -97,7 +97,7 @@ describe('63차 남은 것: 한글 가리기 손질의 읽기 수', () => {
       // CLI 읽기 2번(미리 읽기·손질, 둘 다 실패) + 작업자 parse 1번(기본 출력과 같아 한 번만)
       expect(seen.original).toBe(3);
       expect(r.kept).toBe(1);
-      expect(r.total).toBe(80);
+      expect(r.total).toBe(120);
     } finally {
       seen.failRead = false;
     }
@@ -113,7 +113,7 @@ describe('63차 남은 것: 한글 가리기 손질의 읽기 수', () => {
       // CLI 로 서식 그대로 1번 + 작업자에서 기본 출력 1번
       expect(seen.original).toBe(2);
       expect(r.kept).toBe(1);
-      expect(r.total).toBe(80);
+      expect(r.total).toBe(120);
       const back = await (await import('kordoc')).parse(readFileSync(r.output_path!));
       expect(back.success && back.markdown).toContain('02-450-1234');
     } finally {

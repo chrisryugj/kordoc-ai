@@ -105,7 +105,7 @@ export interface BatchOpts {
 export const DEFAULT_OPTS: BatchOpts = {
   outDir: "",
   convertFormat: "md",
-  // 정보공개 공개본: 작업대 가리기와 같은 기준(이름·주소까지)
+  // 정보공개 공개본: 작업대 가리기와 같은 기준(이름·주소·생년월일·차량번호까지)
   rules: DISCLOSURE_RULES,
   tablesFormat: "xlsx",
   watermark: "",

@@ -415,6 +415,7 @@ export const WORK_TOOLS: WorkTool[] = [
         r.unmatched.length ? `서식에 없는 이름: ${r.unmatched.join(', ')}` : '',
         r.rejected?.length ? `같은 이름 칸이 여러 곳이라 넣지 않음: ${r.rejected.join(', ')}` : '',
         r.label_cells?.length ? `넣을 칸에 다른 칸 이름이나 고르기 표지가 적혀 있어 넣지 않음(편집기에서 직접 채우라고 알릴 것): ${r.label_cells.map((c) => `${c.key}("${c.label}" 칸)`).join(', ')}` : '',
+        r.same_left?.length ? `같은 이름의 빈칸이 더 있어 앞 칸에만 넣음(다른 사람의 칸일 수 있어 비워 뒀다고 알릴 것): ${r.same_left.join(', ')}` : '',
         r.elsewhere?.length ? `이름이 다른 칸에 넣음(자리가 맞는지 확인): ${r.elsewhere.map((e) => `${e.key} → ${e.label}`).join(', ')}` : '',
         r.left?.length ? `아직 빈칸(접수번호처럼 담당자가 적는 칸을 빼고 사용자에게 알릴 것, 값은 지어내지 말 것): ${r.left.slice(0, 20).join(', ')}${r.left.length > 20 ? ` 외 ${r.left.length - 20}개` : ''}` : '',
         r.kept?.length ? `서식에 적혀 있던 개인정보가 그대로 남은 칸(앞 사람 값이면 바꾸라고 알릴 것): ${r.kept.join(', ')}` : '',
@@ -477,7 +478,7 @@ export const WORK_TOOLS: WorkTool[] = [
       const stay = plan.fields.filter((f) => f.column && f.value).map((f) => f.name);
       const kept = [stay.length ? `같은 이름의 다른 칸에 양식에 적힌 값이 모든 문서에 남음(앞 사람 값인지 확인하라고 알릴 것): ${stay.join(', ')}` : '', plan.body_pii?.length ? `양식 본문에 개인정보로 보이는 글 ${plan.body_pii.length}곳이 모든 문서에 남음(양식에서 지우라고 알릴 것)` : ''].filter(Boolean).map((x) => `\n${x}`).join('');
       const fail = r.failed.map((f) => `- ${f.seq}번째(명부 ${f.row}행) 실패: ${f.error}`).join('\n');
-      return { output: `만든 문서 ${r.outputs.length}개 (폴더 ${r.output_dir})${fail ? `\n${fail}` : ''}${r.rejected?.length ? `\n넣지 않은 열: ${r.rejected.join(', ')}` : ''}${r.mixed?.length ? `\n한 장에 모은 줄마다 값이 달라 목록 밖의 칸에 넣지 않은 열: ${r.mixed.join(', ')}` : ''}${r.label_cells?.length ? `\n넣을 칸에 다른 칸 이름이나 고르기 표지가 적혀 있어 넣지 않은 열: ${r.label_cells.map((c) => `${c.key}("${c.label}" 칸)`).join(', ')}` : ''}${kept}`, summary: `문서 ${r.outputs.length}장 만듦`, files: r.outputs };
+      return { output: `만든 문서 ${r.outputs.length}개 (폴더 ${r.output_dir})${fail ? `\n${fail}` : ''}${r.rejected?.length ? `\n넣지 않은 열: ${r.rejected.join(', ')}` : ''}${r.mixed?.length ? `\n한 장에 모은 줄마다 값이 달라 목록 밖의 칸에 넣지 않은 열: ${r.mixed.join(', ')}` : ''}${r.label_cells?.length ? `\n넣을 칸에 다른 칸 이름이나 고르기 표지가 적혀 있어 넣지 않은 열: ${r.label_cells.map((c) => `${c.key}("${c.label}" 칸)`).join(', ')}` : ''}${r.same_left?.length ? `\n같은 이름의 빈칸이 더 있어 앞 칸에만 넣은 열: ${r.same_left.join(', ')}` : ''}${kept}`, summary: `문서 ${r.outputs.length}장 만듦`, files: r.outputs };
     },
   },
   {

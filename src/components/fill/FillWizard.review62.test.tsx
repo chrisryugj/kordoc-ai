@@ -90,6 +90,16 @@ describe.skipIf(!hasDom)("62차 M 넣을 칸에 다른 칸 이름", () => {
   });
 });
 
+describe.skipIf(!hasDom)("같은 이름의 빈칸이 더 있을 때", () => {
+  it("앞 칸에만 넣고 나머지는 비워 둔 이름을 알린다", async () => {
+    fillRes = { success: true, filled: [], unmatched: [], output_path: "", verification, same_left: ["주 소"] };
+    await open();
+    type(document.querySelector<HTMLInputElement>('input[data-kd-field="주 소"]')!, "가온시 중앙로 1");
+    await act(async () => { await new Promise((r) => setTimeout(r, 900)); });
+    expect(document.body.textContent).toContain("같은 이름의 빈칸이 더 있어 앞 칸에만 넣었습니다: 주 소.");
+  });
+});
+
 describe.skipIf(!hasDom)("62차 L 저장 안 한 값이 있을 때 Esc 로 닫기", () => {
   it("묻는 줄이 뜨면 초점이 \"계속 채우기\"로 가고(Esc 뒤 Enter 로 값이 사라지지 않게), 누르면 입력 칸으로 돌아온다", async () => {
     // 대화상자 키(useDialogKeys)는 보이는 상자만 키를 받는다: jsdom 은 자리를 그리지 않아 보이는 것으로 둔다
